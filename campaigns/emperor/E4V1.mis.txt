@@ -1,0 +1,135 @@
+# The Hidden Hand, mission 4 "The Evidence"  (docs/emperor-campaign.md, sheet E4 and section 10)
+# Runs on our own map E4V1.MAP (64x64, built from E4V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# The fourth mission in the original manner: a yard and a few units, build up, harvest, destroy
+# the enemy. Our yard on the south-western plateau; the Harkonnen base in the north-east and their
+# listening post (outpost, two wind traps, a barracks, two turrets) on a plateau ringed by cliff in
+# the north-west. The post holds what a downed Imperial carryall carried; the post and the base that
+# guards it must both be wiped out, so that nothing is left to show the Landsraad.
+# The Emperor's touch: two squads of Sardaukar by carryall (the 4 / 2 / 3 split: carryall in Act I).
+# Balance band: original mission 4 (docs/emperor-campaign.md 5.1); references A4V1, H4V1, O4V1.
+
+format extended
+tileset BLOXWAST TILEATR4
+timer -1
+
+side 0 house=Atreides    tech=0 credits=0
+side 1 house=Harkonnen   tech=3 credits=10000    # the base in the north-east
+side 2 house=Ordos       tech=0 credits=0
+side 3 house=Emperor     tech=3 credits=5000     # the player: yard, 2 combat tanks, 2 quads, a trike, 2 troopers, 2 light infantry
+side 4 house=Harkonnen   tech=3 credits=3000     # the listening post
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E E E E E E
+diplomacy 1 = E A E E A E E E    # the two Harkonnen sides are one enemy
+diplomacy 2 = E E A E E E E E
+diplomacy 3 = E E E A E E E E
+diplomacy 4 = E A E E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Computer players. Band 4: first attack 5000-9000, between attacks 8000-9000, unit build rate
+# 700-800, attack strength 30-50 %, credits 5000-15000 in all, no starport buying.
+# Harder after the owner's play-test (2026-11-26, docs/emperor-campaign.md 10.6): both sides march
+# on a rhythm with a small home guard (with the default GuardGroupSize 1000 the guard took every new
+# unit and the attacks went out empty), the base builds tanks first on two refineries' income.
+ai 1        # the base: infantry, trikes, quads and combat tanks on a refinery's income
+    Enabled = 1
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 250                 # a home guard, not the whole army (the default 1000 kept every unit at home)
+    FirstAttackBuildingDelay = 5000
+    TimeBetweenBuildingAttacks = 8000
+    AttackBuildingStrength = 50
+    GuardBuildings = 1
+    UnitBuildRate = 700
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[45] = 25      # Imperial heavy factory
+    UnitBuildPriority[2] = 0             # no engineers or thumpers
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[10] = 3            # combat tanks first, then quads
+    UnitBuildPriority[7] = 2
+end
+ai 4        # the post: its garrison holds the plateau; infantry from its barracks joins the raids
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    FirstAttackBuildingDelay = 7000
+    TimeBetweenBuildingAttacks = 8000
+    AttackBuildingStrength = 40
+    GuardBuildings = 1
+    UnitBuildRate = 700
+    RebuildBuildings = 1
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+end
+
+condition t100      Timer op== ticks=100
+condition t6000     Timer op== ticks=6000
+condition t13000    Timer op== ticks=13000
+condition d1        Timer op== ticks=7000
+condition d2        Timer op== ticks=10000
+condition d3        Timer op== ticks=13500
+condition d4        Timer op== ticks=17000
+condition d5        Timer op== ticks=20500
+condition d6        Timer op== ticks=24000
+condition h1_base   BaseDestroyed side=1
+condition h1_units  UnitsDestroyed side=1
+condition h4_base   BaseDestroyed side=4
+condition h4_units  UnitsDestroyed side=4
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+
+event ShowMessage if t100 duration=500 text=9401
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=12,58 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# The Emperor's hand: Sardaukar by unmarked carryall, only to a standing base (counted as 1600;
+# band 4 gives the player 200-3500 in 1-2 deliveries).
+event Reinforcement if t6000 !my_base side=3 at=12,57 units=sardaukar*4
+event ShowMessage   if t6000 !my_base duration=500 text=9402
+event Reinforcement if t13000 !my_base side=3 at=12,57 units=sardaukar*4
+event ShowMessage   if t13000 !my_base duration=500 text=9402
+
+# Harkonnen hunting parties (band 4: 1200-8770 in 3-7 deliveries, the first at 2500-10000), on
+# the two approaches in turn: the sand pocket south-east of our plateau (the foot of its back way
+# up) and the gap between the two cliffs north of our spice field (no longer on the field itself,
+# where they killed 4-8 harvesters a run).
+event Reinforcement if d1 side=1 at=31,61 deploy=attack units=quad,trooper*3
+event ShowMessage   if d1 duration=500 text=9403
+event Reinforcement if d2 side=1 at=22,37 deploy=attack units=combat_tank_h,light_infantry*3
+event Reinforcement if d3 side=1 at=31,61 deploy=attack units=quad*2,trooper*2
+event ShowMessage   if d3 duration=500 text=9403
+event Reinforcement if d4 side=1 at=22,37 deploy=attack units=combat_tank_h*2
+event Reinforcement if d5 side=1 at=31,61 deploy=attack units=combat_tank_h,quad,trooper*3
+event ShowMessage   if d5 duration=500 text=9403
+event Reinforcement if d6 side=1 at=22,37 deploy=attack units=combat_tank_h*2,quad
+
+# The post falls silent: say so once. With our base gone the Harkonnen hunt down what is left
+# (the original's device, mirrored); with both of theirs gone, their last units come out to die.
+event ShowMessage if h4_base duration=500 text=9404 once
+event Berserk     if my_base side=1 once
+event Berserk     if h1_base h4_base side=1 once
+event Berserk     if h1_base h4_base side=4 once
+
+# Win: both Harkonnen sides destroyed. Lose: everything of ours destroyed.
+event Win  if h1_base h1_units h4_base h4_units
+event Lose if my_base my_units

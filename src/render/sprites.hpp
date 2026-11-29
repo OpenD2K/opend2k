@@ -10,6 +10,7 @@
 #include "formats/bintables.hpp"
 #include "formats/r16.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -45,6 +46,13 @@ struct Sprite {
     // Bounds of the opaque pixels (world px from the top of the drawn frame; pack frames only, else
     // 0 / drawH): the ground line of a unit's silhouette shadow (MapRenderer::drawSilhouetteShadow).
     float opaqueTop = 0, opaqueBottom = 0, opaqueLeft = 0, opaqueRight = 0;
+    // The frame's lower outline (rendered3d frames): at kBaseLineN + 1 columns evenly across the drawn
+    // width, the bottom of the opaque pixels there (world px from the top; the highest of the columns
+    // around the sample, opaqueBottom where there are none) - where a building stands on the ground,
+    // column by column (MapRenderer::sweepSilhouette: a building turned in its cells has a V-shaped base).
+    static constexpr int kBaseLineN = 24;
+    std::array<float, kBaseLineN + 1> baseLine{};
+    bool hasBaseLine = false;
     std::size_t bytes = 0;        // its textures (the memory budget)
     std::uint64_t lastUsed = 0;   // SpriteCache frame of the last get()
     // The level to draw at `zoom` screen pixels per world pixel.
@@ -60,6 +68,8 @@ public:
 
     // Returns nullptr for empty/out-of-range frames. house < 0 keeps palette colours.
     const Sprite* get(int frameIndex, int house, bool grey = false);
+    // Frames handed out in place of one still being prepared (get: a neighbour of its art group) - a count for tests.
+    std::uint64_t standIns() const { return standIns_; }
     // Raw-index ("intensity") variant for the arithmetic explosion blits, where the 8-bit index
     // is an amount added to / subtracted from each 5-bit destination channel instead of a colour:
     // Image__BlitTImageSubtractive 0x4310c0 (flag 2, table 0x790110 = max(c - i, 0)), Brighten
@@ -113,6 +123,8 @@ private:
         float drawW = 0, drawH = 0;
         bool fromPack = false, rendered3d = false, ownHeader = false;
         float opaqueTop = 0, opaqueBottom = 0, opaqueLeft = 0, opaqueRight = 0;
+        std::array<float, Sprite::kBaseLineN + 1> baseLine{};
+        bool hasBaseLine = false;
         formats::R16Frame header{};
         bool linear = false;
         std::vector<Lvl> levels;
@@ -125,6 +137,8 @@ private:
     struct Async;
     std::unique_ptr<Async> async_;
     std::vector<int> groupStarts_;
+    std::uint64_t standIns_ = 0;
+    const Sprite* standIn(int frameIndex, int house, bool grey);
     void stopAsync();
     SDL_Renderer* renderer_;
     const formats::R16File& file_;

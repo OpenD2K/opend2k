@@ -134,8 +134,12 @@ MissionNameParts parseCommunityMissionName(const std::string& name) {
             break;
         }
     }
-    if (startsWithNoCase(rest, "Mission")) {
-        std::string r = trim(rest.substr(7));
+    // "Mission" in the languages of OpenD2K's own campaign texts (docs/campaign-localization.md).
+    std::size_t missionWord = 0;
+    for (const char* w : {"Mission", "Misi\xC3\xB3n", "Mision", "\xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F"})
+        if (startsWithNoCase(rest, w)) missionWord = std::strlen(w);
+    if (missionWord) {
+        std::string r = trim(rest.substr(missionWord));
         if (startsWithNoCase(r, "Bonus")) {
             p.bonus = true;
         } else {
@@ -245,7 +249,8 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
             }
         }
         if (!p.valid) continue;
-        const std::string key = lower(p.series) + "|" + lower(p.house);
+        // (OpenD2K's own missions only group among themselves, per built-in folder.)
+        const std::string key = lower(p.series) + "|" + lower(p.house) + (missions[i].builtin.empty() ? "" : "|" + missions[i].builtin);
         groups[key].push_back({int(i), p});
         groupNames.emplace(key, std::make_pair(p.series, p.house));
     }
@@ -281,7 +286,9 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
             folderNames.push_back(missions[std::size_t(e.mission)].campaignFolder);
             sides.push_back(missions[std::size_t(e.mission)].side);
         }
-        if (c.steps.size() < 2) continue;  // a single mission is not a campaign
+        c.builtin = missions[std::size_t(entries.front().mission)].builtin;
+        if (c.steps.size() < 2 && c.builtin.empty()) continue;  // a single mission is not a campaign
+        if (!c.builtin.empty()) c.id = "opend2k_" + makeId(c.builtin);  // (does not change with the title)
         c.author = mostCommon(authors);
         c.folder = mostCommon(folderNames);
         c.side = mostCommonSide(sides);
@@ -295,6 +302,9 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
     for (auto& c : named) out.push_back(std::move(c));
     std::stable_sort(out.begin(), out.end(),
                      [](const CommunityCampaign& a, const CommunityCampaign& b) { return lower(a.series) < lower(b.series); });
+    // OpenD2K's own campaigns first (The Hidden Hand leads the Community list).
+    std::stable_sort(out.begin(), out.end(),
+                     [](const CommunityCampaign& a, const CommunityCampaign& b) { return !a.builtin.empty() && b.builtin.empty(); });
     return out;
 }
 
@@ -353,6 +363,7 @@ bool communityStepWon(const CommunityCampaign& c, int step, const CommunityProgr
 
 bool communityStepUnlocked(const CommunityCampaign& c, int step, const CommunityProgress& p) {
     if (step < 0 || step >= int(c.steps.size())) return false;
+    if (c.allOpen) return true;  // (our own campaign while it is being play-tested)
     int prev = step - 1;
     while (prev >= 0 && c.steps[std::size_t(prev)].bonus) --prev;
     return prev < 0 || communityStepWon(c, prev, p);

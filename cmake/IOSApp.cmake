@@ -56,3 +56,10 @@ add_custom_command(TARGET d2k_ios POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/previews"
         "$<TARGET_BUNDLE_DIR:d2k_ios>/assets/previews"
     COMMENT "Copying the built-in 3D models, terrain assets and previews into OpenD2K.app")
+# OpenD2K's own missions (our mission scripts and text, no maps; platform/data_dir.hpp builtinCampaignsDir).
+if(EXISTS "${CMAKE_SOURCE_DIR}/campaigns")
+    add_custom_command(TARGET d2k_ios POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_DIR:d2k_ios>/campaigns"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/campaigns" "$<TARGET_BUNDLE_DIR:d2k_ios>/campaigns"
+        COMMENT "Copying the built-in campaigns into OpenD2K.app")
+endif()

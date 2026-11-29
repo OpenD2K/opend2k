@@ -150,7 +150,7 @@ bool TerrainBaker::init() {
         pi.target_info.num_color_targets = 0;
         pi.target_info.depth_stencil_format = shadowFormat_;
         pi.target_info.has_depth_stencil_target = true;
-        terrainDepthPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        terrainDepthPipe_ = createPipeline(dev_, pi, "terrain_bake terrainDepthPipe");
     }
     for (SDL_GPUShader* s : {vs, fs})
         if (s) SDL_ReleaseGPUShader(dev_, s);
@@ -328,11 +328,11 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
             const Chunk& c = chunks_[i];
             all.push_back({&chunks_[i], c.cx0, c.cy0, c.cx0 + c.cw, c.cy0 + c.ch});
         }
-        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev_);
+        SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake");
         if (!cmd) return false;
         bake(cmd, all);
         for (Chunk& c : chunks_) c.dx1 = c.dx0;  // clean
-        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
         if (fence) {
             SDL_WaitForGPUFences(dev_, true, &fence, 1);
             SDL_ReleaseGPUFence(dev_, fence);
@@ -378,10 +378,10 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
             const Chunk& c = chunks_[i];
             all.push_back({&chunks_[i], c.cx0, c.cy0, c.cx0 + c.cw, c.cy0 + c.ch});
         }
-        if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev_)) {
+        if (SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake")) {
             bake(cmd, all);
             for (Chunk& c : chunks_) c.dx1 = c.dx0;  // clean
-            if (SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+            if (SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake")) {
                 SDL_WaitForGPUFences(dev_, true, &fence, 1);
                 SDL_ReleaseGPUFence(dev_, fence);
             }
@@ -435,7 +435,7 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
             SDL_WaitForGPUIdle(dev_);
             tg = SDL_GetTicksNS();
         }
-        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev_);
+        SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake");
         if (!cmd) return ready_;
         bake(cmd, todo);
         // D2K_BAKE_TIMING=N (> 1): the same re-bake N times in a row, timed as one (a single small
@@ -444,13 +444,13 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
         for (int k = 1; k < reps; ++k) bake(cmd, todo);
         const double recordMs = double(SDL_GetTicksNS() - tg) / 1e6;
         if (timing_) {
-            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
             if (fence) {
                 SDL_WaitForGPUFences(dev_, true, &fence, 1);
                 SDL_ReleaseGPUFence(dev_, fence);
             }
         } else {
-            SDL_SubmitGPUCommandBuffer(cmd);
+            gpuSubmit(cmd, "Terrain bake");
         }
         rebakeMs_ = double(SDL_GetTicksNS() - tg) / 1e6 / reps;
         if (render::FrameProbe::get().on) render::FrameProbe::get().add("chunkRebakeCells", Uint64(cells) * 1000000);
@@ -856,12 +856,12 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
             SDL_WaitForGPUIdle(dev_);
             t0 = SDL_GetTicksNS();
         }
-        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev_);
+        SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake");
         if (!cmd) return;
         bake(cmd, jobs);
         const double recordMs = double(SDL_GetTicksNS() - t0) / 1e6;
         if (timing_) {
-            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
             if (fence) {
                 SDL_WaitForGPUFences(dev_, true, &fence, 1);
                 SDL_ReleaseGPUFence(dev_, fence);
@@ -872,7 +872,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
                     double(SDL_GetTicksNS() - t0) / 1e6, recordMs, tiles_.size(), double(detailBytes_) / (1024.0 * 1024.0));
         } else {
             if (bakeFence_) SDL_ReleaseGPUFence(dev_, bakeFence_);
-            bakeFence_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            bakeFence_ = gpuSubmitWithFence(cmd, "Terrain bake");
         }
         lastBakeFrame_ = frame_;
         rampTexels_ = std::min(rampTexels_ * 2, detailTexelsPerFrame_);
@@ -967,6 +967,20 @@ bool TerrainBaker::drawTerrain(SDL_Renderer* r, const render::Camera& viewCam, i
             const SDL_FRect dst{left, top, right - left, bottom - top};
             SDL_RenderTexture(r, best->sdl[0], &src, &dst);
         }
+    return true;
+}
+
+bool TerrainBaker::cellSource(int cx, int cy, float zoom, SDL_Texture*& tex, SDL_FRect& src) const {
+    if (!ready_ || chunks_.empty() || cx < 0 || cy < 0 || cx >= mapW_ || cy >= mapH_) return false;
+    const std::size_t i = std::size_t(cy / kChunkCells) * std::size_t(chunksX_) + std::size_t(cx / kChunkCells);
+    if (i >= chunks_.size()) return false;
+    const Chunk& c = chunks_[i];
+    int level = 0;  // (as drawTerrain: the sharpest copy that is minified at most 2x)
+    while (level + 1 < kMipCopies && float(ppc_ >> level) > 2.0f * 32.0f * zoom + 1e-3f) ++level;
+    if (!c.sdl[level]) return false;
+    const float t = float(ppc_ >> level);
+    tex = c.sdl[level];
+    src = SDL_FRect{float(cx - c.cx0) * t, float(cy - c.cy0) * t, t, t};
     return true;
 }
 

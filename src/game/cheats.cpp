@@ -80,8 +80,8 @@ bool World::orderCheatDeliver(int side, int type, int count) {
     return true;
 }
 
-bool World::orderCheatRevealMap() {
-    orders_.push_back({Order::CheatRevealMap, mySide_, kNoIndex, 0, 0});
+bool World::orderCheatRevealMap(int side) {
+    orders_.push_back({Order::CheatRevealMap, side < 0 ? mySide_ : side & 7, kNoIndex, 0, 0});
     return true;
 }
 
@@ -222,7 +222,7 @@ void World::processCheatOrder(const Order& o) {
         return;
     }
     case Order::CheatRevealMap:
-        revealMap();
+        revealMap(o.side);  // that side's shroud (single player: mySide's)
         return;
     case Order::CheatReinforce: {
         ScheduledReinforcement r;
@@ -263,9 +263,9 @@ void World::processCheatOrder(const Order& o) {
         const auto& t = T.buildings[type];
         if (t.specialBehavior == building_behaviour::kConcrete) {
             addConcrete(o.side, type, o.x, o.y, t.tilesOccupiedSolid);
-            if (o.side == mySide_) playNamed("S_BUILDCONC", 0, o.x, o.y);
+            playNamedFor(o.side, "S_BUILDCONC", 0, o.x, o.y);
         } else if (addBuilding(o.side, type, o.x, o.y, o.unitIndex != 0, false, false) >= 0) {
-            if (o.side == mySide_) playNamed("S_BUILDUP", 0, o.x, o.y);
+            playNamedFor(o.side, "S_BUILDUP", 0, o.x, o.y);
         }
         return;
     }

@@ -1,4 +1,6 @@
 #include "formats/zip_reader.hpp"
+#include "platform/safe_fs.hpp"
+#include "formats/fs_safe.hpp"
 
 #include <algorithm>
 #include <array>
@@ -283,10 +285,10 @@ ExtractResult extractAll(const std::string& zipPath, const std::string& destDir,
         total += e.size;
     }
     std::error_code ec;
-    const fs::path root(destDir);
-    fs::create_directories(root, ec);
-    if (ec) {
-        r.error = "cannot create " + destDir + ": " + ec.message();
+    const fs::path root(longPathSafe(destDir, kIsWindows));  // (\\?\ form near MAX_PATH)
+    std::string rootWhy;
+    if (!platform::safefs::ensureDir(root, &rootWhy)) {  // judged by the result, not by ec
+        r.error = "cannot create " + destDir + ": " + rootWhy;
         return r;
     }
     std::vector<std::uint8_t> data;
@@ -302,11 +304,11 @@ ExtractResult extractAll(const std::string& zipPath, const std::string& destDir,
             fs::create_directories(out, ec);
             continue;
         }
-        fs::create_directories(out.parent_path(), ec);
+        platform::safefs::ensureDir(out.parent_path());
         if (!a.read(*it.e, data, r.error)) return r;
         std::ofstream o(out, std::ios::binary | std::ios::trunc);
         if (!o || !o.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()))) {
-            r.error = "cannot write " + out.string();
+            r.error = "cannot write " + out.string() + " (" + std::to_string(out.string().size()) + " chars)";
             return r;
         }
         done += it.e->size;
@@ -319,3 +321,20 @@ ExtractResult extractAll(const std::string& zipPath, const std::string& destDir,
 }
 
 }  // namespace d2k::formats::zip
+
+namespace d2k::formats {
+
+// A zlib stream (header + deflate + Adler-32) of exactly `rawSize` bytes, for the multiplayer file transfer
+// (formats/compress.hpp): stb's decoder, so every build can read what a zlib build sends.
+bool inflateZlib(const std::uint8_t* data, std::size_t n, std::size_t rawSize, std::vector<std::uint8_t>& out) {
+    if (n > static_cast<std::size_t>(std::numeric_limits<int>::max()) || rawSize > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        return false;
+    out.assign(rawSize + 1, 0);  // one spare byte: a stream longer than announced is refused
+    const int got = stbi_zlib_decode_buffer(reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()),
+                                            reinterpret_cast<const char*>(data), static_cast<int>(n));
+    if (got < 0 || static_cast<std::size_t>(got) != rawSize) return false;
+    out.resize(rawSize);
+    return true;
+}
+
+}  // namespace d2k::formats

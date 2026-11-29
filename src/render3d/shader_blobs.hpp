@@ -1,7 +1,7 @@
 #pragma once
 // The 3D mode's shaders in every format this build carries, picked per GPU device:
 //   MSL    (Metal: macOS / iPadOS)  - render3d/shaders_msl.hpp + models_msl.hpp + terrain_v2_msl.hpp + terrain_v3_msl.hpp +
-//                                     clutter_msl.hpp + ssao_msl.hpp,
+//                                     clutter_msl.hpp + ssao_msl.hpp + haze_msl.hpp,
 //                                     compiled by SDL at run time;
 //   SPIR-V (Vulkan: Windows / Linux) - render3d/shaders_spirv.inc, from shaders.hlsl by tools/compile_shaders.sh;
 //   DXIL   (Direct3D 12: Windows)   - <build>/generated/shaders_dxil.inc, from shaders.hlsl by dxc at build
@@ -22,7 +22,14 @@ enum class ShaderId {
     FxcVs, FxcFs,                // their half-resolution composite
     ModelPbrFs,                  // Reimagined models with PBR maps (render3d/model_pbr_msl.hpp)
     ClutterVs, ClutterFs,        // Reimagined ground clutter (render3d/clutter_msl.hpp, render3d/ground_clutter.*)
-    SsaoFs, SsaoBlurFs           // screen-space ambient occlusion (render3d/ssao_msl.hpp, render3d/ssao.*; with FxcVs)
+    SsaoFs, SsaoBlurFs,          // screen-space ambient occlusion (render3d/ssao_msl.hpp, render3d/ssao.*; with FxcVs)
+    Haze2dFs, Haze3dFs,          // the Sandstorm shroud (render3d/haze_msl.hpp): 2D a custom shader of SDL's GPU renderer,
+                                 // 3D full screen (with FxcVs; render3d/shroud_haze3d.*)
+    Haze3dMapFs, Haze3dVolFs, Haze3dCompFs,  // its volumetric 3D form (Reimagined): dust map, half-res march, composite
+    Haze3dResFs,                 // ... and the march's temporal resolve
+    Haze3dPuffVs, Haze3dPuffFs, Haze3dPuffcFs,  // the sand smoke (Reimagined default): puffs, their OIT resolve
+    Haze3dSmFs,                                 // ... and its time-eased mask
+    Haze3dPfzFs                                 // ... and the resolve's depth per low-res texel
 };
 
 // Formats compiled into this build (MSL | SPIRV, + DXIL when built with dxc).

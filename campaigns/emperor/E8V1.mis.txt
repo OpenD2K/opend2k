@@ -1,0 +1,335 @@
+# The Hidden Hand, mission 8 "Throne on the Sand"  (docs/emperor-campaign.md 11.5)
+# Runs on our own map E8V1.MAP (84x100, BLOXBAT, built from E8V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# An original-style mission 8: our yard and fourteen units on the western beachhead, tech 7, two
+# Houses in a pact with full bases and palaces, landings on us from the second minute. The clock
+# counts twelve minutes to the Imperial palace's landing on the rock shelf south-east of the yard;
+# from then on it must stand (Sardaukar at the barracks, a guard drop every 6000). A hired
+# mercenary company in the north-west fights for us (carryall parties that answer the Houses' landings) and goes home when it has
+# bled enough. The Atreides fight only while the Baron's palace stands: when it falls they stand
+# down - allies in both directions, computer player off, units called home. Only the Harkonnen
+# have to be destroyed.
+# Balance band: original mission 8 (docs/emperor-campaign.md 5.1); references O8V1, A8V1, H8V1 (11.2).
+
+format extended
+tileset BLOXBAT TILEATR6
+timer 18000                                      # the mission clock: 12:00 until the Palace lands
+
+side 0 house=Atreides    tech=7 credits=7000     # north-east: 21 buildings + 5 turrets, palace; out of the war when the Baron's palace falls
+side 1 house=Harkonnen   tech=7 credits=7000     # the Baron, south-east: 24 buildings + 7 turrets, palace on the north-western spur
+side 2 house=Ordos       tech=0 credits=0
+side 3 house=Emperor     tech=7 credits=7000     # the player: yard, wind trap, 14 units
+side 4 house=Harkonnen   tech=7 credits=4000     # the spice works, south: 12 buildings + 3 turrets
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=7 credits=3000     # the hired company, north-west: our ally until it goes home
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A A E E A E E E    # the pact: Atreides and both Harkonnen sides one camp
+diplomacy 1 = A A E E A E E E
+diplomacy 2 = E E A E E E E E
+diplomacy 3 = E E E A E E A E    # we and the company
+diplomacy 4 = A A E E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E A E E A E
+diplomacy 7 = E E E E E E E A
+
+# Computer players. Band 8: first attack 6000-10000, between attacks 6000-7000, unit build rate
+# 950-1150, attack strength 60-100 %, the enemy buys at starports. Home guard 300 (11.2: big bases);
+# a march takes the units built since the last one (10.8). Each base has 200 power to spare.
+# Tuning pass 2026-11-26 (docs 11.5 "E8 as built"): all three march first at 10000, then every 7000.
+ai 4        # the spice works: the first to march
+    Enabled = 1
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 300
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 10000
+    TimeBetweenBuildingAttacks = 7000
+    AttackBuildingStrength = 60
+    UnitBuildRate = 1150
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[45] = 28      # Imperial heavy factory
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[47] = 18      # starport
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[39] = 8       # silo
+    AttackBuildingPriority[54] = 8       # research centre
+    AttackBuildingPriority[51] = 5       # repair pad
+    AttackBuildingPriority[18] = 0       # walls
+    AttackBuildingPriority[59] = 60      # the Imperial palace
+    UnitBuildPriority[2] = 0             # no engineers, thumpers, harvesters, MCVs, carryalls, palace weapons
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+ai 0        # the Atreides: buys at its starport; air strike and Fremen not before 13000
+    Enabled = 1
+    BuyUnits = 1
+    CashStash[8] = 20000                 # buys at its starport only from what it holds above 20000
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 300
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 10000
+    TimeBetweenBuildingAttacks = 7000
+    AttackBuildingStrength = 60
+    UnitBuildRate = 1150
+    RebuildBuildings = 1
+    SpecialWeaponDelay = 20000
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[59] = 40
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+ai 1        # the Baron: buys at his starport; Devastators; the Death Hand not before 12000
+    Enabled = 1
+    BuyUnits = 1
+    CashStash[8] = 20000                 # buys at its starport only from what it holds above 20000
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 300
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 10000
+    TimeBetweenBuildingAttacks = 7000
+    AttackBuildingStrength = 70
+    UnitBuildRate = 1150
+    RebuildBuildings = 1
+    SpecialWeaponDelay = 16000
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[59] = 60
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+ai 6        # the company (our ally): never marches, builds and rebuilds nothing; its carryall parties
+            # (scripted below) are its army, and they are hunters. It must never send an attack group of its own
+            # (11.2: attack groups remember their target side).
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 200
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 1000000000
+    UnitBuildRate = 250000
+    RebuildBuildings = 0
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+
+condition t1        Timer op== ticks=1
+condition t10       Timer op== ticks=10
+condition t100      Timer op== ticks=100
+condition t500      Timer op== ticks=500
+condition d1        Timer op== ticks=1500
+condition d2        Timer op== ticks=1500
+condition d3        Timer op== ticks=3500
+condition d4        Timer op== ticks=12000
+condition d5        Timer op== ticks=14000
+condition d6        Timer op== ticks=22000
+condition d7        Timer op== ticks=17000
+condition d8        Timer op== ticks=24000
+condition d9        Timer op== ticks=20500
+condition late      Timer op== ticks=90000
+condition h1_base   BaseDestroyed side=1
+condition h1_units  UnitsDestroyed side=1
+condition h4_base   BaseDestroyed side=4
+condition h4_units  UnitsDestroyed side=4
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+# the palace
+condition warn_land Timer op== ticks=16500
+condition land      Timer op== ticks=18000
+condition landed    Flag
+condition palace    BuildingExists side=3 building=palace_imperial
+condition guard     Interval inactive=1 first=6000 every=6000      # started by the landing (Activate Timer)
+# the pact
+condition h_palace  BuildingExists side=1 building=palace_h
+condition h_seen    TileRevealed at=58,76 runs=1                  # the top of the Baron's spur
+condition split     Flag
+# the company
+condition m_port    BuildingExists side=6 building=starport_o
+condition m_1       Timer op== ticks=1800
+condition m_2       Timer op== ticks=3800
+condition m_8       Timer op== ticks=10800
+condition m_3       Timer op== ticks=12300
+condition m_4       Timer op== ticks=14300
+condition m_5       Timer op== ticks=20800
+condition m_6       Timer op== ticks=24300
+condition m_warn    Casualties side=6 threshold=20 ratio=1.1      # more than 20 units lost, at more than 1.1 lost per kill
+condition m_quit    Casualties side=6 threshold=32 ratio=1.25     # more than 32 lost, at more than 1.25 per kill
+condition warned    Flag
+condition quit      Flag
+
+# Tick 1: the view on our yard, the company's camp shown; the computer sides' barracks, light and
+# heavy factories start upgraded, the yards too (rocket turrets are rebuilt), and the Atreides
+# high-tech factory (the air strike).
+event ChangeViewport      if t1 at=8,50
+event RevealMap           if t1 at=8,10 radius=9
+event SetBuildingUpgrades if t1 side=0 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=11 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=15 op=set value=1
+event ShowMessage         if t100 duration=600 text=9801
+event RevealMap           if t100 at=28,57 radius=4
+event ShowMessage         if t500 duration=500 text=9802
+
+# Sardaukar in the trike's slot of any port we build (the stock rule from then on, no top-ups).
+event ChangeStarportUnit if t10 side=3 slot=0 unit=sardaukar
+event SetStarportCost    if t10 side=3 unit=sardaukar default=1
+event SetStarportStock   if t10 side=3 unit=sardaukar op=set value=2
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=11,52 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# Hunting parties (band 8: 8900-11750 in 6-15 deliveries, the first at 1-3000), on the approaches:
+# (a) the sand east of the beachhead, (b) south of it, (c) north-east, west of our field, (d) five
+# cells east of the landing shelf, a minute before the palace. The Atreides parties only while the
+# pact holds.
+event Reinforcement if d1 side=4 at=14,65 deploy=attack units=light_infantry*6
+event Reinforcement if d2 side=1 at=32,48 deploy=attack units=trooper*5
+event ShowMessage   if d2 duration=500 text=9803
+event Reinforcement if d3 !split side=0 at=14,31 deploy=attack units=light_infantry*4,trike*2
+event Reinforcement if d4 side=1 at=32,48 deploy=attack units=quad*2,trooper*3
+event ShowMessage   if d4 duration=500 text=9803
+event Reinforcement if d5 !split side=0 at=14,31 deploy=attack units=trike*2,light_infantry*2
+event Reinforcement if d6 side=4 at=14,65 deploy=attack units=quad*2,trooper*2,light_infantry*2
+event ShowMessage   if d6 duration=500 text=9803
+event Reinforcement if d7 side=1 at=37,59 deploy=attack units=combat_tank_h,missile_tank
+event ShowMessage   if d7 duration=500 text=9814
+event Reinforcement if d9 side=4 at=14,65 deploy=attack units=siege_tank,quad*2,light_infantry*4
+event ShowMessage   if d9 duration=500 text=9803
+event Reinforcement if d8 !split side=0 at=14,31 deploy=attack units=sonic_tank,combat_tank_a,trooper*3
+
+# The Palace lands (method 1: on its own concrete, with the build-up animation). From then on it
+# must stand; the guard comes every 6000 while it does.
+event ShowMessage   if warn_land duration=500 text=9804
+event AddBuilding   if land side=3 at=27,56 building=palace_imperial method=1
+event SetFlag       if land flag=landed value=1
+event ActivateTimer if land timer=guard
+event ShowMessage   if land duration=600 text=9805
+event Reinforcement if land side=3 at=29,60 units=sardaukar*3      # the first guard comes with the palace
+event Reinforcement if guard palace side=3 at=29,60 units=sardaukar*3
+event ShowMessage   if guard palace duration=400 text=9806
+
+# The hired company answers the Houses' landings and marches: a party by carryall a few hundred ticks
+# after each one, set down beside it (the nearest enemy of the moment is then the landing party).
+# Carryall, not frigate: a frigate's party joins the camp's home group and never leaves the camp (the
+# company has no marches). And only beside a landing: with nothing hostile near, a hunting party goes
+# for the nearest harvester across the map and dies at a base (docs 11.5 "The company, tuned").
+event Reinforcement if m_1 m_port !quit side=6 at=26,47 deploy=attack units=trooper*4,quad*2
+event Reinforcement if m_2 m_port !quit side=6 at=16,34 deploy=attack units=trooper*3,quad*2
+event Reinforcement if m_8 m_port !quit side=6 at=16,62 deploy=attack units=combat_tank_o*2,trooper*3,quad
+event Reinforcement if m_3 m_port !quit side=6 at=26,47 deploy=attack units=combat_tank_o*2,light_infantry*3
+event Reinforcement if m_4 m_port !quit side=6 at=16,34 deploy=attack units=trooper*3,quad*2
+event Reinforcement if m_5 m_port !quit side=6 at=16,62 deploy=attack units=combat_tank_o*2,siege_tank
+event Reinforcement if m_6 m_port !quit side=6 at=16,34 deploy=attack units=combat_tank_o,quad*2,trooper*2
+event ShowMessage   if m_warn !warned !quit duration=600 text=9807
+event SetFlag       if m_warn !warned !quit flag=warned value=1
+# It quits: no more parties, its computer player off, every unit it has in the field called home
+# (11.2). It stays our ally: nothing has to be un-learned and no stray shell can make an enemy of it.
+event ShowMessage   if m_quit !quit duration=600 text=9808
+event SetAIProperty if m_quit !quit side=6 amount=0 value=0 data=0001000000   # byte 1 of the block: enabled = 0
+event Type56        if m_quit !quit side=6                                    # Select Unit, no filter: all its units
+event Type89        if m_quit !quit side=6 bool=1                             # Order Retreat for them, selection restored
+event SetFlag       if m_quit !quit flag=quit value=1
+
+# The pact: the Baron's palace gone (destroyed or captured), the Duke stands down - allies in both
+# directions with us and the company, his computer player off, his units called home.
+event ShowMessage   if h_seen h_palace !split duration=600 text=9809
+event Allegiance    if !h_palace !split side=0 target=3 stance=ally both=1
+event Allegiance    if !h_palace !split side=0 target=6 stance=ally both=1
+event SetAIProperty if !h_palace !split side=0 amount=0 value=0 data=0001000000
+event Type56        if !h_palace !split side=0
+event Type89        if !h_palace !split side=0 bool=1
+# an air strike already in the air turns for home too: the Duke's ornithopters are taken off the map
+# (Destroy Unit, silently; filter: criterion 1 unit type == 20, ornithopter)
+event DestroyUnit   if !h_palace !split side=0 bool=1 data=000000000000000000010000000000000014
+event ShowMessage   if !h_palace !split duration=700 text=9810
+event SetFlag       if !h_palace !split flag=split value=1
+
+# The originals' soft cap: the Harkonnen build faster late in a long game.
+event SetBuildRate if late side=1 op=set value=500
+event SetBuildRate if late side=4 op=set value=500
+
+# Each Harkonnen side gone: say so. With both bases gone their last units come out to die.
+event ShowMessage if h4_base h4_units duration=500 text=9812 once
+event ShowMessage if h1_base h1_units h4_base h4_units duration=500 text=9813 once
+event Berserk     if h1_base h4_base side=1 once
+event Berserk     if h1_base h4_base side=4 once
+
+# Win: both Harkonnen sides destroyed (the Atreides need not be touched). Lose: the palace destroyed
+# once it has landed, or everything of ours destroyed.
+event Win         if h1_base h1_units h4_base h4_units
+event ShowMessage if landed !palace duration=500 text=9815 once
+event Lose        if landed !palace
+event Lose        if my_base my_units

@@ -25,6 +25,7 @@ Audio::~Audio() {
 }
 
 void Audio::setDevicePaused(bool paused) {
+    paused_ = paused;
     if (!device_) return;
     if (paused) SDL_PauseAudioDevice(device_);
     else SDL_ResumeAudioDevice(device_);
@@ -135,7 +136,58 @@ void Audio::stopMovieAudio() {
     movie_ = nullptr;
 }
 
+bool Audio::deviceHealthy() const {
+    SDL_AudioSpec spec{};
+    return device_ && SDL_GetAudioDeviceFormat(device_, &spec, nullptr);  // fails for a lost / invalid device
+}
+
+void Audio::dropStreams() {
+    stopAll();
+    stopMovieAudio();
+    stopMusic();
+}
+
+// Reopen the default playback device and forget every stream (they were bound to the old one).
+void Audio::reopen(const char* why) {
+    SDL_Log("Audio: %s - reopening the audio device", why);
+    dropStreams();
+    if (device_) SDL_CloseAudioDevice(device_);
+    device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+    if (!device_) {
+        SDL_Log("Audio: reopen failed: %s (sound stays off until the next device event)", SDL_GetError());
+        return;
+    }
+    if (paused_) SDL_PauseAudioDevice(device_);
+    else SDL_ResumeAudioDevice(device_);
+    stall_.reset();
+    SDL_Log("Audio: device recovered");
+}
+
+void Audio::deviceEvent(bool removed) {
+    SDL_Log("Audio: device %s", removed ? "removed" : "added");
+    if (removed) reopen("a device was removed");
+    else recheck_ = true;  // a new device: reopen only if ours is dead (update)
+}
+
+void Audio::foreground() {
+    SDL_Log("Audio: back in the foreground");
+    recheck_ = true;
+    if (device_ && !paused_) SDL_ResumeAudioDevice(device_);
+}
+
 void Audio::update() {
+    if (recheck_) {
+        recheck_ = false;
+        if (!deviceHealthy()) reopen(device_ ? "the device is no longer valid" : "no device");
+    }
+    if (device_) {
+        std::int64_t queued = 0;
+        for (const auto& c : ch_)
+            if (c.stream) queued += std::max(0, SDL_GetAudioStreamQueued(c.stream));
+        if (music_) queued += std::max(0, SDL_GetAudioStreamQueued(music_));
+        if (stall_.update(SDL_GetTicks(), queued, paused_ || SDL_AudioDevicePaused(device_)))
+            reopen("the device stopped playing (audio focus lost?)");
+    }
     for (auto& c : ch_)
         if (c.stream && SDL_GetAudioStreamQueued(c.stream) == 0) {
             SDL_DestroyAudioStream(c.stream);  // also unbinds

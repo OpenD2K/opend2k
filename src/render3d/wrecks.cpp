@@ -1,4 +1,5 @@
 #include "render3d/wrecks.hpp"
+#include "render/cloak.hpp"
 
 #include "game/world.hpp"
 #include "render/effects.hpp"
@@ -331,7 +332,7 @@ void Wrecks::update(const render::Effects& fx, const game::World& w, const Terra
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const game::Unit& u = side.units[std::size_t(i)];
             if (!u.alive || u.type < 0 || u.state == game::UnitState::Dead || (u.flags & game::unit_flags::kExcluded) ||
-                (u.flags & game::unit_flags::kNotDrawn))
+                (u.flags & game::unit_flags::kNotDrawn) || render::cloakedFrom(u, w.viewSide()))
                 continue;
             const float ux = float(u.posX) / 65536.0f, uy = float(u.posY) / 65536.0f;
             const bool inf = w.unitTemplate(u).isInfantry != 0;

@@ -2,12 +2,74 @@
 
 #include "render3d/shader_blobs.hpp"
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 namespace d2k::render3d {
 
 namespace {
+
+// GPU failures (gpu.hpp "GPU failures").
+std::atomic<int> gFailures{0};
+std::atomic<bool> gDeviceLost{false};
+std::mutex gFailMutex;
+std::string gFailText;
+int gFailLogged = 0;  // (under gFailMutex) the first few failures are logged, not one per frame
+
+bool namesLostDevice(const char* s) {
+    return s && (std::strstr(s, "DEVICE_LOST") || std::strstr(s, "DEVICE_REMOVED") || std::strstr(s, "DEVICE_RESET") ||
+                 std::strstr(s, "DEVICE_HUNG"));
+}
+
+void noteFailure(const char* what, const char* err, bool lost, bool log = true) {
+    gFailures.fetch_add(1);
+    if (lost) gDeviceLost.store(true);
+    std::lock_guard lock(gFailMutex);
+    const std::string line = std::string(what) + ": " + (err && *err ? err : "unknown error");
+    if (gFailText.empty()) gFailText = line;
+    if (log && gFailLogged < 5) {
+        ++gFailLogged;
+        SDL_LogError(SDL_LOG_CATEGORY_GPU, "GPU failure: %s%s", line.c_str(), lost ? " (device lost)" : "");
+    }
+}
+
+// D2K_GPU_FAIL=submit:N / lost:N: the N-th checked 3D submission fails (tests of the fallback paths).
+bool injectedFailure(bool& lost) {
+    static const char* e = std::getenv("D2K_GPU_FAIL");
+    if (!e || !*e) return false;
+    static std::atomic<int> n{0};
+    const char* colon = std::strchr(e, ':');
+    const int at = colon ? std::atoi(colon + 1) : 1;
+    if (n.fetch_add(1) + 1 != at) return false;
+    if (std::strncmp(e, "sdllost", 7) == 0) {  // the GPU renderer's own error line (through the log hook)
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Failed to acquire swapchain texture: vkWaitForFences VK_ERROR_DEVICE_LOST (D2K_GPU_FAIL)");
+        return false;
+    }
+    lost = std::strncmp(e, "lost", 4) == 0;
+    return true;
+}
+
+// SDL's own GPU errors (the GPU renderer logs a failed swapchain acquisition with SDL_GetError's text, e.g.
+// "vkWaitForFences VK_ERROR_DEVICE_LOST"): the device-lost ones mark the device lost. Chains the previous output.
+SDL_LogOutputFunction gPrevLogFn = nullptr;
+void* gPrevLogData = nullptr;
+void gpuLogHook(void* userdata, int category, SDL_LogPriority priority, const char* message) {
+    (void)userdata;
+    if (gPrevLogFn) gPrevLogFn(gPrevLogData, category, priority, message);
+    if (priority >= SDL_LOG_PRIORITY_ERROR && !gDeviceLost.load() && namesLostDevice(message) &&
+        !std::strstr(message, "GPU failure:"))  // (ours, already counted)
+        noteFailure("SDL", message, true, false);  // (no log line from inside the log hook: the message is the log)
+}
+
+void installGpuLogHook() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    SDL_GetLogOutputFunction(&gPrevLogFn, &gPrevLogData);
+    SDL_SetLogOutputFunction(gpuLogHook, nullptr);
+}
 
 bool gDepthClamp = false;
 bool gAnisotropy = false;
@@ -89,12 +151,22 @@ bool createWindowAndRenderer(const char* title, int w, int h, SDL_WindowFlags fl
             return r;
         };
 #ifdef _WIN32
-        // Windows: Vulkan first (Direct3D 12 with a model pack broke the device - docs/3d-mode.md "Direct3D 12");
-        // vulkan-1.dll comes with the GPU driver. Without a Vulkan driver: SDL's choice (Direct3D 12).
-        // SDL_GPU_DRIVER overrides.
-        if (!SDL_GetHint(SDL_HINT_GPU_DRIVER)) {
+        // Windows Auto: Vulkan first, Direct3D 12 only when no Vulkan device can be made. (0.0.4 had Direct3D 12
+        // first for a player's "black / checkered terrain" - that was the 3D Classic tile layer bug, fixed in the
+        // shader - and Direct3D 12 stalls after texture uploads in SDL 3.4: 20+ ms hitches while scrolling, and it
+        // has no custom renderer shaders, below.) SDL_GPU_DRIVER / Options > Graphics API / safe mode override.
+        if (const char* hint = SDL_GetHint(SDL_HINT_GPU_DRIVER); !hint) {
             *renderer = create("vulkan");
-            if (!*renderer) SDL_Log("Vulkan GPU renderer unavailable (%s): trying Direct3D 12", SDL_GetError());
+            if (*renderer) {
+                SDL_Log("GPU driver: vulkan (Graphics API Auto: Vulkan first)");
+            } else {
+                SDL_Log("Vulkan GPU renderer unavailable (%s): trying Direct3D 12", SDL_GetError());
+                *renderer = create("direct3d12");
+                if (*renderer) SDL_Log("GPU driver: direct3d12 (Graphics API Auto: Vulkan unavailable)");
+            }
+        } else {
+            *renderer = create(nullptr);
+            if (*renderer) SDL_Log("GPU driver: %s (asked for: %s)", hint, hint);
         }
         if (!*renderer)
 #endif
@@ -114,6 +186,7 @@ bool createWindowAndRenderer(const char* title, int w, int h, SDL_WindowFlags fl
         return false;
     }
     if (SDL_GPUDevice* dev = gpuDeviceOf(*renderer)) {
+        installGpuLogHook();
         // Direct3D 12 (SDL 3.4.20): anisotropic samplers in the 3D mode break the device - every later
         // texture / buffer creation fails (DXGI_ERROR_INVALID_CALL) and the game crashes; depth clamping is
         // fine. Vulkan (the Windows default) keeps anisotropy. D2K_D3D12_ANISO=1 tries it anyway.
@@ -138,6 +211,58 @@ bool createWindowAndRenderer(const char* title, int w, int h, SDL_WindowFlags fl
     else
         SDL_Log("Renderer: %s", SDL_GetRendererName(*renderer));
     return true;
+}
+
+SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphicsPipelineCreateInfo& info, const char* name) {
+    if (!dev) return nullptr;
+    SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(dev, &info);
+    if (!p) SDL_LogError(SDL_LOG_CATEGORY_GPU, "3D: pipeline '%s' failed to create on %s: %s", name, SDL_GetGPUDeviceDriver(dev), SDL_GetError());
+    return p;
+}
+
+SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what) {
+    if (!dev) return nullptr;
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
+    if (!cmd) gpuNoteFailure(what);
+    return cmd;
+}
+
+bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what) {
+    if (!cmd) return false;
+    bool lost = false;
+    if (injectedFailure(lost)) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        noteFailure(what, lost ? "D2K_GPU_FAIL: simulated VK_ERROR_DEVICE_LOST" : "D2K_GPU_FAIL: simulated failure", lost);
+        return false;
+    }
+    if (SDL_SubmitGPUCommandBuffer(cmd)) return true;
+    gpuNoteFailure(what);
+    return false;
+}
+
+SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what) {
+    if (!cmd) return nullptr;
+    bool lost = false;
+    if (injectedFailure(lost)) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        noteFailure(what, lost ? "D2K_GPU_FAIL: simulated VK_ERROR_DEVICE_LOST" : "D2K_GPU_FAIL: simulated failure", lost);
+        return nullptr;
+    }
+    SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!f) gpuNoteFailure(what);
+    return f;
+}
+
+void gpuNoteFailure(const char* what) {
+    const char* err = SDL_GetError();
+    noteFailure(what, err, namesLostDevice(err));
+}
+
+int gpuFailures() { return gFailures.load(); }
+bool gpuDeviceLost() { return gDeviceLost.load(); }
+std::string gpuFailureText() {
+    std::lock_guard lock(gFailMutex);
+    return gFailText;
 }
 
 bool gpuDepthClamp() { return gDepthClamp; }

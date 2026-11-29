@@ -1,0 +1,252 @@
+# The Hidden Hand, mission 6 "Bought and Paid For"  (docs/emperor-campaign.md 11.3)
+# Runs on our own map E6V1.MAP (80x80, BLOXBGBS, built from E6V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# An original-style mission 6: our yard and twelve units on the south-western plateau, tech 5, two
+# Ordos bases in the north to destroy. In the middle desert a mercenary company holds a starport on a
+# walled mesa for the Ordos; Guild frigates land hunting parties there every 6000 ticks. The port must
+# not be destroyed - by anybody, at any time. An engineer takes it; in that tick the company changes
+# paymaster (its contract is with the port): it becomes our ally and the Ordos' enemy, the frigates
+# land for us, and the Guild lists Sardaukar at the port (slot 0, the trike's). From then on the
+# Ordos march to burn it.
+# Balance band: original mission 6 (docs/emperor-campaign.md 5.1); references A6V2, H6V2, O6V2 (11.2).
+
+format extended
+tileset BLOXBGBS TILEATR3
+timer -1
+
+side 0 house=Atreides    tech=0 credits=0
+side 1 house=Ordos       tech=5 credits=4000     # forward base, north-west: yard, 4 wind traps, refinery, barracks, light factory, outpost, silo, 3 turrets
+side 2 house=Ordos       tech=5 credits=9000     # main base, north-east: 18 buildings + 6 turrets, heavy and high-tech factory
+side 3 house=Emperor     tech=5 credits=6000     # the player: yard, 3 Sardaukar, 2 combat tanks, 2 quads, a trike, 2 troopers, 2 light infantry
+side 4 house=Harkonnen   tech=0 credits=0
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=5 credits=3000     # the company on the port mesa: starport, outpost, barracks, 4 wind traps, 4 turrets, 8 units
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E E E E E E
+diplomacy 1 = E A A E E E A E    # the Ordos and their tenants are one camp until the port changes hands
+diplomacy 2 = E A A E E E A E
+diplomacy 3 = E E E A E E E E
+diplomacy 4 = E E E E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E A A E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Computer players. Band 6: first attack 5000-14000, between attacks 4000-8000, unit build rate
+# 750-1000, attack strength 30-100 %, no starport buying. Home guard 250 (with the default 1000 every
+# new unit joins the guard and the marches leave empty - 10.6); the pre-placed armies stay home (a
+# march takes the units built since the last one - 10.8). Each base has 200 power to spare.
+ai 1        # Ordos forward base: infantry, raiders and quads, the first to march
+    Enabled = 1
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 6000
+    TimeBetweenBuildingAttacks = 5500
+    AttackBuildingStrength = 50
+    UnitBuildRate = 900
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[45] = 28      # Imperial heavy factory
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[47] = 18      # a starport we build ourselves
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[39] = 8       # silo
+    AttackBuildingPriority[54] = 8       # research centre
+    AttackBuildingPriority[51] = 5       # repair pad
+    AttackBuildingPriority[18] = 0       # walls
+    AttackBuildingPriority[48] = 120     # the mercenaries' (Ordos-type) port, once it is ours
+    UnitBuildPriority[2] = 0             # no engineers, thumpers, harvesters, MCVs, carryalls, palace weapons
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+ai 2        # Ordos main base: combat tanks first, then siege tanks and quads
+    Enabled = 1
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 11000
+    TimeBetweenBuildingAttacks = 6500
+    AttackBuildingStrength = 50
+    UnitBuildRate = 800
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[48] = 120     # above our yard's 100: once it is ours, the port first
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    UnitBuildPriority[11] = 3            # Ordos combat tanks first
+    UnitBuildPriority[15] = 2            # siege tanks
+    UnitBuildPriority[7] = 2             # quads
+end
+ai 6        # the company: holds the mesa, never marches, builds and rebuilds nothing. It must never
+            # send an attack group of its own: such a group remembers its target side and would go on
+            # attacking our buildings after the company has changed sides (11.2). Its army is the
+            # frigate parties, and they are hunters.
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 300
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 1000000000
+    UnitBuildRate = 250000
+    RebuildBuildings = 0
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+
+condition t1        Timer op== ticks=1
+condition t100      Timer op== ticks=100
+condition t6000     Timer op== ticks=6000
+condition d1        Timer op== ticks=3500
+condition d2        Timer op== ticks=6000
+condition d3        Timer op== ticks=9000
+condition d4        Timer op== ticks=12500
+condition d5        Timer op== ticks=16500
+condition d6        Timer op== ticks=21000
+condition o1_base   BaseDestroyed side=1
+condition o1_units  UnitsDestroyed side=1
+condition o2_base   BaseDestroyed side=2
+condition o2_units  UnitsDestroyed side=2
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+# the port and the company
+condition merc_port BuildingExists side=6 building=starport_o
+condition my_port   BuildingExists side=3 building=starport_o     # a captured port keeps its Ordos type; one we build is starport_h
+condition bought    Flag
+condition alt       Flag                                          # which of the two frigate lists is next
+condition frig      Interval first=7000 every=6000
+condition our_frig  Interval inactive=1 first=600 every=6000      # started by the capture (Activate Timer)
+condition topup     Interval inactive=1 first=2000 every=2000   # after the capture: +2 Sardaukar every 2000 (owner 2026-11-27)
+condition burn      Timer inactive=1 op== ticks=400
+condition port_seen TileRevealed at=41,42 runs=1                  # the top of the mesa's south-western slope
+condition lift      Timer op== ticks=45000
+
+# Tick 1: the view on our yard; the Ordos barracks, light and heavy factories start upgraded (troopers,
+# quads, siege tanks from the start).
+event ChangeViewport      if t1 at=8,68
+event SetBuildingUpgrades if t1 side=1 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=15 op=set value=1
+event ShowMessage         if t100 duration=500 text=9601
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=11,66 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# The Emperor's hand: four Sardaukar by carryall, only to a standing base (counted as 800).
+event Reinforcement if t6000 !my_base side=3 at=12,64 units=sardaukar*4
+event ShowMessage   if t6000 !my_base duration=500 text=9602
+
+# Ordos hunting parties (band 6: 6120-14820 in 4-12 deliveries, the first at 2000-5500), on the two
+# approaches in turn: (a) the sand east of our plateau, north of its cliff; (b) the foot of our
+# ramp, west of the northern field.
+event Reinforcement if d1 side=1 at=26,57 deploy=attack units=raider,light_infantry*3
+event ShowMessage   if d1 duration=500 text=9603
+event Reinforcement if d2 side=2 at=5,48 deploy=attack units=quad*2,trooper*2
+event Reinforcement if d3 side=2 at=26,57 deploy=attack units=combat_tank_o*2,light_infantry*3
+event ShowMessage   if d3 duration=500 text=9603
+event Reinforcement if d4 side=2 at=5,48 deploy=attack units=raider*2,trooper*4
+event Reinforcement if d5 side=2 at=26,57 deploy=attack units=combat_tank_o*2,siege_tank
+event ShowMessage   if d5 duration=500 text=9603
+event Reinforcement if d6 side=2 at=5,48 deploy=attack units=siege_tank*2,quad*2,trooper*3
+
+# The company hunts for us while the port is theirs: a Guild frigate every 6000 from 7000, the two
+# lists in turn (a flag set by an event is seen from the next tick on).
+event StarportDelivery if frig merc_port !bought !alt side=6 deploy=attack units=trooper*4,quad*2
+event SetFlag          if frig merc_port !bought !alt flag=alt value=1
+event StarportDelivery if frig merc_port !bought alt side=6 deploy=attack units=combat_tank_o*2,raider*2
+event SetFlag          if frig merc_port !bought alt flag=alt value=0
+event ShowMessage      if frig merc_port !bought duration=500 text=9604 once
+event ShowMessage      if port_seen !bought duration=600 text=9605
+
+# The capture: one tick, three consequences. The engineer's capture re-adds the port for side 3 at
+# once; the company's old record dies a few ticks later, and then the group fires.
+event Allegiance         if !merc_port my_port !bought side=6 target=3 stance=ally both=1
+event Allegiance         if !merc_port my_port !bought side=6 target=1 stance=enemy both=1
+event Allegiance         if !merc_port my_port !bought side=6 target=2 stance=enemy both=1
+event ChangeStarportUnit if !merc_port my_port !bought side=3 slot=0 unit=sardaukar
+event SetStarportCost    if !merc_port my_port !bought side=3 unit=sardaukar default=1
+event SetStarportStock   if !merc_port my_port !bought side=3 unit=sardaukar op=set value=3
+event ActivateTimer      if !merc_port my_port !bought timer=our_frig
+event ActivateTimer      if !merc_port my_port !bought timer=topup
+event ActivateTimer      if !merc_port my_port !bought timer=burn
+event ShowMessage        if !merc_port my_port !bought duration=600 text=9606
+event SetFlag            if !merc_port my_port !bought flag=bought value=1
+
+# 400 ticks later: the Ordos come for it (their attack clock from 5500 / 6500 to 4000 / 4500, band
+# 4000-8000; the port is their first target, AttackBuildingPriority[48] above).
+event SetAttackBuildingRate if burn side=1 op=set value=4000
+event SetAttackBuildingRate if burn side=2 op=set value=4500
+event ShowMessage           if burn duration=500 text=9607
+
+# The company's frigates and the Guild's list, for as long as the port is ours.
+event StarportDelivery if our_frig my_port !alt side=3 units=trooper*4,quad*2
+event SetFlag          if our_frig my_port !alt flag=alt value=1
+event StarportDelivery if our_frig my_port alt side=3 units=combat_tank_o*2,raider*2
+event SetFlag          if our_frig my_port alt flag=alt value=0
+event ShowMessage      if our_frig my_port duration=500 text=9608 once
+event SetStarportStock if topup my_port side=3 unit=sardaukar op=add value=2
+event SetStarportStock if topup my_port side=3 unit=sardaukar op=cap value=10
+event StarportDelivery if lift my_port side=3 units=combat_tank_h*3,siege_tank*2,missile_tank*2
+event ShowMessage      if lift my_port duration=500 text=9612
+
+# Each Ordos side gone: say so. With both bases gone their last units come out to die.
+event ShowMessage if o1_base o1_units duration=500 text=9609 once
+event ShowMessage if o1_base o1_units o2_base o2_units duration=500 text=9610 once
+event Berserk     if o1_base o2_base side=1 once
+event Berserk     if o1_base o2_base side=2 once
+
+# Win: both Ordos sides destroyed and the port ours. Lose: the port destroyed (theirs or ours, by
+# anybody), or everything of ours destroyed.
+event ShowMessage if !merc_port !my_port duration=500 text=9611 once
+event Lose        if !merc_port !my_port
+event Win         if o1_base o1_units o2_base o2_units my_port
+event Lose        if my_base my_units

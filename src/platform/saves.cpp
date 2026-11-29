@@ -1,5 +1,6 @@
 #include "platform/saves.hpp"
 
+#include "platform/safe_fs.hpp"
 #include "platform/settings.hpp"
 #include "render/ui_text.hpp"
 
@@ -11,6 +12,13 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+
+#if defined(_WIN32)
+#include <io.h>
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace d2k::platform {
 
@@ -37,12 +45,12 @@ std::string slotPath(int slot) {
 
 std::vector<std::uint8_t> readSaveSlot(int slot, std::string& error) {
     const std::string path = slotPath(slot);
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        error = "cannot open " + path;
+    std::vector<std::uint8_t> bytes;
+    std::string why;
+    if (!safefs::readAll(safefs::u8(path), bytes, &why)) {
+        error = "cannot open " + path + (why.empty() ? "" : " (" + why + ")");
         return {};
     }
-    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (bytes.empty()) error = path + " is empty";
     return bytes;
 }
@@ -53,8 +61,7 @@ std::vector<SaveSlot> listSaveSlots() {
         SaveSlot& s = out[i];
         s.index = i;
         const std::string path = slotPath(i);
-        std::error_code ec;
-        if (path.empty() || !std::filesystem::exists(path, ec)) continue;
+        if (path.empty() || !safefs::exists(safefs::u8(path))) continue;
         s.used = true;
         std::string err;
         const auto bytes = readSaveSlot(i, err);
@@ -72,33 +79,22 @@ std::vector<SaveSlot> listSaveSlots() {
     return out;
 }
 
+// Atomic and verified (2026-11-25: the owner once found a 122-byte SAVE3.SAV, the first bytes of a
+// battle save; 2026-11-28: a Windows 7 player could not save at all): the bytes go to a temporary file of this
+// process, flushed to the disk with every error checked, READ BACK and compared, moved over the slot, and the slot
+// is read back and compared again (platform/safe_fs.hpp: it judges the result, not only error codes, and uses Win32
+// calls on Windows). A failure leaves the old save as it was and reports "Could not save to <path>: <reason>".
 bool writeSaveSlot(int slot, const std::vector<std::uint8_t>& bytes, std::string& error) {
     const std::string path = slotPath(slot);
     if (path.empty()) {
         error = "no folder for save games";
         return false;
     }
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            error = "cannot write " + tmp;
-            return false;
-        }
-        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!out) {
-            error = "write failed: " + tmp;
-            return false;
-        }
-    }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        error = "cannot replace " + path + ": " + ec.message();
-        return false;
-    }
-    return true;
+    std::string why;
+    if (safefs::writeFileVerified(safefs::u8(path), bytes, why)) return true;
+    error = "Could not save to " + path + ": " + why;
+    SDL_Log("%s", error.c_str());
+    return false;
 }
 
 bool deleteSaveSlot(int slot, std::string& error) {
@@ -108,9 +104,9 @@ bool deleteSaveSlot(int slot, std::string& error) {
         return false;
     }
     std::error_code ec;
-    std::filesystem::remove(path, ec);
-    if (ec) {
-        error = "cannot remove " + path + ": " + ec.message();
+    std::filesystem::remove(safefs::u8(path), ec);
+    if (safefs::exists(safefs::u8(path))) {  // judged by the result
+        error = "cannot remove " + path + (ec ? ": " + ec.message() : std::string());
         return false;
     }
     return true;

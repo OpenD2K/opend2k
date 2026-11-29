@@ -52,12 +52,21 @@ bool weldFlash(const game::World& w, const game::Building& b, const formats::Tem
     const int k = b.animCounter / std::max(1, int(t.bin.buildings[a].animationSpeed));
     if (k <= 0 || k >= int(t.bin.buildingAnimationFrames[a])) return false;  // 0 = the rest frame
     const std::uint32_t seed = mix(std::uint32_t(b.side) * 1009u + std::uint32_t(b.index) * 7919u + 1u);
-    // The arc jumps to another anchor with every overlay frame and strobes tick by tick.
-    out.anchor = int(mix(seed ^ (std::uint32_t(k) * 0x9e3779b9u)) % std::uint32_t(anchors));
+    // One arc per overlay frame (the original's frames change every animationSpeed ticks): it jumps to another
+    // anchor with every frame, swells over the frame's first ticks and eases off over its last ones, with a slight
+    // shimmer tick by tick. Between two arcs the light only dips (to 40 %); it fades out fully only into the rest
+    // frame and in again after it. (Not a fresh random level, size and gap every tick: at GameSpeed 100 that is
+    // 60 random levels a second, a white strobe - owner 2026-11-27, the flickering spot in a 3D plume.)
+    const std::uint32_t arc = mix(seed ^ (std::uint32_t(k) * 0x9e3779b9u));
+    out.anchor = int(arc % std::uint32_t(anchors));
+    const int speed = std::max(1, int(t.bin.buildings[a].animationSpeed));
+    const float p = (float(b.animCounter % speed) + 0.5f) / float(speed);  // 0..1 through this frame
+    constexpr float kDip = 0.4f;
+    const float in0 = k == 1 ? 0.0f : kDip, out0 = k == int(t.bin.buildingAnimationFrames[a]) - 1 ? 0.0f : kDip;
+    const float env = std::min(in0 + (1 - in0) * std::min(1.0f, p / 0.2f), out0 + (1 - out0) * std::min(1.0f, (1.0f - p) / 0.3f));
     const std::uint32_t h = mix(seed + w.gameTicks() * 0x85ebca6bu);
-    if ((h & 7u) == 0) return false;  // a short gap between arcs
-    out.a = 0.55f + 0.45f * float((h >> 8) & 255u) / 255.0f;
-    out.size = 0.8f + 0.4f * float((h >> 16) & 255u) / 255.0f;
+    out.a = env * (0.85f + 0.15f * float(h & 255u) / 255.0f);
+    out.size = (0.85f + 0.3f * float((arc >> 16) & 255u) / 255.0f) * (0.8f + 0.2f * env);  // per arc, not per tick
     return true;
 }
 
@@ -129,8 +138,9 @@ void PackAnchors::load(const ArtPack* pack, const formats::Templates& t) {
         float dy2d = 0;  // vehicles: px the rendered frames draw the model origin below the unit position
         bool overlayOff = false, overlayKeep = false;  // buildings: overlay = off | keep
         std::uint8_t glow = 0;                       // glow = blink (1) | pulse (2)
+        bool hasScale = false, hasDy2d = false;      // (2d. sections: which of these were given)
     };
-    std::map<std::string, Section> secs;
+    std::map<std::string, Section> secs, secs2d;
     {
         std::ifstream in(std::filesystem::path(pack->root()) / "models.ini");
         if (!in) return;
@@ -149,7 +159,13 @@ void PackAnchors::load(const ArtPack* pack, const formats::Templates& t) {
             std::string k = trim(line.substr(0, eq));
             const std::string val = trim(line.substr(eq + 1));
             for (char& c : k) c = char(std::tolower(static_cast<unsigned char>(c)));
-            Section& s = secs[section];
+            // "2d.KEY": read only here (the 2D frames), the 3D loader skips it - for a pack whose 2D frames show
+            // another model than its glb (the Reimagined v2 harvester: 2d.scale, 2d.anchor2d_dy, 2d.anchor.fx_light*)
+            const bool only2d = k.rfind("2d.", 0) == 0;
+            if (only2d) k.erase(0, 3);
+            Section& s = only2d ? secs2d[section] : secs[section];
+            if (only2d && k == "scale") s.hasScale = true;
+            if (only2d && k == "anchor2d_dy") s.hasDy2d = true;
             if (k == "scale") s.scale = std::strtof(val.c_str(), nullptr);
             else if (k == "yaw") s.yawDeg = std::strtof(val.c_str(), nullptr);
             else if (k == "y") s.y = std::strtof(val.c_str(), nullptr);
@@ -178,6 +194,14 @@ void PackAnchors::load(const ArtPack* pack, const formats::Templates& t) {
                 if (std::sscanf(val.c_str(), "%f %f %f %f", &p.dx, &p.z, &p.dy, &p.size) >= 3) s.lights.push_back(p);
             }
         }
+    }
+    for (auto& [name, o] : secs2d) {  // the 2d. keys win; a 2d. anchor list replaces that whole list
+        Section& s = secs[name];
+        if (o.hasScale) s.scale = o.scale;
+        if (o.hasDy2d) s.dy2d = o.dy2d;
+        if (!o.pts.empty()) s.pts = o.pts;
+        if (!o.lights.empty()) s.lights = o.lights;
+        if (!o.muzzles.empty()) s.muzzles = o.muzzles, s.muzzleTurret = o.muzzleTurret;
     }
     const float e = 45.0f * 3.14159265f / 180.0f, se = std::sin(e), ce = std::cos(e);
     types_.resize(std::size_t(formats::kMaxBuildingTypes));

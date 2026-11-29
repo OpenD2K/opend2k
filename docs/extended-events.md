@@ -175,6 +175,14 @@ percentages, **returnCreditsToSpiceStorage** (refunds into free spice storage fi
 parsed (the message itself is not modelled). Mission .ini `Music=*` and the Play Music event "*"
 pick a random track.
 
+### AI berserk (the patch's own check, not only extended missions)
+
+`ai.cpp autoBerserkCheck` follows the patch's Mod__CAI__DoSetGoBerserk, not the vanilla 0x423850 (details:
+`re/notes/ai.md` "Berserk in the community patch"): AI byte 0x19f5 `AutoBerserkMode` (0 practice AIs only, 1 never, 2 every
+AI; Set AI Property event 46 can change it), a side that built nothing yet never goes berserk, a berserk side that gets
+an MCV stops being berserk. Vanilla missions are unaffected in practice (their AIs have byte 0x19f5 = 0 and start with
+objects). Needed by Summers' Solstice "Razorback", where the Harkonnen ally starts with nothing and receives an MCV.
+
 ## 7. Not modelled / differences
 
 - Mouse/keyboard/UI queries, tooltips, message colours/positions, debug "Show … Data" events,

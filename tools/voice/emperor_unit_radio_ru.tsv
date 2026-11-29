@@ -1,0 +1,19 @@
+# Emperor unit replies over the radio, Russian (tools/voice/emperor_unit_radio.py --lang ru, docs/emperor-campaign.md G7):
+# the same events as emperor_unit_radio.tsv, file campaigns/emperor/voice/ru/<EVENT>.AUD, played as "E_" + EVENT when the
+# speech language is Russian. Plain, common Russian military acknowledgements (our own wording; no "сэр": Russian
+# soldiers don't say it). No "ё" in the text column (the Fargus font has no glyph for it); the third column is the
+# spelling sent to SpeechKit when it differs.
+# V* = the crew set (vehicles and aircraft), I* = the infantry set (every Emperor infantry type except the Sardaukar).
+# Columns: EVENT <tab> text [<tab> spoken].
+VSEL1	Экипаж готов.
+VSEL2	Ждем приказа.	Ждём приказа.
+VSEL3	Ваш приказ?
+VCONF1	Принято.
+VCONF2	Так точно.
+VCONF3	За Императора!
+ISEL1	Слушаю!
+ISEL2	Готов.
+ISEL3	Приказывайте!
+ICONF1	Выполняю.
+ICONF2	Есть!
+ICONF3	Да здравствует Император!

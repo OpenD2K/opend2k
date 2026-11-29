@@ -1,5 +1,6 @@
 #include "render/classic_sidebar.hpp"
 
+#include "render/side_colour.hpp"
 #include "render/build_icons.hpp"
 
 #include <algorithm>
@@ -153,7 +154,7 @@ std::vector<formats::Rgba> ClassicSidebar::iconPixels(int frame, int house, bool
             const std::uint8_t p = f.pixels[i];
             if (p == 0) px[i] = 0;
             else if (p == 1) px[i] = 0x80000000u;
-            else if (p >= 240 && house >= 0 && house < formats::kHouseCount) px[i] = assets_.colours[house][p - 240];
+            else if (p >= 240 && house >= 0 && house < formats::kColourRows) px[i] = assets_.colours[house][p - 240];
             else px[i] = pal ? (*pal)[p] : (0xFF000000u | p * 0x010101u);
         }
     }
@@ -388,7 +389,9 @@ void ClassicSidebar::drawBackdrop() {
 void ClassicSidebar::drawRadar(const game::World& w, int side, float camX, float camY) {
     const int rx = kMiniMapX + dx_, ry = kRadarY;
     blit(uiFrame(kFrameRadarBack), rx, ry);
-    if (!radarOn(w, side)) {
+    const bool on = radarOn(w, side);
+    if (!on && navigateWithoutRadar) radarFade_ = 1;  // (a switch back to Original fades the logo in again)
+    if (!on && !navigateWithoutRadar) {
         int house = w.sides()[side].house;
         if (house < 0 || house > 2) house = 0;
         const Tex& logo = uiFrame(kFrameRadarLogo + house);
@@ -401,57 +404,63 @@ void ClassicSidebar::drawRadar(const game::World& w, int side, float camX, float
         if (radarFade_ < 0x41) ++radarFade_;
         return;
     }
-    radarFade_ = 0;
+    if (on) radarFade_ = 0;
     const int mw = w.width(), mh = w.height();
     if (mw <= 0 || mh <= 0) return;
-    if (!radar_.t || radar_.w != mw || radar_.h != mh) {
-        if (radar_.t) SDL_DestroyTexture(radar_.t);
-        radar_ = makeTexture({}, mw, mh, true);
-    }
-    // Radar_Rebuild 0x462140 colours (FUN_0044acc0); shrouded cells stay black (_RadarMap1 is
-    // cleared and filled as the shroud lifts).
-    const formats::Rgba kSpice = rgb24(0x646464), kSand = rgb24(0x1e1e1e), kDrive = rgb24(0x3c3232),
-                        kRock = rgb24(0x464646), kWorm = rgb24(0xc6b5a5);
-    auto sideColour = [&](int s) {
-        int house = s >= 0 && s < int(w.sides().size()) ? w.sides()[s].house : 0;
-        if (house < 0 || house >= formats::kHouseCount) house = 0;
-        return assets_.colours[house][8];  // FUN_00461fb0: COLOURS.BIN shade 8
-    };
-    radarPx_.assign(std::size_t(mw) * mh, 0xFF000000u);
-    for (int y = 0; y < mh; ++y)
-        for (int x = 0; x < mw; ++x) {
-            const auto& c = w.cell(x, y);
-            if ((c.shroud & 0xF) == 1) continue;
-            const std::uint32_t f = c.flags;
-            formats::Rgba col;
-            if (f & game::cell_flags::kBuilding) col = sideColour(int(f & game::cell_flags::kOwnerMask));
-            else if (f & game::cell_flags::kSpiceMask) col = kSpice;
-            else if (f & game::cell_flags::kSand) col = kSand;
-            else if (f & game::cell_flags::kDriveOn) col = kDrive;
-            else col = kRock;
-            radarPx_[std::size_t(y) * mw + x] = col;
-        }
-    // Units: side colour (sandworms their own), only where the whole shroud byte is 0 (cell +8 == 0,
-    // not the low nibble), enemy cloaked units
-    // hidden, flying units only when ornithopters.
-    for (int s = 0; s < int(w.sides().size()); ++s) {
-        const auto& sd = w.sides()[s];
-        const formats::Rgba col = sideColour(s);
-        for (int i = sd.firstUnit; i != -1; i = sd.nextObject(i)) {
-            const auto& u = sd.units[i];
-            const int x = u.tileX(), y = u.tileY();
-            if (x < 0 || y < 0 || x >= mw || y >= mh || w.cell(x, y).shroud != 0) continue;
-            if (s != side && (u.flags & game::unit_flags::kCloaked)) continue;
-            const int beh = w.unitTemplate(u).specialBehavior;
-            if (beh == game::behaviour::kSandworm) radarPx_[std::size_t(y) * mw + x] = kWorm;
-            else if (!(u.flags & game::unit_flags::kFlying) || beh == game::behaviour::kOrnithopter)
-                radarPx_[std::size_t(y) * mw + x] = col;
-        }
-    }
-    SDL_UpdateTexture(radar_.t, nullptr, radarPx_.data(), mw * 4);
     const int ox = (kRadarSize - mw) / 2, oy = (kRadarSize - mh) / 2;
-    SDL_SetTextureBlendMode(radar_.t, SDL_BLENDMODE_NONE);
-    blit(radar_, rx + ox, ry + oy);
+    if (!on) {
+        // Minimap without radar: Navigate (not original; the PS1 radar area without a radar): black, nothing
+        // revealed, only the view rectangle below.
+        fill(rx + ox, ry + oy, mw, mh, SDL_Color{0, 0, 0, 255});
+    } else {
+        if (!radar_.t || radar_.w != mw || radar_.h != mh) {
+            if (radar_.t) SDL_DestroyTexture(radar_.t);
+            radar_ = makeTexture({}, mw, mh, true);
+        }
+        // Radar_Rebuild 0x462140 colours (FUN_0044acc0); shrouded cells stay black (_RadarMap1 is
+        // cleared and filled as the shroud lifts).
+        const formats::Rgba kSpice = rgb24(0x646464), kSand = rgb24(0x1e1e1e), kDrive = rgb24(0x3c3232),
+                            kRock = rgb24(0x464646), kWorm = rgb24(0xc6b5a5);
+        auto sideColour = [&](int s) {
+            int house = ::d2k::render::sideColour(w, s);
+            if (house < 0 || house >= formats::kColourRows) house = 0;
+            return assets_.colours[house][8];  // FUN_00461fb0: COLOURS.BIN shade 8
+        };
+        radarPx_.assign(std::size_t(mw) * mh, 0xFF000000u);
+        for (int y = 0; y < mh; ++y)
+            for (int x = 0; x < mw; ++x) {
+                const auto& c = w.cell(x, y);
+                if ((c.shroud & 0xF) == 1) continue;
+                const std::uint32_t f = c.flags;
+                formats::Rgba col;
+                if (f & game::cell_flags::kBuilding) col = sideColour(int(f & game::cell_flags::kOwnerMask));
+                else if (f & game::cell_flags::kSpiceMask) col = kSpice;
+                else if (f & game::cell_flags::kSand) col = kSand;
+                else if (f & game::cell_flags::kDriveOn) col = kDrive;
+                else col = kRock;
+                radarPx_[std::size_t(y) * mw + x] = col;
+            }
+        // Units: side colour (sandworms their own), only where the whole shroud byte is 0 (cell +8 == 0,
+        // not the low nibble), enemy cloaked units
+        // hidden, flying units only when ornithopters.
+        for (int s = 0; s < int(w.sides().size()); ++s) {
+            const auto& sd = w.sides()[s];
+            const formats::Rgba col = sideColour(s);
+            for (int i = sd.firstUnit; i != -1; i = sd.nextObject(i)) {
+                const auto& u = sd.units[i];
+                const int x = u.tileX(), y = u.tileY();
+                if (x < 0 || y < 0 || x >= mw || y >= mh || w.cell(x, y).shroud != 0) continue;
+                if (s != side && (u.flags & game::unit_flags::kCloaked)) continue;
+                const int beh = w.unitTemplate(u).specialBehavior;
+                if (beh == game::behaviour::kSandworm) radarPx_[std::size_t(y) * mw + x] = kWorm;
+                else if (!(u.flags & game::unit_flags::kFlying) || beh == game::behaviour::kOrnithopter)
+                    radarPx_[std::size_t(y) * mw + x] = col;
+            }
+        }
+        SDL_UpdateTexture(radar_.t, nullptr, radarPx_.data(), mw * 4);
+        SDL_SetTextureBlendMode(radar_.t, SDL_BLENDMODE_NONE);
+        blit(radar_, rx + ox, ry + oy);
+    }
     // View rectangle (Image__DrawRectClip, colour 0x00c800).
     const int x0 = int(camX) / 32 + ox + rx, y0 = int(camY) / 32 + oy + ry;
     const int x1 = (gw_ - kSidebarW) / 32 - 1 + x0, y1 = (gh_ - kOptionsBarH) / 32 + y0;
@@ -835,6 +844,17 @@ void ClassicSidebar::drawButtons() {
         if (buttons_[i].state == 0) blit(uiFrame(i * 3 + 2), bx(i), by(i));
     for (int i = 0; i < 15; ++i)
         if (buttons_[i].state != 0) blit(uiFrame(i * 3 + buttons_[i].state - 1), bx(i), by(i));
+    // Upgrade reminder: the shown UPGRADE button brightens softly (the same image added over itself).
+    if (upgradePulse >= 0 && page_ == Page::Normal && buttons_[kUpgrade].state == 1 && !upgradeRunning_) {
+        const Tex& t = uiFrame(kUpgrade * 3);
+        if (t.t) {
+            SDL_SetTextureBlendMode(t.t, SDL_BLENDMODE_ADD);
+            SDL_SetTextureAlphaMod(t.t, Uint8(110 * std::clamp(upgradePulse, 0.0f, 1.0f)));
+            blit(t, bx(kUpgrade), by(kUpgrade));
+            SDL_SetTextureAlphaMod(t.t, 255);
+            SDL_SetTextureBlendMode(t.t, SDL_BLENDMODE_BLEND);
+        }
+    }
 }
 
 void ClassicSidebar::draw(const game::World& w, int side, float camX, float camY, const std::vector<std::string>& messages,
@@ -845,6 +865,7 @@ void ClassicSidebar::draw(const game::World& w, int side, float camX, float camY
         pulseAt_ = now;
     }
     updateButtons(w, side);
+    upgradeRunning_ = w.upgradeQueue(side).active;
     SDL_SetRenderViewport(r_, nullptr);
     SDL_SetRenderClipRect(r_, nullptr);
     SDL_SetRenderScale(r_, float(scale_), float(scale_));
@@ -888,7 +909,7 @@ bool ClassicSidebar::radarCell(float gx, float gy, const game::World& w, int& cx
 
 bool ClassicSidebar::radarToWorld(float sx, float sy, const game::World& w, int side, int& wx, int& wy) const {
     int cx = 0, cy = 0;
-    if (!radarOn(w, side) || !radarCell(sx / scale_, sy / scale_, w, cx, cy)) return false;
+    if (!(radarOn(w, side) || navigateWithoutRadar) || !radarCell(sx / scale_, sy / scale_, w, cx, cy)) return false;
     wx = cx * 32;
     wy = cy * 32;
     return true;
@@ -1005,8 +1026,9 @@ ClassicAction ClassicSidebar::mouseDown(float sx, float sy, int button, const ga
     int cx = 0, cy = 0;
     if (radarCell(gx, gy, w, cx, cy)) {
         if (button == SDL_BUTTON_RIGHT) return {A::Deselect};
-        if (button == SDL_BUTTON_LEFT && radarOn(w, side)) {
-            if (unitsSelected) return {A::RadarMove, -1, cx, cy};
+        const bool on = radarOn(w, side);
+        if (button == SDL_BUTTON_LEFT && (on || navigateWithoutRadar)) {
+            if (unitsSelected && on) return {A::RadarMove, -1, cx, cy};  // (Navigate without radar: the view only)
             return {A::RadarCentre, -1, cx * 32, cy * 32};
         }
     }

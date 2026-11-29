@@ -1,4 +1,5 @@
 #include "formats/nsis.hpp"
+#include "platform/safe_fs.hpp"
 
 extern "C" {
 #include "LzmaDec.h"
@@ -36,7 +37,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-[[noreturn]] void fail(const std::string& msg) { throw std::runtime_error("NSIS: " + msg); }
+[[noreturn]] void fail(ErrorKind kind, const std::string& msg) { throw Error(kind, "NSIS: " + msg); }
 
 std::uint32_t le32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) | (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[3]) << 24);
@@ -59,7 +60,7 @@ public:
 #else
         f_ = std::fopen(path.c_str(), "rb");
 #endif
-        if (!f_) fail("cannot open " + path);
+        if (!f_) fail(ErrorKind::IO, "cannot open " + path);
         D2K_FSEEK(f_, 0, SEEK_END);
         size_ = static_cast<std::uint64_t>(D2K_FTELL(f_));
     }
@@ -69,9 +70,9 @@ public:
 
     std::uint64_t size() const { return size_; }
     void readAt(std::uint64_t off, void* buf, std::size_t n) {
-        if (off > size_ || n > size_ - off) fail("unexpected end of installer");
+        if (off > size_ || n > size_ - off) fail(ErrorKind::Truncated, "unexpected end of installer");
         if (D2K_FSEEK(f_, static_cast<long long>(off), SEEK_SET) != 0 || std::fread(buf, 1, n, f_) != n)
-            fail("read error");
+            fail(ErrorKind::IO, "read error");
     }
     std::vector<std::uint8_t> readAt(std::uint64_t off, std::size_t n) {
         std::vector<std::uint8_t> v(n);
@@ -104,7 +105,7 @@ public:
     virtual std::uint64_t inputPos() const = 0;  // installer offset reached (progress)
 
     void readExact(std::uint8_t* dst, std::size_t n) {
-        if (read(dst, n) != n) fail("data stream ended early (truncated or corrupt installer)");
+        if (read(dst, n) != n) fail(ErrorKind::Truncated, "data stream ended early (truncated or corrupt installer)");
     }
     void skip(std::uint64_t n) {
         std::uint8_t buf[1 << 16];
@@ -137,12 +138,12 @@ private:
 class LzmaStream final : public Stream {
 public:
     LzmaStream(InFile& in, std::uint64_t pos, std::uint64_t end) : in_(in), pos_(pos), end_(end), buf_(1 << 20) {
-        if (end_ - pos_ < LZMA_PROPS_SIZE) fail("LZMA block too short");
+        if (end_ - pos_ < LZMA_PROPS_SIZE) fail(ErrorKind::Corrupt, "LZMA block too short");
         std::uint8_t props[LZMA_PROPS_SIZE];
         in_.readAt(pos_, props, sizeof props);
         pos_ += sizeof props;
         LzmaDec_Construct(&dec_);
-        if (LzmaDec_Allocate(&dec_, props, LZMA_PROPS_SIZE, &kAlloc) != SZ_OK) fail("unsupported LZMA properties");
+        if (LzmaDec_Allocate(&dec_, props, LZMA_PROPS_SIZE, &kAlloc) != SZ_OK) fail(ErrorKind::Corrupt, "unsupported LZMA properties");
         LzmaDec_Init(&dec_);
     }
     ~LzmaStream() override { LzmaDec_Free(&dec_, &kAlloc); }
@@ -160,7 +161,7 @@ public:
             ELzmaStatus status;
             if (LzmaDec_DecodeToBuf(&dec_, dst + done, &outLen, buf_.data() + bufPos_, &inLen, LZMA_FINISH_ANY,
                                     &status) != SZ_OK)
-                fail("LZMA data error (corrupt installer)");
+                fail(ErrorKind::Corrupt, "LZMA data error (corrupt installer)");
             bufPos_ += inLen;
             done += outLen;
             if (status == LZMA_STATUS_FINISHED_WITH_MARK) finished_ = true;
@@ -185,7 +186,7 @@ class InflateStream final : public Stream {
 public:
     InflateStream(InFile& in, std::uint64_t pos, std::uint64_t end) : in_(in), pos_(pos), end_(end), buf_(1 << 20) {
         std::memset(&z_, 0, sizeof z_);
-        if (inflateInit2(&z_, -MAX_WBITS) != Z_OK) fail("zlib init failed");
+        if (inflateInit2(&z_, -MAX_WBITS) != Z_OK) fail(ErrorKind::IO, "zlib init failed");
     }
     ~InflateStream() override { inflateEnd(&z_); }
     std::size_t read(std::uint8_t* dst, std::size_t n) override {
@@ -204,7 +205,7 @@ public:
             const int r = inflate(&z_, Z_NO_FLUSH);
             done = static_cast<std::size_t>(z_.next_out - dst);
             if (r == Z_STREAM_END) finished_ = true;
-            else if (r != Z_OK && r != Z_BUF_ERROR) fail("deflate data error (corrupt installer)");
+            else if (r != Z_OK && r != Z_BUF_ERROR) fail(ErrorKind::Corrupt, "deflate data error (corrupt installer)");
         }
         return done;
     }
@@ -221,37 +222,38 @@ private:
 
 // Decodes a complete LZMA stream held in memory (props first). Used for the independent chunks.
 std::vector<std::uint8_t> lzmaDecodeAll(const std::vector<std::uint8_t>& src) {
-    if (src.size() < LZMA_PROPS_SIZE) fail("LZMA chunk too short");
+    if (src.size() < LZMA_PROPS_SIZE) fail(ErrorKind::Corrupt, "LZMA chunk too short");
     CLzmaDec dec;
     LzmaDec_Construct(&dec);
-    if (LzmaDec_Allocate(&dec, src.data(), LZMA_PROPS_SIZE, &kAlloc) != SZ_OK) fail("unsupported LZMA properties");
+    if (LzmaDec_Allocate(&dec, src.data(), LZMA_PROPS_SIZE, &kAlloc) != SZ_OK) fail(ErrorKind::Corrupt, "unsupported LZMA properties");
     LzmaDec_Init(&dec);
     std::vector<std::uint8_t> out(std::max<std::size_t>(src.size() * 2, 1 << 21));
     std::size_t inPos = LZMA_PROPS_SIZE, outPos = 0;
     const char* err = nullptr;
+    ErrorKind errKind = ErrorKind::Corrupt;
     for (;;) {
         if (outPos == out.size()) out.resize(out.size() * 2);
         SizeT outLen = out.size() - outPos, inLen = src.size() - inPos;
         ELzmaStatus status;
         if (LzmaDec_DecodeToBuf(&dec, out.data() + outPos, &outLen, src.data() + inPos, &inLen, LZMA_FINISH_ANY,
                                 &status) != SZ_OK) {
-            err = "LZMA data error (corrupt installer)";
+            err = "LZMA data error (corrupt installer)"; errKind = ErrorKind::Corrupt;
             break;
         }
         inPos += inLen;
         outPos += outLen;
         if (status == LZMA_STATUS_FINISHED_WITH_MARK) break;
         if (inPos == src.size() && outPos < out.size()) {
-            if (status != LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK) err = "LZMA chunk truncated";
+            if (status != LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK) { err = "LZMA chunk truncated"; errKind = ErrorKind::Truncated; }
             break;
         }
         if (outLen == 0 && inLen == 0 && outPos < out.size()) {
-            err = "LZMA decoder stalled";
+            err = "LZMA decoder stalled"; errKind = ErrorKind::Corrupt;
             break;
         }
     }
     LzmaDec_Free(&dec, &kAlloc);
-    if (err) fail(err);
+    if (err) fail(errKind, err);
     out.resize(outPos);
     return out;
 }
@@ -264,12 +266,12 @@ public:
         threads_ = threads > 0 ? threads : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         std::uint64_t p = first;
         for (;;) {
-            if (p + 3 > end) fail("chunk table runs past the archive end");
+            if (p + 3 > end) fail(ErrorKind::Truncated, "chunk table runs past the archive end");
             std::uint8_t b[3];
             in_.readAt(p, b, 3);
             const std::uint32_t len = b[0] | (b[1] << 8) | (b[2] << 16);
             if (len == 0) break;
-            if (p + 3 + len > end) fail("chunk runs past the archive end");
+            if (p + 3 + len > end) fail(ErrorKind::Truncated, "chunk runs past the archive end");
             chunks_.push_back({p + 3, len});
             p += 3 + len;
         }
@@ -333,11 +335,11 @@ std::unique_ptr<Stream> makeBlockStream(InFile& in, Compression c, std::uint64_t
 #ifdef D2K_HAVE_ZLIB
     case Compression::Deflate: return std::make_unique<InflateStream>(in, pos, end);
 #else
-    case Compression::Deflate: fail("deflate-compressed installers are not supported in this build");
+    case Compression::Deflate: fail(ErrorKind::Unsupported, "deflate-compressed installers are not supported in this build");
 #endif
-    case Compression::Bzip2: fail("BZIP2-compressed installers are not supported");
+    case Compression::Bzip2: fail(ErrorKind::Unsupported, "BZIP2-compressed installers are not supported");
     }
-    fail("unknown compression");
+    fail(ErrorKind::Unsupported, "unknown compression");
 }
 
 // The solid data stream (header first). Chunked64 starts with its u64 data size.
@@ -488,7 +490,7 @@ bool safeRelative(const std::string& rel) {
 }
 
 void parseScript(Archive& a, const std::vector<std::uint8_t>& h) {
-    if (h.size() < 4 + 8 * 8) fail("header block too small");
+    if (h.size() < 4 + 8 * 8) fail(ErrorKind::Corrupt, "header block too small");
     std::uint32_t off[8], num[8];
     for (int i = 0; i < 8; ++i) {
         off[i] = le32(&h[4 + 8 * i]);
@@ -496,9 +498,9 @@ void parseScript(Archive& a, const std::vector<std::uint8_t>& h) {
     }
     const std::uint32_t secOff = off[1], secNum = num[1], entOff = off[2], entNum = num[2], strOff = off[3];
     const std::uint32_t langOff = off[4];
-    if (entOff >= h.size() || strOff > h.size() || strOff <= entOff || entNum == 0) fail("bad header block table");
+    if (entOff >= h.size() || strOff > h.size() || strOff <= entOff || entNum == 0) fail(ErrorKind::Corrupt, "bad header block table");
     const std::uint32_t es = (strOff - entOff) / entNum;
-    if (es < 28 || es > 64 || es % 4 || entOff + std::uint64_t(es) * entNum > h.size()) fail("bad script entry size");
+    if (es < 28 || es > 64 || es % 4 || entOff + std::uint64_t(es) * entNum > h.size()) fail(ErrorKind::Corrupt, "bad script entry size");
     a.entrySize = static_cast<int>(es);
 
     Script sc(h);
@@ -644,17 +646,17 @@ Archive open(const std::string& installerPath) {
                 break;
             }
     }
-    if (!found) fail("not an NSIS installer (no NullsoftInst header)");
+    if (!found) fail(ErrorKind::NotAnInstaller, "not an NSIS installer (no NullsoftInst header)");
     std::uint8_t fh[28];
     in.readAt(a.firstHeader, fh, sizeof fh);
     const std::uint32_t flags = le32(fh);
     a.headerSize = le32(fh + 20);
     const std::uint32_t archiveSize = le32(fh + 24);
-    if (flags & 1) fail("this is an uninstaller, not an installer");
-    if (a.firstHeader + archiveSize > in.size() || archiveSize < 28 + 4) fail("installer is truncated");
+    if (flags & 1) fail(ErrorKind::NotAnInstaller, "this is an uninstaller, not an installer");
+    if (a.firstHeader + archiveSize > in.size() || archiveSize < 28 + 4) fail(ErrorKind::Truncated, "installer is truncated");
     a.dataStart = a.firstHeader + 28;
     a.dataEnd = a.firstHeader + archiveSize - ((flags & 4) ? 0 : 4);  // FH_FLAGS_NO_CRC
-    if (a.headerSize < 64 || a.headerSize > (64u << 20)) fail("implausible header size");
+    if (a.headerSize < 64 || a.headerSize > (64u << 20)) fail(ErrorKind::Corrupt, "implausible header size");
 
     std::uint8_t p[32] = {};
     in.readAt(a.dataStart, p, static_cast<std::size_t>(std::min<std::uint64_t>(sizeof p, a.dataEnd - a.dataStart)));
@@ -669,7 +671,7 @@ Archive open(const std::string& installerPath) {
     if (plausibleLzma(p + 11)) cands.push_back({Layout::Chunked64, Compression::Lzma});
     if (plausibleLzma(p)) cands.push_back({Layout::Solid, Compression::Lzma});
     if ((p[0] == 0 || p[0] == 1) && plausibleLzma(p + 1)) {
-        if (p[0] == 1) fail("LZMA with the BCJ x86 filter is not supported");
+        if (p[0] == 1) fail(ErrorKind::Unsupported, "LZMA with the BCJ x86 filter is not supported");
         cands.push_back({Layout::Solid, Compression::Lzma});  // filter flag 0: data at +1
     }
     if (le32(p) & 0x80000000u) {
@@ -696,7 +698,7 @@ Archive open(const std::string& installerPath) {
         }
         a.dataStart = saveStart;
     }
-    if (!ok) fail("unsupported or corrupt data block (BZIP2, deflate or an unknown NSIS variant?)");
+    if (!ok) fail(ErrorKind::Corrupt, "unsupported or corrupt data block (BZIP2, deflate or an unknown NSIS variant?)");
     parseScript(a, header);
     return a;
 }
@@ -730,7 +732,7 @@ bool runJobs(const Archive& a, const std::vector<Job>& jobs, int threads, const 
         while (unknownLen || len) {
             const std::size_t want = unknownLen ? buf.size() : static_cast<std::size_t>(std::min<std::uint64_t>(len, buf.size()));
             const std::size_t got = s.read(buf.data(), want);
-            if (!unknownLen && got != want) fail("data stream ended early (truncated or corrupt installer)");
+            if (!unknownLen && got != want) fail(ErrorKind::Truncated, "data stream ended early (truncated or corrupt installer)");
             if (inputPos) *inputPos = s.inputPos();
             if (got && !sink(job, buf.data(), got, false, false)) return false;
             if (unknownLen && got < want) break;
@@ -746,7 +748,7 @@ bool runJobs(const Archive& a, const std::vector<Job>& jobs, int threads, const 
             in.readAt(at, b, 4);
             const std::uint32_t v = le32(b);
             const std::uint64_t n = v & 0x7FFFFFFFu;
-            if (at + 4 + n > a.dataEnd) fail("file data runs past the archive end");
+            if (at + 4 + n > a.dataEnd) fail(ErrorKind::Truncated, "file data runs past the archive end");
             if (v & 0x80000000u) {
                 auto s = makeBlockStream(in, a.compression, at + 4, at + 4 + n);
                 if (!pump(*s, job, 0, true)) return false;
@@ -763,13 +765,13 @@ bool runJobs(const Archive& a, const std::vector<Job>& jobs, int threads, const 
     s->skip(std::uint64_t(lp) + a.headerSize);
     std::uint64_t pos = 0;
     for (const Job& job : jobs) {
-        if (job.offset < pos) fail("overlapping file data");
+        if (job.offset < pos) fail(ErrorKind::Corrupt, "overlapping file data");
         s->skip(job.offset - pos);
         std::uint8_t b[8] = {};
         s->readExact(b, lp);
         std::uint64_t len = lp == 8 ? le64(b) : le32(b);
         if (lp == 4) len &= 0x7FFFFFFFu;
-        if (len > a.dataEnd * 64) fail("implausible file size");
+        if (len > a.dataEnd * 64) fail(ErrorKind::Corrupt, "implausible file size");
         if (!pump(*s, job, len, false)) return false;
         pos = job.offset + lp + len;
     }
@@ -794,13 +796,15 @@ ExtractResult extract(const Archive& a, const std::string& targetDir, const Extr
         for (const File& f : a.files) {
             if (!opt.prefix.empty() && !startsWithNoCase(f.path, opt.prefix)) continue;
             if (opt.filter && !opt.filter(f)) continue;
-            if (!safeRelative(f.path)) fail("unsafe path in installer: " + f.path);
+            if (!safeRelative(f.path)) fail(ErrorKind::Corrupt, "unsafe path in installer: " + f.path);
             sel.push_back(&f);
         }
-        if (sel.empty()) fail("no files to extract");
+        if (sel.empty()) fail(ErrorKind::Unsupported, "no files to extract");
         std::error_code ec;
-        fs::create_directories(targetDir, ec);
-        if (ec) fail("cannot create " + targetDir + ": " + ec.message());
+        {
+            std::string why;  // judged by the result (std::filesystem reports errors for folders it made on Windows 7)
+            if (!platform::safefs::ensureDir(fs::path(targetDir), &why)) fail(ErrorKind::IO, "cannot create " + targetDir + ": " + why);
+        }
         const fs::path root = fs::absolute(fs::path(targetDir), ec).lexically_normal();
         auto inside = [&](const fs::path& p) {
             const auto rs = root.native(), ps = p.native();
@@ -830,11 +834,12 @@ ExtractResult extract(const Archive& a, const std::string& targetDir, const Extr
                 for (const File* f : job.dests) {
                     const std::string rel = opt.stripPrefix ? f->path.substr(opt.prefix.size()) : f->path;
                     const fs::path dst = (root / fs::path(rel)).lexically_normal();
-                    if (!inside(dst)) fail("refusing to write outside the target folder: " + f->path);
-                    fs::create_directories(dst.parent_path(), ec);
-                    if (ec) fail("cannot create " + dst.parent_path().string() + ": " + ec.message());
+                    if (!inside(dst)) fail(ErrorKind::Corrupt, "refusing to write outside the target folder: " + f->path);
+                    std::string dirWhy;
+                    if (!platform::safefs::ensureDir(dst.parent_path(), &dirWhy))
+                        fail(ErrorKind::IO, "cannot create " + dst.parent_path().string() + ": " + dirWhy);
                     auto o = std::make_unique<std::ofstream>(dst, std::ios::binary | std::ios::trunc);
-                    if (!*o) fail("cannot write " + dst.string());
+                    if (!*o) fail(ErrorKind::IO, "cannot write " + dst.string());
                     outs.push_back(std::move(o));
                 }
                 pr.current = job.dests.front()->path;
@@ -843,7 +848,7 @@ ExtractResult extract(const Archive& a, const std::string& targetDir, const Extr
             if (end) {
                 for (auto& o : outs) {
                     o->close();
-                    if (!*o) fail("write error (disk full?) on " + job.dests.front()->path);
+                    if (!*o) fail(ErrorKind::IO, "write error (disk full?) on " + job.dests.front()->path);
                 }
                 outs.clear();
                 pr.filesDone += job.dests.size();
@@ -869,9 +874,14 @@ ExtractResult extract(const Archive& a, const std::string& targetDir, const Extr
             return r;
         }
         r.ok = true;
+    } catch (const Error& e) {
+        r.ok = false;
+        r.error = e.what();
+        r.errorKind = e.kind();
     } catch (const std::exception& e) {
         r.ok = false;
         r.error = e.what();
+        r.errorKind = ErrorKind::IO;
     }
     return r;
 }

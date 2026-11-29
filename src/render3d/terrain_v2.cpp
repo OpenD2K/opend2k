@@ -395,7 +395,7 @@ bool DesignedTerrain::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat dept
                                         {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 24}};
         pi.vertex_input_state = {&vbd, 1, at, 3};
         common(pi);
-        terrainPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        terrainPipe_ = createPipeline(dev_, pi, "terrain_v2 terrainPipe");
         if (!terrainPipe_) SDL_Log("3D terrain: pipeline failed: %s", SDL_GetError());
         ok = terrainPipe_ != nullptr;
     }
@@ -413,7 +413,7 @@ bool DesignedTerrain::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat dept
                                         {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32}};
         pi.vertex_input_state = {vbd, 2, at, 6};
         common(pi);
-        rockPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        rockPipe_ = createPipeline(dev_, pi, "terrain_v2 rockPipe");
         if (!rockPipe_) SDL_Log("3D terrain: rock pipeline failed: %s", SDL_GetError());
         ok = rockPipe_ != nullptr;
     }
@@ -516,7 +516,7 @@ bool DesignedTerrain::ensureFaithPipeline() {
         pi.target_info.num_color_targets = 1;
         pi.target_info.depth_stencil_format = depthFormat_;
         pi.target_info.has_depth_stencil_target = true;
-        faithPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        faithPipe_ = createPipeline(dev_, pi, "terrain_v2 faithPipe");
         if (!faithPipe_) SDL_Log("3D terrain: faithful pipeline failed: %s", SDL_GetError());
     }
     for (SDL_GPUShader* sh : {vs, fs})
@@ -1028,6 +1028,51 @@ void DesignedTerrain::placeStones(const Terrain& t) {
             inst_.push_back(ri);
         }
     }
+    // Reimagined (cliffs, round 3): rubble at the foot of tall walls - small fallen blocks on the scree apron
+    // (Terrain::reimaginedScree) inside impassable cells, where the ground is low and a tall wall stands
+    // within 14 px. Deterministic (hashed lattice), reuses the loose-stone rock meshes.
+    if (nAvail > 0 && t.reimagined()) {
+        const auto& kinds = t.cellKinds();
+        const int cw = int(t.cellsW()), ch = int(t.cellsH());
+        const auto& verts = t.vertices();
+        for (int cy = 0; cy < ch; ++cy)
+            for (int cx = 0; cx < cw; ++cx) {
+                if (kinds[std::size_t(cy) * cw + cx] != Terrain::kCliffCell) continue;
+                for (int j = 0; j < 4; ++j)
+                    for (int i = 0; i < 4; ++i) {
+                        const int hx = cx * 4 + i, hy = cy * 4 + j;
+                        if (hash2(hx, hy, 211) > 0.34f) continue;
+                        const float x = float(cx * 32 + i * 8) + 8.0f * hash2(hx, hy, 212), y = float(cy * 32 + j * 8) + 8.0f * hash2(hx, hy, 213);
+                        const float ground = t.height(x, y);
+                        if (ground < 1.5f || ground > 22.0f) continue;
+                        float tallest = 0.0f;
+                        for (int k = 0; k < 8; ++k) {
+                            const float a = 0.7853982f * float(k);
+                            tallest = std::max(tallest, t.height(x + std::cos(a) * 14.0f, y + std::sin(a) * 14.0f));
+                        }
+                        if (tallest - ground < 20.0f) continue;
+                        const float r3 = hash2(hx, hy, 214), r6 = hash2(hx, hy, 215), r7 = hash2(hx, hy, 216);
+                        const int type = avail[std::min(nAvail - 1, int(r3 * float(nAvail)))];
+                        const float sc = 0.15f + 0.22f * r6 * r6;
+                        const float sy = sc * (0.5f + 0.35f * r7);
+                        RockInst ri{};
+                        ri.pos[0] = x;
+                        ri.pos[1] = ground - 1.5f;
+                        ri.pos[2] = y;
+                        ri.yaw = r7 * 6.2831853f * 5;
+                        ri.scale[0] = ri.scale[2] = sc;
+                        ri.scale[1] = sy;
+                        ri.layer = float(type);
+                        const int gx = std::clamp(int(std::lround(x / t.step())), 0, t.gridW() - 1);
+                        const int gz = std::clamp(int(std::lround(y / t.step())), 0, t.gridH() - 1);
+                        ri.sun = verts[std::size_t(gz) * t.gridW() + gx].sun;
+                        ri.ground = ground;
+                        ri.top = ground - 1.5f + sy * rockHeight_[type];
+                        ri.bright = 0.85f + 0.2f * r6;
+                        inst_.push_back(ri);
+                    }
+            }
+    }
     std::stable_sort(inst_.begin(), inst_.end(), [](const RockInst& a, const RockInst& b) { return a.layer < b.layer; });
     std::fill(std::begin(instCount_), std::end(instCount_), 0u);
     for (std::size_t i = 0; i < inst_.size(); ++i) {
@@ -1142,6 +1187,51 @@ void DesignedTerrain::placeRocks(const game::World& w, const Terrain& t) {
             }
         }
     (void)w;
+    // Reimagined (cliffs, round 3): rubble at the foot of tall walls - small fallen blocks on the scree apron
+    // (Terrain::reimaginedScree) inside impassable cells, where the ground is low and a tall wall stands
+    // within 14 px. Deterministic (hashed lattice), reuses the loose-stone rock meshes.
+    if (nAvail > 0 && t.reimagined()) {
+        const auto& kinds = t.cellKinds();
+        const int cw = int(t.cellsW()), ch = int(t.cellsH());
+        const auto& verts = t.vertices();
+        for (int cy = 0; cy < ch; ++cy)
+            for (int cx = 0; cx < cw; ++cx) {
+                if (kinds[std::size_t(cy) * cw + cx] != Terrain::kCliffCell) continue;
+                for (int j = 0; j < 4; ++j)
+                    for (int i = 0; i < 4; ++i) {
+                        const int hx = cx * 4 + i, hy = cy * 4 + j;
+                        if (hash2(hx, hy, 211) > 0.34f) continue;
+                        const float x = float(cx * 32 + i * 8) + 8.0f * hash2(hx, hy, 212), y = float(cy * 32 + j * 8) + 8.0f * hash2(hx, hy, 213);
+                        const float ground = t.height(x, y);
+                        if (ground < 1.5f || ground > 22.0f) continue;
+                        float tallest = 0.0f;
+                        for (int k = 0; k < 8; ++k) {
+                            const float a = 0.7853982f * float(k);
+                            tallest = std::max(tallest, t.height(x + std::cos(a) * 14.0f, y + std::sin(a) * 14.0f));
+                        }
+                        if (tallest - ground < 20.0f) continue;
+                        const float r3 = hash2(hx, hy, 214), r6 = hash2(hx, hy, 215), r7 = hash2(hx, hy, 216);
+                        const int type = avail[std::min(nAvail - 1, int(r3 * float(nAvail)))];
+                        const float sc = 0.15f + 0.22f * r6 * r6;
+                        const float sy = sc * (0.5f + 0.35f * r7);
+                        RockInst ri{};
+                        ri.pos[0] = x;
+                        ri.pos[1] = ground - 1.5f;
+                        ri.pos[2] = y;
+                        ri.yaw = r7 * 6.2831853f * 5;
+                        ri.scale[0] = ri.scale[2] = sc;
+                        ri.scale[1] = sy;
+                        ri.layer = float(type);
+                        const int gx = std::clamp(int(std::lround(x / t.step())), 0, t.gridW() - 1);
+                        const int gz = std::clamp(int(std::lround(y / t.step())), 0, t.gridH() - 1);
+                        ri.sun = verts[std::size_t(gz) * t.gridW() + gx].sun;
+                        ri.ground = ground;
+                        ri.top = ground - 1.5f + sy * rockHeight_[type];
+                        ri.bright = 0.85f + 0.2f * r6;
+                        inst_.push_back(ri);
+                    }
+            }
+    }
     std::stable_sort(inst_.begin(), inst_.end(), [](const RockInst& a, const RockInst& b) { return a.layer < b.layer; });
     std::fill(std::begin(instCount_), std::end(instCount_), 0u);
     for (std::size_t i = 0; i < inst_.size(); ++i) {
@@ -1528,11 +1618,11 @@ int DesignedTerrain::drawShadow(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* c
             pi.target_info.num_color_targets = 0;
             pi.target_info.depth_stencil_format = fmt;
             pi.target_info.has_depth_stencil_target = true;
-            rockDepthPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            rockDepthPipe_ = createPipeline(dev_, pi, "terrain_v2 rockDepthPipe");
             pi.rasterizer_state.enable_depth_bias = false;
             pi.rasterizer_state.depth_bias_constant_factor = 0;
             pi.rasterizer_state.depth_bias_slope_factor = 0;
-            rockViewDepthPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            rockViewDepthPipe_ = createPipeline(dev_, pi, "terrain_v2 rockViewDepthPipe");
         }
         for (SDL_GPUShader* s2 : {vs, fs})
             if (s2) SDL_ReleaseGPUShader(dev_, s2);

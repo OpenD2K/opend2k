@@ -119,6 +119,8 @@ Unit* World::getUnitOnTile(int px, int py, int& sideOut, int& indexOut, bool ski
 Unit* World::getNextUnitOnTile(int x, int y, int side, int& index) {
     if (side < 0 || side >= kMaxSides) return nullptr;
     Side& s = sides_[side];
+    // (kNoIndex = the list head; any other index outside the pool - e.g. a stray -1 - ends the walk instead of reading outside it)
+    if (index != kNoIndex && (index < 0 || index >= s.poolSize())) return nullptr;
     int i = index == kNoIndex ? s.firstUnit : s.nextObject(index);
     for (; i != -1; i = s.nextObject(i)) {
         Unit& u = s.units[i];
@@ -413,8 +415,7 @@ bool World::pickupCrate(Unit& u) {
         const int e = static_cast<std::uint8_t>(T.groupIds[g]);
         if (e == 0xff) return false;
         addExplosion(side, e, cx, cy, 0);
-        if (side == mySide_ && static_cast<std::size_t>(e) < explosionCount())
-            playSound(explosionTemplate(e).sound, bx, by);
+        if (static_cast<std::size_t>(e) < explosionCount()) playSoundFor(side, explosionTemplate(e).sound, bx, by);
         return true;
     };
     switch (type) {
@@ -428,12 +429,12 @@ bool World::pickupCrate(Unit& u) {
         break;
     case 2:  // reveal the map
         boom(53);
-        if (side == mySide_) revealMap();
+        if (isHuman(side)) revealMap(side);  // the picker's shroud (the original: MySideID)
         break;
     case 3:  // shroud the map again
         boom(55);
-        if (side == mySide_) {
-            for (auto& c : cells_) c.shroud = 1;
+        if (isHuman(side)) {
+            shroudMap(side);
             revealTilesSeenByBuildingsAndUnits(side);
         }
         break;

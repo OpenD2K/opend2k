@@ -221,7 +221,7 @@ bool GroundClutter::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth,
         pi.target_info.num_color_targets = 1;
         pi.target_info.depth_stencil_format = depth;
         pi.target_info.has_depth_stencil_target = true;
-        pipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        pipe_ = createPipeline(dev_, pi, "ground_clutter pipe");
         if (!pipe_) SDL_Log("3D: ground clutter pipeline failed: %s", SDL_GetError());
         ok = pipe_ != nullptr;
     }
@@ -1108,7 +1108,7 @@ int GroundClutter::drawShadow(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd
             pi.target_info.num_color_targets = 0;
             pi.target_info.depth_stencil_format = fmt;
             pi.target_info.has_depth_stencil_target = true;
-            depthPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            depthPipe_ = createPipeline(dev_, pi, "ground_clutter depthPipe");
         }
         for (SDL_GPUShader* s2 : {vs, fs})
             if (s2) SDL_ReleaseGPUShader(dev_, s2);

@@ -1,0 +1,256 @@
+# The Hidden Hand, mission 5 "Port of Call"  (docs/emperor-campaign.md, sheet E5)
+# Runs on our own map E5V1.MAP (76x81, built from E5V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# The one unusual mission of the first five, modelled on the original Ordos 6: the player (side
+# 3, Emperor) holds a Guild starport (59,36) with two wind traps and five Sardaukar on the plateau
+# of its Ordos hosts in the east. No yard, no barracks, no refinery - everything is bought at the
+# port with the starting credits and a Guild stipend. The Harkonnen hold two full bases (owner's
+# play-test 2026-11-23): a camp in the north-west and a base in the south-west, with heavy
+# factories, research centres and refineries. Between them, on the middle mesa, a walled smugglers'
+# den (owner 2026-11-26): take it before the Baron buys it (13500) for its radar, repair pad and
+# cash; the Guild sells one engineer at 6000.
+# Balance band: original mission 5 (docs/emperor-campaign.md 5.1); reference H5V1.
+
+format extended
+tileset BLOXBASE TILEATR2
+timer 24000                      # the mission clock: 16:00 until the Guild's heavy lift
+
+side 0 house=Atreides    tech=0 credits=0
+side 1 house=Harkonnen   tech=4 credits=6000     # north-west camp: yard, refinery, barracks, heavy factory, research centre, 4 turrets
+side 2 house=Ordos       tech=4 credits=2000     # the hosts: the base around the port, with a heavy factory
+side 3 house=Emperor     tech=4 credits=6000     # the player
+side 4 house=Harkonnen   tech=4 credits=9000     # south-west base: 2 refineries, both factories, research centre, 5 turrets
+side 5 house=Smugglers   tech=0 credits=0     # the smugglers' den on the middle mesa: neutral, no computer player
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E E E E E E
+diplomacy 1 = E A E E A N E E    # the two Harkonnen sides are one enemy
+diplomacy 2 = E E A A E N E E    # Emperor + Ordos against Harkonnen
+diplomacy 3 = E E A A E N E E
+diplomacy 4 = E A E E A N E E
+diplomacy 5 = E N N N N A E E    # the smugglers: neutral to all (a shot at them makes that side an enemy - the original rule)
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Computer players. Band 5: first attack 1000-15000, between attacks 2000-7000, unit build rate
+# 600-1700, attack strength 30-100 %, no starport buying.
+# The Harkonnen are a late-campaign enemy (owner, 2026-11-23): two real bases that harvest with two
+# harvesters per refinery (the engine's default), build tanks and missile tanks (the heavy factory
+# starts upgraded, below) and march on a steady rhythm; a small guard stays at home. Their wind
+# traps leave power to spare and their purse is the band's median, so a lost wind trap never drives
+# the computer player into selling buildings (ai.cpp DoOverrides: power short + under 400 credits).
+# The marches (owner's play-test 2026-11-23 (2), docs/emperor-campaign.md 10.8): a march takes its
+# share of the units built since the last one (the 31 pre-placed units are the base group and stay
+# home, as in H5V1), after the home guard has its fill. So the rhythm comes from production: the
+# two bases build fast (800 / 950, faster again from 21000 below), keep a small guard (150) and
+# march in turn, each every 7000 (+-10 %) - the base first at ~10900 (7:15), the camp at ~14550,
+# then one Harkonnen march about every 3500 ticks, 4-8 tanks each and growing.
+ai 1        # Harkonnen camp: marches 2nd, 4th, ... (the first one also takes the den garrison along)
+    Enabled = 1
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 150
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 15000
+    TimeBetweenBuildingAttacks = 7000
+    TimingRandomPercentage = 10
+    AttackBuildingStrength = 75
+    UnitBuildRate = 950
+    RebuildBuildings = 1
+    AttackBuildingPriority[47] = 40      # the port before anything else of ours
+    UnitBuildPriority[2] = 0             # no engineers: the port is to be burned, not taken
+    UnitBuildPriority[3] = 0             # no thumpers, MCVs or carryalls
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[10] = 2            # tanks before infantry
+    UnitBuildPriority[13] = 2
+end
+ai 2        # Ordos hosts: paid to look away, not to die. They guard their base with what their
+            # factories build and march only rarely, a few units at a time; what they lose stays lost.
+            # (GuardGroupSize: the engine default 1000 keeps every unit at home, so the rare march
+            # would leave empty.)
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 20000
+    TimeBetweenBuildingAttacks = 15000
+    AttackBuildingStrength = 30
+    MaxAttackBuildingGroups = 1
+    UnitBuildRate = 1700
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+end
+ai 4        # Harkonnen base, the main one: marches 1st, 3rd, ...
+    Enabled = 1
+    SquishInfantry = 1
+    GuardBase = 1
+    GuardGroupSize = 150
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 10000
+    TimeBetweenBuildingAttacks = 7000
+    TimingRandomPercentage = 10
+    AttackBuildingStrength = 75
+    UnitBuildRate = 800
+    RebuildBuildings = 1
+    AttackBuildingPriority[47] = 40
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[10] = 2
+    UnitBuildPriority[13] = 2
+end
+
+
+condition t1        Timer op== ticks=1
+condition t10       Timer op== ticks=10
+condition t30       Timer op== ticks=30
+condition port      BuildingExists side=3 building=starport_h
+condition stipend   Interval first=5000 every=5000          # runs=0: for as long as the mission lasts
+condition lift      Interval first=24000 every=6000
+condition t8000     Timer op== ticks=8000
+condition t16000    Timer op== ticks=16000
+condition t24000    Timer op== ticks=24000
+condition d1        Timer op== ticks=2500
+condition grow1     Timer op== ticks=21000
+condition grow2     Timer op== ticks=30000
+condition d2        Timer op== ticks=5500
+condition d3        Timer op== ticks=9000
+condition d4        Timer op== ticks=12500
+condition d5        Timer op== ticks=16500
+condition d6        Timer op== ticks=20500
+condition h1_base   BaseDestroyed side=1
+condition h1_units  UnitsDestroyed side=1
+condition h4_base   BaseDestroyed side=4
+condition h4_units  UnitsDestroyed side=4
+# the smugglers' den (owner 2026-11-26)
+condition after1    Timer op=> ticks=1
+condition t6000     Timer op== ticks=6000
+condition race      Timer op== ticks=13500
+condition den_seen  TileRevealed at=45,40 runs=1     # the den's east gate
+condition den_in    TileRevealed at=38,41 runs=1     # inside the walls
+condition smug_gone UnitsDestroyed side=5
+condition den_ours  Flag
+condition den_lost  Flag
+condition eng_on    Flag
+condition eng_done  Flag
+condition eng_left  StarportStock side=3 unit=engineer value=0 exact=1
+condition eng_nocart StarportPick side=3 unit=engineer value=0 exact=1
+
+# Tick 1: the view on the port; both Harkonnen heavy factories start upgraded (building group 15 =
+# heavy factory, level 1), so with their research centres they build missile tanks from the start.
+event ChangeViewport      if t1 at=60,37
+event SetBuildingUpgrades if t1 side=1 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=15 op=set value=1
+
+# Tick 10: the Guild's catalogue. Sardaukar, light infantry and troopers take the slots of the
+# carryall (7), the harvester (2) and the MCV (4); trike, quad, combat, missile and siege tank
+# stay. A swapped-in type has no price until the next re-roll, so it gets the template cost;
+# from then on stock and price follow the stock rules like any other unit.
+event ChangeStarportUnit if t10 side=3 slot=7 unit=sardaukar
+event ChangeStarportUnit if t10 side=3 slot=2 unit=light_infantry
+event ChangeStarportUnit if t10 side=3 slot=4 unit=trooper
+event SetStarportCost    if t10 side=3 unit=sardaukar default=1
+event SetStarportCost    if t10 side=3 unit=light_infantry default=1
+event SetStarportCost    if t10 side=3 unit=trooper default=1
+event SetStarportStock   if t10 side=3 unit=sardaukar op=set value=3
+event ShowMessage        if t30 text=9011
+
+# The Guild stipend: 1500 every 5000 ticks while the port stands.
+event SetCash        if stipend port side=3 op=add value=1500
+event ShowMessage    if stipend port text=9012
+
+# Guild transports: one more Sardaukar for hire at 8000 and 16000 (never more than 5 in stock).
+event SetStarportStock if t8000 side=3 unit=sardaukar op=add value=1
+event SetStarportStock if t8000 side=3 unit=sardaukar op=cap value=5
+event ShowMessage      if t8000 text=9013
+event SetStarportStock if t16000 side=3 unit=sardaukar op=add value=1
+event SetStarportStock if t16000 side=3 unit=sardaukar op=cap value=5
+event ShowMessage      if t16000 text=9013
+
+# The heavy lift: from 24000, every 6000, a free frigate while the port stands.
+event StarportDelivery if lift port side=3 units=combat_tank_h*3,siege_tank*2,missile_tank*2,sardaukar*4
+event ShowMessage      if t24000 text=9014
+
+
+# Six Harkonnen hunting drops between the ground attacks, infantry first, armour from the second
+# (band 5: 5540-14870 in 6-10 deliveries, the first at 1000-6000; the band counts the bases'
+# marches nowhere, and here they carry the weight). They come down on the two approaches to the
+# port's plateau, in turn: the sand at the foot of the western slope and the sand north of the
+# open north-east side (owner 2026-11-23: not into our base). From there they hunt, through the
+# hosts' turrets and guards. The last one is lighter (a tank and a missile tank instead of two
+# tanks and a siege tank, 10.8): from 20500 on the marches are bigger.
+event Reinforcement  if d1 side=1 at=45,35 deploy=attack units=light_infantry*5
+event Reinforcement  if d2 side=1 at=69,17 deploy=attack units=combat_tank_h*2,trooper*3
+event Reinforcement  if d3 side=1 at=45,35 deploy=attack units=trooper*3,light_infantry*3
+event Reinforcement  if d4 side=1 at=69,17 deploy=attack units=combat_tank_h*2,quad*2,trooper*2
+event Reinforcement  if d5 side=1 at=45,35 deploy=attack units=combat_tank_h*2,missile_tank,quad
+event Reinforcement  if d6 side=1 at=69,17 deploy=attack units=combat_tank_h,missile_tank,trooper*2
+event ShowMessage    if d1 text=9015
+event ShowMessage    if d2 text=9016
+
+
+# The smugglers' den on the middle mesa (owner 2026-11-26): an outpost, a repair pad, a wind trap,
+# two turrets and seven guards of the Smugglers (side 5, no computer player). Neutral to everyone,
+# as the original treats smugglers: a shot at them makes the shooter's side their enemy (the
+# engine's own rule), and - as in Atreides 5 - coming inside their walls does too.
+event ShowMessage    if den_seen !den_ours !den_lost text=9017
+event Allegiance     if den_in !den_ours !den_lost side=5 target=3 stance=enemy
+event Allegiance     if den_in !den_ours !den_lost side=3 target=5 stance=enemy
+event ShowMessage    if den_in !den_ours !den_lost text=9018
+# When the last smuggler is dead, the den surrenders: what stands of it is ours, with the cash
+# cache. (Before the race below; an outpost an engineer took early is ours already.)
+event ChangeBuildingOwner if smug_gone !den_ours !den_lost side=5 to=3
+event SetCash        if smug_gone !den_ours !den_lost side=3 op=add value=2500
+event ShowMessage    if smug_gone !den_ours !den_lost text=9019
+event SetFlag        if smug_gone !den_ours !den_lost flag=den_ours value=1
+# The race: at 13500 (9:00) the Baron's carryall comes for the den. Still the smugglers': they
+# sell out - the buildings go over to the Harkonnen camp, the carryall lands a garrison, and the
+# guards join the Baron as allies (they stay smugglers: Change Unit Owner kills infantry, as the
+# original does).
+# Ours by then: the same carryall lands an assault party on it instead (deploy guard: they fight
+# whatever stands around the landing - our den).
+event Reinforcement  if race !den_ours !den_lost side=1 at=38,41 deploy=guard units=trooper*3,light_infantry*2,quad
+event ChangeBuildingOwner if race !den_ours !den_lost side=5 to=1
+event Allegiance     if race !den_ours !den_lost side=5 target=1 stance=ally both=1
+event Allegiance     if race !den_ours !den_lost side=5 target=4 stance=ally both=1
+event Allegiance     if race !den_ours !den_lost side=5 target=3 stance=enemy both=1
+event ShowMessage    if race !den_ours !den_lost text=9020
+event SetFlag        if race !den_ours !den_lost flag=den_lost value=1
+event Reinforcement  if race den_ours side=1 at=38,41 deploy=guard units=combat_tank_h*2,trooper*3,quad
+event ShowMessage    if race den_ours text=9021
+
+# The Guild's technician (owner 2026-11-26): at 6000 (4:00) exactly one engineer, dear, in the light
+# infantry's slot. While it is on the list, the stock rule may not add a second (stock capped at 1,
+# at 0 while it sits in the order) and its price stays 1000. Bought (none in stock, none in the
+# order), the light infantry gets its slot back.
+event ChangeStarportUnit if t6000 side=3 slot=2 unit=engineer
+event SetStarportStock if t6000 side=3 unit=engineer op=set value=1
+event SetFlag        if t6000 flag=eng_on value=1
+event ShowMessage    if t6000 text=9022
+event SetStarportStock if after1 eng_on !eng_done eng_nocart side=3 unit=engineer op=cap value=1
+event SetStarportStock if after1 eng_on !eng_done !eng_nocart side=3 unit=engineer op=cap value=0
+event SetStarportCost  if after1 eng_on !eng_done side=3 unit=engineer op=set value=1000
+event ChangeStarportUnit if eng_on !eng_done eng_left eng_nocart side=3 slot=2 unit=light_infantry
+event SetFlag        if eng_on !eng_done eng_left eng_nocart flag=eng_done value=1
+
+# The marches grow: both bases build faster from 21000 (14:00), and from 30000 (20:00) a march
+# takes all the new units (AttackBuildingStrength 75 -> 100; Set AI Property, byte at 0xf3d).
+event SetBuildRate   if grow1 side=4 op=set value=650
+event SetBuildRate   if grow1 side=1 op=set value=800
+event SetAIProperty  if grow2 side=4 amount=0 enum=0 value=100 data=003d0f0000
+event SetAIProperty  if grow2 side=1 amount=0 enum=0 value=100 data=003d0f0000
+
+# With both bases gone the last Harkonnen units come out to die.
+event Berserk        if h1_base h4_base side=1 once
+event Berserk        if h1_base h4_base side=4 once
+
+# Win: both Harkonnen sides destroyed. Lose: the port is lost - at any time.
+event Win            if h1_base h1_units h4_base h4_units
+event Lose           if !port

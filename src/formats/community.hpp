@@ -31,6 +31,9 @@ struct CommunityMissionRef {
     std::string author;          // [Basic] Author=
     int side = -1;               // SideId
     std::string campaignFolder;  // [Data] CampaignFolder=
+    // OpenD2K's own missions (not original): the built-in campaigns/ folder ("emperor"), "" for
+    // missions of the data folder. Built-in missions only form campaigns among themselves.
+    std::string builtin;
 };
 
 struct MissionNameParts {
@@ -62,6 +65,10 @@ struct CommunityCampaign {
     std::string folder;  // CustomCampaignData folder, if any
     int side = -1;       // the player's SideId (most missions)
     int chapters = 0;    // SplashArtData arcs
+    // OpenD2K's own campaign (not original): its campaigns/ folder name, "" otherwise; allOpen =
+    // its campaign.ini says AllMissionsOpen (no step is locked - while it is being play-tested).
+    std::string builtin;
+    bool allOpen = false;
     std::vector<CommunityStep> steps;
     int missionCount() const;
 };

@@ -31,7 +31,7 @@ namespace d2k::game {
 class World;
 
 inline constexpr char kSaveMagic[8] = {'D', '2', 'K', 'S', 'A', 'V', 'E', '\0'};
-inline constexpr std::uint32_t kSaveVersion = 10;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
+inline constexpr std::uint32_t kSaveVersion = 12;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
                                                   // 4: community extended events (World::ext_, tags);
                                                   // 5: cheat reinforcements, rally points, Order payload
                                                   // 6: play as any side (World::scriptSide_, SaveMeta::playAsSide)
@@ -47,6 +47,14 @@ inline constexpr std::uint32_t kSaveVersion = 10;  // 2: cheat state (World::che
                                                   //    Unit::mm) in a tail only Modern games have;
                                                   //    SaveMeta::modernMovement. Original games save
                                                   //    the same world section as version 9
+                                                  // 11: several human sides (World::MpState) in a
+                                                  //    tail only multiplayer games have; single-
+                                                  //    player games save the same world section
+                                                  // 12: Unit::bornTick at the end of the multiplayer
+                                                  //    tail (the players' own control groups do not
+                                                  //    pass to a unit that reuses a slot); single-
+                                                  //    player world sections are unchanged; older
+                                                  //    saves load it as 0
 inline constexpr std::uint32_t kOldestSaveVersion = 6;
 
 struct SaveError : std::runtime_error {
@@ -90,6 +98,11 @@ public:
     std::span<const std::uint8_t> take(std::size_t n);  // sub-range, advances
     std::size_t pos() const { return pos_; }
     bool atEnd() const { return pos_ == d_.size(); }
+    std::uint32_t peekU32() const {
+        need(4);
+        return std::uint32_t(d_[pos_]) | std::uint32_t(d_[pos_ + 1]) << 8 | std::uint32_t(d_[pos_ + 2]) << 16 |
+               std::uint32_t(d_[pos_ + 3]) << 24;
+    }
 
 private:
     void need(std::size_t n) const {
@@ -154,6 +167,9 @@ std::vector<std::uint8_t> saveWorldState(const World& w);
 void loadWorldState(World& w, std::span<const std::uint8_t> data, std::uint32_t version = kSaveVersion);
 // FNV-1a 64 of saveWorldState(w): equal hashes = equal simulation state.
 std::uint64_t worldStateHash(const World& w);
+// The multiplayer desync check (docs/multiplayer.md): worldStateHash without the per-peer
+// presentation state kept in the model (selection, flicker, unit response, message queue).
+std::uint64_t worldSyncHash(const World& w);
 std::uint64_t fnv1a64(std::span<const std::uint8_t> data);
 
 // Whole save file.

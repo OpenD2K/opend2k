@@ -114,9 +114,10 @@ fragment float4 clutter_fs(VOut in [[stage_in]], bool front [[front_facing]], co
     // The sky's blue in what the sun does not reach (as the Reimagined terrain).
     const float k = u.dust.a;
     rgb *= mix(float3(1.0 - 0.13 * k, 1.0 - 0.07 * k, 1.0 + 0.06 * k), float3(1.0), sm * saturate(ndl * 4.0 + 0.15));
+    rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
     const float2 p = in.wpos.xz, mapSize = u.fog2.yz;
     float s = 0.0;
-    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroud.sample(shroudSamp, p / mapSize).a;
+    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroudLit(pl, shroud.sample(shroudSamp, p / mapSize).a);
     if (u.fog2.w > 2.5) s = shroudAt(pl, shroud, shroudSamp, p, mapSize);  // (3: no edge fade; beyond the map the fixed fog)
     const float2 e = min(p, mapSize - p);
     if (u.fog2.w < 1.5) s = max(s, 1.0 - smoothstep(0.0, 8.0, min(e.x, e.y)));

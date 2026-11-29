@@ -390,7 +390,7 @@ void Effects::updateBurns(const game::World& w, float dt, const Camera& cam, int
             const float lum = graded_ ? 0.3f * grade_[0] + 0.5f * grade_[1] + 0.2f * grade_[2] : 1.0f;
             const float night = std::clamp(1 + 2.4f * (0.85f - lum), 1.0f, 2.4f);
             lights_.push_back({lx / lw, ly / lw - 6, (56 + 40 * big) * (0.94f + 0.06f * flick) * (0.8f + 0.2f * night),
-                               rgba(255, 140, 50, int(std::min(255.0f, (36 + 32 * big) * flick * night))), lz / lw + 6});
+                               rgba(255, 140, 50, int(std::min(255.0f, (36 + 32 * big) * flick * night))), lz / lw + 6, false, true});
         }
     }
 }

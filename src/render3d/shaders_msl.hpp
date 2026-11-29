@@ -83,11 +83,12 @@ fragment float4 terrain_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], c
     const float vis = mix(u.light.w, 1.0, sm);
     const float3 shade = sunAmb(pl, u.light.x, u.light.y * ndl * vis) * u.light.z;
     float3 rgb = satur(pl, c.rgb) * shade + c.rgb * pointLights(pl, plg, in.wpos, n, 0.3);
+    rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
     rgb *= dustHaze(pl, in.wpos);  // Reimagined: drifting dust veils (0 strength = off)
     // Darkness: the shroud mask, and a thin fade into the black beyond the map edge. The haze
     // is darkened too, so shrouded ground stays black at any distance.
     float s = 0.0;
-    if (u.fog2.w > 0.5) s = shroud.sample(shroudSamp, in.wpos.xz / u.fog2.yz).a;
+    if (u.fog2.w > 0.5) s = shroudLit(pl, shroud.sample(shroudSamp, in.wpos.xz / u.fog2.yz).a);
     const float2 e = min(in.wpos.xz, u.fog2.yz - in.wpos.xz);
     s = max(s, 1.0 - smoothstep(0.0, 8.0, min(e.x, e.y)));
     const float d = distance(in.wpos, u.fog.xyz);
@@ -107,7 +108,7 @@ struct VIn {
     float3 anchor [[attribute(1)]];  // depth anchor, world (billboards: the whole quad gets its depth)
     float2 uv [[attribute(2)]];
     float4 color [[attribute(3)]];
-    float4 params [[attribute(4)]];  // x: 1 = billboard depth, y: flash (added grey), zw: ground xz (shroud)
+    float4 params [[attribute(4)]];  // x: 1 = billboard depth (2: a flyer's), y: flash (added grey), zw: ground xz (shroud)
     float3 spos [[attribute(5)]];    // world point whose sun shadow applies (billboards: their ground point)
 };
 struct VOut {
@@ -119,6 +120,7 @@ struct VOut {
     float fog;
     float3 lpos;
     float3 wpos;
+    float air;  // a flyer's card (params.x 2): the lights below it do not reach its top
 };
 struct VU {
     float4x4 viewProj;
@@ -141,6 +143,10 @@ vertex VOut sprite_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]]) {
     o.fog = smoothstep(u.eye.w, u.fog.x, distance(in.anchor, u.eye.xyz));
     o.lpos = (u.lightVP * float4(in.spos, 1.0)).xyz;
     o.wpos = in.pos;
+    o.air = in.params.x > 1.5 ? 1.0 : 0.0;
+    // A flyer's card is lit as the plane it flies in (spos = its point + 3 up): its lower half hangs below
+    // that point, down to the ground, where the lamps under the flyer would light it from above.
+    if (o.air > 0.5) o.wpos.y = in.spos.y - 3.0;
     return o;
 }
 
@@ -200,8 +206,9 @@ fragment float4 sprite_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], co
         const float3 alb = c.rgb;
         if (u.shadow.x > 0.5) c.rgb *= mix(u.shadow.z, 1.0, shadowPCF(shadowMap, shadowSamp, in.lpos, u.shadow));
         c.rgb = satur(pl, c.rgb) * pl.spriteTint.rgb;
-        // Dynamic lights (explosions, muzzle flashes, fires, lamps) on units, buildings and smoke.
-        c.rgb += alb * pointLights(pl, plg, in.wpos, float3(0.0, 1.0, 0.0), 0.8);
+        // Dynamic lights (explosions, muzzle flashes, fires, lamps) on units, buildings and smoke. A flyer's
+        // card is seen from above: the lamps under it (a star port's under the landing frigate) do not light it.
+        c.rgb += alb * pointLights(pl, plg, in.wpos, float3(0.0, 1.0, 0.0), in.air > 0.5 ? 0.4 : 0.8);
         c.rgb *= dustHaze(pl, float3(in.ground.x, 0.0, in.ground.y));  // Reimagined: drifting dust veils
         c.rgb = mix(c.rgb, u.fogColor.rgb, fogA) * (1.0 - dark);
     } else if (u.mode.x < 1.5) {

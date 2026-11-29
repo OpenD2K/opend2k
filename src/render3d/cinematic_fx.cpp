@@ -1,4 +1,5 @@
 #include "render3d/cinematic_fx.hpp"
+#include "render/cloak.hpp"
 
 #include "game/world.hpp"
 #include "render/effects.hpp"
@@ -179,7 +180,7 @@ SDL_GPUGraphicsPipeline* makeFxPipe(SDL_GPUDevice* dev, SDL_GPUTextureFormat col
     pi.target_info.num_color_targets = 1;
     pi.target_info.depth_stencil_format = depth;
     pi.target_info.has_depth_stencil_target = true;
-    SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    SDL_GPUGraphicsPipeline* p = createPipeline(dev, pi, "cinematic_fx p");
     SDL_ReleaseGPUShader(dev, vs);
     SDL_ReleaseGPUShader(dev, fs);
     if (!p) SDL_Log("3D cinematic effects: pipeline failed: %s", SDL_GetError());
@@ -1421,7 +1422,7 @@ void CinematicFx::vehicleDust(const render::Effects& fx, const game::World& w, c
         const game::Side& side = sides[std::size_t(si)];
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const game::Unit& u = side.units[i];
-            if (!u.alive) continue;
+            if (!u.alive || render::cloakedFrom(u, w.viewSide())) continue;  // (a cloaked enemy raises no dust)
             const render::Effects::UnitVisual* vis = fx.unitVisual(si, i);
             if (!vis || vis->key < 0) continue;  // not a tracked ground vehicle
             const float x = vis->x, y = vis->y;
@@ -2629,7 +2630,7 @@ bool CinematicFx::ensureHalf(int w, int h, SDL_GPUTextureFormat depthFmt) {
             pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
             pi.target_info.color_target_descriptions = &ctd;
             pi.target_info.num_color_targets = 1;
-            compPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            compPipe_ = createPipeline(dev_, pi, "cinematic_fx compPipe");
         }
         for (SDL_GPUShader* s : {vs, fs})
             if (s) SDL_ReleaseGPUShader(dev_, s);

@@ -1,4 +1,5 @@
 #include "platform/uil_view.hpp"
+#include "platform/pointer.hpp"
 
 #include "platform/language.hpp"
 
@@ -66,7 +67,7 @@ std::vector<std::string> wrapLines(Ui& ui, const std::string& s, float w) {
 
 UiStage UiStage::fit(SDL_Renderer* r, bool enhanced) {
     int w = 0, h = 0;
-    SDL_GetCurrentRenderOutputSize(r, &w, &h);
+    d2k::platform::currentRenderOutputSize(r, &w, &h);
     UiStage st;
     const float fs = std::min(w / 640.0f, h / 400.0f);
     st.s = enhanced ? fs : std::max(1.0f, std::floor(fs));

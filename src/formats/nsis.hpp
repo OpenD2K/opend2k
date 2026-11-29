@@ -21,10 +21,29 @@
 
 #include <cstdint>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace d2k::formats::nsis {
+
+// Why reading failed, so the UI can pick a message without parsing the text.
+enum class ErrorKind {
+    None,
+    Corrupt,         // damaged data (bad LZMA/deflate stream, inconsistent tables)
+    Truncated,       // data ends early: an incomplete download
+    NotAnInstaller,  // no NSIS header / an uninstaller
+    Unsupported,     // an NSIS variant or compression this reader does not handle
+    IO,              // cannot open / read / write a file
+};
+class Error : public std::runtime_error {
+public:
+    Error(ErrorKind kind, const std::string& what) : std::runtime_error(what), kind_(kind) {}
+    ErrorKind kind() const { return kind_; }
+
+private:
+    ErrorKind kind_;
+};
 
 enum class Compression { Stored, Lzma, Deflate, Bzip2 };
 enum class Layout { Solid, NonSolid, Chunked64 };
@@ -80,6 +99,7 @@ struct ExtractResult {
     bool ok = false;
     bool cancelled = false;
     std::string error;
+    ErrorKind errorKind = ErrorKind::None;  // set with error (not for cancel)
     std::size_t files = 0;
     std::uint64_t bytes = 0;
 };

@@ -461,7 +461,7 @@ struct ExtEventRunner {
         case 8: case 9: case 10: case 11: case 12: {
             int side = 0, index = 0;
             if (!(a & kAnyUnit) || !w.getUnitOnTile(32 * x, 32 * y, side, index, false)) return false;
-            index = -1;
+            index = kNoIndex;  // (the list head: -1 read links[-1], heap garbage)
             while (Unit* u = w.getNextUnitOnTile(x, y, side, index)) {
                 switch (check) {
                 case 8: if (compareValue(u->type, value, cmp)) return true; break;
@@ -887,7 +887,7 @@ struct ExtEventRunner {
             switch (ct) {
             case 0: r = true; break;
             case 1: r = compareValue(side, v, cmp); break;
-            case 2: r = compareValue(s.house, v, cmp); break;
+            case 2: r = compareValue(side == w.coopPartner() && w.coopPartner() >= 0 ? w.sides_[w.scriptSide() & 7].house : s.house, v, cmp); break;  // a co-op partner counts as the mission's own house
             case 3: r = compareValue(s.techLevel, v, cmp); break;
             case 4:
                 switch (v) {
@@ -897,8 +897,8 @@ struct ExtEventRunner {
                 case 3: r = w.diplomacy_[side][mySide()] == 2; break;
                 case 4: r = w.ai_[side].enabled(); break;
                 case 5: r = s.participates; break;
-                case 6: r = w.unitsExist_[side] != 0; break;
-                case 7: r = w.buildingsExist_[side] != 0; break;
+                case 6: r = w.unitsExistFor(side); break;
+                case 7: r = w.buildingsExistFor(side); break;
                 }
                 break;
             case 5: r = w.diplomacy_[side][v & 7] == 0; break;
@@ -1115,8 +1115,8 @@ bool ExtEventRunner::evaluateCondition(int ci) {
         }
         return false;
     }
-    case CT_BASEDESTROYED: return !w.buildingsExist_[side];
-    case CT_UNITSDESTROYED: return !w.unitsExist_[side];
+    case CT_BASEDESTROYED: return !w.buildingsExistFor(side);  // (co-op own base: the partner counts as the player)
+    case CT_UNITSDESTROYED: return !w.unitsExistFor(side);
     case CT_REVEALED:
         if (a[5] && w.inBounds(cx[0], cy[0]) && w.cell(cx[0], cy[0]).shroud == 0) {
             wr32(c + cd::kVal3, a[5] - 1);
@@ -1789,7 +1789,7 @@ void ExtEventRunner::changeMapTile(int ex, int ey, int tile, int mode) {
         }
     }
     if ((c.flags & kAnyUnit) && w.getUnitOnTile(32 * ex, 32 * ey, side, index, false)) {
-        index = -1;
+        index = kNoIndex;
         while (Unit* u = w.getNextUnitOnTile(ex, ey, side, index)) {
             const auto& ut = T().units[u->type];
             const bool inf = ut.isInfantry != 0, heavy = ut.canCrushInfantry != 0;

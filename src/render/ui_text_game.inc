@@ -2,6 +2,12 @@
 // Pause menu, save / load slots, end-of-game prompt (platform/session.cpp) and the dynamic
 // in-game tooltips (render/sidebar.cpp).
 {"PAUSED", "PAUSE", "PAUSE", "PAUSA", "ПАУЗА"},
+// Tactical pause (platform/session.cpp drawTacticalPauseMark, the touch Pause button).
+{"Orders run when the game resumes (Space)", "Les ordres partent à la reprise (Espace)", "Befehle laufen beim Fortsetzen (Leertaste)",
+ "Las órdenes se ejecutan al reanudar (Espacio)", "Приказы выполнятся после паузы (Пробел)"},
+{"Orders run when the game resumes", "Les ordres partent à la reprise", "Befehle laufen beim Fortsetzen",
+ "Las órdenes se ejecutan al reanudar", "Приказы выполнятся после паузы"},
+{"Pause", "Pause", "Pause", "Pausa", "Пауза"},
 {"Resume", "Reprendre", "Weiter", "Continuar", "Продолжить"},
 {"Mission briefing", "Briefing de mission", "Missionsbriefing", "Informe de misión", "Брифинг миссии"},
 {"Restart mission", "Recommencer la mission", "Mission neu starten", "Reiniciar misión", "Начать миссию заново"},

@@ -1,4 +1,5 @@
 #include "platform/movie_player.hpp"
+#include "platform/pointer.hpp"
 
 #include "formats/ps1_str.hpp"
 #include "formats/vqa.hpp"
@@ -201,7 +202,7 @@ void MoviePlayer::render(bool smooth) {
     if (!tex_ || shown_ < 0) return;
     SDL_SetTextureScaleMode(tex_, smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     int ow = 0, oh = 0;
-    SDL_GetCurrentRenderOutputSize(r_, &ow, &oh);
+    d2k::platform::currentRenderOutputSize(r_, &ow, &oh);
     const double aspect = movie_->displayAspect();
     double w = ow, h = ow / aspect;
     if (h > oh) {

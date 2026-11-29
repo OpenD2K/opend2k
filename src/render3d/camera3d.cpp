@@ -39,6 +39,7 @@ void Camera3D::rebuild() {
     const Vec3 target{cur_.cx + shakeX_, groundY_, cur_.cy + shakeY_};
     // Screen-up direction on the ground: north (-Z) turned clockwise by yaw.
     const Vec3 ground{std::sin(cur_.yaw), 0, -std::cos(cur_.yaw)};
+    eyeAbove_ = std::cos(tilt) * dist_;
     eye_ = target + Vec3{0, std::cos(tilt), 0} * dist_ - ground * (std::sin(tilt) * dist_);
     view_ = lookAt(eye_, target, ground);
     // Near / far planes: generous for the low tilts, tight enough for a 24-bit-ish precision.

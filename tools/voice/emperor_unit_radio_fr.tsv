@@ -1,0 +1,15 @@
+# Emperor unit replies over the radio, French (tools/voice/emperor_unit_radio.py --lang fr): the lines are ready, but
+# Yandex SpeechKit has no French voice, so nothing is generated yet (French keeps the English replies).
+# Columns: EVENT <tab> text [<tab> spoken].
+VSEL1	Équipage prêt.
+VSEL2	En attente d'ordres.
+VSEL3	Vos ordres ?
+VCONF1	Reçu.
+VCONF2	À vos ordres.
+VCONF3	Pour l'Empereur !
+ISEL1	Oui, chef ?
+ISEL2	Prêt.
+ISEL3	Soldat au rapport.
+ICONF1	En route.
+ICONF2	Compris.
+ICONF3	Vive l'Empereur !

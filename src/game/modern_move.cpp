@@ -162,10 +162,11 @@ bool World::modernLineClear(const Unit& u, std::int32_t ax, std::int32_t ay, std
     const bool avoid = (u.mm.flags & ModernMotion::kAvoidUnits) != 0;
     auto pass = [&](int cx, int cy) {
         if (!modernStaticPass(cx, cy, u)) return false;
-        if (avoid && (cx != u.blockFromX || cy != u.blockFromY) && (cell(cx, cy).flags & kAnyUnit) &&
-            chebyshev(cx, cy, u.blockFromX, u.blockFromY) <= 4)
-            return false;
-        return true;
+        if ((cx == u.blockFromX && cy == u.blockFromY) || !(cell(cx, cy).flags & kAnyUnit)) return true;
+        if (avoid && chebyshev(cx, cy, u.blockFromX, u.blockFromY) <= 4) return false;
+        // A unit standing there blocks the sight too (not on the goal): else string pulling straightened
+        // a path planned round standing units back through them (owner report 2026-11-25).
+        return (cx == u.targetX && cy == u.targetY) || modernUnitCellCost(cx, cy, u) < 60;
     };
     for (int i = 0; i <= n; ++i) {
         const int px = static_cast<int>((ax + dx * i / n) >> 16), py = static_cast<int>((ay + dy * i / n) >> 16);
@@ -210,7 +211,12 @@ void World::modernIndexVehicles() {
 // The attack states stop as soon as the target is in range (they fire only standing).
 bool World::modernWantsStop(const Unit& u) const {
     World& w = const_cast<World&>(*this);
-    switch (u.state) {
+    UnitState st = u.state;
+    if (st == UnitState::Guarding && u.enemyIndex != kNoIndex) {  // chasing from guard (AttackUnit / AttackBuilding)
+        if (u.enemySide >= 0 && u.enemySide < kMaxSides && w.unit(u.enemySide, u.enemyIndex)) st = UnitState::AttackingUnit;
+        else if (u.enemySide >= 0 && u.enemySide < kMaxSides && w.building(u.enemySide, u.enemyIndex)) st = UnitState::AttackingBuilding;
+    }
+    switch (st) {
     case UnitState::AttackingUnit: {
         const Unit* e = u.enemySide >= 0 && u.enemySide < kMaxSides ? w.unit(u.enemySide, u.enemyIndex) : nullptr;
         return e && e->state != UnitState::Dead && canUnitAttackTile(u, e->blockFromX, e->blockFromY, false);
@@ -231,7 +237,84 @@ bool World::modernWantsStop(const Unit& u) const {
 }
 
 // ---------------------------------------------------------------------------------------
+// Group attacks: a fan instead of a single file (owner report 2026-11-25, item 5)
+
+// Several vehicles of a side attacking the same unit / building, still farther than their weapon
+// range + 2 tiles from it (ex, ey): each one heads for its own point on an arc round the target at
+// about weapon range, facing the group (the attackers' centroid), about 1.5 tiles apart in the
+// order of the side's unit list - so they arrive side by side, as the original's units do (their FindPath
+// routes round the units ahead). A single attacker, or one close to the target, heads for the target
+// itself. Pure function of the current state (no saved slot). False: keep the target cell.
+bool World::modernAttackApproach(const Unit& u, int ex, int ey, int& ax, int& ay) const {
+    const auto& t = unitTemplate(u);
+    if (t.primaryWeapon < 0) return false;
+    const int range = static_cast<int>(rules_.templates->bin.weapons[t.primaryWeapon].range);  // px
+    const int R = std::max(2, range / 32);
+    if (chebyshev(u.blockFromX, u.blockFromY, ex, ey) <= R + 2) return false;
+    const Side& side = sides_[u.side];
+    auto attacker = [&](const Unit& o) {
+        return o.state == u.state && o.enemySide == u.enemySide && o.enemyIndex == u.enemyIndex && isModernVehicle(o);
+    };
+    int n = 0;
+    std::int64_t sx = 0, sy = 0;
+    for (int i = side.firstUnit; i != -1; i = side.nextObject(i)) {
+        const Unit& o = side.units[std::size_t(i)];
+        if (!attacker(o)) continue;
+        ++n;
+        sx += o.posX >> 16;
+        sy += o.posY >> 16;
+    }
+    if (n < 2) return false;
+    const int tx = ex * 32 + 16, ty = ey * 32 + 16;
+    const std::int64_t gx = sx / n - tx, gy = sy / n - ty;  // target -> the group's centroid
+    if (std::llabs(gx) + std::llabs(gy) < 32) return false;
+    // A fixed slot per attacker - its rank in the side's unit list - so the slots do not swap while
+    // the group moves (ranking by the side of the approach line each one is on did: they wove into
+    // one file again).
+    int rank = 0;
+    for (int i = side.firstUnit; i != -1 && i != u.index; i = side.nextObject(i)) rank += attacker(side.units[std::size_t(i)]);
+    const int base = headingOf(toFix(static_cast<std::int32_t>(gx)), toFix(static_cast<std::int32_t>(gy)));
+    // Arc step: 48 px at about the weapon range = 48 / (R * 32) radians = 48 * 65536 / (2 pi * R * 32)
+    // heading units; the group centred on its bearing, at most 90 degrees off it.
+    const int arc = static_cast<int>(std::clamp<std::int64_t>(std::int64_t(48) * 65536 * 1000 / (std::int64_t(6283) * R * 32), 1, 8192));
+    const int off = std::clamp((2 * rank - (n - 1)) * arc / 2, -16384, 16384);
+    const int h = (base + off) & 0xFFFF;
+    const int px = tx + static_cast<int>((std::int64_t(sinH(h)) * (R * 32 - 24)) >> 16);
+    const int py = ty - static_cast<int>((std::int64_t(cosH(h)) * (R * 32 - 24)) >> 16);
+    const int bx = px >> 5, by = py >> 5;
+    // The nearest drivable cell to that point without a standing vehicle (rings out to 2).
+    for (int r = 0; r <= 2; ++r)
+        for (int dy = -r; dy <= r; ++dy)
+            for (int dx = -r; dx <= r; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                const int x = bx + dx, y = by + dy;
+                if (!inBounds(x, y) || !modernStaticPass(x, y, u)) continue;
+                const Unit* v = modernVehicleAt(x, y);
+                if (v && v != &u && v->mm.speed == 0) continue;
+                ax = x;
+                ay = y;
+                return true;
+            }
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------
 // Planning
+
+// The extra A* cost of a cell holding a unit (not the goal). A vehicle under way only costs a
+// little (it moves on); a standing one - and friendly infantry, which a vehicle may not enter -
+// costs about ten tiles of detour, the window in which the original's GetNextSquare 0x4936a0 takes
+// a FindPath route round the units (mode 0: every unit blocks; adopted while len < total + 10).
+// Owner report 2026-11-25: vehicles drove up to standing units and waited instead of going round.
+// Enemy infantry the vehicle may crush costs little.
+int World::modernUnitCellCost(int x, int y, const Unit& u) const {
+    const std::uint32_t f = cell(x, y).flags;
+    if (f & kVehicle) {
+        const Unit* v = modernVehicleAt(x, y);
+        return v && (v->mm.speed > 0 || v->posSteps != 0) ? 16 : 100;
+    }
+    return canUnitUseSquare(x, y, u, u.side, 0) ? 6 : 60;
+}
 
 // A* (8 neighbours, octile costs, no corner cutting) from the vehicle's cell to its target over
 // modernStaticPass; cells holding a vehicle cost more (kAvoidUnits: those near the start are
@@ -256,6 +339,10 @@ bool World::modernPlan(Unit& u) {
     const int tx = std::clamp(u.targetX, 0, W - 1), ty = std::clamp(u.targetY, 0, H - 1);
     const int start = sy * W + sx, goal = ty * W + tx;
     const bool avoid = (m.flags & ModernMotion::kAvoidUnits) != 0;
+    // Standing on a cell it could not drive onto (a unit dropped on the starport's centre, owner
+    // report 2026-11-25): the first step may leave diagonally between two blocked cells, as the
+    // original's MoveUnit / MoveUnitSimple do (CanUnitUseSquare checks only the cell entered).
+    const bool startBlocked = !modernStaticPass(sx, sy, u);
     auto heur = [&](int c) {
         const int dx = std::abs(c % W - tx), dy = std::abs(c / W - ty);
         return 10 * std::max(dx, dy) + 4 * std::min(dx, dy);
@@ -297,11 +384,11 @@ bool World::modernPlan(Unit& u) {
         for (int d = 0; d < 8; ++d) {
             const int nx = cx + kDx[d], ny = cy + kDy[d];
             if (!open(nx, ny)) continue;
-            if (d >= 4 && (!open(cx + kDx[d], cy) || !open(cx, cy + kDy[d]))) continue;
+            if (d >= 4 && !(startBlocked && cc == start) && (!open(cx + kDx[d], cy) || !open(cx, cy + kDy[d]))) continue;
             const int n = ny * W + nx;
             int cost = d >= 4 ? 14 : 10;
             const std::uint32_t nf = cells_[std::size_t(n)].flags;
-            if ((nf & kAnyUnit) && n != goal) cost += (nf & kVehicle) ? 16 : 6;
+            if ((nf & kAnyUnit) && n != goal) cost += modernUnitCellCost(nx, ny, u);
             const int ng = g + cost;
             if (astarSeen_[std::size_t(n)] == astarStamp_ && astarG_[std::size_t(n)] <= ng) continue;
             astarSeen_[std::size_t(n)] = astarStamp_;
@@ -310,6 +397,10 @@ bool World::modernPlan(Unit& u) {
             push(n, ng);
         }
     }
+    // A way round the units that is more than ~20 tiles longer than the straight distance is no
+    // detour worth taking (the original adopts a FindPath route round them while len < total + 10):
+    // plan through them instead (the blockers are then asked to make room).
+    if (avoid && end >= 0 && astarG_[std::size_t(end)] > heur(start) + 200) end = -1;
     if (end < 0) {
         if (avoid) {  // closed in by the units round it: plan through them (they move on)
             m.flags &= static_cast<std::uint8_t>(~ModernMotion::kAvoidUnits);
@@ -539,6 +630,15 @@ void World::modernEnterCell(Unit& u, int nx, int ny) {
     if ((to & kCrate) && pickupCrate(u)) u.mm.goalTileX = -1;  // units crate: re-plan round the new units
 }
 
+// Within a quarter tile of the centre of its cell (each axis): where a modern vehicle may ask for
+// a carryall (World::airliftRequestPoint). Every route passes that close to the centres of the
+// cells it crosses often enough (its plan runs from centre to centre).
+bool World::modernNearCellCentre(const Unit& u) const {
+    const std::int32_t cx = (u.blockFromX << 21) + (1 << 20), cy = (u.blockFromY << 21) + (1 << 20);
+    constexpr std::int32_t kNear = 8 << 16;
+    return std::abs(u.posX - cx) <= kNear && std::abs(u.posY - cy) <= kNear;
+}
+
 // ---------------------------------------------------------------------------------------
 // Group move orders: every vehicle its own tile round the target, keeping the group's shape.
 
@@ -596,6 +696,46 @@ void World::applyModernFormations() {
             if (far > limit) ox = ox * limit / far, oy = oy * limit / far;
             want.push_back({ox * ox + oy * oy, tx * 32 + 16 + ox, ty * 32 + 16 + oy, k});
         }
+        // A group strung out along the way (a file leaving a base, owner report 2026-11-25: "they follow
+        // each other like a snake, even fast units") would keep its file shape: instead it forms a box
+        // across the way - about sqrt(n) side by side, the front row on the target, the units ahead in
+        // the front rows, each row ordered by its units' sides of the way - so they drive side by side.
+        {
+            const std::int64_t gx = tx * 32 + 16 - cx, gy = ty * 32 + 16 - cy;
+            if (std::llabs(gx) + std::llabs(gy) >= 64) {
+                const int hd = headingOf(toFix(static_cast<std::int32_t>(gx)), toFix(static_cast<std::int32_t>(gy)));
+                const std::int64_t hx = sinH(hd), hy = -cosH(hd);  // along the way (Q16)
+                std::vector<std::array<std::int64_t, 3>> loc;      // {along, lat, k}
+                std::int64_t aLo = 0, aHi = 0, lLo = 0, lHi = 0;
+                for (int k = 0; k < n; ++k) {
+                    const Unit* u = group[std::size_t(k)];
+                    const std::int64_t ox = (u->posX >> 16) - cx, oy = (u->posY >> 16) - cy;
+                    const std::int64_t a = (ox * hx + oy * hy) >> 16, l = (ox * -hy + oy * hx) >> 16;
+                    loc.push_back({a, l, k});
+                    aLo = std::min(aLo, a), aHi = std::max(aHi, a), lLo = std::min(lLo, l), lHi = std::max(lHi, l);
+                }
+                if (aHi - aLo > 3 * (lHi - lLo) / 2 + 32) {  // longer along the way than across it
+                    std::sort(loc.begin(), loc.end(), [](const auto& p, const auto& q) {
+                        return p[0] != q[0] ? p[0] > q[0] : p[2] < q[2];  // front first
+                    });
+                    const int cols = spread;
+                    want.clear();
+                    for (int r0 = 0; r0 < n; r0 += cols) {
+                        const int r1 = std::min(n, r0 + cols);
+                        std::sort(loc.begin() + r0, loc.begin() + r1, [](const auto& p, const auto& q) {
+                            return p[1] != q[1] ? p[1] < q[1] : p[2] < q[2];  // left to right across the way
+                        });
+                        const int inRow = r1 - r0, row = r0 / cols;
+                        for (int c = 0; c < inRow; ++c) {
+                            const std::int64_t lat = (2 * c - (inRow - 1)) * 16, along = -row * 32;  // 1 tile apart
+                            const std::int64_t wx = tx * 32 + 16 + ((along * hx + lat * -hy) >> 16);
+                            const std::int64_t wy = ty * 32 + 16 + ((along * hy + lat * hx) >> 16);
+                            want.push_back({std::int64_t(r0 + c), wx, wy, loc[std::size_t(r0 + c)][2]});
+                        }
+                    }
+                }
+            }
+        }
         std::sort(want.begin(), want.end());
         std::vector<char> used(slots.size(), 0);
         for (const auto& w : want) {
@@ -649,10 +789,13 @@ bool World::moveUnitModern(Unit& u) {
         if (const Unit* e = unit(u.enemySide, u.enemyIndex); e && e->state != UnitState::Dead && inBounds(e->blockToX, e->blockToY)) {
             u.targetX = e->blockToX;
             u.targetY = e->blockToY;
+            modernAttackApproach(u, e->blockToX, e->blockToY, u.targetX, u.targetY);  // a group fans out
         }
     } else if (u.state == UnitState::AttackingBuilding && u.enemySide >= 0 && u.enemySide < kMaxSides) {
-        if (const Building* b = building(u.enemySide, u.enemyIndex); b && b->state != 17)
+        if (const Building* b = building(u.enemySide, u.enemyIndex); b && b->state != 17) {
             closestBuildingTile(u.blockFromX, u.blockFromY, *b, u.targetX, u.targetY);
+            modernAttackApproach(u, u.targetX, u.targetY, u.targetX, u.targetY);
+        }
     }
     u.flags &= ~kTurningInPlace;
     if (m.repath) --m.repath;
@@ -849,6 +992,16 @@ bool World::moveUnitModern(Unit& u) {
                     continue;
                 want = std::min(want, brakeSpeed(s - toFix(14), decel));
                 blockX = cx, blockY = cy;
+                // A unit standing in the way (not near the goal): plan round it now, as the original's
+                // GetNextSquare searches again as soon as its next route cell is blocked (at most every
+                // 16 ticks; when going round costs more than ~10 tiles the plan still goes through it).
+                const Unit* sv = modernVehicleAt(cx, cy);
+                const bool standing = !sv || (sv->mm.speed == 0 && sv->posSteps == 0);
+                if (standing && m.repath == 0 && !stopping && !(m.flags & ModernMotion::kYield) &&
+                    chebyshev(cx, cy, u.targetX, u.targetY) > 1) {
+                    m.goalTileX = -1;
+                    m.repath = 16;
+                }
                 break;
             }
         }
@@ -861,15 +1014,32 @@ bool World::moveUnitModern(Unit& u) {
                 const std::int64_t vx = std::int64_t(v->posX - u.posX), vy = std::int64_t(v->posY - u.posY);
                 const std::int64_t along = (vx * hx + vy * hy) >> 16, lat = std::llabs((vx * hy - vy * hx) >> 16);
                 // (one about beside it - less than 10 px ahead - does not hold it back: the cells keep them apart)
-                if (along <= toFix(10) || lat >= toFix(20) || along >= toFix(48)) continue;
+                // A standing one (an attacker stopped to fire short of its cell's centre) holds us back
+                // only when nearly in line: the cells keep the vehicles apart, and a wider check left
+                // the next attacker stuck beside it for good (group attack, 2026-11-25).
+                const bool standingV = v->mm.speed == 0 && v->posSteps == 0;
+                if (along <= toFix(10) || lat >= toFix(standingV ? 12 : 20) || along >= toFix(48)) continue;
                 std::int32_t lim = brakeSpeed(static_cast<std::int32_t>(along) - kFollowGap, decel);
+                std::int64_t same = 0;
                 if (v->posSteps != 0 && v->mm.speed > 0) {
-                    const std::int64_t same = (std::int64_t(sinH(v->mm.heading)) * hx + std::int64_t(-cosH(v->mm.heading)) * hy) >> 16;
+                    same = (std::int64_t(sinH(v->mm.heading)) * hx + std::int64_t(-cosH(v->mm.heading)) * hy) >> 16;
                     if (same > 0) lim += static_cast<std::int32_t>(std::int64_t(v->mm.speed) * same >> 16);
                 }
                 if (lim < want) {
                     want = lim;
                     if (want == 0 && blockX < 0) blockX = v->blockFromX, blockY = v->blockFromY;
+                    // Overtaking (owner report 2026-11-25, "fast units crawl"): held back by a slower
+                    // vehicle driving the same way (a trike behind a column of tanks at half its speed),
+                    // plan round the vehicles ahead - the original's GetNextSquare 0x4936a0 searches
+                    // FindPath mode 0 (every unit blocks) as soon as its next cell is held and takes
+                    // that route while it is shorter than total + 10 (kAvoidUnits then stays until the
+                    // next order / state, as for the stuck re-plan below).
+                    if (same > 0 && std::int64_t(v->mm.speed) * 3 < std::int64_t(maxS) * 2 && lim * 4 < maxS * 3 &&
+                        m.repath == 0 && !stopping && !(m.flags & (ModernMotion::kAvoidUnits | ModernMotion::kYield)) &&
+                        chebyshev(u.blockFromX, u.blockFromY, u.targetX, u.targetY) > 3) {
+                        m.flags |= ModernMotion::kAvoidUnits;
+                        m.goalTileX = -1;
+                    }
                 }
             }
     }
@@ -901,10 +1071,17 @@ bool World::moveUnitModern(Unit& u) {
     // step) when that is free - a vehicle clipping the corner of an occupied / blocked cell glides
     // past it instead of stopping.
     int staticHit = 0, unitX = -1, unitY = -1;
+    // Leaving a building cell it stands on (the starport's centre) diagonally: the corner it cuts
+    // may touch the building cells beside both - pass them, as the original's diagonal step does.
+    const bool escaping = !modernStaticPass(u.blockFromX, u.blockFromY, u) && m.wpIndex < m.wpCount &&
+                          chebyshev(m.wpX[m.wpIndex], m.wpY[m.wpIndex], u.blockFromX, u.blockFromY) == 1;
     auto enterable = [&](std::int32_t x, std::int32_t y) {
         const int tx = fixToTile(x), ty = fixToTile(y);
         if (tx == u.blockFromX && ty == u.blockFromY) return true;
-        if (!inBounds(tx, ty) || !modernStaticPass(tx, ty, u)) {
+        const bool cornerCell = escaping && inBounds(tx, ty) && (cell(tx, ty).flags & kBuilding) &&
+                                chebyshev(tx, ty, m.wpX[m.wpIndex], m.wpY[m.wpIndex]) == 1 &&
+                                chebyshev(tx, ty, u.blockFromX, u.blockFromY) == 1;
+        if (!cornerCell && (!inBounds(tx, ty) || !modernStaticPass(tx, ty, u))) {
             ++staticHit;
             return false;
         }
@@ -949,9 +1126,24 @@ bool World::moveUnitModern(Unit& u) {
         const Unit* any = v ? v : getUnitOnTile(blockX << 5, blockY << 5, vs, vi, false);
         const int owner = any ? any->side : static_cast<int>(cell(blockX, blockY).flags & kOwnerMask);
         const bool friendly = diplomacy(side, owner) == 0;
-        if (friendly && any && (m.stall == 6 || m.stall % 40 == 0) && any->posSteps == 0 &&
-            (any->state == UnitState::Idle || any->state == UnitState::Guarding))
-            askUnitsOnTileToMoveAway(u, blockX, blockY);  // make room
+        // Make room - only when there is no way round (owner report 2026-11-25: "my harvester still
+        // asks troops to move"). The original's GetNextSquare 0x4936a0 asks the units on the next route
+        // cell to move away only in RouteMode >= 2, i.e. after its mode 0 / 1 searches found no route
+        // round them. So: a blocker on / beside the goal is asked at once; otherwise the first stop
+        // re-plans round the units in the way (kAvoidUnits closes their cells), and only when that
+        // plan found no way round (modernPlan dropped kAvoidUnits) are they asked.
+        const bool atGoal = chebyshev(blockX, blockY, u.targetX, u.targetY) <= 1;
+        const bool idleBlocker = friendly && any && any->posSteps == 0 &&
+                                 (any->state == UnitState::Idle || any->state == UnitState::Guarding);
+        if (idleBlocker && !atGoal && m.stall == 6 && !(m.flags & ModernMotion::kAvoidUnits)) {
+            m.flags |= ModernMotion::kAvoidUnits;  // round them first
+            m.goalTileX = -1;
+        } else if (idleBlocker && (atGoal ? (m.stall == 6 || m.stall % 40 == 0)
+                                          : ((m.stall > 6 && !(m.flags & ModernMotion::kAvoidUnits) &&
+                                              (m.stall == 12 || m.stall % 40 == 0)) ||
+                                             (m.stall >= 80 && m.stall % 40 == 0)))) {  // (still stuck after all)
+            askUnitsOnTileToMoveAway(u, blockX, blockY);
+        }
         // Head-on with a friendly vehicle stopped by us (it faces us within 60 degrees and is stuck
         // too): a fixed tie-break instead of both re-planning round each other the same way. The
         // yielder (one that may give up its plan; of two, the higher side/pool index) pulls over off
@@ -970,7 +1162,10 @@ bool World::moveUnitModern(Unit& u) {
                     if (yields) {
                         pulledOver = m.stall >= 6 && (m.stall - 6) % 12 == 0 && modernPullOver(u, *v);
                     } else {
-                        pulledOver = m.stall == 48 && modernCanYield(u) && modernPullOver(u, *v);
+                        // (and again every 48 ticks: the yielder may be boxed in for good - a
+                        // harvester on a refinery dock in a pocket of the building whose only way
+                        // out is the cell we hold, owner report 2026-11-25)
+                        pulledOver = m.stall >= 48 && m.stall % 48 == 0 && modernCanYield(u) && modernPullOver(u, *v);
                         holdForYield = m.stall < 96;
                     }
                 }
@@ -1006,7 +1201,7 @@ bool World::moveUnitModern(Unit& u) {
     if (t.primaryWeaponUseBarrel) {
         int want32 = ((m.heading + 1024) >> 11) & 31;
         const int ux = u.posX >> 16, uy = u.posY >> 16;
-        if (u.state == UnitState::AttackingUnit) {
+        if (u.state == UnitState::AttackingUnit || (u.state == UnitState::Guarding && u.enemyIndex != kNoIndex)) {
             if (const Unit* e = u.enemySide >= 0 && u.enemySide < kMaxSides ? unit(u.enemySide, u.enemyIndex) : nullptr)
                 want32 = getFacing(ux, uy, e->posX >> 16, e->posY >> 16);
         } else if (u.state == UnitState::AttackingTile || u.state == UnitState::AttackingTileOnRoute) {

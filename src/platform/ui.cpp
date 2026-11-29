@@ -1,4 +1,6 @@
 #include "platform/ui.hpp"
+#include "platform/key_routing.hpp"
+static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mirrors these");
 #include "platform/pointer.hpp"
 
 #include "formats/language.hpp"
@@ -137,10 +139,14 @@ void Ui::handleEvent(const SDL_Event& e) {
         case SDLK_KP_ENTER:
         case SDLK_SPACE: activate_ = true; break;
         case SDLK_ESCAPE: back_ = true; break;
-        case SDLK_BACKSPACE:
-            back_ = true;
+        case SDLK_BACKSPACE: {
+            // Backspace is "back" only when no text field has the keyboard (SDL text input off); while
+            // typing it edits the text, and must never leave the page / the game.
+            SDL_Window* focus = SDL_GetKeyboardFocus();
+            if (platform::keyIsBack(SDLK_BACKSPACE, focus && SDL_TextInputActive(focus))) back_ = true;
             ++backspaces_;
             break;
+        }
         default: break;
         }
         break;
@@ -347,7 +353,13 @@ float Ui::wrapped(const std::string& s, const SDL_FRect& r, Colour c, float scal
     SDL_Rect old;
     const bool hadClip = SDL_RenderClipEnabled(r_);
     SDL_GetRenderClipRect(r_, &old);
-    const SDL_Rect clip{int(r.x), int(r.y), int(std::ceil(r.w)) + 2, int(std::ceil(r.h))};
+    SDL_Rect clip{int(r.x), int(r.y), int(std::ceil(r.w)) + 2, int(std::ceil(r.h))};
+    // Stay inside an enclosing clip (a scroll region): intersect instead of replacing it.
+    if (hadClip) {
+        SDL_Rect inter;
+        if (!SDL_GetRectIntersection(&clip, &old, &inter)) inter = SDL_Rect{clip.x, clip.y, 0, 0};
+        clip = inter;
+    }
     SDL_SetRenderClipRect(r_, &clip);
     float y = r.y - scrollY;
     for (const auto& l : lines) {
@@ -493,14 +505,19 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const char* onText = modern_ ? render::tr("On") : "On";
     const char* offText = modern_ ? render::tr("Off") : "Off";
     const float valueW = std::max(textWidth(onText, s), textWidth(offText, s));
-    text(ellipsize(label, std::max(0.f, track.x - 16 * s - valueW - (r.x + 10 * s)), s), r.x + 10 * s,
+    // A label too long for the row next to the "On"/"Off" word drops the word (the switch shows the state)
+    // and takes that width, so half-width rows are not cut to "Factory ral...".
+    const float labelRoom = track.x - 16 * s - valueW - (r.x + 10 * s);
+    const bool showWord = textWidth(label, s) <= labelRoom;
+    const float room = showWord ? labelRoom : track.x - 8 * s - (r.x + 10 * s);
+    text(ellipsize(label, std::max(0.f, room), s), r.x + 10 * s,
          r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
     gradient(track, value ? Colour{190, 120, 40, 255} : Colour{50, 42, 36, 255},
              value ? Colour{130, 76, 22, 255} : Colour{34, 28, 24, 255});
     outline(track, Colour{0, 0, 0, 200});
     const SDL_FRect knob{value ? track.x + track.w - sh + 2 : track.x + 2, track.y + 2, sh - 4, sh - 4};
     gradient(knob, Colour{250, 236, 210, 255}, Colour{190, 170, 140, 255});
-    text(value ? onText : offText, track.x - 8 * s, r.y + (r.h - textHeight(s)) / 2, value ? theme::kAccent : theme::kDim, s,
+    if (showWord) text(value ? onText : offText, track.x - 8 * s, r.y + (r.h - textHeight(s)) / 2, value ? theme::kAccent : theme::kDim, s,
          Align::Right);
     return hit;
 }

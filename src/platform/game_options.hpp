@@ -14,20 +14,20 @@ struct Settings;
 
 // Main menu Options: the gameplay rows only - game speed, scroll speed, mouse controls, smooth
 // motion | frame-time overlay, production queue, cheats | factory rally points, order limit,
-// unit limit, unit movement. The graphics
+// unit limit, unit movement, tactical pause, minimap without radar. The graphics
 // values live on the Graphics page (graphicsPresetTabs / graphicsOptionList below).
 // row(i) gives the i-th row rect. Returns the number of rows used (kGameplayOptionRows).
 int gameplayOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kGameplayOptionRows = 9;
+constexpr int kGameplayOptionRows = 14;
 
 // The in-game options of the pause menu (unchanged by the graphics presets page): resolution
 // (Original) / UI scale (Enhanced, 3D), game speed, scroll speed, controls, smooth motion | frame
 // time, production queue, cheats | render resolution, the Enhanced art | effects, health bars |
-// shroud, factory rally points (| 3D sun shadows), order limit, unit limit and (Enhanced / 3D only) the panel
+// shroud, factory rally points (| 3D sun shadows), order limit, unit limit, tactical pause, minimap without radar and (Enhanced / 3D only) the panel
 // transparency | terrain, time of day | lighting, the classic view key and the touch layout | phone UI size. No graphics-mode row: the mode is chosen in
 // the main menu only. A change to a preset value marks the graphics preset Custom.
 int inGameOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kInGameOptionRows = 26;  // the most rows (Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, Brightness, Contrast, Gamma, Saturation, Reset)
+constexpr int kInGameOptionRows = 34;  // the most rows (announcer, infantry size, scroll wheel / trackpad, 3D: shroud look | storm lightning (2D: storm lightning on its own row), Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, sand drift / wildlife, Brightness, Contrast, Gamma, Saturation, Reset)
 
 // The Graphics page's Custom tab (main menu): every graphics value grouped under headers - Mode,
 // Terrain, Art, Effects, Lighting, Quality, Shroud, Interface, 3D, Display, Classic view. `rect(y, h)` maps a
@@ -62,17 +62,18 @@ bool stepPictureOption(Settings& s, PictureOption o, int dir);
 void setPictureOption(Settings& dst, const Settings& src, PictureOption o);
 const char* pictureOptionLabel(PictureOption o);  // the row's label (untranslated)
 std::string pictureOptionValue(const Settings& s, PictureOption o);  // its current value, translated
-// Its height (for the scroll area before it is drawn): 11 headers, 15 rows + the Display rows (Effects and
+// Its height (for the scroll area before it is drawn; the menu then uses what graphicsOptionList returned): 11 headers, 15 rows + the Display rows (Effects and
 // Interface gained a row each - vehicle animation, group numbers - and the height had not followed).
 // Display rows (displayOptionList): resolution, fullscreen / render, touch, vsync / limit, HDR rendering / display,
 // brightness, contrast, gamma, saturation, reset picture + test pattern; Windows: + graphics API.
+// (+1: "Resolution (fullscreen)" under fullscreen / render, not on touch devices)
 #if defined(_WIN32)
-inline constexpr int kDisplayOptionRows = 11;
+inline constexpr int kDisplayOptionRows = 12;
 #else
-inline constexpr int kDisplayOptionRows = 10;
+inline constexpr int kDisplayOptionRows = 11;
 #endif
 inline float graphicsOptionListHeight(const OptionListLayout& L) {
-    return 11 * (L.headerH + L.gap) + (15 + kDisplayOptionRows) * (L.rowH + L.gap);
+    return 11 * (L.headerH + L.gap) + (17 + kDisplayOptionRows) * (L.rowH + L.gap);  // (+1: the PS1 models' note row, +1: Infantry (3D))
 }
 // The GPU backend this run uses ("vulkan", "direct3d12", ...; "" = none), for the graphics API row's label.
 void setActiveGpuDriver(const char* driver);

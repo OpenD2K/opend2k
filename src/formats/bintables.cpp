@@ -24,8 +24,9 @@ HouseColours parseColours(std::span<const std::uint8_t> data) {
     if (data.size() != kHouseCount * 16 * 2) throw std::runtime_error("COLOURS.BIN: unexpected size");
     ByteReader rd(data);
     HouseColours c{};
-    for (auto& house : c)
-        for (auto& shade : house) shade = rgb555ToRgba(rd.u16());
+    for (int h = 0; h < kHouseCount; ++h)
+        for (auto& shade : c[std::size_t(h)]) shade = rgb555ToRgba(rd.u16());
+    for (int h = kHouseCount; h < kColourRows; ++h) c[std::size_t(h)] = c[std::size_t(h - kHouseCount)];  // custom rows: until a game fills them
     return c;
 }
 

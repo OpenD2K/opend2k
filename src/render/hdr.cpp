@@ -1,4 +1,5 @@
 #include "render/hdr.hpp"
+#include "render/target_log.hpp"
 
 #include "render3d/gpu.hpp"
 #include "render3d/shader_blobs.hpp"
@@ -135,6 +136,7 @@ SDL_Texture* Hdr::createTarget(SDL_Renderer* r, int w, int h) {
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
     SDL_Texture* t = SDL_CreateTextureWithProperties(r, p);
     SDL_DestroyProperties(p);
+    logTarget("HDR canvas", w, h, 8, t != nullptr);
     return t;
 }
 

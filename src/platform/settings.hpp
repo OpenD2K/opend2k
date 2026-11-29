@@ -4,6 +4,7 @@
 
 #include "platform/platform_info.hpp"
 
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,17 @@ struct Settings {
     std::string modelPack;
     static const char* models3dName(Models3D m) { return m == Models3D::Ps1 ? "ps1" : "new"; }
     static Models3D models3dFrom(const std::string& v) { return v == "ps1" ? Models3D::Ps1 : Models3D::New; }
+    // Graphics: 3D, the infantry (GitHub issue #6, ROADMAP 0.0.4 "Option: classic infantry sprites in 3D"):
+    // Models = the art pack's 3D soldiers; Sprites = billboards of the original sprites standing in the 3D
+    // scene, as the PS1 models draw them (the disc has no infantry models; PS1 keeps that whatever this
+    // says), vehicles and buildings staying 3D - a "much enhanced PS1 port" look. Render only, not part of
+    // a preset. settings.ini "infantry3d" (models|sprites); --infantry3d models|sprites for one run.
+    enum class Infantry3D { Models, Sprites };
+    Infantry3D infantry3d = Infantry3D::Models;
+    static const char* infantry3dName(Infantry3D v) { return v == Infantry3D::Sprites ? "sprites" : "models"; }
+    static Infantry3D infantry3dFrom(const std::string& v) {
+        return v == "sprites" || v == "sprite" || v == "original" ? Infantry3D::Sprites : Infantry3D::Models;
+    }
     // Graphics: 3D needs an installed OpenD2K 3D art pack (render::ArtPack::threeDPack); without one
     // the mode is not offered and a saved / --graphics 3d choice runs as Enhanced (App).
     static bool modelPackInstalled();
@@ -100,7 +112,8 @@ struct Settings {
     enum class GroundDetail { Off, Sparse, Dense };
     GroundDetail groundDetail = GroundDetail::Dense;
     // With Reimagined (docs/3d-mode.md "Dust haze"): wind-blown dust veils drifting across the map (render only, not
-    // part of a preset). settings.ini "dustHaze" on|off.
+    // part of a preset). Enhanced 2D: the veils' soft shadows drifting over the map (render/wind_layer.*;
+    // docs/enhanced-graphics.md "Dust haze and sand drift"). settings.ini "dustHaze" on|off.
     bool dustHaze = true;
     // With Reimagined + Modern effects (docs/3d-mode.md "Vehicle dust trails", "Placement dust ring"): dust behind
     // moving ground vehicles and round newly placed buildings, scaled by Effects intensity (render only, not part of
@@ -110,6 +123,10 @@ struct Settings {
     // a warm desert-sky haze - and a gentle bloom on the brightest sand (render only, not part of a preset).
     // settings.ini "aerialHaze" on|off.
     bool aerialHaze = true;
+    // With Reimagined (docs/3d-mode.md "Sand drift"): soft wind-driven sand drifting low over the open sand in passing
+    // gusts (render only, not part of a preset). Enhanced 2D: the same rare gusts over the open sand cells
+    // (render/wind_layer.*). settings.ini "sandDrift" on|off.
+    bool sandDrift = true;
     // With Reimagined (docs/3d-mode.md "World beyond the map"): a decorative, non-playable desert around the
     // battlefield instead of the black void, and a few cells of camera travel past the map's edges (render
     // only, not part of a preset). settings.ini "mapSurroundings" on|off.
@@ -126,8 +143,24 @@ struct Settings {
     // With Reimagined + Modern effects + 3D models (docs/3d-mode.md "Vehicle wrecks"): a destroyed ground vehicle's
     // model stays for a few seconds as a charred, burning hulk - turret blown off - then crumbles away; units
     // drive through it (render only: the unit is gone from the world as in the original; not part of a preset).
+    // Enhanced 2D with Modern effects (docs/enhanced-graphics.md "Vehicle wrecks"): the vehicle's last sprite frame
+    // stays as a charred hulk for the same few seconds, then fades (render/effects_hulks.cpp).
     // Off = the vehicle vanishes in its explosion as before. settings.ini "vehicleWrecks" on|off.
     bool vehicleWrecks = true;
+    // Headlights (not original; Enhanced 2D with Modern effects and Reimagined 3D; docs/3d-mode.md "Headlight beams"):
+    // Warm = the warm cones on the ground in front of the vehicles (the look before 2026-11-27, owner's choice:
+    // the default), Natural = soft cool-white beams with light shafts in the air and white-hot lamps. Both start at
+    // the models' lamp anchors. 3D Classic and Original keep the warm cones. Not part of a preset.
+    // settings.ini "headlights" (warm|natural); --headlights for one run.
+    enum class Headlights { Warm, Natural };
+    Headlights headlights = Headlights::Warm;
+    // 0.0.4: Natural is hidden (buggy, back in 0.0.5). settings.ini still keeps whatever was saved, but it only takes
+    // effect when this run flag is set by the development option --headlights natural (never saved).
+    bool headlightsNaturalDev = false;
+    static const char* headlightsName(Headlights v) { return v == Headlights::Natural ? "natural" : "warm"; }
+    static Headlights headlightsFrom(const std::string& v) {
+        return v == "natural" || v == "soft" ? Headlights::Natural : Headlights::Warm;
+    }
     // With Reimagined (docs/3d-mode.md "Photo terrain"): real photographed ground - the CC0 scans of the photo
     // terrain pack (artpacks/photo-terrain, tools/fetch_photo_terrain.py) - instead of the procedural ripples,
     // gravel, cracks and strata; the palette stays. Without the pack the procedural ground is drawn whatever this
@@ -173,6 +206,19 @@ struct Settings {
     Shroud shroud = Shroud::Soft;
     bool softShroud() const { return enhanced() && shroud == Shroud::Soft; }
     static const char* shroudName(Shroud v) { return v == Shroud::Soft ? "soft" : "classic"; }
+    // Enhanced / 3D only (docs/enhanced-graphics.md "Sandstorm shroud"; render/shroud_haze.hpp): what covers the
+    // unexplored ground - Black (the original's darkness) or Sandstorm (the Enhanced / 3D presets) (an opaque, slowly drifting haze of wind-blown
+    // dust, lit by the time of day; hides exactly what the black hides; the minimap / radar stay black). Enhanced 2D
+    // draws it with Shroud = Soft only; Graphics: Original is always black. settings.ini "shroudLook" black|sandstorm.
+    enum class ShroudLook { Black, Sandstorm };
+    ShroudLook shroudLook = ShroudLook::Sandstorm;  // the Enhanced / 3D presets' look (2026-11-27)
+    bool sandstormShroud() const { return enhanced() && shroudLook == ShroudLook::Sandstorm; }
+    static const char* shroudLookName(ShroudLook v) { return v == ShroudLook::Sandstorm ? "sandstorm" : "black"; }
+    // With the Sandstorm look (docs/enhanced-graphics.md "Storm lightning"; render/storm_lightning.hpp): now and then
+    // a soft flash deep inside the storm, far from everything explored - one smooth pulse under half a second, at
+    // most one every 8 s, of limited brightness; never a flicker. Off for anyone who would rather have no flashes at
+    // all. Render only. settings.ini "stormLightning" on|off.
+    bool stormLightning = true;
     // Enhanced only: when health bars are drawn (settings.ini "healthBars"). Buildings follow the
     // setting; units show theirs when selected, or always with Always.
     // Enhanced only (not original): the right-hand panel's background drawn translucent over the
@@ -260,7 +306,8 @@ struct Settings {
     static VSync vsyncFrom(const std::string& v) {
         return v == "off" || v == "0" ? VSync::Off : v == "adaptive" ? VSync::Adaptive : VSync::On;
     }
-    int fpsLimit = 0;
+    // Frame rate limit: -1 = Display refresh (default), 0 = Unlimited, else 30 / 60 / 120 / 144 / 240 fps.
+    int fpsLimit = -1;
     // Display adjustments (Enhanced / 3D only, render-only: the last colour pass of the frame,
     // render/hdr.hpp DisplayAdjust; Original stays byte-identical). Not part of a preset.
     // "brightness" / "contrast" / "saturation" -50..50 (0 = as rendered), "gamma" 80..140 (x100;
@@ -269,8 +316,9 @@ struct Settings {
     static constexpr int kMinDisplayAdjust = -50, kMaxDisplayAdjust = 50, kMinGamma = 80, kMaxGamma = 140;
     bool displayAdjusted() const { return brightness != 0 || contrast != 0 || gamma != 100 || saturation != 0; }
     void resetDisplayAdjust() { brightness = contrast = saturation = 0, gamma = 100; }
-    // Windows: the GPU backend for the next start ("gpuDriver" auto | vulkan | direct3d12; Auto = Vulkan
-    // first, Direct3D 12 without a Vulkan driver - render3d/gpu.cpp). The SDL_GPU_DRIVER variable wins.
+    // Windows: the GPU backend for the next start ("gpuDriver" auto | vulkan | direct3d12; Auto = Vulkan first,
+    // Direct3D 12 when no Vulkan device can be made - render3d/gpu.cpp; a start that did not finish makes the next
+    // one try the other, App::decideSafeMode). The SDL_GPU_DRIVER variable wins.
     std::string gpuDriver = "auto";
     enum class HealthBars { Selected, Damaged, Always };
     HealthBars healthBars = HealthBars::Selected;  // like the original
@@ -288,6 +336,16 @@ struct Settings {
     }
     static GroupNumbers groupNumbersFrom(const std::string& v) {
         return v == "off" ? GroupNumbers::Off : v == "selected" ? GroupNumbers::Selected : GroupNumbers::Always;
+    }
+    // Enhanced / 3D only (not original; ROADMAP 0.0.4 "Infantry size"): infantry drawn smaller or bigger - 80
+    // (GitHub issue #6: "infantry too big next to vehicles"), 100 (as the original), 125 or 150 percent - render only: sprites, 3D infantry models and billboards are scaled about the
+    // soldier's feet; selection boxes, health bars and picking follow; the simulation is untouched. Graphics:
+    // Original (and the classic view) always draws 100. Not part of a preset; default 125 (owner 2026-11-25).
+    // settings.ini "infantryScale" 80|100|125|150; --infantry-scale 0.8|1|1.25|1.5.
+    int infantryScale = 125;
+    static int infantryScaleFrom(const std::string& v) {
+        const std::string s = v.empty() ? v : (v.back() == 'x' || v.back() == '%') ? v.substr(0, v.size() - 1) : v;
+        return s == "125" || s == "1.25" ? 125 : s == "150" || s == "1.5" ? 150 : s == "80" || s == "0.8" ? 80 : 100;
     }
     // Graphics presets (Options -> Graphics; docs/enhanced-graphics.md "Presets"): one tap sets
     // every presentation value above to a known look. Original = graphics Original (the 1998
@@ -335,6 +393,7 @@ struct Settings {
         bool shadows3d;
         Effects effects;
         Shroud shroud;
+        ShroudLook shroudLook;
         HealthBars healthBars;
         PanelTransparency panelTransparency;
         ClassicView classicView;
@@ -353,7 +412,18 @@ struct Settings {
     // empty without a pref path.
     static std::string previewCacheDir();
     bool fullscreen = kTouchPlatform;  // iPad: always full screen
+    // "Resolution (fullscreen)" (GitHub issue #7; not part of a preset; settings.ini "fullscreenScale"): the share of the
+    // desktop's pixels per axis the game renders at in fullscreen (100 = the desktop's resolution, 75 / 67 / 50), scaled
+    // up to the display with linear filtering (SDL logical presentation). The UI is laid out for the lower resolution, so
+    // it gets bigger; every internal render target (3D scene, shroud haze, bloom...) follows the smaller size.
+    int fullscreenScale = 100;
+    static int fullscreenScaleFrom(int v) { return v >= 88 ? 100 : v >= 71 ? 75 : v >= 58 ? 67 : 50; }
+    static constexpr int kFullscreenScales[4] = {100, 75, 67, 50};
     float musicVolume = 0.35f; // 0..1
+    // Skirmish music: false = the original (arakatak.aud, looped all game), true = not original: after
+    // that track, a random other one of the house's list as in the campaign (music.hpp).
+    // settings.ini "musicShuffle".
+    bool musicShuffle = true;
     float soundVolume = 0.8f;  // 0..1
     // Original options (dune2000.ini [Options]; re/notes/timing.md):
     // GameSpeed 0..100 (default 75) picks the model tick rate (gameTicksPerSecond()),
@@ -410,6 +480,60 @@ struct Settings {
     // and fight what they meet. On in the Enhanced / 3D presets, off in Original (not part of the
     // preset match). settings.ini "attackMove".
     bool attackMove = false;
+    // "Right-drag keeps selection" (not original; Original controls only): ON = a right click deselects on
+    // the button RELEASE and only when the mouse did not move past the drag threshold, so a right-drag pan
+    // keeps the selection; OFF = deselect on the press as in the 1998 game. Not part of the preset match
+    // (ON in every preset). settings.ini "rightDragKeepsSelection".
+    bool rightDragKeepsSelection = true;
+    // "Scroll wheel / trackpad" (issue #9): what two-finger scrolling does. Auto tells the device per wheel event
+    // (render/scroll_input.hpp); Trackpad: scroll pans the map, pinch / right button held + scroll zooms; Mouse: the
+    // wheel zooms (the old behaviour). Input only, not part of the preset match. settings.ini "scrollDevice".
+    enum class ScrollDevice { Auto, Trackpad, Mouse };
+    ScrollDevice scrollDevice = ScrollDevice::Auto;
+    static const char* scrollDeviceName(ScrollDevice v) {
+        return v == ScrollDevice::Trackpad ? "trackpad" : v == ScrollDevice::Mouse ? "mouse" : "auto";
+    }
+    static ScrollDevice scrollDeviceFrom(const std::string& v) {
+        return v == "trackpad" ? ScrollDevice::Trackpad : v == "mouse" ? ScrollDevice::Mouse : ScrollDevice::Auto;
+    }
+    // Tactical pause (not original; docs/STATUS.md "Tactical pause"): Space (or the touch Pause
+    // button) stops the battle while every order, selection, build and placement still works; the
+    // orders wait in the world's order queue and run on the first tick after the resume. Single-player
+    // sessions only (there is no network play). On in the Enhanced / 3D presets, off in Original (not
+    // part of the preset match). settings.ini "tacticalPause".
+    bool tacticalPause = false;
+    // Announcer (not original; game/sound_system.hpp "Modern announcer"): Original = the 1998 speech queue exactly
+    // (a full ring drops the new line, so a BUILDREADY can be lost in a fight). Modern = "construction / unit /
+    // upgrade ready" lines are never dropped (they replace the newest waiting warning, else wait for a free slot)
+    // and a warning already waiting is not queued twice. Off in the Original preset, on in Enhanced / 3D (not part
+    // of the preset match). settings.ini "announcer=original|modern".
+    bool modernAnnouncer = false;
+    // Minimap without radar (not original; a controls option, not part of the preset match): what the radar box
+    // does while the radar is off (no outpost / low power, World::radarActive). Original = the house logo / "radar
+    // offline" screen that takes no clicks (exact 1998). Navigate (like the PS1 version) = a black box with only the
+    // camera rectangle (nothing revealed) and a left click / drag (touch: tap / drag) moves the camera; radar orders
+    // still need a working radar.
+    // Default Auto: Navigate when Graphics is Enhanced / 3D or on touch platforms (iPad / Android: no edge scrolling),
+    // Original when Graphics is Original on desktop. Decided live (minimapNavigates()).
+    // settings.ini "minimapWithoutRadar" (auto|original|navigate), --minimap-without-radar.
+    enum class MinimapNav { Auto, Original, Navigate };
+    MinimapNav minimapNav = MinimapNav::Auto;
+    bool minimapNavigates() const {
+        return minimapNav == MinimapNav::Navigate || (minimapNav == MinimapNav::Auto && (kTouchPlatform || graphics != Graphics::Original));
+    }
+    static MinimapNav minimapNavFrom(const std::string& v) {
+        return v == "navigate" ? MinimapNav::Navigate : v == "original" ? MinimapNav::Original : MinimapNav::Auto;
+    }
+    static const char* minimapNavName(MinimapNav n) {
+        return n == MinimapNav::Navigate ? "navigate" : n == MinimapNav::Original ? "original" : "auto";
+    }
+    // Wildlife (not original; render only - docs/enhanced-graphics.md "Wildlife", render/wildlife.*): a few small desert
+    // animals of our own design on the battlefield - jumping mice on the open sand that dart away and burrow when a
+    // unit comes near, a hawk or two circling high (drifting away from fighting), bats near the rock edges at dusk /
+    // night, scorpions by the rocks that scuttle into cracks. Never part of the simulation (no World objects, no game
+    // RNG, not saved); never on shrouded cells. Enhanced 2D and 3D. On in the Enhanced / 3D presets, off in Original
+    // (not part of the preset match). settings.ini "wildlife" on|off.
+    bool wildlife = false;
     // "Unit movement" (not original; game/modern_move.cpp, docs/modern-movement.md): a game rule
     // chosen per game - Original = the original's tile-by-tile MoveUnit (bit-exact), Modern =
     // free-angle driving with acceleration, smooth paths and group spreading for ground vehicles.
@@ -424,6 +548,10 @@ struct Settings {
     // stops (render only). On in the Enhanced / 3D presets, off in Original (the original
     // scrolling; not part of the preset match). settings.ini "smoothCamera".
     bool smoothCamera = false;
+    // Upgrade reminder (not original; render/command_panel.cpp): the whole UPGRADE button pulses softly while an
+    // upgrade can be started. On in the Enhanced / 3D presets, off in Original (the classic sidebar shows no pulse
+    // unless it is turned on there). Presentation only. settings.ini "upgradeReminder".
+    bool upgradeReminder = false;
     // Smooth driving (not original; docs/STATUS.md "Smooth driving", render/smooth_drive.hpp): ground
     // vehicles are drawn driving round the corners of their route (curves through the tile centres,
     // creeping round while the original turns in place), facing where they drive, their turrets
@@ -475,10 +603,11 @@ struct Settings {
     // The Russian AI voice set (Русский (AI); the ru-ai-voices download or tools/voice/gen_ru_ai.py): a folder holding GAMESFX/*.AUD
     // ("" = <pref path>/Voices/ru-ai). "aiVoicesDir".
     std::string aiVoicesDir;
-    // Russian text: the Fargus translation with OpenD2K's fixes (artpacks/lang/ru-fixes/Text.uib,
-    // docs/russian-translation-review.md) on top (true, default) or the Fargus text only.
-    // "russianTextFixes".
-    bool russianTextFixes = true;
+    // Russian text (formats/language.hpp RuText; docs/languages.md): "fixes" = the Fargus translation with OpenD2K's
+    // fixes on top (artpacks/lang/ru-fixes/Text.uib, docs/russian-translation-review.md; default), "fargus" = the
+    // Fargus text only, "opend2k" = OpenD2K's own Russian text (text_ru.tsv). Without a Fargus folder the text is
+    // always OpenD2K's. "russianText" (the old "russianTextFixes=0" reads as "fargus").
+    std::string russianText = "fixes";
     // Original graphics: the game resolution (the community high-res patch's GameWidth /
     // GameHeight): "auto" (largest integer scale with at least 640x400 game pixels, filling the
     // window), "native" (the window's pixel size at scale 1) or "WxH" (e.g. "1024x768"). The
@@ -530,9 +659,26 @@ struct Settings {
     // The original skirmish page's other values (Skirmish.uil): gNetUnitCount 0..10, gNetWorms
     // 0..3, gNetCrates, gNetPlayerColour 0..7, gNetPlayerName. skirmishDifficulty doubles as the
     // campaign's gDifficultyLevel (one global in the original, set by skill.uil too).
-    int skirmishUnits = 10, skirmishWorms = 1, skirmishColour = 0;
+    int skirmishUnits = 10, skirmishWorms = 0, skirmishColour = 0;  // worms Off, crates Off: the original's first-run gNetWorms / gNetCrates (both 0 until its saved options load)
+    // The player's free colour (the multiplayer lobby's colour picker, docs/multiplayer.md "Free colours"):
+    // 0x00RRGGBB; 0 = the preset skirmishColour above.
+    int customColour = 0;
     bool skirmishCrates = false;
     std::string playerName = "Player";
+    // Multiplayer page (docs/multiplayer.md Phase C): the last address joined, the host's port and mode
+    // (0 Versus, 1 Co-op skirmish, 2 Co-op mission).
+    std::string mpLastIp;
+    int mpPort = 47100, mpMode = 0;
+    // Internet play (docs/online-play.md): the online servers, one per region ("US=host:port,EU=...";
+    // empty = the built-in list net::defaultRegions(), not live until the owner deploys server/deploy), the
+    // hosting region ("" = automatic: the lowest ping), whether a hosted room is listed (public) or joined by
+    // its code only (private), the last room code joined, and "Connection: Always use server relay"
+    // (mpRelayOnly: no NAT punching, for players whose routers misbehave).
+    std::string mpRegion;
+    std::string mpServers;  // runtime only (--server): never read from or written to settings.ini; empty = the built-in regions
+    bool mpOnlinePublic = true;
+    std::string mpRoomCode;
+    bool mpRelayOnly = false;
 
     static constexpr int kMinGameSpeed = 0, kMaxGameSpeed = 100, kMinScrollRate = 4, kMaxScrollRate = 40;
     // Model ticks per second for GameSpeed (RecalcModelRate 0x45b610).
@@ -559,6 +705,7 @@ struct Settings {
     static std::string path();  // empty if SDL has no pref path
     static Settings load();
     bool save() const;
+    void write(std::ostream& out) const;  // the settings.ini text (save(); the safe start mode compares it)
 };
 
 }  // namespace d2k::platform

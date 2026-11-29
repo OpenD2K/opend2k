@@ -1,0 +1,80 @@
+# OpenD2K Russian term list (docs/languages.md "OpenD2K Russian text"). One fixed Russian term per game term,
+# used by text_ru.tsv and the briefings. Columns: term (English Dune vocabulary) <TAB> Russian <TAB> note.
+# Lines starting with '#' are comments. UTF-8.
+# --- Houses and factions ---
+House	Дом	"Дом Атрейдес", "Дом Харконнен", "Дом Ордос": the house name itself is not declined after "Дом".
+Atreides	Атрейдес	House name (singular label); people / army: "Атрейдесы", genitive plural "Атрейдесов" (book spelling).
+Harkonnen	Харконнен	House name; plural "Харконнены", genitive "Харконненов"; the Baron: "барон Харконнен".
+Ordos	Ордос	House name (game-only house); plural "Ордосы", genitive "Ордосов".
+Emperor	Император	Padishah Emperor; capitalised as a title. Imperial = "имперский".
+Sardaukar	сардаукары	Imperial troops; unit label capitalised "Сардаукар" (singular, as other unit names).
+Fremen	фримены	Book spelling (not "фремены"); unit label "Фримены".
+Smugglers	контрабандисты	Faction label "Контрабандисты".
+Mercenaries	наёмники	Faction label "Наёмники".
+Guild	Гильдия	The Spacing Guild; Starport trade.
+Bene Gesserit	Бене Гессерит	Book spelling.
+Mentat	ментат	Lower case in running text.
+# --- World ---
+Arrakis	Арракис	The planet.
+Dune	Дюна	The planet's popular name; also the game title in Russian text where needed.
+spice	пряность	Book term (melange = "меланж", used only as a synonym). Chosen over "спайс": standard in the Russian book editions; "спайс" only in fan/game jargon.
+Solaris	солярис	Currency; "1000 солярисов". Labels: "Солярисы".
+sietch	сиетч	Fremen cave settlement; "Сиетч Табр".
+erg	эрг	Sand sea in map names.
+sandworm	песчаный червь	Unit label "Песчаный червь"; Fremen name "Шаи-Хулуд".
+spice bloom	выброс пряности	Spice mound that bursts.
+Imperial Basin	Имперская котловина	Map region name.
+Shield Wall	Защитный Вал	Mountain range (book term).
+Ix / Ixian	Икс / иксианский	Planet of machines; "Исследовательский центр Икс".
+# --- Buildings ---
+Construction Yard	Стройплощадка	Short form for the sidebar; full form "строительная площадка" in prose.
+Concrete	Бетонная плита	Concrete slab; in prose "бетон", "бетонное основание".
+Wind Trap	Ветровая ловушка	Book term for the dew/wind trap; gives power and water.
+Refinery	Завод пряности	Spice refinery; short and clear in the sidebar (judgment call over "перерабатывающий завод").
+Silo	Хранилище	Spice silo.
+Barracks	Казармы
+Radar Outpost	Радарный пост	Label "Outpost" = "Радарный пост"; modified outpost = "Модифицированный пост".
+Light Factory	Завод лёгкой техники
+Heavy Factory	Завод тяжёлой техники
+High Tech Factory	Авиазавод	Builds aircraft (carryalls, ornithopters); judgment call over the long "высокотехнологичный завод".
+Starport	Космопорт
+Repair Pad	Ремонтная площадка
+Ix Research Center	Исследовательский центр Икс
+Palace	Дворец	"Дворец Атрейдес", "Дворец Императора".
+Wall	Стена
+Gun Turret	Пушечная башня
+Rocket Turret	Ракетная башня
+# --- Units ---
+Light Infantry	Лёгкая пехота
+Trooper	Ракетчик	Missile infantry; named by its weapon (judgment call over "штурмовик" / "солдат").
+Engineer	Инженер	Captures buildings.
+Saboteur	Диверсант
+Grenadier	Гренадер
+Thumper Infantry	Пехотинец с колотушкой	Thumper = "колотушка" (book term).
+Trike	Трайк
+Quad	Квадроцикл
+Raider	Рейдер	Ordos trike; stealth version "Рейдер-невидимка".
+Combat Tank	Боевой танк
+Siege Tank	Осадный танк
+Missile Tank	Ракетный танк
+Sonic Tank	Звуковой танк
+Devastator	Опустошитель	Translated name (judgment call over the transliteration "Девастатор").
+Deviator	Девиатор	Transliterated: "отклонитель" reads oddly; its gas turns enemy vehicles.
+Harvester	Комбайн	Spice harvester; book usage "комбайн" (judgment call over the game-jargon "харвестер").
+MCV	МСМ	Mobile Construction Vehicle = "мобильная строительная машина"; deploys into a construction yard.
+Carryall	Транспортник	Carrier aircraft (judgment call: books also use "керриол"; "транспортник" is clear in a game).
+Ornithopter	Орнитоптер	Book term; the airstrike power = "Авиаудар".
+Frigate	Фрегат	Guild frigate delivering Starport orders.
+Death Hand	Рука Смерти	Harkonnen missile: "ракета «Рука Смерти»".
+# --- Game terms ---
+mission	миссия
+briefing	брифинг	Menu label; in prose "задание".
+objective	задача	"Задача:" heads the goal line of a briefing.
+skirmish	схватка	"Схватка" for the skirmish mode.
+credits (money)	солярисы	The player's money is shown in solaris.
+power	энергия
+tech level	уровень технологий
+crates	ящики
+worms	черви
+shroud	туман войны	The unexplored map ("Неразведанная местность").
+stealth	невидимость

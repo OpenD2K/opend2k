@@ -1,0 +1,56 @@
+# opend2k-server: the OpenD2K online server (docs/online-play.md). Portable C++20, no SDL, no
+# other dependencies. Builds on its own (the Docker image: cmake -S server) or as part of the game
+# project, which also links the shared rendezvous protocol (common/) into its network library.
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(opend2k_server VERSION 1.0.0 LANGUAGES CXX)
+    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+        set(CMAKE_BUILD_TYPE Release)
+    endif()
+    enable_testing()
+    set(OPEND2K_SERVER_PROGRAM ON)
+else()
+    option(D2K_SERVER "Build opend2k-server (the online server) and its tests" ON)
+    enable_testing()  # (the parent enables it later; tests added before that would be dropped)
+    set(OPEND2K_SERVER_PROGRAM ${D2K_SERVER})
+endif()
+set(OPEND2K_SERVER_VERSION "1.0.0")
+
+function(opend2k_server_options t)
+    target_compile_features(${t} PUBLIC cxx_std_20)
+    if(MSVC)
+        target_compile_options(${t} PRIVATE /W4 /utf-8 /permissive-)
+        target_compile_definitions(${t} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(${t} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
+
+# The rendezvous protocol + the UDP socket, shared with the game (src/net/internet_transport.*).
+add_library(opend2k_rendezvous STATIC common/rendezvous.cpp common/udp_socket.cpp)
+target_include_directories(opend2k_rendezvous PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+opend2k_server_options(opend2k_rendezvous)
+if(WIN32)
+    target_link_libraries(opend2k_rendezvous PUBLIC ws2_32 iphlpapi)
+endif()
+
+if(OPEND2K_SERVER_PROGRAM)
+    add_library(opend2k_server_core STATIC src/server_core.cpp src/config.cpp src/stats.cpp)
+    target_link_libraries(opend2k_server_core PUBLIC opend2k_rendezvous)
+    target_compile_definitions(opend2k_server_core PUBLIC OPEND2K_SERVER_VERSION_STR="${OPEND2K_SERVER_VERSION}")
+    opend2k_server_options(opend2k_server_core)
+
+    add_executable(opend2k-server src/main.cpp)
+    target_link_libraries(opend2k-server PRIVATE opend2k_server_core)
+    opend2k_server_options(opend2k-server)
+
+    add_executable(server_test tests/server_test.cpp)
+    target_link_libraries(server_test PRIVATE opend2k_server_core)
+    opend2k_server_options(server_test)
+    add_test(NAME server_test COMMAND server_test)
+
+    include(GNUInstallDirs)
+    install(TARGETS opend2k-server RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()

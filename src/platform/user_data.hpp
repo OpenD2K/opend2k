@@ -30,6 +30,9 @@
 // to the app (beside the .app / the executable), or - when that is not writable (run from a DMG) -
 // <temp>/OpenD2K Data/. Nothing goes to the normal per-user folder. Without the folder nothing changes.
 
+#include "platform/safe_fs.hpp"
+#include "platform/user_dir_choice.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <cstdint>
@@ -49,20 +52,11 @@ inline std::string withSlash(std::string d) {
     if (!d.empty() && d.back() != '/' && d.back() != '\\') d += '/';
     return d;
 }
-inline bool writableDir(const std::filesystem::path& d) {
-    std::error_code ec;
-    std::filesystem::create_directories(d, ec);
-    if (!std::filesystem::is_directory(d, ec)) return false;
-    const std::filesystem::path probe = d / ".write-test";
-    { std::ofstream f(probe); if (!f) return false; f << "ok"; if (!f) return false; }
-    std::filesystem::remove(probe, ec);
-    return true;
-}
 // The folder that holds the app: the .app's parent on macOS, the executable's folder elsewhere.
 inline std::filesystem::path appContainerDir() {
     const char* base = SDL_GetBasePath();
     if (!base) return {};
-    std::filesystem::path p = std::filesystem::path(base).lexically_normal();
+    std::filesystem::path p = safefs::u8(base).lexically_normal();
     if (p.filename().empty()) p = p.parent_path();
     for (std::filesystem::path q = p; !q.empty() && q != q.parent_path(); q = q.parent_path())
         if (q.extension() == ".app") return q.parent_path();
@@ -180,6 +174,9 @@ inline const std::string& portableDir() {
         else if (const char* base = SDL_GetBasePath()) p = fs::path(base) / "portable";  // macOS: .../Contents/Resources/
         else return std::string();
         if (!fs::is_directory(p, ec)) return std::string();
+        // An EMPTY portable/ folder (no D2K_PORTABLE_DIR) is the "store user data next to the exe" marker, not content.
+        if (!(SDL_getenv("D2K_PORTABLE_DIR") && *SDL_getenv("D2K_PORTABLE_DIR")) && fs::directory_iterator(p, ec) == fs::directory_iterator())
+            return std::string();
         const std::string d = user_data_detail::withSlash(p.lexically_normal().string());
         SDL_Log("Portable mode: read-only content in %s", d.c_str());
         return d;
@@ -230,24 +227,81 @@ inline const std::string& portableWritableDir() {
     return dir;
 }
 
+namespace user_data_detail {
+inline std::string& cliUserDir() {
+    static std::string d;
+    return d;
+}
+// Windows 7: the 8.3 short form (ASCII) of an existing folder whose path has letters the ANSI code page cannot
+// carry; anything else is returned as it is. Keeps the trailing separator.
+inline std::string asciiSafeDir(const std::string& dir) {
+#if defined(_WIN32)
+    if (!needsAsciiPath(dir, GetACP() == CP_UTF8)) return dir;
+    std::string trimmed = dir;
+    while (trimmed.size() > 3 && (trimmed.back() == '/' || trimmed.back() == '\\')) trimmed.pop_back();
+    const int wn = MultiByteToWideChar(CP_UTF8, 0, trimmed.c_str(), -1, nullptr, 0);
+    if (wn <= 1) return dir;
+    std::wstring w(static_cast<std::size_t>(wn), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, trimmed.c_str(), -1, w.data(), wn);
+    w.resize(static_cast<std::size_t>(wn) - 1);
+    std::wstring shortW(MAX_PATH * 4, L'\0');
+    const DWORD n = GetShortPathNameW(w.c_str(), shortW.data(), static_cast<DWORD>(shortW.size()));
+    if (n == 0 || n >= shortW.size()) {
+        SDL_Log("User data: %s has non-ASCII letters and no short (8.3) name; Windows without the UTF-8 code page may not reach it", dir.c_str());
+        return dir;
+    }
+    shortW.resize(n);
+    std::string out(static_cast<std::size_t>(n) * 4, '\0');
+    const int bn = WideCharToMultiByte(CP_UTF8, 0, shortW.c_str(), static_cast<int>(n), out.data(), static_cast<int>(out.size()), nullptr, nullptr);
+    if (bn <= 0) return dir;
+    out.resize(static_cast<std::size_t>(bn));
+    if (needsAsciiPath(out, false)) return dir;  // 8.3 names switched off for this volume
+    SDL_Log("User data: using the short path %s for %s (this Windows has no UTF-8 code page)", out.c_str(), dir.c_str());
+    return withSlash(out);
+#else
+    return dir;
+#endif
+}
+}  // namespace user_data_detail
+
+// --user-dir <folder> (platform/options.cpp): must be set before the first prefPath() call.
+inline void setUserDir(const std::string& dir) {
+    namespace fs = std::filesystem;
+    if (dir.empty()) return;
+    std::error_code ec;
+    const fs::path abs = fs::absolute(safefs::u8(dir), ec);
+    user_data_detail::cliUserDir() = safefs::toUtf8(ec ? safefs::u8(dir) : abs);
+}
+
 // The folder with a trailing separator, created if needed; "" when SDL has none.
 // Tests: D2K_PREF_DIR=<folder> uses that folder instead (settings.ini, saves, previews...; a fresh
 // folder = a new player; it also wins over portable mode). The art pack folder (render::ArtPack::userDir) has its own --artpack-dir.
 inline std::string prefPath() {
     if (const char* env = SDL_getenv("D2K_PREF_DIR"); env && *env) {
         std::string d = env;
-        SDL_CreateDirectory(d.c_str());
+        safefs::ensureDir(safefs::u8(d));
         if (d.back() != '/' && d.back() != '\\') d += '/';
         return d;
     }
-    if (isPortable()) return portableWritableDir();
     static const std::string s = [] {
+        const UserDirChoice c = chooseUserDir("", user_data_detail::cliUserDir(), user_data_detail::appContainerDir());
+        if (c.source != UserDirSource::System) {
+            const char* what = c.source == UserDirSource::CommandLine ? "--user-dir" : "portable marker";
+            std::string why;
+            if (user_data_detail::writableDir(c.dir)) {
+                SDL_Log("User data: %s -> %s", what, safefs::toUtf8(c.dir).c_str());
+                return user_data_detail::asciiSafeDir(user_data_detail::withSlash(safefs::toUtf8(c.dir)));
+            }
+            SDL_Log("User data: %s %s is not usable (cannot create or write there); using the normal folder instead", what,
+                    safefs::toUtf8(c.dir).c_str());
+        }
+        if (isPortable()) return portableWritableDir();
         std::string d;
         if (char* p = SDL_GetPrefPath(kPrefOrg, kPrefApp)) {
             d = p;
             SDL_free(p);
         }
-        return d.empty() ? d : user_data_detail::migrateOldPrefFolder(d);
+        return d.empty() ? d : user_data_detail::migrateOldPrefFolder(user_data_detail::asciiSafeDir(d));
     }();
     return s;
 }

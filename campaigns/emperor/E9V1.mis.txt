@@ -1,0 +1,361 @@
+# The Hidden Hand, mission 9 "The Lion Throne"  (docs/emperor-campaign.md, sheet 11.6)
+# Runs on our own map E9V1.MAP (100x110, BLOXBGBS, built from E9V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# The finale, from the other chair: a full Imperial base round the palace in the middle of the map,
+# four enemy bases round it (Harkonnen main base north-east with the Baron's palace, Harkonnen forward
+# base east, Atreides north-west with the Duke's palace, Ordos south-west without one). Three acts:
+# the stand (the mission clock counts 20:00; hunting parties from 2000, the bases marching from 5000,
+# 8000, 10000 and 14000; Death Hand from 10000, air strikes from 12000; all three of our channels
+# feed the defence: Sardaukar by carryall, the Guild's list at the port, the barracks under the
+# palace), the assault (at 0:00 every computer player marches at once with everything outside its
+# home guard and three heavy parties land on the three ways up), the counter-attack (the Guild's last
+# lift at 37500, the last Sardaukar at 60000; then the player destroys four bases with what his
+# refineries pay for). The palace must stand. The last word is the epilogue line, 450 ticks before
+# the win.
+# Balance band: original mission 9 (docs/emperor-campaign.md 5.1); references A9V1 / A9V2 / H9V2 (11.2).
+
+format extended
+tileset BLOXBGBS TILEATR3
+timer 30000                      # the mission clock: 20:00 until the Houses strike together
+
+side 0 house=Atreides    tech=8 credits=8000     # Atreides (north-west), with the Duke's palace
+side 1 house=Harkonnen   tech=8 credits=10000    # Harkonnen main base (north-east), the Baron's palace
+side 2 house=Ordos       tech=8 credits=6000     # Ordos (south-west), no palace
+side 3 house=Emperor     tech=8 credits=7000     # the player
+side 4 house=Harkonnen   tech=8 credits=5000     # Harkonnen forward base (east)
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A A A E A E E E
+diplomacy 1 = A A A E A E E E
+diplomacy 2 = A A A E A E E E
+diplomacy 3 = E E E A E E E E
+diplomacy 4 = A A A E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Computer players (values after the probe, 11.6 "As built"). Band 9: first attack 5000-24000, between attacks 4000-8000, unit build rate
+# 500-900, attack strength 30-100 %; the big bases buy at their starports. A small home guard
+# (GuardGroupSize 250 / 300 for the two big bases: with the default 1000 every new unit joins the
+# guard and the marches leave empty, 10.6); a march takes its share of the units built since the
+# last one (10.8). No computer side builds an engineer, a thumper, a harvester (their own rule
+# replaces those), an MCV, a carryall, an ornithopter, Fremen, a saboteur or a Death Hand (palace
+# weapons come from DoSpecialWeapons).
+ai 4        # Harkonnen forward base: the nearest, the first to march (its first "march" at 5000 is empty)
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 5000
+    TimeBetweenBuildingAttacks = 4500
+    AttackBuildingStrength = 70
+    UnitBuildRate = 800
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[18] = 0       # wall
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[39] = 8       # silo
+    AttackBuildingPriority[45] = 28      # Imperial heavy factory
+    AttackBuildingPriority[47] = 18      # starport
+    AttackBuildingPriority[51] = 5       # repair pad
+    AttackBuildingPriority[54] = 8       # research centre
+    AttackBuildingPriority[59] = 60      # the Imperial palace
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+ai 0        # Atreides: air strike and Fremen not before 12000. No starport buying (its frigates land as
+            # hunters at our walls: with them the Atreides alone razed the palace by 16000-20000, 11.6 "As built")
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 300
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 18000
+    TimeBetweenBuildingAttacks = 6000
+    AttackBuildingStrength = 60
+    UnitBuildRate = 750
+    RebuildBuildings = 1
+    SpecialWeaponDelay = 12000
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[59] = 60
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    UnitBuildPriority[16] = 2            # sonic tanks
+end
+ai 2        # Ordos: deviators first
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 12000
+    TimeBetweenBuildingAttacks = 7000
+    AttackBuildingStrength = 60
+    UnitBuildRate = 850
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[59] = 60
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    UnitBuildPriority[14] = 3            # deviators
+    UnitBuildPriority[11] = 2            # Ordos combat tanks
+end
+ai 1        # Harkonnen main base: buys at its starport, Devastators; the Death Hand not before
+            # 10000; the palace above our yard (the Baron wants the throne). First march at the band's
+            # latest (24000 x the random factor: 24000-30000), so it meets the joint assault
+    Enabled = 1
+    BuyUnits = 1
+    GuardBase = 1
+    GuardGroupSize = 300
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 24000
+    TimeBetweenBuildingAttacks = 6000
+    AttackBuildingStrength = 60
+    UnitBuildRate = 700
+    RebuildBuildings = 1
+    SpecialWeaponDelay = 10000
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[59] = 150     # the Imperial palace
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    UnitBuildPriority[17] = 2            # Devastators
+end
+
+
+condition t1        Timer op== ticks=1
+condition t10       Timer op== ticks=10
+condition t100      Timer op== ticks=100
+condition t4000     Timer op== ticks=4000
+condition t12000    Timer op== ticks=12000
+condition t20000    Timer op== ticks=20000
+condition t24000    Timer op== ticks=24000
+condition t36000    Timer op== ticks=36000
+condition t60000    Timer op== ticks=60000
+condition palace    BuildingExists side=3 building=palace_imperial
+condition port      BuildingExists side=3 building=starport_h
+condition guard     Interval first=5000 every=5000 runs=8
+condition five      Timer op== ticks=22500
+condition assault   Timer op== ticks=30000
+condition calm      Timer op== ticks=33000
+condition lift      Timer op== ticks=37500
+condition late      Timer op== ticks=100000
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+condition h1_base   BaseDestroyed side=1
+condition h1_units  UnitsDestroyed side=1
+condition h4_base   BaseDestroyed side=4
+condition h4_units  UnitsDestroyed side=4
+condition a_base    BaseDestroyed side=0
+condition a_units   UnitsDestroyed side=0
+condition o_base    BaseDestroyed side=2
+condition o_units   UnitsDestroyed side=2
+condition done      Flag
+condition bow       Timer inactive=1 op== ticks=450     # started by Activate Timer when the fourth House is gone
+# the enemy hunting parties (band 9: 7-14 lists, 7520-25770, the first at 1000-5500, the last up to 75000)
+condition d1        Timer op== ticks=2000
+condition d2        Timer op== ticks=4500
+condition d3        Timer op== ticks=7000
+condition d4        Timer op== ticks=10000
+condition d5        Timer op== ticks=13500
+condition d6        Timer op== ticks=17000
+condition d7        Timer op== ticks=50000
+condition d8        Timer op== ticks=55000
+condition d9        Timer op== ticks=62000
+
+# Tick 1: the view on the palace. The computer sides start with their barracks, light and heavy
+# factories and yards upgraded (troopers, quads, siege and missile tanks, rocket turrets rebuilt);
+# the Atreides high-tech factory too (the air strike).
+event ChangeViewport      if t1 at=48,53
+event SetBuildingUpgrades if t1 side=0 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=11 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=0 op=set value=1
+event ShowMessage         if t100 duration=600 text=9901
+
+# Tick 10: the Guild's list. Sardaukar take the trike's slot (0), three in stock at the template
+# price; two more at 12000, 24000 and 36000, never more than five.
+event ChangeStarportUnit if t10 side=3 slot=0 unit=sardaukar
+event SetStarportCost    if t10 side=3 unit=sardaukar default=1
+event SetStarportStock   if t10 side=3 unit=sardaukar op=set value=3
+event SetStarportStock   if t12000 port side=3 unit=sardaukar op=add value=2
+event SetStarportStock   if t12000 port side=3 unit=sardaukar op=cap value=5
+event ShowMessage        if t12000 port duration=500 text=9904
+event SetStarportStock   if t24000 port side=3 unit=sardaukar op=add value=2
+event SetStarportStock   if t24000 port side=3 unit=sardaukar op=cap value=5
+event ShowMessage        if t24000 port duration=500 text=9904
+event SetStarportStock   if t36000 port side=3 unit=sardaukar op=add value=2
+event SetStarportStock   if t36000 port side=3 unit=sardaukar op=cap value=5
+event ShowMessage        if t36000 port duration=500 text=9904
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=60,49 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# Our Sardaukar by carryall, into the palace court, while the palace stands: 5 at 4000, the palace
+# guard (3) every 5000 from 5000 to 40000, 6 at 20000, the last companies (8) at 60000.
+event Reinforcement if t4000 palace side=3 at=56,58 units=sardaukar*5
+event ShowMessage   if t4000 palace duration=500 text=9902
+event Reinforcement if guard palace side=3 at=56,58 units=sardaukar*3
+event Reinforcement if t20000 palace side=3 at=56,58 units=sardaukar*6
+event ShowMessage   if t20000 palace duration=500 text=9902
+event Reinforcement if t60000 palace side=3 at=56,58 units=sardaukar*8
+event ShowMessage   if t60000 palace duration=600 text=9912
+
+# Enemy hunting parties on the approaches: e below the east slope, x on the western sand, s below
+# the south-west ramp, n off the north ramp. Never on the plateau, never on spice.
+event Reinforcement if d1 side=4 at=70,58 deploy=attack units=trike*2,trooper*4
+event ShowMessage   if d1 duration=500 text=9903
+event Reinforcement if d2 side=0 at=31,61 deploy=attack units=quad*2,light_infantry*4
+event Reinforcement if d3 side=2 at=37,70 deploy=attack units=raider*3,trooper*3
+event ShowMessage   if d3 duration=500 text=9903
+event Reinforcement if d4 side=1 at=52,38 deploy=attack units=combat_tank_h*2,missile_tank
+event Reinforcement if d5 side=0 at=31,61 deploy=attack units=combat_tank_a*2,trooper*3
+event ShowMessage   if d5 duration=500 text=9903
+event Reinforcement if d6 side=2 at=37,70 deploy=attack units=combat_tank_o*2,deviator
+event Reinforcement if d7 side=1 at=70,58 deploy=attack units=combat_tank_h*4
+event ShowMessage   if d7 duration=500 text=9903
+event Reinforcement if d8 side=0 at=31,61 deploy=attack units=sonic_tank*2
+event Reinforcement if d9 side=2 at=37,70 deploy=attack units=quad*2,combat_tank_o*2
+event ShowMessage   if d9 duration=500 text=9903
+
+# Five minutes to go; then the joint assault: three heavy parties land on the three ways up, and
+# every House marches 200 / 400 / 600 / 900 ticks later with all it has outside its home guard
+# (strength 100 %, attack countdown 0xf18). At 33000 the strengths go back to the sheet's.
+event ShowMessage   if five duration=600 text=9905
+event ShowMessage   if assault duration=800 text=9906
+event PlayMusic     if assault data=534f4c44415050522e415544                    # "SOLDAPPR.AUD"
+event Reinforcement if assault side=1 at=52,38 deploy=attack units=devastator,combat_tank_h,siege_tank
+event Reinforcement if assault side=0 at=31,61 deploy=attack units=sonic_tank,combat_tank_a*2,trooper*3
+event Reinforcement if assault side=2 at=37,70 deploy=attack units=deviator,combat_tank_o*2,siege_tank
+event SetAIProperty if assault side=4 amount=0 value=100 data=003d0f0000         # strength (byte 0xf3d)
+event SetAIProperty if assault side=4 amount=2 value=200 data=00180f0000         # march countdown (0xf18)
+event SetAIProperty if assault side=0 amount=0 value=100 data=003d0f0000
+event SetAIProperty if assault side=0 amount=2 value=400 data=00180f0000
+event SetAIProperty if assault side=2 amount=0 value=100 data=003d0f0000
+event SetAIProperty if assault side=2 amount=2 value=600 data=00180f0000
+event SetAIProperty if assault side=1 amount=0 value=100 data=003d0f0000
+event SetAIProperty if assault side=1 amount=2 value=900 data=00180f0000
+event SetAIProperty if calm side=4 amount=0 value=70 data=003d0f0000
+event SetAIProperty if calm side=0 amount=0 value=60 data=003d0f0000
+event SetAIProperty if calm side=2 amount=0 value=60 data=003d0f0000
+event SetAIProperty if calm side=1 amount=0 value=60 data=003d0f0000
+
+# The turn of the tide (by the clock): the Guild's last lift if our port stands.
+event ShowMessage      if lift duration=600 text=9907
+event StarportDelivery if lift port side=3 units=combat_tank_h*4,siege_tank*2,missile_tank*2,sardaukar*4
+event ShowMessage      if lift port duration=600 text=9908
+
+# The soft cap of the late originals: whoever is left builds at the fastest rate from 100000.
+event SetBuildRate if late side=0 op=set value=400
+event SetBuildRate if late side=1 op=set value=400
+event SetBuildRate if late side=2 op=set value=400
+event SetBuildRate if late side=4 op=set value=400
+
+# Houses gone: the last units come out to die; a word for each House when nothing of it is left.
+event Berserk     if h1_base h4_base side=1 once
+event Berserk     if h1_base h4_base side=4 once
+event Berserk     if a_base side=0 once
+event Berserk     if o_base side=2 once
+event ShowMessage if o_base o_units duration=500 text=9909 once
+event ShowMessage if a_base a_units duration=500 text=9910 once
+event ShowMessage if h1_base h1_units h4_base h4_units duration=500 text=9911 once
+
+# The end: the last word, then the win 450 ticks later (11.7: the epilogue line).
+event ShowMessage   if h1_base h1_units h4_base h4_units a_base a_units o_base o_units !done duration=1200 text=9913
+event ActivateTimer if h1_base h1_units h4_base h4_units a_base a_units o_base o_units !done timer=bow
+event SetFlag       if h1_base h1_units h4_base h4_units a_base a_units o_base o_units !done flag=done value=1
+event Win           if bow done
+
+# Lose: the palace destroyed, at any time; or nothing of ours left.
+event ShowMessage   if !palace duration=600 text=9914 once
+event Lose          if !palace
+event Lose          if my_base my_units

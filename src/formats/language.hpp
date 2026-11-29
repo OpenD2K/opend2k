@@ -15,6 +15,9 @@
 //     Only text, fonts, art, speech and movies are used — never its old bin/ rules or maps.
 //   Russian (PS1) — speech and cutscenes from the Russian PS1 disc image (formats/ps1_sound.hpp,
 //     formats/ps1_str.hpp); text from the translation folder (the PS1 disc has only 192 strings).
+//   Russian text "OpenD2K" — OpenD2K's own Russian text (assets/lang/ru/text_ru.tsv, UTF-8 key -> value, shipped
+//     with the ru-ai voices download): overlaid by key on the English Text.UIB. Used with no translation folder
+//     (and when chosen); it has no fonts, so Graphics: Original without the Fargus bitmap fonts shows English.
 //   Russian (AI) — the Russian text as Russian (translation), the speech from OpenD2K's generated AI
 //     voice set (the optional ru-ai-voices download, or tools/voice/gen_ru_ai.py: <pref path>/Voices/ru-ai/GAMESFX/*.AUD, PC
 //     names; docs/ai-voices.md), lines it lacks in English; the translation's Russian-dubbed movies.
@@ -47,6 +50,9 @@ const char* englishName(Id id);                // ASCII: "French", "Russian (PS1
 int codepageOf(Id textLanguage);               // 1252 or 1251
 // The Russian languages: their text is the translation's (Fargus, + the fixes overlay).
 bool isRussian(Id id);
+// The file-name suffix of OpenD2K's own localized texts (campaigns/<name>/E1V1.<suffix>.ini): "" for English, "fr", "de", "es",
+// "ru" (all the Russian languages). docs/campaign-localization.md.
+const char* campaignSuffix(Id id);
 // The name as bytes for a font of `codepage`: the native name when it can be written in it,
 // else the English one ("Русский (PS1)" in CP1251; "Russian (PS1)" for a Latin font).
 // `brief`: a shorter native name for narrow rows ("Русский (AI)" for "Русский (AI, оригинальные голоса)").
@@ -89,6 +95,34 @@ std::string forBitmapFont(const std::string& s, int cp);
 int detectCodepage(const StringTable& t);
 void recodeValues(StringTable& t, int from, int to);
 
+// ---- OpenD2K's own Russian text ----------------------------------------------------------
+// Which Russian text the Russian entries use: the translation's (Fargus) text alone, with OpenD2K's fixes overlay,
+// or OpenD2K's own text (text_ru.tsv over the English Text.UIB). Missing sources fall back (resolve()).
+enum class RuText { Fargus, Fixes, OpenD2K };
+const char* ruTextCode(RuText t);                        // settings value: "fargus", "fixes", "opend2k"
+std::optional<RuText> ruTextFromCode(const std::string& code);
+
+// text_ru.tsv: UTF-8 lines "key<TAB>value"; '#' starts a comment line; "key#n" = only the n-th occurrence (1-based)
+// of a repeated key (CreditEntry), a plain key = every occurrence. Lines without a tab are ignored.
+struct OwnText {
+    struct Entry {
+        std::string key;
+        int occurrence = 0;  // 0 = every occurrence
+        std::string value;   // UTF-8
+    };
+    std::vector<Entry> entries;
+};
+OwnText parseOwnText(const std::string& utf8);
+// `english` (the English Text.UIB, values already in `codepage`) with our values converted to `codepage`. Keeps the
+// table's order and size (mission messages index into it); keys we do not list, and keys the table lacks, are left
+// as they are (nothing is appended).
+StringTable applyOwnText(const StringTable& english, const OwnText& own, int codepage);
+
+// Whether the bitmap fonts in use can draw Cyrillic (the Fargus fonts). Without them, CP1251 text drawn with a bitmap
+// font is transliterated to Latin letters (render/text.cpp), never shown as Latin-1 accents. Set with the language.
+bool bitmapFontsCyrillic();
+void setBitmapFontsCyrillic(bool on);
+
 // ---- sources -----------------------------------------------------------------------------
 // The parts found in a Russian translation folder (formats/language.cpp scanTranslation):
 struct Translation {
@@ -111,6 +145,7 @@ struct Sources {
     Translation translation;       // Russian PC translation (may be empty)
     std::string ruFixesDir;        // OpenD2K's Russian text fixes (a folder with Text.uib, CP1251) applied
                                    // over the translation's text ("" = none; findRuFixes)
+    std::string ruOwnText;         // OpenD2K's own Russian text (text_ru.tsv, "" = none; platform findOwnRuText)
     std::string ps1Image;          // PS1 disc image (.cue/.bin; "" = none)
     bool ps1Russian = false;       // the image is the Russian PS1 disc with speech banks
     std::string aiVoicesRoot;      // where the Russian AI voices are looked for (shown in hints; may not exist)
@@ -129,7 +164,10 @@ Availability availability(Id id, const Sources& s);
 // The files of one selection (text / voices / cutscenes may come from different languages).
 struct Selection {
     Id text = Id::English, voices = Id::English, movies = Id::English;
-    bool ruTextFixes = true;  // Russian text: Fargus + the fixes overlay (Sources::ruFixesDir) / Fargus only
+    RuText ruText = RuText::Fixes;  // Russian text: Fargus / Fargus + the fixes overlay (Sources::ruFixesDir) / OpenD2K's
+    // Graphics: Original (only bitmap fonts draw text): OpenD2K's Russian text without a Cyrillic bitmap font (no
+    // Fargus fonts) falls back to English there.
+    bool bitmapFontsOnly = false;
 };
 
 struct Resolved {
@@ -139,6 +177,9 @@ struct Resolved {
     std::string textUib;     // "" = the base Text.UIB only
     std::string textOverlayUib;  // applied over textUib by key before the merge ("" = none): the
                                  // Russian text fixes (docs/russian-translation-review.md)
+    std::string ownTextTsv;  // OpenD2K's own Russian text (text_ru.tsv) instead of textUib ("" = none)
+    RuText ruText = RuText::Fixes;  // the Russian text actually used (when sel.text is Russian)
+    bool bitmapCyrillic = false;    // the bitmap fonts have Cyrillic glyphs (the Fargus fonts)
     std::string fontFnt, fontColFnt, fontBin;  // "" = the data folder's FONT.FNT / FONTCOL.FNT / bin/FONT.BIN
     std::string uiR16;       // ui_<lng>.r16 ("" = UI_ENG.R16)
     std::string uiGfxDir;    // folder searched before data/UI_GFX (Russian title / button art)

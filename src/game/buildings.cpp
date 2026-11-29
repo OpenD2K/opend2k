@@ -68,10 +68,11 @@ void World::buildingFireAt(Building& b, int tx, int ty, int targetSide, int targ
         if (e >= 0) sides_[b.side].explosions[e].frame = b.facing;
     }
     playSound(weapon(w).firingSound, static_cast<int>((ox & 0xffff) >> 5), static_cast<int>((oy & 0xffff) >> 5));
-    if (targetSide == mySide_) {
+    if (isHuman(targetSide)) {  // (the original: targetSide == MySideID) revealed to the attacked player
         const int cx = static_cast<int>((ox & 0xffff) >> 5) & 0xff, cy = static_cast<int>((oy & 0xffff) >> 5) & 0xff;
-        if (inBounds(cx, cy)) cell(cx, cy).shroud = 0;
-        updateShroudInRegion(cx - 2, cy - 2, cx + 2, cy + 2);  // UpdateShroudInRegion 0x44cd10
+        ShroudRef sh = shroudRef(targetSide);
+        if (sh && inBounds(cx, cy)) sh.at(static_cast<std::size_t>(cy) * width_ + cx) = 0;
+        updateShroudInRegionOf(targetSide, cx - 2, cy - 2, cx + 2, cy + 2);  // UpdateShroudInRegion 0x44cd10
     }
     if (kind != 1) {
         targetSide = -1;

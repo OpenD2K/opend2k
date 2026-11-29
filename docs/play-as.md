@@ -67,7 +67,8 @@ Progress: a mission played as another side does not advance the campaign or comm
 `playAsOptions(dataDir, map)` (game_data.cpp): the mission's own side first, then every side that
 starts with units or buildings in the map's special layer (`game::sideObjectCounts`, the same
 decoding as buildScenario), the Sandworm house (7) excluded. A side that only arrives through
-reinforcement events is not offered. Missions with one side show no choice.
+reinforcement events is not offered. Missions with one side show no choice. OpenD2K's own missions
+(the `campaigns/` folder shipped with the app) show none either: they are written for one seat.
 
 ## UI
 - Enhanced briefing page (campaign mission list, custom missions, community campaign missions):

@@ -6,7 +6,7 @@
 //   { "format": 1, "name": "opend2k-redesign", "title": "OpenD2K redesign pack",
 //     "version": "0.0.1", "file": "OpenD2K-redesign-pack-0.0.1.zip", "size": 612345678,
 //     "sha256": "<64 hex>", "urls": ["https://github.com/OpenD2K/opend2k/releases/download/v0.0.1/..."],
-//     "min_engine": "0.0.1", "licence": "cc-by-sa-4.0", "contains": ["art", "models"] }
+//     "min_engine": "0.0.1", "licence": "cc-by-nc-sa-4.0", "contains": ["art", "models"] }
 //
 // "urls" may be empty or relative: then "file" (or the relative url) is resolved against the
 // manifest's own URL. The zip holds one folder <name>/ with pack.ini (artpacks/<name>/ also

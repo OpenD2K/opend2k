@@ -5,6 +5,7 @@
 // player presses a Download button.
 
 #include "platform/artpack_download.hpp"
+#include "platform/pointer.hpp"
 #include "platform/community_menu.hpp"
 #include "platform/data_dir.hpp"
 #include "platform/game_options.hpp"
@@ -53,6 +54,11 @@ InstalledArtPack installedCached(const std::string& name) {
     }
     if (cached.name != name || gen != render::ArtPack::generation() || now - at > 2000) {
         cached = ArtPackDownloader::installed(name);
+        // A manifest naming another pack than the one on disk (renamed folder, hand copy): the main pack still counts.
+        if (!cached.installed && name != kArtPackName) {
+            const InstalledArtPack main = ArtPackDownloader::installed(kArtPackName);
+            if (main.installed) cached = main;
+        }
         gen = render::ArtPack::generation();
         at = now;
     }
@@ -111,6 +117,7 @@ bool updateAvailable(const ArtPackDownloader::Status& s, const InstalledArtPack&
 }
 
 std::string licenceLabel(const std::string& l) {
+    if (l == "cc-by-nc-sa-4.0") return "CC BY-NC-SA 4.0";
     if (l == "cc-by-sa-4.0") return "CC BY-SA 4.0";
     if (l == "gpl-3.0-or-later") return "GPL-3.0-or-later";
     if (l == "cc0-1.0") return "CC0";
@@ -234,7 +241,7 @@ bool Menu::openArtPackPreview(const std::string& name) {
     m.title = "OpenD2K redesign pack";
     m.version = "0.0.1";
     m.size = 612'400'000;
-    m.licence = "cc-by-sa-4.0";
+    m.licence = "cc-by-nc-sa-4.0";
     m.sha256 = std::string(64, '0');
     for (const auto& [n, t, sz] : {std::tuple{"models-reimagined", "3D Reimagined models", 355'000'000ull},
                                    std::tuple{"photo-terrain", "Photo terrain", 78'000'000ull},
@@ -255,7 +262,7 @@ bool Menu::openArtPackPreview(const std::string& name) {
         e.description = "Russian voices created with AI, similar to the original (unofficial fan work). Russian text needs your own Russian translation, else the text stays English.";
         e.version = "0.0.3";
         e.size = 4'900'000;
-        e.licence = "cc-by-sa-4.0";
+        e.licence = "cc-by-nc-sa-4.0";
         e.sha256 = m.sha256;
         e.isExtra = true;
         e.install = formats::kInstallAiVoices;
@@ -342,6 +349,8 @@ MenuResult Menu::pageArtPack() {
                           : std::string(tr("not installed")),
            y, inst.installed ? theme::kText : theme::kDim, ts, vx);
     y += lineH;
+    if (!inst.installed && !inst.hint.empty())  // a hand install in the wrong folder: what to fix
+        y += ui_.wrapped(inst.hint, st_.r(x, y, w, 60), Colour{230, 190, 110, 255}, small) / st_.s + 6;
     textAt(tr("Latest"), y, theme::kDim, ts);
     std::string latest;
     if (s.haveManifest) {
@@ -475,7 +484,10 @@ MenuResult Menu::pageArtPack() {
             std::string what = e.title + ", " + formatBytes(e.size);
             if (!e.licence.empty()) what += ", " + licenceLabel(e.licence);
             textAt(ui_.ellipsize(what, st_.r(0, 0, w - 190, 0).w, small), y + 2, theme::kText, small);
-            if (const SDL_FRect hr = st_.r(x, y, w - 90, rowH); !e.description.empty() && ui_.mouseX() >= hr.x && ui_.mouseX() < hr.x + hr.w &&
+            if (const SDL_FRect hr = st_.r(x, y, w - 90, rowH); !ei.installed && !ei.hint.empty() && ui_.mouseX() >= hr.x &&
+                ui_.mouseX() < hr.x + hr.w && ui_.mouseY() >= hr.y && ui_.mouseY() < hr.y + hr.h)
+                hoverDesc = ei.hint;
+            else if (const SDL_FRect hr = st_.r(x, y, w - 90, rowH); !e.description.empty() && ui_.mouseX() >= hr.x && ui_.mouseX() < hr.x + hr.w &&
                                                                   ui_.mouseY() >= hr.y && ui_.mouseY() < hr.y + hr.h)
                 hoverDesc = tr(e.description);
             const bool current = busy && s.current == e.name;
@@ -548,7 +560,7 @@ bool Menu::openWelcomePreview(const std::string& nameIn) {
     m.title = "OpenD2K redesign pack";
     m.version = "0.0.1";
     m.size = 612'400'000;
-    m.licence = "cc-by-sa-4.0";
+    m.licence = "cc-by-nc-sa-4.0";
     m.sha256 = std::string(64, '0');
     auto& dl = ArtPackDownloader::instance();
     gPreviewInstalled = 0;
@@ -604,7 +616,7 @@ namespace {
 
 // The welcome page's art pack offer: what the pack adds, or why it cannot be downloaded.
 std::string artOfferText(const ArtPackDownloader::Status& s) {
-    std::string text = tr("Redesigned units and buildings for Enhanced, and the 3D models the 3D mode needs. Free (CC BY-SA). "
+    std::string text = tr("Redesigned units and buildings for Enhanced, and the 3D models the 3D mode needs. Free, non-commercial (CC BY-NC-SA). "
                           "Without it, Enhanced shows the original 1998 sprites.");
     if (kTouchPlatform) text += std::string(" ") + tr("Large download: Wi-Fi recommended.");
     if (s.state == State::Failed) text = std::string(tr("Download failed")) + ": " + uiUtf8(s.error);
@@ -917,7 +929,7 @@ Menu::CutsceneBoxText Menu::cutsceneBoxText(bool all) {
                   : "Not included in the game files: a separate free download from Gruntmods, one installer per language.";
     cb.noteColour = theme::kDim;
     if (!dataDirError.empty()) {
-        cb.note = dataDirError;
+        cb.note = tr(dataDirError);
         cb.noteColour = theme::kBad;
     } else if (!importInfo_.empty()) {
         cb.note = importInfo_;
@@ -1061,7 +1073,7 @@ MenuResult Menu::pageWelcomePhone(bool installed, bool can3d) {
     const float barY = B - bh;
     {  // darker than the desktop page's backdrop: the stage picture's frame shows around the boxes here
         int ow = 0, oh = 0;
-        SDL_GetCurrentRenderOutputSize(r_, &ow, &oh);
+        d2k::platform::currentRenderOutputSize(r_, &ow, &oh);
         ui_.fill({0, 0, float(ow), float(oh)}, Colour{0, 0, 0, 110});
     }
     // Header: the step's title, "1 / 2" on the right.

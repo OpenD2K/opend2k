@@ -3,6 +3,436 @@
 All notable changes to OpenD2K. Versions follow `MAJOR.MINOR.PATCH`; while the major version is 0,
 any release may change settings or save games (old saves keep loading where possible).
 
+## 0.0.4 — 2026-11-29
+
+Highlights: **multiplayer** over the internet and LAN (versus, co-op skirmish and **co-op campaign**), OpenD2K's own
+**Emperor campaign**, the **sandstorm shroud** with 3D sand smoke and storm lightning, **tactical pause**, Mac trackpad
+scrolling, the original's letter hotkeys, Windows 7 / 8.1 support, safe start mode and portable mode. Community:
+the OpenD2K Discord is at https://discord.opend2k.com.
+
+### Licence
+- **Art licence: from 0.0.4 the art packs are CC BY-NC-SA 4.0 (non-commercial)**: the redesign pack, the Reimagined
+  models, ground clutter, the Russian AI voices and the Russian text (`LICENSE-ART.md`). 0.0.3 and earlier stay
+  CC BY-SA 4.0 as released. Why: to protect the project and the rights of the original game's owners (it is a
+  non-commercial fan project). Code and generator scripts stay GPL-3.0-or-later; photo terrain stays CC0.
+
+### Multiplayer (new)
+- **Multiplayer Game** on the main menu: play over the **internet**, on a **LAN** or by **direct IP**. Tabs: Internet,
+  Host on LAN, Join on LAN (also by address) and Replays; the lobby has houses, colours, teams, start positions, computer players, a chat and Ready for
+  everyone. Mac and Windows players can play together (crossplay).
+- **Internet play with three regions** (America, Europe, Asia): the Internet tab pings the servers, shows one merged
+  game list, and connects directly where it can, through a relay where it cannot. **Private rooms** with a room code
+  and an optional password; public rooms are listed. No account needed.
+- **The host's lobby rules apply to everybody**: starting credits, tech level, starting units, worms, crates, AI
+  difficulty, game speed, unit movement (Original / Modern), rally points, extended queue, attack-move, unit limit,
+  tactical pause (with a limit of pauses per player), and what happens to a leaver's side (computer takes over / idle).
+  Cheats are never allowed. Your own graphics, controls and sound settings stay yours.
+- **Free player colours**: pick any colour from the lobby (a Photoshop-style picker with brightness and saturation,
+  the 8 original colours as presets); units and buildings get a properly shaded ramp in every graphics mode. Close
+  colours are fine (blue and sky blue); only practically identical colours and unreadable extremes are refused, with the
+  nearest allowed colour suggested. Your last colour is remembered.
+- **In the game**: chat, pause (with consent and limits), surrender, a leaving player's side goes to the computer,
+  partner markers on units your co-op partner orders, and **Alt + click pings** on the map. The input delay adapts to
+  the connection by itself. Every network game is recorded and appears under **Replays**; the result screen shows the
+  rules that were used.
+- **Co-op campaign missions**: play the original (and community, and Emperor) missions together. The host picks how the
+  partner plays: **Shared base** (one base, one credit pool), **Play the ally** (the mission's allied side), or
+  **Own base** (the partner gets an MCV and an escort on a free, safe plateau; enemies scale up). A mode a mission
+  cannot support is greyed with the reason in the lobby. A **briefing ready-up** step lets both players read the briefing
+  before the battle starts. **Co-op skirmish** (one shared base against computer players) too.
+  - **Partner house** (host rule): *Mission* (the partner plays the mission's house) or *Free choice*: Atreides,
+    Harkonnen, Ordos, **Emperor** or **Mercenaries** (an Emperor partner can build the Imperial palace at palace tech
+    and train Sardaukar; Mercenaries hear the Ordos advisor). The partner's colour is never one a mission side uses.
+  - **Cutscenes** (host rule): Off / Each player / **Together** - the intro movie plays for both before the start
+    and the end movie together. Skipping a briefing or a movie never starts the mission for the other player.
+  - The free replacement harvester (when you lose your last one) now also comes for an own-base partner and for the
+    played ally, not only for the mission's player.
+- **Community maps and missions in multiplayer**: the lobby lists Original and Community maps and campaign missions; each
+  player's copy is checked by a content fingerprint (OK / Missing / Different), so a mismatch is told before the start
+  instead of becoming a desync. A joiner who lacks the host's community map or mission **gets it from the host in the
+  lobby** ("Get files from host", progress bar; host rule "Send missing files automatically"). Only community files
+  are ever sent, never original game data.
+- **Sync day/night** (lobby rule): everybody sees the same time of day (render only; Off = each player's own setting).
+- Fixes from the first network games: control groups (Ctrl+number) no longer desync a co-op game; the cursor of a
+  joining player no longer shows "move" over unexplored ground; Alt+click pings only when none of your units or
+  buildings is selected (with a factory selected, Alt+click sets its rally point as before). The Internet tab's
+  Host page has the mode and map choosers too.
+- The internet server keeps anonymous counters only (games per day / week, modes, maps, house picks, average game
+  length, players online) - no per-player records.
+- The multiplayer menus, status lines and errors are translated (English, German, Spanish, French, Russian). Desyncs are
+  detected and reported with a folder you can send in (`desync/` next to settings.ini).
+- Multiplayer is also in the Original front end (Graphics: Original): its page opens from the main menu.
+
+### Emperor campaign: "The Hidden Hand" (ships with 0.0.4)
+- **A campaign for the Emperor's Sardaukar, nine missions** - OpenD2K's own story, missions, maps and text (English,
+  German, Spanish, French, Russian), the house-selection page has an **Emperor** button (top left, both looks). It
+  plays the original flow (territory map, briefing, battle, score). Mission 2 gives you no base at all - squads come
+  down by carryall and the clock runs; in mission 5 everything is bought at a Guild starport, Sardaukar included,
+  with a stipend instead of a refinery. Still being play-tested: expect balance changes in later versions.
+- Everything is OpenD2K's own work: mission scripts, maps and text are made by the tools in `tools/mission/` from
+  the text sources in `campaigns/emperor/`, and no original map or mission file is included. The missions use the
+  stock rules and the original graphics and sounds of your own game data.
+- **The Emperor's units have their own voices**: playing the Emperor, the battle announcer is the Harkonnen advisor's
+  voice from your game data, and Emperor units no longer answer with the Ordos voices. The Sardaukar keeps its own
+  select / order lines from your game data; vehicles and aircraft answer with new crew replies over the radio ("Crew
+  ready.", "Awaiting orders.", "Acknowledged.", "For the Emperor."...) with a squelch at each end of the line, and the
+  other Emperor infantry (light infantry, troopers, engineers...) with a trooper's voice on the infantry radio ("Yes,
+  sir?", "Trooper reporting.", "Moving.", "Long live the Emperor!"). Replies are OpenD2K's own, made with stock
+  text-to-speech voices. The Atreides, Harkonnen and Ordos keep their original announcers and unit voices.
+- **Replies in Russian, German, French and Spanish** when the speech language matches: Russian crew («Экипаж готов.»,
+  «Так точно.», «За Императора!») and infantry («Слушаю!», «Выполняю.», «Да здравствует Император!»), German ("Für den
+  Imperator!"), French ("Pour l'Empereur !") and Spanish ("¡Por el Emperador!"); English otherwise.
+- **Select mission has an Emperor tab** (The Hidden Hand E1-E9; Hidden Hand is first in the Community list) and the
+  campaign works in multiplayer co-op. Organic spice fields with thin rims and spice blooms on all nine maps.
+- **Balance**: E4 "The Evidence" is a real fight (Harkonnen attacks, a stronger base, drops on your spice); E5 "Port of
+  Call" has the Smugglers' Den race and regular Harkonnen ground attacks; E6 "Bought and Paid For", E7 "The Pact" (the
+  top Ordos base now holds out with 18 turrets and the Atreides camp marches later), E8 "Throne on the Sand" (the hired
+  Mercenary company now really fights, landing beside the Houses' attacks) and E9 "The Lion Throne" are the closing
+  missions.
+
+### Game data
+- **Original CD / ISO…** on the data-folder page: if you own the original 1998 Dune 2000 CD, OpenD2K now builds its
+  game data from it - choose the CD's `.iso` image (a `.bin`/`.cue` works too) or, on a computer, the CD itself or a
+  copy of its files. The installer archive on the CD is unpacked by OpenD2K (no Windows, no InstallShield), on every
+  platform, and the CD's missions, music and cutscenes are copied with it, so the campaign, skirmish and the
+  original cutscenes work right away. Command line: `--install-from-cd PATH`.
+- Original game data without the community files plays skirmish too: without `_SPAWN.MIS` the skirmish uses the
+  original `_PRAC.MIS`, and without `MultiplayerMaps.ini` the skirmish list shows every multiplayer map by its name.
+- **Friendly installer errors**: a damaged or cut-off Gruntmods installer download (or the wrong file) shows a clear,
+  translated message with the file size instead of a failure.
+
+### Interface
+- **Attack-move is a toggle (both mouse schemes; requested by khaiphamba5991)**: press **A** once (units selected) and the attack cursor shows the
+  mode; a left click sends the units attack-moving there; press **A** again, **Esc**, a right click, deselect, or open
+  a menu to cancel. Holding A while clicking still works. Original controls had only "hold A"; the original game has
+  no A hotkey. Option "Attack-move (A)" must be on; touch unchanged.
+- **Trackpad scrolling (requested by hansvangent, issue #9)**: on a Mac trackpad, two-finger scrolling now pans the map instead of zooming it.
+  New option **Scroll wheel / trackpad** (Auto / Trackpad / Mouse, Options and in-game options, translated): Auto
+  tells a trackpad from a mouse wheel per event (fractional deltas, horizontal scroll; with hysteresis); in trackpad
+  mode scroll pans (natural-scrolling direction respected), pinch zooms, and holding the right button while scrolling
+  vertically zooms without deselecting or giving an order. Mouse mode keeps the wheel zoom. Works in every graphics
+  preset including Original (where it only pans: that view has a fixed scale).
+- **Skirmish music: Shuffle** (Options and the in-game options; not original): the original plays one track
+  (arakatak) in a loop for the whole skirmish; *Shuffle* (the default) goes on after it with random other tracks of
+  your house's list, as the campaign does. *Original (one track)* keeps the loop (settings.ini `musicShuffle`).
+- **Minimap without radar** (requested by profjang4058; Options and the in-game options; not original): with *Navigate* the radar box keeps
+  working as a camera control while the radar is off (no outpost, or low power) - it stays black, shows only the
+  view rectangle (no terrain, units or buildings, nothing revealed, as on the PS1) and a click / drag (tap / drag on
+  touch) moves the camera. Orders through the radar still need a working radar. *Original* keeps the 1998 house logo
+  that takes no clicks. Default **Auto**: Navigate in Enhanced / 3D graphics and on iPad / phones, Original when Graphics is Original
+  (decided live; settings.ini `minimapWithoutRadar=auto|original|navigate`, `--minimap-without-radar auto|original|navigate`;
+  an "original" saved by older versions, when it was written untouched, moves to Auto once).
+- **Tactical pause** (requested by pausetacticality and others; owner decision; "for touch devices this is a game changer"): press **Space** (or Pause) to stop
+  the battle and keep giving orders - select, move, attack, attack-move, build, queue, cancel, place, sell, repair,
+  set rally points, move the camera. Everything runs on the first tick after you resume, exactly as if given then.
+  Touch layouts get a Pause / Resume button next to the command buttons; a "PAUSED" plate marks it. The Esc menu stays
+  separate (opening it over the tactical pause and closing it returns to the pause). Options → Tactical pause
+  (Space): on in the Enhanced / 3D presets, off in Original (where Space stays unbound and the game is unchanged).
+  In multiplayer it is a host lobby rule (off by default; consent and a limit of pauses per player).
+- **Version on the main menu**: a small "OpenD2K v0.0.x" in the bottom-right corner of the main menu, in both the
+  Enhanced menu and the Original front end (above the game's own "V 1.06", in the page's font and colour), and on
+  the phone / tablet layout.
+- **Easier game data setup** (desktop): the data-folder page has a **Get the free Gruntmods Edition** button that
+  opens Gruntmods' own page in your browser - you download the installer there yourself; OpenD2K downloads nothing.
+  While the page is open it then looks in your Downloads folder every two seconds and, as soon as the download has
+  finished, offers **Found: Dune 2000 Gruntmods Edition ….exe - Unpack**, which unpacks it in one click (the same
+  import as Choose installer). Unfinished downloads (.crdownload / .part / .download, a file still growing) are
+  ignored. Phones and tablets keep the system file picker.
+- **Closer 3D zoom**: the wheel / pinch now zooms the 3D view in to 6x (was 4x), as close as the 0.0.3 trailer's
+  shots. Enhanced 2D stays at 4x (the sprites would blur); a close zoom saved from a 3D game comes back as 4x there.
+- **Fullscreen shortcut**: **Alt+Enter** on every desktop platform, and **Ctrl+Cmd+F** on macOS, toggle fullscreen in
+  menus and in game - the same setting as Options → Graphics → Display → Fullscreen, and it is saved. On macOS the
+  window menu's "Toggle Full Screen" and the green button now update the setting too.
+- **Adjust on the battlefield**: a button in the in-game options (Enhanced and 3D) hides the menu and shows the paused
+  battlefield undimmed with a compact bar at the bottom - brightness, contrast, gamma, saturation, the 3D colour grade
+  (Vivid / Realistic) and effects intensity - so you see each change on the real picture. Reset goes back to the
+  values from when you opened it, Done (or Esc) returns to the options. Works with mouse, keyboard and touch; on
+  phones the bar takes two rows of sliders.
+- **Difficulty in the Enhanced front end** (requested by Dmcfrost): Easy / Normal / Hard for the campaign, Select
+  mission, the Emperor tab, custom and community missions, with accurate descriptions of what each does.
+- **Crates and Worms in the Enhanced skirmish lobby** (requested by Traxis, issue #11); worms default Off, as in the
+  original.
+- **Announcer: Original / Modern** (Options and the in-game options): *Modern* never drops the "ready" lines and merges
+  duplicates; *Original* keeps the 1998 speech queue exactly.
+- **Right-drag keeps selection** (Original controls; Options and in-game options): On (default) deselects when you let
+  go of the right button without having dragged; Off deselects on press, as in 1998. Dragging the view no longer
+  deselects.
+- **Frame rate limit** (Options → Graphics → Display): Display refresh (default) / 30 / 60 / 120 / 144 / 240 /
+  Unlimited. Menus, pause and an unfocused window are throttled.
+- **Edge scrolling works in a window** (a thin band at the window's edge, only while it is focused; profjang4058).
+- **"Can't deploy" for a blocked MCV** (conquerer6, issue #10): the MCV says so (click, D key, touch) instead of doing
+  nothing.
+- **Modern controls: docking and repair** (IlfirinPL, issue #14): right-click a refinery or repair pad with the "enter"
+  cursor to dock a harvester / send vehicles; repair mode works on units as in the original; Alt shows the move cursor
+  over your own units. Alt + click on your own infantry joins its cell (Original controls).
+- **Modern controls: make a building primary by clicking it** (IlfirinPL, Brakker643, issue #14 follow-up): a click on an
+  already selected production building makes it primary, as the original's second click does (the cursor showed it, the
+  click did nothing).
+- **Modern controls: click a selected MCV to deploy it** (JIaroJIy4, issue #4): a click on a selected MCV (or Devastator,
+  thumper, saboteur) deploys it, as the original's second click; the cursor shows the deploy / can't-deploy arrow (and a
+  blocked MCV says so). Original controls are unchanged.
+- **The original's letter hotkeys** (JIaroJIy4, issue #4): **T** repair, **Y** sell, **G** guard, **R** retreat,
+  **X** scatter, **P** make the selected building primary (Original controls; Shift+P with Modern controls, where P
+  keeps opening the menu), **H** centre on the base, **N** next unit, **E** select all units on screen and **Home**
+  centre on the selection. Where they clashed with the 3D camera, the camera moved: with Original controls it turns with
+  **, and .** (End resets it); Modern controls keep Q / E and Home in 3D. The full table is in docs/STATUS.md
+  (Controls); the planned Controls menu will rebind them.
+- **Upgrade reminder** (Options and the in-game options; not original): the UPGRADE button pulses softly while an
+  upgrade can be started. On in the Enhanced / 3D presets, off in Original.
+- **3D camera slides along the map edges at full speed** (Brakker643, issue #19): panning along an edge with a turned
+  camera no longer crawls or stops the smooth camera. With the Sandstorm look a map that fits on screen can be moved
+  freely (2D and 3D).
+- **Menu music stops for cutscenes** (Traxis, CZpersi, issue #12).
+- **Unit orders**: a harvester docking or unloading ignores orders, as in the original (pinned by a test).
+
+### Enhanced graphics
+- **Sandstorm shroud** (idea by DamianWozniak-g2s: "instead of just blackness, the fog of war should be like a sandstorm
+  haze"): Options → Graphics → Shroud → **Shroud look: Black / Sandstorm** (also in the in-game options). With
+  Sandstorm the unexplored ground lies under a slow dust storm instead of black: warm ochre by day, orange-brown at
+  dusk, dark blue-grey at night, with gusts, wind streaks and sand streaming past. It thins out over the explored
+  ground like the tail end of a storm, and your units at its edge stay readable. It hides exactly what the black shroud
+  hides: no terrain, cliff, spice, unit or building shows through. The default of the Enhanced and 3D presets.
+  Graphics: Original, the minimap and the radar keep the black shroud. Render only.
+  - **In 3D (Reimagined) the storm is smoke made of sand that you look into**: big soft billows of dust stand over
+    the unexplored ground, piled into tall lit towers deep inside the storm with darker dust between them, small and
+    low at its edge, where they billow out, curl and dissolve; deep inside it drifts slowly with the storm's wind.
+    Tilting the camera shows its depth, and it stays nailed to the ground when the camera pans, turns, tilts or
+    zooms. The lightning lights the smoke from inside and its bolt shows through it; flyers sink into it and cast no
+    shadow while hidden. About 0.5-1.1 ms of extra GPU time on an M4 Pro; if the GPU cannot take it, the flat storm
+    is used automatically. Its edges are smooth and correct against hills and cliffs, and newly explored ground
+    clears gently. The storm no longer paints dust up the faces of nearer cliffs, and aircraft sink into it and come
+    out of it smoothly, shadow included. Revealed ground clears over two to three seconds in ragged lobes, and no dust patches are
+    left on it.
+  - **Beyond the map's edge** (3D and Enhanced 2D) the world is storm too, so the view can pan past the edges, and a
+    small map can be panned freely in 2D with the sandstorm look; flyers cross it above the storm.
+- **Storm lightning** (Options → Graphics → Shroud → Storm lightning: On / Off, default On; also in the in-game
+  options): with the Sandstorm shroud, rare soft flashes deep inside the storm light the dust from within, sometimes
+  with a thin branching bolt half hidden in it. Every few seconds, a single smooth pulse of under half a second, of
+  limited brightness, and never near explored ground. Render only, no sound.
+- **Infantry size** (requested by Duke Falcon; 0.8x by MarkFeuerborn, GitHub issue #6): Options → Graphics → Interface → Infantry size draws
+  soldiers smaller or bigger - 0.8x / Original / 1.25x / 1.5x - in Enhanced 2D and 3D (sprites, 3D infantry models, the PS1 mode's sprite billboards).
+  They grow from their feet, and selection boxes / rings, health bars and clicking follow the drawn size. Render only:
+  the game itself is unchanged; Graphics: Original always draws them at the original size. Default 1.25x (Original
+  graphics always 1x; settings.ini `infantryScale`, `--infantry-scale 0.8|1|1.25|1.5`).
+- **The 0.0.3 redesigns in 2D**: the Enhanced look (redesign art pack) now shows the new Atreides refinery and
+  construction yard (with its crane), the bigger harvester and the new wind traps of all three houses, rendered from
+  the same models as 3D (Reimagined). Needs the new redesign pack release.
+- **Building life in 2D**: the wind traps' turbines turn, the refinery's and construction yard's fans and weather
+  vanes turn while the base has power (Enhanced only; Original unchanged).
+- **Vehicle wrecks in Enhanced 2D**: a destroyed vehicle now leaves its charred hulk (its own sprite at the facing
+  it died with, darkened, embers glowing at first, the old wreck fire and smoke on top) for 7-10 s, then it fades
+  out; a unit driving into it makes it go at once. Render only. The "Vehicle wrecks" switch moved to Options →
+  Graphics → Effects (it covers 2D and 3D) and is in the in-game options in Enhanced 2D too. Infantry and aircraft
+  keep their old deaths in 2D.
+- **Dust haze and sand drift in Enhanced 2D**: soft shadows of high dust veils drift slowly over the map with the
+  wind, and every so often a gust of sand skims the open sand (thin pale ribbons and the sand flowing in broken
+  patches; never on rock, concrete or buildings) - the same wind, timing and rarity as in 3D (Reimagined). Render
+  only. The "Dust haze" and "Sand drift" switches moved to Options → Graphics → Effects (they cover 2D and 3D) and
+  are in the in-game options in Enhanced 2D too. Original graphics unchanged.
+- **Soft shroud, reworked** (Shroud = Soft, Enhanced and 3D): the edge of the explored area is now a smooth,
+  rounded fade with no squares, blocks or stair-steps - it is computed from the distance to the unexplored ground
+  instead of blurring whole tiles. It still fades over about three tiles of the revealed side (was two in 0.0.3),
+  unexplored tiles stay fully black, and a lone revealed cell (a shooter attacking you) still shows in full light.
+- **Shroud reveal dissolve**: newly revealed ground fades in over about a third of a second instead of appearing at
+  once, and the edge glides outward as your units explore - evenly, at the pace of the unit, even behind a slow
+  harvester (no pulse per tile). It follows real time (the same at every game speed); big reveals and the start of a
+  battle still show at once. Render only: nothing is shown before the game reveals it.
+- **Your units stand in the light**: a harvester or a scout working right at the edge of the revealed area (or
+  alone in the dark) no longer sits in near darkness - the fade simply gets narrower around your own units and
+  buildings (and your allies' units) where they would otherwise be dim. No spotlight: the light is part of the same
+  soft edge, moves smoothly with the unit without flicker, and nothing changes around units that are in the open.
+  Classic shroud and Original graphics are unchanged.
+- **Wildlife** (Enhanced and 3D; Options → Graphics → Effects "Wildlife", on in every Enhanced / 3D setup, off in
+  Original): a few small desert animals of our own design live on the battlefield. Hopping mice with big ears and a
+  long flagged tail sit on the open sand, sniff and look about; when a unit comes near they sit up and watch it, then
+  bound away and dig themselves in with the sand flying - a burrow and their prints stay for a while, and new ones
+  dig themselves out elsewhere. A hawk or two soar in slow banked circles on spread wings, glide on to the next
+  thermal, beat away from fighting and leave at night; their shadows cross the ground. Bats come out of the rock
+  edges at dusk and night, and pale scorpions by the rocks raise tail and claws at a unit before slipping into a
+  crack. Smooth animated shapes lit by the time of day with real shadows, in real time at every game speed; never on
+  shrouded cells or under buildings; sparse (a handful on screen). Render only - not part of the game (no saves, the
+  game's random numbers untouched).
+- **No black map edge in 2D**: beyond the map you see the sandstorm (or black with Shroud look: Black), never mirrored
+  ground, and the camera can go a little past the edges.
+- **Reworked buildings v2 in 2D**: the redesign pack's v2 buildings of all three houses (see 3D models) are drawn as sprites in
+  Enhanced 2D too.
+
+### 3D models
+- **Infantry: Original sprites** (MarkFeuerborn, GitHub issue #6): a new 3D option, Options → Graphics → 3D → Infantry (also in the
+  in-game options, next to Infantry size): *Models* (the default) or *Original sprites*, which draws the soldiers as
+  the original sprites from your own game data, standing in the 3D scene like the PS1 models mode does, while
+  vehicles and buildings stay 3D models - the look of a much enhanced PS1 port. House colours, facings, animation,
+  their small shadows, selection rings, health bars, picking and the Infantry size all work as before; with the PS1
+  models the soldiers are sprites anyway. Render only. settings.ini `infantry3d=models|sprites`,
+  `--infantry3d models|sprites`.
+- **PS1 models: fixed camera.** The PS1 disc's models were built for one fixed camera and their backs are unfinished,
+  so with Options → 3D models → PS1 the 3D camera now keeps its default direction (Q / E, middle-drag turning and the
+  turn gestures do nothing; tilt and zoom still work). A short note under the option says why.
+- **PS1 models: the original art for the rest.** Infantry, walls and the other types the disc has no model for are
+  now drawn with the original sprites from your own game data, as in the Original look, instead of OpenD2K's
+  redesigned art, which looked out of place next to the PS1 models. The New / Reimagined models keep the redesigns.
+- **Fix: carried units no longer cut through the carryall.** A harvester (or any vehicle) carried by a carryall now
+  hangs clearly below the carryall, with every carryall model (PS1, New, Reimagined). Only the picture changes.
+- **Fix: the Death Hand missile now flies as a 3D rocket.** In every 3D look (Reimagined, Classic, PS1 models) the
+  Harkonnen missile used to cruise flat across the map at low height, like a small 2D sprite. Now it climbs out of the
+  palace nose up, almost straight up, and dives nose down onto its target. Its smoke trail follows the rocket. The
+  launch flame and smoke at the palace are unchanged. Only the picture changes: where it hits and when are the same.
+- **Stronger ambient occlusion on the 3D models** (from alexandrepv's comment "add AO to all units to make the shapes
+  stand out"): in 3D (Reimagined) with Ambient occlusion on, units and buildings now darken softly in their own
+  creases - between hull and tracks, under turrets, between a building's parts and in its recesses - on their sunlit
+  sides too, not only in shadow. Buildings take it for the first time. The ground's occlusion is unchanged; Options →
+  Ambient occlusion still turns it all off; Original and 3D Classic are unchanged.
+- **Flyers that feel airborne** (from Mobay18's comment "flying units need some motion to look like flying
+  objects"): in 3D (Reimagined) carryalls, ornithopters and frigates bank into their turns (up to about 23 degrees,
+  the frigate about 12), dip the nose as they speed up and raise it as they brake or come down, and sway and bob
+  gently while they hover over a pickup or a drop. They still cruise at one height, with no bobbing over hills.
+- **Ornithopter wings beat fast** (Nyerguds: "in the movies they move very fast"): in 3D (Reimagined) the wings
+  now beat about 13 times a second with a faint blur at the ends of each stroke. Before, they stepped slowly between
+  three positions.
+- **Fix: carried units stay fixed under the carryall.** A carried harvester now moves exactly with its carryall
+  (it also banks and sways with it). Before, it could slide under the carryall for a moment when it was picked up.
+- These are picture changes only. 3D Classic, Original vehicle animation or effects and the PS1 models keep the
+  original rigid flight and the three wing positions.
+- **Reworked buildings, version 2 (all houses)**: Atreides, Harkonnen and Ordos refineries and construction yards,
+  barracks, light and heavy factories, silos, outposts and repair pads, gun turrets, star ports, palaces, research
+  centres and high-tech factories are redrawn with more detail and depth in 3D (Reimagined) and the Enhanced 2D
+  redesigns (with the wind-trap look). Needs the new redesign pack release (CC BY-NC-SA).
+- **3D cliffs** (Reimagined): eroded, wandering cliff outlines with rounded rims and ragged rock strata, scree and
+  rubble at the foot, and no floating rim line.
+- **Flyers over hills**: a carryall or ornithopter keeps a smooth altitude over the terrain (render only).
+- **Crates as 3D models**: in 3D a crate is a sand-painted supply container with a house-coloured lid and a beacon,
+  bobbing slightly (built into the game; an art pack may replace it). The redesign pack draws Enhanced 2D crates
+  from the same model (frames 102-105, needs the 0.0.4 pack); Original and the PS1 models keep the original crates.
+- **Buildings die over time in 3D** (Reimagined): a destroyed building chars, crumbles and sinks over its death
+  timer instead of vanishing in one frame (model, lamps and shadow). In Enhanced 2D the collapse always finishes
+  before the building is removed, and its base chars and fades.
+- **Building pads stay put in 3D**: the ground levelled under a building stays levelled after the building is gone
+  (no jump of the terrain, the rocks or a neighbouring turret when something next to it is destroyed or sold), new
+  buildings reuse the pads, and a pad that has to change height eases instead of snapping.
+- **Headlights come from the real lamps** in 3D: the lamp points and the warm cones start at each
+  Reimagined vehicle's own lamps (the combat tank's headlamps on the glacis, the siege tank's cyan lamps and the
+  sonic tank's corner lamps on the pod tips, ...) instead of points measured on the older models, and they follow
+  the hull as it tilts on slopes, bounces and pitches.
+- **3D Classic: black terrain cells fixed** (wrong tile-array layer).
+
+### Languages
+- **OpenD2K's own Russian text** (first draft, for review): *Русский (AI)* can now show a Russian text written for
+  OpenD2K from the English game text, with no other Russian translation installed. Menus, unit and building names,
+  messages, options, ranks and credits roles are translated with one fixed term list (`assets/lang/ru/glossary.tsv`:
+  пряность, Атрейдес / Харконнен / Ордос, комбайн, ...). Mission briefings become our own short Russian briefings
+  (three samples so far: Atreides 1, Harkonnen 3, Ordos 5); the rest of the briefings and the unit descriptions stay
+  English for now. Unofficial fan work.
+- New choice **Russian text: Fargus / Fargus + fixes / OpenD2K** (Options → Language; `russianText` in settings.ini,
+  `--ru-text opend2k`). Without a Fargus folder the text is OpenD2K's automatically.
+- Shown with the Play font in the Enhanced and 3D looks. The Original look needs a Cyrillic bitmap font: without the
+  Fargus fonts it stays English (our own Cyrillic bitmap font comes later).
+- The 0.0.4 Russian AI voices download carries the text too (`text_ru.tsv`).
+
+### Performance
+- **Smoother frames on Mac and Windows**: frame pacing sleeps instead of spinning and caps just above the display rate
+  under VSync; the **3D resolution Auto** budget is tuned (a 5K ultrawide Mac went from 55-87 to about 100 fps) and no
+  longer drops while the window is unfocused. Menus and pause are throttled.
+- **Wildlife and sprites stream smoothly**: the 2D wildlife uploads only what changed and sprite streaming prepares
+  neighbouring frames and scrolls ahead (fewer hitches).
+- **Multiplayer pacing**: buffer-aware pacing, no input-delay notices, the frame limit applies.
+- **Windows: Graphics API Auto = Vulkan first**, Direct3D 12 only when Vulkan fails; a failed start tries the other API
+  (Options → Graphics → Graphics API).
+
+### Platforms
+- **Safe start mode** (JacksonAllan, issue #7): if the last start did not finish (a crash in fullscreen or on a GPU
+  driver), the next start opens windowed with the safe Graphics API, no 3D, no HDR and render scale 100% and says so;
+  Shift at startup or `--safe-mode` forces it. Your settings.ini stays as saved.
+- **Fullscreen**: Options → Graphics → Display → **Resolution (fullscreen)**: Desktop / 75 / 67 / 50 % renders smaller
+  and scales up (JacksonAllan, issue #7; X3M's 4K report); the fullscreen crash is fixed (blank present on window
+  change, issues #3 / #7, reported by JacksonAllan and JohanW1977); GPU target allocations are logged.
+- **Portable mode**: an empty `portable.txt` file (or an empty `portable` folder) next to the game keeps all of its
+  data - settings, saves, logs, art packs, imported game data - in `UserData` beside it; `--user-dir DIR` does the
+  same from the command line. Saves and settings are written and read back to verify (a failure says where and why).
+- **Android**: a real mouse gets the game cursor, two-finger twist rotates the view the way the fingers turn, audio
+  recovers from a stalled or lost device (CZpersi), and wide 20:9 phones fill the screen with no black bars and the
+  cutout area drawn into (GavxSG).
+- **Windows 7 and 8.1 work** (reported by Duke Falcon and a viewer); the art pack download no longer fails with
+  "cannot create folder" there, and a data folder whose path has non-Latin letters is opened by its short (8.3) name there.
+- **Art packs found where players put them**: a pack unzipped one folder too deep is used, and Options → Art pack
+  says so when the files are in the wrong place. The in-app art pack install retries when an antivirus or the
+  indexer holds a file, copes with long paths and reports clear errors (optimyst99, issue #2).
+- **macOS startup crash fixed** (petik3, pull request #8; also found and analysed by aurimasAPG, issue #22 / pull request #23:
+  the crash on every launch from Finder while macOS runs the app from App Translocation): a directory scan that threw now
+  ends cleanly; all directory scans are exception-safe.
+
+### Fixes
+- **Multiplayer-only units in skirmish and multiplayer** (JIaroJIy4, issue #4): the Thumper, Grenadier (Atreides), Stealth
+  Raider (Ordos) and MP Sardaukar (Harkonnen) can be built again, as in the original, which disables them only in the
+  campaign: Grenadier / Stealth Raider / Sardaukar need their barracks / light factory upgrade and a high-tech factory
+  (capturing an Atreides barracks or Ordos light factory unlocks the Grenadier for any house); the Thumper needs the
+  Worms option. The computer players build them too. Network protocol 12 (this changes what players and computers can build, so it cannot join games of earlier dev builds).
+- **3D GPU failures no longer crash or freeze** (JohanW1977, issue #3, Linux / Intel Mesa): failed 3D pipelines and GPU submissions
+  are logged by name; a failing 3D game switches to Enhanced with a message, a lost GPU device shows a message, sets
+  the graphics to Enhanced and closes cleanly, and a game that cannot start returns to the menu with a notice.
+- **3D carryall deliveries:** the harvester no longer drops in one frame at the end of a landing (it is set down exactly
+  where it then stands), hangs closer under the carryall, and a flyer's shadow follows the fog where it lands.
+- **3D: flyers at the fog edge** no longer show as black silhouettes: a carryall or ornithopter takes the fog of the ground
+  it is seen against and fades in and out at the fog edge (its lights too) instead of popping.
+- **Carryalls pick up harvesters under Modern movement again:** a harvester on a clear road asked for a carryall only
+  when traffic stopped it, so it drove long trips itself; it now asks as soon as it sets off, as with Original movement.
+- **Log file for bug reports:** every run writes `opend2k.log` to the settings folder (Options → Open data folder), with
+  the version, system, graphics driver and a line if the game crashes; the previous run is kept as `opend2k.prev.log`.
+- **Campaign on Linux / original installs** (JohanW1977, issue #3): Start on a campaign briefing did nothing when the game data's
+  folders were spelled differently (`MISSIONS`, `Maps`, `Data/` from the original CD or the Westwood installer) on a
+  case-sensitive file system, or when the data had no Gruntmods `Missions/<mission>.ini` files (the original CD, a
+  plain 1.06 patch). Every data subfolder is now found whatever its case, the data folder too (`Westwood/Dune2000/Data`,
+  also under Wine), the original campaigns are listed from the maps and missions alone (house and mission number from
+  the name, the original briefing text; a Harkonnen / Ordos mission is played as its house), and a mission or game that
+  cannot start now says why in a message box instead of nothing happening.
+- **Your colour in skirmish** (omarh92, issue #4): the colour picked for your house now shows on your units, buildings, radar
+  dots and 3D models - it was chosen but never drawn, so everyone kept their house colours. The computer players get
+  the colours the original deals them (as in the original's skirmish). The Enhanced skirmish lobby gained the
+  original Practice page's colour choice (*Your colour*: blue, red, green, purple, brown, gold; shared with the
+  Original page). Campaign colours are unchanged.
+- **Stealth is stealth again in Enhanced and 3D** (omarh92, issue #4): an enemy stealth raider (or any cloaked enemy) no longer
+  gives itself away by its tread marks, its dust, a clear patch moving through smoke, hulks and wrecks fading under it,
+  animals fleeing from it, the attack ring following it, a Modern-controls click selecting it or the 3D cursor snapping
+  to it. Your own cloaked units are unchanged; the Original preset never showed these.
+- **Smoother 3D**: the 3D view looked up its art-pack folders on disk every frame (about 1 ms a frame, spikes of
+  15-40 ms on a slow disk - a stutter when a Death Hand flies, among others); it now does so once per choice. A pack
+  installed during a game is picked up by the next game. Enhanced 2D also loads the next frames of running explosions
+  ahead (fewer hitches in a big blast).
+- Enhanced 2D: away from midday (Time of day: Cycle, Dawn, Dusk) vehicle shadows no longer come loose from the
+  vehicle - tanks and harvesters looked as if they hovered, the harvester's wheels had their shadows a step away.
+  The shadow now starts under the tracks / wheels at every sun angle (infantry and midday unchanged).
+- Enhanced 2D, Lighting: Modern, away from midday: buildings, vehicles and infantry now cast shadows by one rule.
+  Buildings of the redesign pack had almost none at dawn, dusk and night while the units had theirs - they now
+  cast the shadow of their shape. Infantry cast the shadow of the figure, starting at the feet, instead of a long
+  thin streak or a blob beside the soldier. All shadows fall the same way as the terrain's (and as in 3D), are at
+  most about as long as the object is tall on screen, get softer when the sun is low, and are fainter and short
+  under the moon; in the day / night cycle the sun's shadows fade out at nightfall before the moon's fade in.
+  Midday, Classic lighting and the Original preset are unchanged.
+- At night the star port's lamps, glows and light pools no longer shine through the CHOAM frigate landing on it
+  (Enhanced 2D: a flyer now covers the ground lights under it; 3D: the pad's light no longer lights the frigate
+  from below). The frigate's own navigation lights stay.
+- Soft shroud (Enhanced and 3D): a turret or trooper shooting at you from the fog is revealed by its shot as a
+  small lit pool, as before - but it no longer goes dark again ("covered in fog", a single flicker) when your
+  unit's sight reaches it. The game rules are unchanged: the original never shrouds a revealed cell again.
+- 3D at night: open pale sand no longer glows as a lilac / blue sheet once your units reveal it. The moonlight's blue
+  now fades out of the brighter ground, so moonlit sand reads silver-grey, while the shadows and the dark ground stay
+  blue and spice keeps its dark rust. Day, dawn and dusk are unchanged.
+- 3D at night: no more pale blue / lilac blotches on moonlit gravel, rock and concrete, and the vehicles' headlight
+  glow no longer flickers while the map scrolls. Both came from the night's bloom: its threshold left only the blue
+  part of the pale moonlit ground as a glow, and its blur stamped every bright texel as a small lattice of dots that
+  crawled as the camera moved. The glow is now smooth and grey there; headlights, lamps and fire glow as before.
+- **Save / load memory fix**: a unit-on-tile walk in extended missions started at -1 and read outside memory; it fits
+  the "sometimes crashes on load" reports. Community house ids are guarded.
+- **Razorback** (Summers' Solstice): the Harkonnen ally no longer sells its construction yard once the MCV deploys
+  (the community patch's AutoBerserkMode rule). Crash class in the Check Tiles unit scan fixed.
+- **Background downloads and imports report errors instead of crashing** (optimyst99, issue #2).
+- **Hard difficulty** reaches the computer player's build rate (x1.5) in campaign games, as the original.
+- **Modern movement** (the optional rule; Original movement unchanged): guarding vehicles chase an attacker at full
+  speed, fast units overtake slow ones, vehicles route round standing units before asking them to move, a group
+  attacking one target fans out, a column arrives in a box formation, and two deadlocks are gone (harvesters between
+  two refinery docks, a siege tank stuck on the starport's drop tile).
+- Fire, fireball, wreck and vent glows fade in and out instead of switching (3D and Enhanced 2D); harvester work
+  lamps no longer blink while harvesting; a carried harvester no longer hangs too deep under the carryall in 3D.
+
 ## 0.0.3 — 2026-11-21
 
 ### Graphics presets

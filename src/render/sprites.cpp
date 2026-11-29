@@ -20,6 +20,9 @@ namespace d2k::render {
 
 namespace {
 
+// The header of a pack-only frame (an art pack's building life overlay, ArtPack::lifeFrame: above every R16 entry).
+const formats::R16Frame kPackOnlyFrame{};
+
 int luma(formats::Rgba c) { return (int(c & 0xFF) * 77 + int((c >> 8) & 0xFF) * 150 + int((c >> 16) & 0xFF) * 29) >> 8; }
 
 // The house's COLOURS.BIN ramp sampled by luminance (0..255), interpolated between the entries
@@ -193,7 +196,7 @@ bool SpriteCache::prepareFromPack(Prepared& s, const formats::R16Frame& f, int f
         if (ox < 0 || oy < 0) return 0;
         return f.pixels[static_cast<std::size_t>(oy) * f.width + ox];
     };
-    if (house >= 0 && house < formats::kHouseCount) {
+    if (house >= 0 && house < formats::kColourRows) {
         const HouseRamp ramp(colours_[house]);
         const bool derive = houseMask.empty() && pal8 && pack_->deriveHouse();
         for (int y = 0; y < h; ++y)
@@ -266,6 +269,34 @@ bool SpriteCache::prepareFromPack(Prepared& s, const formats::R16Frame& f, int f
         s.opaqueBottom = any ? float(bottom + 1) / scale : s.drawH;
         s.opaqueLeft = any ? float(left) / scale : 0;
         s.opaqueRight = any ? float(right + 1) / scale : s.drawW;
+        if (ownHotspot && any && w > 0) {  // the lower outline (Sprite::baseLine)
+            std::vector<int> colBottom(std::size_t(w), -1);
+            for (int x = left; x <= right; ++x)
+                for (int y = bottom; y >= top; --y)
+                    if ((px[static_cast<std::size_t>(y) * w + x] >> 24) > 127) {
+                        colBottom[std::size_t(x)] = y;
+                        break;
+                    }
+            // Per sample the columns of the two strips around it: a high one of their bottoms (the lower
+            // third: a little inside the outline, so the footprint never shows in front of a wall; one
+            // overhanging pipe does not lift the line).
+            constexpr int N = Sprite::kBaseLineN;
+            std::vector<int> near;
+            for (int j = 0; j <= N; ++j) {
+                const int a = std::max(0, (j - 1) * w / N), b = std::min(w - 1, (j + 1) * w / N);
+                near.clear();
+                for (int x = a; x <= b; ++x)
+                    if (colBottom[std::size_t(x)] >= 0) near.push_back(colBottom[std::size_t(x)]);
+                if (near.empty()) {
+                    s.baseLine[std::size_t(j)] = s.opaqueBottom;
+                    continue;
+                }
+                const auto nth = near.begin() + std::ptrdiff_t(near.size() * 3 / 10);
+                std::nth_element(near.begin(), nth, near.end());
+                s.baseLine[std::size_t(j)] = float(*nth + 1) / scale;
+            }
+            s.hasBaseLine = true;
+        }
     }
     // The emission layer (docs/enhanced-graphics.md "Emission"): premultiplied, drawn additively (ADD x alpha).
     std::vector<formats::Rgba> glow;
@@ -312,7 +343,7 @@ void SpriteCache::mips(Prepared& p, std::vector<formats::Rgba>& px, std::vector<
 
 SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey) const {
     Prepared s;
-    const auto& f = file_.frames[frameIndex];
+    const auto& f = frameIndex < frameCount() ? file_.frames[frameIndex] : kPackOnlyFrame;
     if (pack_ && pack_->hasFrame(frameIndex) && prepareFromPack(s, f, frameIndex, house, grey)) {
         s.ok = true;
         return s;
@@ -337,7 +368,7 @@ SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey)
                     if (shadow.empty()) shadow.assign(px.size(), 0xFFFFFFFFu);
                     shadow[i] = 0xFF808080u;
                 }
-                else if (p >= 240 && house >= 0 && house < formats::kHouseCount) px[i] = colours_[house][p - 240];
+                else if (p >= 240 && house >= 0 && house < formats::kColourRows) px[i] = colours_[house][p - 240];
                 else px[i] = pal ? (*pal)[p] : (0xFF000000u | p * 0x010101u);
             }
         }
@@ -362,7 +393,7 @@ SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey)
 
 const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
     Sprite s;
-    s.frame = &file_.frames[frameIndex];
+    s.frame = frameIndex < frameCount() ? &file_.frames[frameIndex] : &kPackOnlyFrame;
     if (p.ok) {
         s.width = p.width;
         s.height = p.height;
@@ -374,6 +405,8 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
         s.opaqueBottom = p.opaqueBottom;
         s.opaqueLeft = p.opaqueLeft;
         s.opaqueRight = p.opaqueRight;
+        s.baseLine = p.baseLine;
+        s.hasBaseLine = p.hasBaseLine;
         if (p.ownHeader) {
             formats::R16Frame& hd = packHeaders_[frameIndex];
             hd = p.header;
@@ -540,7 +573,8 @@ void SpriteCache::pump(double budgetMs) {
 }
 
 const Sprite* SpriteCache::get(int frameIndex, int house, bool grey) {
-    if (frameIndex < 0 || frameIndex >= frameCount()) return nullptr;
+    // (frames past the R16 file: an art pack's own frames, ArtPack::lifeFrame)
+    if (frameIndex < 0 || (frameIndex >= frameCount() && !(pack_ && pack_->hasFrame(frameIndex)))) return nullptr;
     const long long key = (static_cast<long long>(frameIndex) * 16 + (house + 1)) * 2 + (grey ? 1 : 0);
     if (auto it = cache_.find(key); it != cache_.end()) {
         it->second.lastUsed = frame_;
@@ -548,6 +582,28 @@ const Sprite* SpriteCache::get(int frameIndex, int house, bool grey) {
     }
     FrameProbe::Scope probe("spriteLoad");
     if (async_) {
+        // Not ready yet, but a neighbour in its art group is (the last facing of a turning unit, the previous frame
+        // of an animation): that one for a frame or two while this one is prepared in the background, first in the
+        // queue - instead of building it here, a 3-10 ms hitch on the render thread. Render only; a frame without
+        // a ready neighbour (an object seen for the first time) is still built at once, so nothing goes missing.
+        if (const Sprite* near = standIn(frameIndex, house, grey)) {
+            std::lock_guard<std::mutex> l(async_->m);
+            if (!async_->running.count(key) && !async_->ready.count(key)) {
+                if (async_->queued.count(key))
+                    for (auto q = async_->queue.begin(); q != async_->queue.end(); ++q)
+                        if (q->key == key) {
+                            async_->queue.erase(q);
+                            break;
+                        }
+                async_->queue.push_front({key, frameIndex, house, grey});
+                async_->queued.insert(key);
+                async_->work.notify_one();
+            }
+            if (!async_->ready.count(key)) {
+                ++standIns_;
+                return near;
+            }
+        }
         std::unique_lock<std::mutex> l(async_->m);
         // Being prepared: wait for it (sooner than starting over); queued: take it out, build it now.
         if (async_->running.count(key)) {
@@ -578,6 +634,24 @@ const Sprite* SpriteCache::get(int frameIndex, int house, bool grey) {
     const Sprite* s = finish(key, frameIndex, p);
     if (!grey) prefetch(frameIndex, house, radius_);
     return s;
+}
+
+// A ready frame of the same art group, house and grey state near frameIndex (up to 8 frames away, nearest first).
+const Sprite* SpriteCache::standIn(int frameIndex, int house, bool grey) {
+    auto g = std::upper_bound(groupStarts_.begin(), groupStarts_.end(), frameIndex);
+    if (g == groupStarts_.begin()) return nullptr;
+    const int first = *(g - 1);
+    const int end = std::min(g == groupStarts_.end() ? frameCount() : *g, frameCount());
+    for (int d = 1; d <= 8; ++d)
+        for (const int f : {frameIndex - d, frameIndex + d}) {
+            if (f < first || f >= end) continue;
+            const long long k = (static_cast<long long>(f) * 16 + (house + 1)) * 2 + (grey ? 1 : 0);
+            if (auto it = cache_.find(k); it != cache_.end() && it->second.texture) {
+                it->second.lastUsed = frame_;
+                return &it->second;
+            }
+        }
+    return nullptr;
 }
 
 const Sprite* SpriteCache::getIntensity(int frameIndex) {

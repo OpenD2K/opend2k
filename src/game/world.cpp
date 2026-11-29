@@ -179,8 +179,9 @@ World::World(int width, int height, Rules rules, int mySide)
 }
 
 World::World(const formats::MapFile& map, const formats::MisFile& mission, const formats::TileAtr& tileAtr,
-             const formats::TileData& tileData, Rules rules, int mySide, int scriptSide)
+             const formats::TileData& tileData, Rules rules, int mySide, int scriptSide, int difficultyLevel)
     : width_(map.width), height_(map.height), rules_(rules), mySide_(mySide & 7) {
+    difficulty = std::clamp(difficultyLevel, 0, 2);  // gDifficultyLevel, read by ActivateAI (initEconomy)
     cells_.resize(static_cast<std::size_t>(width_) * height_);
     initSides(&mission);
     aiInit(&mission);             // InitAI per side, then Mission__LoadObjectives copies the AI segments
@@ -203,10 +204,23 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
              const formats::TileData& tileData, Rules rules, const SkirmishSetup& setup)
     : width_(map.width), height_(map.height), rules_(rules), mySide_(0) {
     skirmish = true;
+    netWorms_ = setup.worms != 0;
     difficulty = setup.difficulty;
     // Game__MainLoopFrame: srand, then the colour loop (draws rand), then Game_Init.
     rng_.reseed(setup.seed);
-    assignSkirmishColours(setup.playerColor);
+    // Multiplayer (setup.humans): the human sides are known before anything draws on the shroud.
+    const int humans = setup.humans.empty() ? 1 : std::min<int>(static_cast<int>(setup.humans.size()), kMaxSides);
+    std::array<int, kMaxSides> fixedColours{};
+    fixedColours.fill(-1);
+    fixedColours[0] = setup.playerColor;
+    if (!setup.humans.empty()) {
+        for (int h = 0; h < humans; ++h) fixedColours[static_cast<std::size_t>(h)] = packPlayerColour(setup.humans[static_cast<std::size_t>(h)].color, setup.humans[static_cast<std::size_t>(h)].customRgb);
+        cells_.resize(static_cast<std::size_t>(width_) * height_);
+        setHumanSides(static_cast<std::uint8_t>((1u << humans) - 1u));
+        rules_.unlimitedObjects = (setup.mpRules & mp_rules::kUnlimitedUnits) != 0;  // lobby rule, not the caller's
+        setMpRules(setup.mpRules);
+    }
+    assignSkirmishColours(fixedColours, setup.humans.empty() ? 1 : humans);
     if (setup.crates) {  // CratesPerPlayer: only with more than one network player
         const formats::Vars& v = vars();
         numCratesAllowed_ = v.numberOfCrates;
@@ -217,11 +231,14 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         Side& side = sides_[s];
         side.techLevel = setup.techLevel & 0xFF;
         std::uint32_t credits = setup.startingCredits;
-        if (s != mySide_) credits = difficulty == 1 ? 0x2904u : difficulty == 2 ? 14000u : 7000u;
+        if (!isHuman(s)) credits = difficulty == 1 ? 0x2904u : difficulty == 2 ? 14000u : 7000u;
         side.startingCredits = credits;
         side.cash = static_cast<std::int32_t>(credits);
     }
     sides_[mySide_].house = setup.playerHouse;  // UNCERTAIN: other non-AI sides keep the .MIS house
+    for (int h = 0; h < static_cast<int>(setup.humans.size()) && h < kMaxSides; ++h)
+        sides_[h].house = std::clamp(setup.humans[static_cast<std::size_t>(h)].house, 0, 2);
+    if (!setup.humans.empty()) applyTeams(setup, humans);
     aiInit(&mission);
     timerValue_ = mission.timeLimit;  // (MP maps have no events)
     spawnMapObjects(map, tileAtr, tileData, &setup);
@@ -247,6 +264,9 @@ void World::initEconomy(bool mission) {
     for (int s = 0; s < kMaxSides; ++s)
         if (ai_[s].enabled()) aiActivate(s);
     if (mission) revealTilesSeenByBuildingsAndUnits(mySide_);
+    if (mission && mp_.active)  // the other human sides' planes (multiplayer)
+        for (int h = 0; h < kMaxSides; ++h)
+            if (h != mySide_ && isHuman(h)) revealTilesSeenByBuildingsAndUnits(h);
     if (mission)
         for (auto& S : sides_) initStarport(S);
     evaluateAllExists();  // FUN_0044f770
@@ -413,6 +433,8 @@ SmartOrder World::smartOrder(int side, int px, int py, bool forceAttack, bool fo
     int bs = 0, bi = 0;
     if (const Building* cb = buildingAt(tx, ty, bs, bi)) {
         Building& b = sides_[bs].buildings[bi];
+        // Own refinery (harvesters) / repair pad (vehicles): the dock / repair order (0x4433a0, before the selection).
+        if (bs == side && !forceAttack && !forceMove && orderEnterBuilding(side, bi)) return SmartOrder::Enter;
         if ((bs == side || diplomacy(side, bs) == 0) && !forceAttack) return SmartOrder::Friendly;
         if (const Building* turret = selectedBarrelBuilding(side)) {  // checked before the units
             if (!buildingInRangeOf(*turret, *cb)) return SmartOrder::None;
@@ -480,6 +502,7 @@ void World::processBuildingAttackOrder(const Order& o) {
 
 void World::processOrder(const Order& o) {
     if (o.side < 0 || o.side >= kMaxSides) return;
+    if (mp_.active && !orderAllowed(o)) return;  // multiplayer: outside the lobby rules
     switch (o.kind) {  // economy / production orders (production.cpp)
     case Order::SetPrimary: setBuildingAsPrimary(o.side, o.unitIndex); return;  // case 0xd
     case Order::RepairBuilding:  // FUN_00456fb0
@@ -671,6 +694,7 @@ void World::tick() {
     sounds_ = std::move(uiSounds_);  // speech of UI clicks since the last tick
     uiSounds_.clear();
     std::erase_if(shots_, [&](const ShotEvent& e) { return e.tick + std::uint32_t(e.delay) + kShotEventTicks < gameTicks_; });
+    if (mp_.active) applyMpRules();  // lobby rules: no frontend setting can change them
     if (timerValue_ != -1) --timerValue_;  // _gTimerValue
     for (int s = 0; s < kMaxSides; ++s)    // DoAI FUN_0041b610 for every enabled CAI
         if (ai_[s].enabled()) aiUpdate(s);
@@ -1057,7 +1081,13 @@ void World::updateIdle(Unit& u) {
 void World::updateGuarding(Unit& u) {
     const auto& t = unitTemplate(u);
     const int enemy = u.enemyIndex;
-    if (enemy != kNoIndex && u.posSteps == 0) {
+    // Modern movement (not original): a modern vehicle has posSteps 1 for its whole drive, not
+    // just mid tile step, so the original's "finish the step towards the post" branch below ran
+    // every tick of a chase: target = post, brake, stop, AttackUnit -> target = enemy, accelerate
+    // one tick, posSteps 1, target = post again... a guarding vehicle chasing an enemy crawled at
+    // ~0.2 px/tick (owner report 2026-11-25, E5V1 quad). The original retargets at every tile
+    // centre; a modern vehicle has no tile steps to finish, so it keeps chasing every tick.
+    if (enemy != kNoIndex && (u.posSteps == 0 || isModernVehicle(u))) {
         const Unit* e = (u.enemySide >= 0 && u.enemySide < kMaxSides) ? unit(u.enemySide, enemy) : nullptr;
         if (e) {
             // Tile distance from pixel positions, truncated toward zero.
@@ -1354,7 +1384,7 @@ void World::updateWormWandering(Unit& u) {
         const int de = t.deathExplosion;
         if (de >= 0 && static_cast<std::size_t>(de) < explosionCount())
             playSound(explosionTemplate(de).sound, px2 / 32, py2 / 32);
-        if (vs == mySide_) mentat(vs, "WORMATTACK", true);
+        mentat(vs, "WORMATTACK", true);
         addExplosion(u.side, static_cast<std::uint8_t>(de), px2, py2, 0);
         addExplosion(u.side, static_cast<std::uint8_t>(de + 1), px2, py2, 0);
         ++u.byte29;  // units eaten
@@ -1371,14 +1401,19 @@ void World::updateWormWandering(Unit& u) {
                 // Only when the worm is inside the battlefield view and its cell is not shrouded:
                 // the wormsign speech (2000-tick repeat guard) and the explosion's sound unless
                 // it is already playing. The view test is the frontend's (onScreen events).
-                if ((cell(u.blockFromX, u.blockFromY).shroud) == 0) {
+                // (Per human side: its shroud and its viewer; the original: the local player's.)
+                for (int h = 0; h < kMaxSides; ++h) {
+                    if (!isHuman(h) || shroudOf(h, u.blockFromX, u.blockFromY) != 0) continue;
                     SoundEvent e = mentatEvent("WORMSIGN", true, 2000);  // no side check
                     e.onScreen = true;
                     e.spotX = wx;
                     e.spotY = wy;
+                    e.side = h;
                     sounds_.push_back(e);
-                    if (static_cast<std::size_t>(ex) < explosionCount())
+                    if (static_cast<std::size_t>(ex) < explosionCount()) {
                         playSoundIfVisible(explosionTemplate(ex).sound, wx, wy);
+                        sounds_.back().side = h;
+                    }
                 }
             }
         }
@@ -1502,8 +1537,11 @@ void World::updateThumper(Unit& u) {
         const int ex = static_cast<std::uint8_t>(rules_.templates->bin.groupIds[79]);
         const int px = u.posX / 65536, py = u.posY / 65536;
         addExplosion(u.side, ex, px, py, 0);
-        if (cell(u.blockFromX, u.blockFromY).shroud == 0 && static_cast<std::size_t>(ex) < explosionCount())
-            playSoundIfVisible(explosionTemplate(ex).sound, px, py);
+        for (int h = 0; h < kMaxSides; ++h)  // (per human side's shroud; the original: the local player's)
+            if (isHuman(h) && shroudOf(h, u.blockFromX, u.blockFromY) == 0 && static_cast<std::size_t>(ex) < explosionCount()) {
+                playSoundIfVisible(explosionTemplate(ex).sound, px, py);
+                sounds_.back().side = h;
+            }
     }
 }
 
@@ -1515,10 +1553,8 @@ void World::updateThumper(Unit& u) {
 void World::updateMovingToRepairPad(Unit& u) {
     const int side = u.side;
     auto arrived = [&] {
-        if (side == mySide_) {
-            mentat(side, "REPAIRUNIT", false);
-            if (sides_[side].cash + sides_[side].spice == 0) mentat(side, "LOWMONEY", true);
-        }
+        mentat(side, "REPAIRUNIT", false);  // (mentat: the human sides only, as the original's MySideID check)
+        if (sides_[side].cash + sides_[side].spice == 0) mentat(side, "LOWMONEY", true);
         unitAdjustState(u, UnitState::Repairing);
     };
     Building* pad = building(side, u.repairPadIndex);
@@ -1549,12 +1585,15 @@ void World::updateMovingToRepairPad(Unit& u) {
             return;
         }
     }
-    if (u.posSteps != 0 || (u.flags & kBlockToMarked)) return;
+    if (!airliftRequestPoint(u)) return;  // posSteps != 0 || BlockToMarked (Modern: economy.cpp)
     const int dx = u.blockFromX - u.targetX, dy = u.blockFromY - u.targetY;
     if (dx * dx + dy * dy <= static_cast<int>(vars().repairDriveDistance)) return;
     Side& s = sides_[side];
     const int pos = pickupQueuePos(s, u);
-    if (pos != -1 && addToPickupQueue(s, u, pos, 100)) unitAdjustState(u, UnitState::AwaitingAirlift);
+    if (pos != -1 && addToPickupQueue(s, u, pos, 100)) {
+        airliftRequested(u);
+        unitAdjustState(u, UnitState::AwaitingAirlift);
+    }
 }
 
 // State 25 (case 0x17): on the pad, UnitRepairValue hp per tick for
@@ -1569,7 +1608,7 @@ void World::updateRepairing(Unit& u) {
     const int side = u.side;
     if (static_cast<std::int32_t>(t.hitPoints) == u.health) {
         u.oldState = UnitState::Idle;
-        if (side == mySide_) mentat(side, "UNITREPAIRED", false);
+        mentat(side, "UNITREPAIRED", false);
         unitAdjustState(u, UnitState::LeavingRepairPad);
         return;
     }
@@ -1584,15 +1623,16 @@ void World::updateRepairing(Unit& u) {
             u.health += static_cast<std::int32_t>(value);
             if (static_cast<std::int32_t>(t.hitPoints) < u.health) {
                 u.health = static_cast<std::int32_t>(t.hitPoints);
-            } else if (side == mySide_) {
+            } else if (isHuman(side)) {
                 const std::uint32_t cr = static_cast<std::uint32_t>(sides_[side].cash + sides_[side].spice);
+                bool& warned = lowMoneyWarnedOf(side);
                 if (cr == 0) {
-                    if (!lowMoneyWarned_) {
-                        lowMoneyWarned_ = true;
+                    if (!warned) {
+                        warned = true;
                         mentat(side, "LOWMONEY", true);
                     }
                 } else if (cr > 99) {
-                    lowMoneyWarned_ = false;
+                    warned = false;
                 }
             }
         }

@@ -22,6 +22,12 @@ public:
     // house < 0: it loops; house 0..2: when it ends a random track of that house follows.
     void play(const std::string& track, int house = -1);
     void stop();
+    // The "movie playing" guard (App::updateSound calls it every frame while any cutscene is
+    // active, so no movie path can forget it): stops the music AT ONCE, destroying the stream
+    // (stop() alone only clears the request, the stream goes at the next update()), as CMovie
+    // FUN_0048d730 does. The next screen's track starts after the movie. `what` is for the log.
+    void silenceForMovie(Audio& audio, const char* what = "");
+    bool silencedForMovie() const { return silenced_; }
     const std::string& current() const { return current_; }
     // Streams / switches tracks; volume 0..1.
     void update(Audio& audio, float volume);
@@ -37,6 +43,7 @@ private:
     std::string current_;                       // lowercase stem playing ("" = silence)
     int house_ = -1;
     bool restart_ = false;
+    bool silenced_ = false;
     float volume_ = -1;
     std::uint32_t seed_ = 0;
 };

@@ -18,6 +18,10 @@ struct EffectAnchor {
     float x = 0, y = 0;  // ground point (world px, the particles' x / y)
     float z = 0;         // height above the terrain at (x, y) (the particles' z)
     float size = 1;      // the anchor's size factor (node scale / models.ini), 1 = normal
+    // The anchor's forward axis (the model's -z through the object's pose this frame: facing, terrain tilt, the
+    // vehicle motion's pitch / roll; the turret's turn for an anchor on the turret) as a unit vector (ground x / y,
+    // up); all 0 = not known (2D: the facing gives it). Headlight beams leave the lamps along it.
+    float fx = 0, fy = 0, fz = 0;
 };
 
 class EffectAnchors {

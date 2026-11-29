@@ -55,7 +55,7 @@ void Movies::setData(const std::string& dataDir) {
     dataDir_ = dataDir;
     text_ = {};
     if (dataDir.empty()) return;
-    if (auto p = formats::findFileNoCase(dataDir + "/UI_DATA", "Text.UIB"); !p.empty()) {
+    if (auto p = formats::findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB"); !p.empty()) {
         try {
             text_ = formats::loadUib(p);
         } catch (const std::exception& e) {
@@ -94,7 +94,11 @@ std::string Movies::baseStemFor(const std::string& name, int house) const {
 std::vector<std::string> Movies::searchFolders() const {
     // The language's own folders first (the Russian translation's dubbed movies).
     std::vector<std::string> out = activeLanguage().movieDirs;
-    if (!dataDir_.empty()) out.push_back((fs::path(dataDir_).parent_path() / "movies").string());
+    if (!dataDir_.empty()) {
+        // Gruntmods: "Dune 2000/movies"; the original CD install: "MOVIES" (any case: Linux file systems).
+        out.push_back(formats::dataSubdir(fs::path(dataDir_).parent_path().string(), "movies"));
+        if (const std::string in = formats::findFileNoCase(dataDir_, "movies"); !in.empty()) out.push_back(in);
+    }
     const std::string app = appDirOverride_.empty() ? appMoviesDir() : appDirOverride_;
     if (!app.empty()) out.push_back(app);
     if (const std::string p = portableMoviesDir(); !p.empty()) out.push_back(p);
@@ -121,16 +125,22 @@ std::string Movies::locate(const std::string& stem) const {
         if (std::string p = fromDisc(); !p.empty()) return p;
     for (const std::string& dir : searchFolders()) {
         std::string alt, altE;
-        for (const auto& e : fs::directory_iterator(dir, ec)) {
-            if (!e.is_regular_file(ec) || e.file_size(ec) == 0) continue;  // 0-byte placeholders
+        std::string exact;
+        formats::forEachDirEntry(dir, [&](const fs::directory_entry& e) {
+            if (!e.is_regular_file(ec) || e.file_size(ec) == 0) return false;  // 0-byte placeholders
             const std::string n = lower(e.path().filename().string());
-            if (n == want) return e.path().string();
+            if (n == want) {
+                exact = e.path().string();
+                return true;
+            }
             if (lang && n.size() == want.size() && n.compare(0, want.size() - 5, want, 0, want.size() - 5) == 0 &&
                 n.compare(n.size() - 4, 4, ".vqa") == 0) {
                 if (alt.empty()) alt = e.path().string();
                 if (n[n.size() - 5] == 'e') altE = e.path().string();  // English first
             }
-        }
+            return false;
+        });
+        if (!exact.empty()) return exact;
         if (!altE.empty()) return altE;
         if (!alt.empty()) return alt;
     }

@@ -1,7 +1,9 @@
 #include "platform/game_data.hpp"
 
+#include "platform/data_dir.hpp"
 #include "platform/language.hpp"
 
+#include "formats/content_manifest.hpp"
 #include "formats/io.hpp"
 #include "formats/language.hpp"
 #include "formats/mission_ini.hpp"
@@ -48,7 +50,7 @@ std::string missionMusic(const std::string& dataDir, const std::string& stem, bo
                           std::isdigit(static_cast<unsigned char>(s[1]));
     if (!campaign || side < 0 || side > 2) return "arakatak";
     const int mission = std::atoi(s.c_str() + 1);
-    const std::string uib = formats::findFileNoCase(dataDir + "/UI_DATA", "campaign.uib");
+    const std::string uib = formats::findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "campaign.uib");
     if (uib.empty() || mission < 0 || mission > 9) return "arakatak";
     const auto bytes = formats::readFile(uib);
     const std::size_t at = static_cast<std::size_t>(mission + side * 10) * 0x104 + 0xF4;
@@ -163,6 +165,7 @@ game::Rules rulesOf(const GameData& g) {
 }
 
 game::SkirmishSetup skirmishSetupOf(const GameData& g) {
+    if (g.start.mp) return game::skirmishSetupOf(*g.start.mp, g.haveTechPos ? &g.techPos : nullptr);
     game::SkirmishSetup s;
     s.techPos = g.haveTechPos ? &g.techPos : nullptr;
     s.playerHouse = g.start.sk.playerHouse;
@@ -183,7 +186,15 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     g.dataDir = dataDir;
     g.start = start;
     const std::string& data = dataDir;
-    const std::string mapsDir = data + "/maps", missionsDir = data + "/Missions";
+    // Community files received in a multiplayer lobby (GameStart::contentOverlay): the map / mission and its community
+    // files (.MIS, .ini, mods folder, colours / players) from the download folder when it has them; the original
+    // game's files (rules, tilesets, _SPAWN.MIS, ...) always from the data folder.
+    const std::string& ov = start.contentOverlay;
+    const bool useOverlay = !ov.empty() && (start.skirmish ? formats::overlayHasMap(ov, start.map) : formats::overlayHasMission(ov, start.map));
+    const std::string root = useOverlay ? formats::overlayDataDir(ov) : data;
+    if (useOverlay) SDL_Log("Community files from the lobby download: %s", ov.c_str());
+    const std::string mapsDir = formats::dataSubdir(root, "maps"), missionsDir = formats::missionsDir(root);
+    const std::string dataMapsDir = formats::dataSubdir(data, "maps");
     auto require = [](const std::string& path, const std::string& what) {
         if (path.empty()) throw std::runtime_error(what + " not found");
         return path;
@@ -193,32 +204,62 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     // folder in CustomCampaignData whose data/ files replace the game's for this mission (the
     // Gruntmods launcher copies them over data/ before the start; we look there first instead).
     const std::string stem = std::filesystem::path(start.map).stem().string();
+    // OpenD2K's own missions (not original; formats::findBuiltinMission): <stem>.ini + <stem>.MIS
+    // from the app's campaigns folder, on its own <stem>.MAP or over the player's own, unmodified map
+    // named by BaseMap=.
+    formats::MissionFiles builtin;
+    if (!start.skirmish)
+        builtin = formats::findBuiltinMission(dataDir, useOverlay ? std::vector<std::string>{formats::overlayCampaignsDir(ov)} : builtinMissionDirs(), stem);
+    if (builtin.builtin()) {
+        if (builtin.mis.empty()) throw std::runtime_error("built-in mission " + stem + ": " + stem + ".MIS is missing in " + builtin.dir);
+        if (builtin.map.empty())
+            throw std::runtime_error("mission " + stem + " runs on the original map " +
+                                     (builtin.baseMap.empty() ? std::string("(no BaseMap= in its .ini)") : builtin.baseMap + ".MAP") +
+                                     ", which is not in this game data");
+        SDL_Log("Built-in mission %s on %s", builtin.ini.c_str(), builtin.map.c_str());
+    }
     formats::MissionIni mi;
-    if (!start.skirmish) mi = formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
-    const std::string modsData = formats::missionModsDataDir(dataDir, mi);
+    if (!start.skirmish)
+        mi = builtin.builtin() ? formats::loadMissionIni(builtin.ini, campaignTextSuffix())
+                               : formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+    const std::string modsData = formats::missionModsDataDir(root, mi);
     if (!modsData.empty()) SDL_Log("Mission data overrides: %s", modsData.c_str());
     g.modsDataDir = modsData;
     auto dfind = [&](const std::string& sub, const std::string& name) {
         return formats::findOverlayFile(modsData, data, sub, name);
     };
 
-    std::string mapPath = findFileNoCase(mapsDir, start.map);
+    std::string mapPath = builtin.map;
+    if (mapPath.empty()) mapPath = findFileNoCase(mapsDir, start.map);
     if (mapPath.empty()) mapPath = findFileNoCase(missionsDir, start.map);
     const auto map = formats::loadMap(require(mapPath, "map " + start.map));
 
     // The mission file names the tileset and assigns houses to sides. Campaign maps
     // have their own _NAME.MIS / NAME.MIS; skirmish maps share _SPAWN.MIS.
-    std::string misPath;
-    if (!start.skirmish) {
+    std::string misPath = builtin.mis;
+    if (!start.skirmish && misPath.empty()) {
         misPath = findFileNoCase(mapsDir, "_" + stem + ".MIS");
         if (misPath.empty()) misPath = findFileNoCase(missionsDir, stem + ".MIS");
         if (misPath.empty()) misPath = findFileNoCase(missionsDir, "_" + stem + ".MIS");  // Gruntmods missions
     }
-    if (misPath.empty()) misPath = findFileNoCase(mapsDir, "_SPAWN.MIS");
+    if (misPath.empty()) misPath = findFileNoCase(dataMapsDir, "_SPAWN.MIS");
+    // The original game (1.0 CD, 1.06) has no _SPAWN.MIS (a community-patch file): its skirmish reads
+    // _PRAC.MIS (the "prac" mission data, Game__LoadMap's GameType 1 / network branch), which the
+    // Gruntmods _SPAWN.MIS copies apart from a leftover timer and events.
+    if (misPath.empty()) misPath = findFileNoCase(dataMapsDir, "_PRAC.MIS");
     auto mis = formats::loadMis(require(misPath, "mission file"));
     SDL_Log("Mission: %s", misPath.c_str());
     if (start.skirmish) {
         applyMpTilesetOverride(stem, mis);
+        // A community map with start positions (a campaign map played in multiplayer) takes its tileset and
+        // TILEATR from its own mission file (net lobby "community maps", docs/multiplayer.md).
+        if (start.mp) {
+            if (const std::string src = formats::communityMapMis(root, start.map); !src.empty()) {
+                const auto own = formats::loadMis(src);
+                mis.tileset = own.tileset;
+                mis.tileAttributes = own.tileAttributes;
+            }
+        }
     }
 
     g.tilesetName = start.tileset.empty() ? mis.tileset + ".R16" : start.tileset;
@@ -239,7 +280,7 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     // [Data] ColoursFile=: CustomCampaignData/<folder>/Colours/<file> replaces bin/COLOURS.BIN.
     std::string coloursPath;
     if (!mi.coloursFile.empty()) {
-        const std::string dir = formats::customCampaignDir(dataDir, mi.campaignFolder);
+        const std::string dir = formats::customCampaignDir(root, mi.campaignFolder);
         const std::string cdir = dir.empty() ? std::string() : findFileNoCase(dir, "Colours");
         if (!cdir.empty()) coloursPath = findFileNoCase(cdir, mi.coloursFile);
         if (coloursPath.empty()) SDL_Log("ColoursFile %s not found", mi.coloursFile.c_str());
@@ -334,7 +375,7 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
         for (const auto& [k, v] : mi.text) g.missionText[k] = formats::lang::recode(v, mi.codepage, cp);
         for (int i = 0; i < 8; ++i) g.sideNames[std::size_t(i)] = formats::lang::recode(mi.sides[std::size_t(i)], mi.codepage, cp);
         if (!mi.playersFile.empty()) {
-            const std::string dir = formats::customCampaignDir(dataDir, mi.campaignFolder);
+            const std::string dir = formats::customCampaignDir(root, mi.campaignFolder);
             const std::string pdir = dir.empty() ? std::string() : findFileNoCase(dir, "Players");
             const std::string pf = pdir.empty() ? std::string() : findFileNoCase(pdir, mi.playersFile);
             if (!pf.empty()) {
@@ -355,6 +396,11 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     std::string iniMusic;
     if (!start.skirmish && mi.present) {
         if (mi.sideId >= 0) g.playerSide = mi.sideId & 7;
+    } else if (!start.skirmish && !builtin.builtin() && formats::originalCampaignHouse(stem) >= 0) {
+        // An original install without the Gruntmods .ini: the house letter is the player's side.
+        g.playerSide = formats::originalCampaignHouse(stem);
+    }
+    if (!start.skirmish && mi.present) {
         // "Music=NAME.AUD": a community-patch extension of the mission .ini (music-func.c).
         iniMusic = mi.music;
         if (const auto dot = iniMusic.rfind('.'); dot != std::string::npos) iniMusic.resize(dot);
@@ -406,18 +452,20 @@ std::vector<PlayAsOption> playAsOptions(const std::string& dataDir, const std::s
     using formats::findFileNoCase;
     std::vector<PlayAsOption> out;
     try {
-        const std::string mapsDir = dataDir + "/maps", missionsDir = dataDir + "/Missions";
+        const std::string mapsDir = formats::dataSubdir(dataDir, "maps"), missionsDir = formats::missionsDir(dataDir);
         const std::string stem = std::filesystem::path(map).stem().string();
+        // OpenD2K's own missions are written for one side: no choice.
+        if (formats::findBuiltinMission(dataDir, builtinMissionDirs(), stem).builtin()) return out;
         std::string mapPath = findFileNoCase(mapsDir, map);
         if (mapPath.empty()) mapPath = findFileNoCase(missionsDir, map);
         // (the same .MIS search as loadGameData; no _SPAWN.MIS fallback: campaign-style missions only)
         std::string misPath = findFileNoCase(mapsDir, "_" + stem + ".MIS");
         if (misPath.empty()) misPath = findFileNoCase(missionsDir, stem + ".MIS");
         if (misPath.empty()) misPath = findFileNoCase(missionsDir, "_" + stem + ".MIS");
-        const std::string tdPath = findFileNoCase(dataDir + "/bin", "TILEDATA.BIN");
+        const std::string tdPath = findFileNoCase(formats::dataSubdir(dataDir, "bin"), "TILEDATA.BIN");
         if (mapPath.empty() || misPath.empty() || tdPath.empty()) return out;
         const formats::MissionIni mi = formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
-        const int own = mi.present && mi.sideId >= 0 ? (mi.sideId & 7) : 0;
+        const int own = mi.present && mi.sideId >= 0 ? (mi.sideId & 7) : std::max(formats::originalCampaignHouse(stem), 0);
         const auto mis = formats::loadMis(misPath);
         const auto counts = game::sideObjectCounts(formats::loadMap(mapPath), formats::loadTileData(tdPath));
         for (int s = 0; s < game::kMaxSides; ++s) {

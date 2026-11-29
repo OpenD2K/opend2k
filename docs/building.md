@@ -73,7 +73,13 @@ build\OpenD2K.exe
 - `build\SDL3.dll` — copied next to both after each build.
 - `build\game_test.exe`, `build\formats_test.exe` — the tests (`ctest --test-dir build`).
 Both executables embed `cmake/windows/opend2k.manifest`: the **UTF-8 code page** (all paths are UTF-8 inside
-the game, so folders with Cyrillic or accented names work) and long-path awareness.
+the game, so folders with Cyrillic or accented names work) and long-path awareness. **Windows 10 1903+ only**: Windows 7
+ignores it, so narrow paths are read in the ANSI code page. The release is MinGW-w64 / libstdc++ (package_windows.sh).
+Windows 7 measures (platform/safe_fs.hpp, user_data.hpp): the data folder is handed out in its 8.3 ASCII short form when
+its path has non-ASCII letters; folder creation / rename / saves judge the RESULT (exists afterwards, read back) rather
+than std::error_code, with CreateDirectoryW / MoveFileExW / GetFileAttributesW as the Windows path. Not verified on a real
+Windows 7 machine (none available): the cause is partly confirmed (the UTF-8 manifest) and partly assumed (error codes of libstdc++'s
+filesystem functions).
 
 ### First start: game data
 The data folder page appears when no game is found. Either

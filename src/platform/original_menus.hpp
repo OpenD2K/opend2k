@@ -33,6 +33,7 @@ struct OriginalMenuAction {
         ArtPack,         // our Art Pack button on the settings page: Options -> Art pack (addition)
         CustomMission,   // our custom missions page: slot = Catalog::custom index
         CommunityMission,  // our community campaign page: slot = Catalog::custom, campaign index
+        Multiplayer,     // MULTIPLAYERTYPE Network / Internet: our Multiplayer page (slot: 0 host tab, 1 join tab)
     } kind = None;
     GameStart start;
     int slot = -1;

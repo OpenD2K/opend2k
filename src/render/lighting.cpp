@@ -128,20 +128,25 @@ void calmDayCast(SceneLight& l) {
     l.sat += (std::min(l.sat, 1.0f) - l.sat) * day;
 }
 
-SpriteShadowWarp spriteShadowWarp(const SceneLight& l) {
+SpriteShadowWarp spriteShadowWarp(const SceneLight& l, float baseBearing) {
     SpriteShadowWarp w;
     if (!l.modern || l.identity || (std::fabs(l.dAz) < 1e-3f && std::fabs(l.elK - 1) < 1e-4f)) return w;
+    // (The Cycle around the night: the geometry of the light whose shadow it is, SceneLight::shadowOwn.)
+    const float dAz = l.shadowOwn ? l.shadowDAz : l.dAz, elK = l.shadowOwn ? l.shadowElK : l.elK;
     constexpr float kPi = 3.14159265f, kEl0 = 40.0f * kPi / 180.0f;  // the art's sun: north-west, 40 degrees
-    const float el = std::clamp(kEl0 * l.elK, 0.349f, 1.40f);        // never below 20 degrees (sunDirection)
+    const float el = std::clamp(kEl0 * elK, 0.349f, 1.40f);          // never below 20 degrees (sunDirection)
     w.k = std::clamp(std::tan(kEl0) / std::tan(el), 0.35f, 2.2f);
     constexpr float kElPack = 58.0f * kPi / 180.0f;
-    w.kPack = std::clamp(std::tan(kElPack) / std::tan(std::clamp(kElPack * l.elK, 0.349f, 1.40f)), 0.35f, 2.4f);
+    w.kPack = std::clamp(std::tan(kElPack) / std::tan(std::clamp(kElPack * elK, 0.349f, 1.40f)), 0.35f, 2.4f);
     // Shadow bearing (compass, clockwise from north = screen up): the sun's azimuth + 180.
-    const float b0 = 135.0f * kPi / 180.0f, b = b0 + l.dAz * kPi / 180.0f;
+    const float b0 = 135.0f * kPi / 180.0f, b = b0 + dAz * kPi / 180.0f;
     w.dx0 = std::sin(b0);
     w.dy0 = -std::cos(b0);
     w.dx = std::sin(b);
     w.dy = -std::cos(b);
+    const float bs = std::clamp(baseBearing + dAz, 45.0f, 170.0f) * kPi / 180.0f;
+    w.sx = std::sin(bs);
+    w.sy = -std::cos(bs);
     // Darkness like the 2D terrain bake's shadows (its ambient 0.46 / diffuse 0.78): the share of the
     // light a shaded spot loses, against the Day of the same style (= 1 at Day, so the Cycle is smooth).
     auto loss = [](const SceneLight& s, float sunEl) {
@@ -154,8 +159,15 @@ SpriteShadowWarp spriteShadowWarp(const SceneLight& l) {
     const float ratio = loss(l, el) / std::max(1e-3f, loss(day, kEl0));
     // Long shadows fade (up to a quarter at twice the length) - the softer penumbra of a low sun.
     const float fade = 1 - 0.25f * std::clamp(w.k - 1, 0.0f, 1.0f);  // (the pack frames: the same fade)
-    w.strength = std::clamp(ratio, 0.55f, 1.0f) * fade;
-    w.silhouette = std::clamp(std::max(std::fabs(l.dAz) / 15.0f, std::fabs(w.kPack - 1) / 0.3f), 0.0f, 1.0f);
+    // Moonlight (the sun's colour below the dusk's: 0 at dawn / dusk .. 1 at night): a fainter, softer shadow.
+    const float sunL = 0.3f * l.sun[0] + 0.59f * l.sun[1] + 0.11f * l.sun[2];
+    const float moon = std::clamp((0.80f - sunL) / 0.36f, 0.0f, 1.0f);
+    const float time = (1 - 0.3f * moon) * (l.shadowOwn ? std::clamp(l.shadowK, 0.0f, 1.0f) : 1.0f);
+    w.strength = std::clamp(ratio, 0.55f, 1.0f) * fade * time;
+    w.dark = 0.6f * std::clamp(ratio, 0.55f, 1.0f) * time;
+    w.silhouette = std::clamp(std::max(std::fabs(dAz) / 10.0f, std::fabs(w.kPack - 1) / 0.2f), 0.0f, 1.0f);
+    w.cast = 0.6249f * w.kPack;  // cot 58 (the pack renderer's sun) x the elevation factor
+    w.soft = 0.35f + 0.8f * std::clamp((w.kPack - 1) / 1.3f, 0.0f, 1.0f) + 0.5f * moon;
     w.active = true;
     return w;
 }
@@ -167,6 +179,13 @@ double cycleLength() {
         return v > 1.0 ? v : 5400.0;  // game seconds (ticks / 20): 30 min at GameSpeed 100 (60 ticks/s, owner 2026-11-13), 90 min at the default speed
     }();
     return len;
+}
+
+double syncedCycleSeconds(int startPhase, std::uint32_t ticks, double frac) {
+    // The Cycle's keys (sceneLight): Day from 0.00, Dusk at 0.50, Night at 0.58, Dawn at 0.92 of the day.
+    static constexpr double kStart[] = {0.00, 0.50, 0.58, 0.92};
+    const double at = kStart[std::clamp(startPhase, 1, 4) - 1];
+    return at * cycleLength() + (double(ticks) + frac) / 20.0;
 }
 
 SceneLight sceneLight(TimeOfDay t, LightingStyle s, double cycleSeconds, bool lite) {
@@ -193,6 +212,16 @@ SceneLight sceneLight(TimeOfDay t, LightingStyle s, double cycleSeconds, bool li
         l = a.t == b.t ? la : mix(la, lb, u);
         if (a.t == b.t && la.identity) return la;
         l.identity = false;
+        if (a.t != b.t && (a.t == TimeOfDay::Night || b.t == TimeOfDay::Night)) {
+            // Sunset / moonrise (and back): the first key's shadows fade out where they are, then the
+            // second key's fade in (the 2D sprites' shadows; the 3D shadow map keeps following dAz / elK).
+            const SceneLight& g = u < 0.5f ? la : lb;
+            const float sh = std::fabs(1 - 2 * u);
+            l.shadowOwn = true;
+            l.shadowDAz = g.dAz;
+            l.shadowElK = g.elK;
+            l.shadowK = sh * sh * (3 - 2 * sh);
+        }
     }
     if (lite) {  // the iPad lite profile: the colours only
         l.bloom = 0;

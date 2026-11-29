@@ -134,7 +134,7 @@ void TouchControls::openPopup(Session& s, Ui& ui, float x, float y, int quickTyp
     const float rowU = s.phoneLayout() ? std::max(unit_, 42 * ppp_) : unit_;
     const float w = rowU * 3.4f, h = rowU * 0.95f;
     int ww = 0, wh = 0;
-    SDL_GetCurrentRenderOutputSize(ui.renderer(), &ww, &wh);
+    d2k::platform::currentRenderOutputSize(ui.renderer(), &ww, &wh);
     // Left of the finger (the panel is at the right edge), vertically centred on it; under the
     // finger for the phone layout's top bar.
     float px = std::max(4.0f, x - w - rowU * 0.6f);
@@ -168,6 +168,7 @@ void TouchControls::layoutButtons(Session& s, Ui& ui) {
         const float y = sa.y + sa.h - unit_ - std::round(6 * ppp_);
         float x = sa.x + std::round(6 * ppp_);
         std::vector<int> kinds = {1, 2, 3, 4};
+        if (s.tacticallyPaused() || s.tacticalPauseAvailable()) kinds.push_back(6);  // tactical pause
         if (s.classicPeekAvailable()) kinds.push_back(5);
         for (int g = 1; g <= 5; ++g) kinds.push_back(10 + g);
         for (int k : kinds) {
@@ -192,6 +193,8 @@ void TouchControls::layoutButtons(Session& s, Ui& ui) {
         int kind;
     };
     std::vector<Def> defs = {{"Menu", 0}, {"Stop", 1}, {"Deploy", 2}, {"Guard", 3}, {"", 4}};
+    // Tactical pause (Settings::tacticalPause): a wide Pause / Resume button after the commands.
+    if (s.tacticallyPaused() || s.tacticalPauseAvailable()) defs.push_back({s.tacticallyPaused() ? "Resume" : "Pause", 6});
     // The classic view (Enhanced / 3D, Settings::classicView): hold = original graphics while held,
     // Toggle = a tap switches it.
     if (s.classicPeekAvailable()) defs.push_back({"1998", 5});
@@ -208,7 +211,7 @@ void TouchControls::layoutButtons(Session& s, Ui& ui) {
                                           : std::string();
         buttons_.push_back({{x, y, w, unit_}, std::move(label), d.kind, {x - 3, y - 3, w + 6, unit_ + 6}});
         x += w + gap;
-        if (d.kind == 4 || d.kind == 5) x += gap * 2;  // groups apart from the commands
+        if (d.kind == 4 || d.kind == 5 || d.kind == 6) x += gap * 2;  // groups apart from the commands
     }
 }
 
@@ -451,6 +454,7 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
             else if (k == 2) s.touchCommand(Session::TouchCommand::Deploy);
             else if (k == 3) s.touchCommand(Session::TouchCommand::Guard);
             else if (k == 4) s.touchCommand(Session::TouchCommand::Deselect);
+            else if (k == 6) s.touchCommand(Session::TouchCommand::TacticalPause);
             else if (k > 10) s.touchGroup(k - 10, false);
         }
         pressedBtn_ = -1;
@@ -531,13 +535,15 @@ void TouchControls::draw(Session& s, Ui& ui) {
         const Btn& b = buttons_[i];
         const bool pressed = int(i) == pressedBtn_;
         const bool group = b.kind > 10;
-        const bool used = (group && s.touchGroupUsed(b.kind - 10)) || (b.kind == 5 && s.classicPeek());
-        skin->setAlpha(pressed ? 1.0f : s.phoneAlpha());
+        const bool used = (group && s.touchGroupUsed(b.kind - 10)) || (b.kind == 5 && s.classicPeek()) ||
+                          (b.kind == 6 && s.tacticallyPaused());
+        skin->setAlpha(pressed || (b.kind == 6 && s.tacticallyPaused()) ? 1.0f : s.phoneAlpha());
         const render::Colour a = skin->accent();
         skin->fill(b.r, pressed ? render::Colour{a.r, a.g, a.b, 200} : render::Colour{8, 6, 4, 120});
         skin->outline(b.r, used ? render::Colour{a.r, a.g, a.b, 230} : render::Colour{255, 236, 200, 60}, std::max(1.0f, std::round(ppp_)));
         const render::Colour gc{240, 226, 198, 255};
-        const Icon icon = b.kind == 1 ? Icon::Stop : b.kind == 2 ? Icon::Deploy : b.kind == 3 ? Icon::Guard : b.kind == 4 ? Icon::Close : Icon::None;
+        const Icon icon = b.kind == 1 ? Icon::Stop : b.kind == 2 ? Icon::Deploy : b.kind == 3 ? Icon::Guard : b.kind == 4 ? Icon::Close
+                          : b.kind == 6 ? (s.tacticallyPaused() ? Icon::Play : Icon::Pause) : Icon::None;
         if (icon != Icon::None) {
             const float g = std::round(b.r.h * 0.78f);
             skin->glyph({b.r.x + (b.r.w - g) / 2, b.r.y + (b.r.h - g) / 2, g, g}, icon, gc);
@@ -553,7 +559,8 @@ void TouchControls::draw(Session& s, Ui& ui) {
         const Btn& b = buttons_[i];
         const bool pressed = int(i) == pressedBtn_;
         const bool group = b.kind > 10;
-        const bool used = (group && s.touchGroupUsed(b.kind - 10)) || (b.kind == 5 && s.classicPeek());
+        const bool used = (group && s.touchGroupUsed(b.kind - 10)) || (b.kind == 5 && s.classicPeek()) ||
+                          (b.kind == 6 && s.tacticallyPaused());
         ui.fill(b.r, pressed ? Colour{120, 82, 40, 220} : Colour{24, 16, 10, 150});
         ui.outline(b.r, used ? theme::kAccent : Colour{150, 102, 52, 180}, pressed ? 2.0f : 1.0f);
         if (b.kind == 4) {  // Deselect: an X

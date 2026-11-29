@@ -174,6 +174,7 @@ void World::checkEvents() {
     const int evalSide = (gameTicks_ & 0xF) >> 1;
     // The low bit of gGameTicks picks buildings (even ticks) or units (odd ticks).
     evaluateExists(evalSide, (gameTicks_ & 1) != 0);
+    if (mp_.active) coopHarvesterReplacement();
     if (!skirmish && ext_.active) {
         extCheckEvents();  // Mod__HandleConditionsAndEvents (community event system)
         if (playAs()) checkPlayAsEnd();
@@ -236,8 +237,8 @@ void World::checkEvents() {
                 }
                 break;
             }
-            case 5: r = buildingsExist_[c.side & 7] == 0; break;  // Base Destroyed
-            case 6: r = unitsExist_[c.side & 7] == 0; break;      // Units Destroyed
+            case 5: r = !buildingsExistFor(c.side); break;  // Base Destroyed (co-op own base: the partner counts)
+            case 6: r = !unitsExistFor(c.side); break;      // Units Destroyed
             case 7:  // Tile Revealed: `value` = remaining triggers
                 if (c.value != 0 && inBounds(static_cast<int>(c.coordX), static_cast<int>(c.coordY)) &&
                     cell(static_cast<int>(c.coordX), static_cast<int>(c.coordY)).shroud == 0) {
@@ -289,15 +290,34 @@ void World::checkEvents() {
         win_ = true;
     }
     // (_NumCratesAllowed == 0 in our model: crates are not implemented)
+    int flagsWinner = -1;
     if (!sideWithBase && !gameOver_) {
         if (onlyFlags == 0xFD || onlyFlags == 0xFE) {
             gameOver_ = true;
+            flagsWinner = evalSide;
             if (mySide_ == evalSide)
                 win_ = true;
             else
                 lose_ = true;
         }
     }
+    // Multiplayer: the same rules for every human side (MySideID above = the primary one).
+    if (mp_.active) {
+        for (int h = 0; h < kMaxSides; ++h) {
+            if (!isHuman(h) || mp_.outcome[h] != 0) continue;
+            if (flagsWinner >= 0) mp_.outcome[h] = h == flagsWinner ? 1 : 2;
+            else if (!unitsExist_[h] && !buildingsExist_[h]) mp_.outcome[h] = 2;
+            else if (gameOver_) mp_.outcome[h] = 1;
+        }
+    }
+}
+
+GameEnd World::gameEndState(int side) const {
+    if (!mp_.active) return (side & 7) == (mySide_ & 7) ? gameEndState() : GameEnd::None;
+    if (!skirmish) return isHuman(side) ? gameEndState() : GameEnd::None;  // co-op mission: shared result
+    const int s = side & 7;
+    if (isHuman(s)) return mp_.outcome[s] == 1 ? GameEnd::Won : mp_.outcome[s] == 2 ? GameEnd::Lost : GameEnd::None;
+    return GameEnd::None;
 }
 
 // FUN_00454120 cases 0/1 (Reinforcement / Starport Delivery): fill the first free delivery
@@ -451,13 +471,23 @@ void World::uncloakRemainingStealthUnit() {
 // mission-failed speech (the original also starts the end-of-mission UI; network-only steps
 // such as RevealMap and the draw logic are not modelled).
 void World::updateGameEnd() {
+    if (mp_.active && skirmish) {  // multiplayer: each human side hears its own result once
+        for (int h = 0; h < kMaxSides; ++h) {
+            if (!isHuman(h) || mp_.outcome[h] == 0 || mp_.endHandled[h]) continue;
+            mp_.endHandled[h] = 1;
+            mentat(h, mp_.outcome[h] == 1 ? "MISSIONWON" : "MISSIONFAILED", true);
+        }
+        return;
+    }
     if (endHandled_) return;
     if (win_) {
         endHandled_ = true;
-        mentat(mySide_, "MISSIONWON", true);  // FUN_004762f0("S_MISSIONWON")
+        for (int h = 0; h < kMaxSides; ++h)  // (co-op mission: every human side; single player: mySide)
+            if (isHuman(h)) mentat(h, "MISSIONWON", true);  // FUN_004762f0("S_MISSIONWON")
     } else if (lose_) {
         endHandled_ = true;
-        mentat(mySide_, "MISSIONFAILED", true);
+        for (int h = 0; h < kMaxSides; ++h)
+            if (isHuman(h)) mentat(h, "MISSIONFAILED", true);
     }
 }
 

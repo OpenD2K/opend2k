@@ -1,0 +1,55 @@
+# The Emperor house's in-battle announcer (tools/voice/emperor_announcer.py, docs/emperor-campaign.md G7).
+# One line per announcer event of the game's sample table: the sample name is "E_" + EVENT (the other houses
+# use S_ / H_ / O_ + EVENT), the file is campaigns/emperor/voice/<EVENT>.AUD.
+# Each text is the plain status phrase the in-battle announcer uses for that event, so every house hears the
+# same message. HARVLOST and HARVSTUCK have no file in the game data; they get plain phrases of the same kind.
+# The optional third column is the spelling sent to SpeechKit when the plain one is mispronounced or swallowed
+# (pronunciation only; the text stays the second column).
+# event	text	[spoken]
+BUILDREADY	Construction complete.
+UNITREADY	Unit ready.
+NEWOPTIONS	New construction options.
+STARPORTOPTN	Starport options.
+UPGRADEOPTN	Upgrade options.
+LOWPOWER	Low power.
+SILOSNEEDED	Silos needed.	Sighlows needed.
+LOWMONEY	Insufficient funds.
+TRAINING	Training.
+BUILDING	Building.
+BUILDUPGRADE	Upgrading.	Up-grading.
+ONHOLD	On hold.
+CANCELLED	Cancelled.
+SELL	Structure sold.
+PRIMARY	Primary building selected.
+CANTBUILD	Cannot build here.
+CANTDEPLOY	Cannot deploy here.
+NOROOM	No room for new unit.
+DEATHPREPPING	Death Hand missile prepping.
+DEATHREADY	Death Hand missile ready.
+DEATHLAUNCHED	Missile launch detected.
+PORTORDER	Order placed.
+FRIGATEIN5	Delivery in T minus five.	Delivery in Tee mine-us five.
+FRIGATEIN4	T minus four.	Tee mine-us four.
+FRIGATEIN3	T minus three.	Tee mine-us three.
+FRIGATEIN2	T minus two.	Tee mine-us two.
+FRIGATEIN1	T minus one.	Tee mine-us one.
+REINFORCE	Reinforcements have arrived.
+UNDERATTACK	Our base is under attack.
+HARVATTACK	Harvester under attack.
+HARVLOST	Harvester lost.
+HARVSTUCK	Harvester stuck.
+ENEMYAPPROACH	Enemy units approaching.
+BUILDINGLOST	Building lost.
+UNITLOST	Unit lost.
+CAPTURE	Enemy building captured.
+REPAIRUNIT	Repairing.
+UNITREPAIRED	Unit repaired.
+WORMSIGN	Worm sign.	Wurm sign.
+WORMATTACK	Worm attack.	Wurm attack.
+RETREAT	Retreating.
+GUARDING	Guarding.	Gaarding.
+MISSIONWON	Mission complete.
+MISSIONFAILED	Your mission is a failure.
+MISSIONABORT	Mission aborted.
+GAMESAVED	Game saved.
+GAMELOADED	Game loaded.

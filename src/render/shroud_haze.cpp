@@ -1,0 +1,713 @@
+#include "render/shroud_haze.hpp"
+#include "render/target_log.hpp"
+
+#include "render/haze_noise.hpp"
+#include "render/lighting.hpp"
+#include "render/storm_motion.hpp"
+#include "render3d/gpu.hpp"
+#include "render3d/haze_textures.hpp"
+#include "render3d/shader_blobs.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace d2k::render {
+
+namespace {
+
+// The one wind (render3d CinematicFx::kWindX / kWindZ, render/wind_layer.cpp; 2D y = 3D z): east-north-east.
+constexpr float kWindX = 13.0f, kWindY = -6.0f;
+
+// The dust by day (sRGB-coded): earth, not cloud - an ochre-brown darker and calmer than the lit sand, so the
+// explored ground always reads as the brighter, sharper layer; its dense curtains a dark brown with a touch of rust,
+// its thin stretches a lighter ochre (never cream or white: owner 2026-11-27, "get rid of the white things"). Night:
+// a dark brown-grey with a little blue, its thin stretches only slightly lighter.
+constexpr float kDayLo[3] = {0.33f, 0.23f, 0.15f}, kDayMid[3] = {0.52f, 0.40f, 0.27f}, kDayHi[3] = {0.60f, 0.46f, 0.31f};
+constexpr float kNightLo[3] = {0.052f, 0.050f, 0.062f}, kNightMid[3] = {0.125f, 0.118f, 0.142f},
+                kNightHi[3] = {0.182f, 0.172f, 0.204f};
+// The warm (red ochre) patches' tint by day / at night, and the lightning's light (added at a flash's centre).
+constexpr float kDayWarm[3] = {1.10f, 0.94f, 0.80f}, kNightWarm[3] = {1.03f, 1.0f, 0.96f};
+constexpr float kDayFlash[3] = {0.27f, 0.255f, 0.27f}, kNightFlash[3] = {0.15f, 0.19f, 0.27f};  // (a quarter less with the more frequent flashes)
+// The 2D art's sun (towards it; x east, y up, z south): north-west, 40 degrees up.
+constexpr float kArtSun[3] = {-0.5417f, 0.6428f, -0.5417f};
+
+float smooth(float e0, float e1, float x) {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+
+// --- The shader-free path's layers (render/shroud_haze.hpp): hazePattern's parts baked from the same noise. ---
+
+// The layers' frames, periods (world px) and drifts (px/s along the wind), as in hazePattern:
+constexpr int kBigN = 512;             // the big shapes' texture (texels) ...
+constexpr double kBigP = 4096.0;       // ... over this many px: the slow masses once, the billows twice (~1900 there)
+constexpr double kBigV = 3.5;          // (the shader's masses 2.5, its billows 4)
+constexpr double kCloudP = 760.0, kCloudV = 8.0;                 // the medium clouds, their frame 20 degrees off the wind
+constexpr double kCloudAx[2] = {0.9397, 0.3420};                 // (cos, sin of that turn)
+constexpr double kFineAx[2] = {0.7660, 0.6428};                  // the fine turbulence: 40 degrees off
+constexpr float kMacroGain = 1.2f;     // the slow masses from the cloud noise's alpha: its spread up to the shader's
+
+// Channel c of an n x n RGBA8 noise at (u, v) tiles: wrapped, bilinear.
+float noiseAt(const std::vector<std::uint8_t>& px, int n, double u, double v, int c) {
+    const double x = u * n - 0.5, y = v * n - 0.5;
+    const double xf = std::floor(x), yf = std::floor(y);
+    const float fx = float(x - xf), fy = float(y - yf);
+    auto wrap = [n](long long k) { return std::size_t(((k % n) + n) % n); };
+    const std::size_t x0 = wrap((long long)xf), x1 = wrap((long long)xf + 1), y0 = wrap((long long)yf), y1 = wrap((long long)yf + 1);
+    auto at = [&](std::size_t i, std::size_t j) { return float(px[(j * std::size_t(n) + i) * 4 + std::size_t(c)]) / 255.0f; };
+    const float a = at(x0, y0), b = at(x1, y0), cc = at(x0, y1), d = at(x1, y1);
+    return a + (b - a) * fx + (cc - a) * fy + (a - b - cc + d) * fx * fy;
+}
+// One ABGR8888 pixel from 0..1 channels.
+std::uint32_t rgba(float r, float g, float b, float a) {
+    auto q = [](float v) { return std::uint32_t(std::clamp(std::lround(v * 255.0f), 0L, 255L)); };
+    return q(r) | q(g) << 8 | q(b) << 16 | q(a) << 24;
+}
+SDL_Texture* makeTexture(SDL_Renderer* r, const std::vector<std::uint32_t>& px, int n) {
+    SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, n, n);
+    if (!t) return nullptr;
+    SDL_UpdateTexture(t, nullptr, px.data(), n * 4);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    return t;
+}
+// The next level of an n x n image (2 x 2 box filter per channel).
+std::vector<std::uint32_t> halve(const std::vector<std::uint32_t>& px, int n) {
+    const int m = n / 2;
+    std::vector<std::uint32_t> out(std::size_t(m) * std::size_t(m));
+    for (int j = 0; j < m; ++j)
+        for (int i = 0; i < m; ++i) {
+            std::uint32_t v = 0;
+            for (int c = 0; c < 32; c += 8) {
+                const std::size_t a = std::size_t(2 * j) * std::size_t(n) + std::size_t(2 * i), b = a + std::size_t(n);
+                v |= ((((px[a] >> c) & 255u) + ((px[a + 1] >> c) & 255u) + ((px[b] >> c) & 255u) + ((px[b + 1] >> c) & 255u) + 2u) / 4u) << c;
+            }
+            out[std::size_t(j) * std::size_t(m) + std::size_t(i)] = v;
+        }
+    return out;
+}
+
+}  // namespace
+
+double hazeClockStart() {
+    static const double start = [] {
+        const char* e = std::getenv("D2K_HAZE_CLOCK");
+        return e && *e ? std::clamp(std::atof(e), 0.0, 3599.0) : 0.0;
+    }();
+    return start;
+}
+
+HazeLook hazeLook(const SceneLight* l, double clock, float mapW, float mapH, const float* baseSun) {
+    HazeLook h;
+    // The time of day: the dust lit like the ground (the sky's light and the sun's, by the light's own colours;
+    // the night's desaturation) - its shadowed folds mostly by the sky, its lit tops mostly by the sun -, then
+    // towards the night's blue-grey once the lamps are mostly on (not at dusk).
+    float amb[3] = {1, 1, 1}, sunC[3] = {1, 1, 1};
+    float sat = 1, night = 0, sunK = 1;
+    float sun[3] = {kArtSun[0], kArtSun[1], kArtSun[2]};
+    const float* base = baseSun ? baseSun : kArtSun;
+    if (l) l->sunDirection(base, sun);
+    else std::memcpy(sun, base, sizeof sun);
+    if (l && !l->identity) {
+        // (a low sun lights the airborne dust less: dusk / dawn darker, not brighter than the ground they light)
+        sunK = std::clamp(l->elK, 0.0f, 1.0f);
+        for (int i = 0; i < 3; ++i) {
+            amb[i] = l->amb[i];
+            sunC[i] = l->sun[i];
+        }
+        night = smooth(0.62f, 1.0f, l->lamps);
+        // (a low sun's light glows warmer in the dust - dusk / dawn orange; the night's own palette takes over after)
+        sat = 1.0f + 0.6f * (1.0f - sunK) * (1.0f - night);
+    }
+    // skyShare: how much of the tone's light is the sky's; sunPow: how much the low sun's weakness counts (the lit
+    // tops keep more of it: long glowing sides at dusk).
+    auto colour = [&](const float day[3], const float nite[3], float skyShare, float sunPow, float out[4]) {
+        float c[3];
+        for (int i = 0; i < 3; ++i) c[i] = day[i] * (skyShare * amb[i] + (1.0f - skyShare) * sunC[i] * std::pow(sunK, sunPow));
+        const float y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+        for (int i = 0; i < 3; ++i) {
+            c[i] = y + (c[i] - y) * sat;
+            out[i] = c[i] + (nite[i] - c[i]) * night;
+        }
+    };
+    colour(kDayLo, kNightLo, 0.70f, 1.0f, h.lo);
+    colour(kDayMid, kNightMid, 0.45f, 1.0f, h.mid);
+    colour(kDayHi, kNightHi, 0.25f, 0.7f, h.hi);
+    // The relief: the lower the light, the stronger its lit / shadowed sides (1 at the 2D art's 40 degrees).
+    const float hl = std::hypot(sun[0], sun[2]);
+    h.lo[3] = std::clamp(hl / std::max(0.2f, sun[1]) / 1.19f, 0.8f, 1.5f);
+    h.mid[3] = 1.0f;
+    h.hi[3] = 1.0f - 0.25f * night;  // (the pale streaks fainter in the dark)
+    // D2K_HAZE_DETAIL=<0..2> (tuning): the relief's / streaks' / grain's contrast (1 = default).
+    if (const char* e = std::getenv("D2K_HAZE_DETAIL"); e && *e) h.mid[3] = std::clamp(float(std::atof(e)), 0.0f, 2.0f);
+    const float wl = std::sqrt(kWindX * kWindX + kWindY * kWindY);
+    h.wind[0] = kWindX / wl;
+    h.wind[1] = kWindY / wl;
+    h.wind[2] = float(clock);
+    h.wind[3] = 1;
+    h.map[0] = mapW;
+    h.map[1] = mapH;
+    h.sun[0] = hl > 1e-3f ? sun[0] / hl : -0.7071f;
+    h.sun[1] = hl > 1e-3f ? sun[2] / hl : -0.7071f;
+    h.sun[2] = night;
+    for (int i = 0; i < 3; ++i) {
+        h.warm[i] = kDayWarm[i] + (kNightWarm[i] - kDayWarm[i]) * night;
+        h.flashCol[i] = kDayFlash[i] + (kNightFlash[i] - kDayFlash[i]) * night;
+    }
+    h.warm[3] = 1.0f;
+    return h;
+}
+
+ShroudHaze2D::ShroudHaze2D(SDL_Renderer* r) : r_(r) {}
+
+ShroudHaze2D::~ShroudHaze2D() {
+    for (SDL_Texture* t : {bigPos_, bigNeg_, cloudTone_, patch_, gust_, glow_, clump_, blob_, target_, scratch_})
+        if (t) SDL_DestroyTexture(t);
+    for (Mips* m : {&stria_, &grain_, &veilStreak_}) freeMips(*m);
+    if (state_) SDL_DestroyGPURenderState(state_);
+    if (dev_ && shader_) SDL_ReleaseGPUShader(dev_, shader_);
+}
+
+bool ShroudHaze2D::init() {
+    dev_ = render3d::gpuDeviceOf(r_);
+    if (!dev_ || !render3d::deviceHasShaders(dev_) || !render3d::gpuRenderStateOk()) return false;
+    shader_ = render3d::createShader(dev_, render3d::ShaderId::Haze2dFs, 3, 1);
+    if (!shader_) return false;
+    noise_ = render3d::HazeTextures::create(dev_);
+    if (!noise_) return false;
+    // (the drawn mask is slot 0; the noise textures follow in slots 1 / 2)
+    const SDL_GPUTextureSamplerBinding b[2] = {{noise_->cloud(), noise_->sampler()}, {noise_->wisp(), noise_->sampler()}};
+    SDL_GPURenderStateCreateInfo ci{};
+    ci.fragment_shader = shader_;
+    ci.num_sampler_bindings = 2;
+    ci.sampler_bindings = b;
+    state_ = SDL_CreateGPURenderState(r_, &ci);
+    return state_ != nullptr;
+}
+
+bool ShroudHaze2D::shaderPath() {
+    if (!tried_) {
+        tried_ = true;
+        const char* e = std::getenv("D2K_HAZE_NO_SHADER");  // (testing: the shader-free path on any renderer)
+        ok_ = !(e && *e && e[0] != '0') && init();
+        if (!ok_) SDL_Log("Sandstorm shroud: no custom shader on this renderer (%s) - texture haze", e && *e ? "forced" : SDL_GetError());
+    }
+    return ok_;
+}
+
+bool ShroudHaze2D::draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look) {
+    shaderPath();
+    if (!mask) return false;
+    if (!ok_) return drawTextures(mask, dst, view, look);
+    SDL_SetGPURenderStateFragmentUniforms(state_, 0, &look, sizeof look);
+    SDL_SetGPURenderState(r_, state_);
+    if (look.map[2] > 0.5f && dst.w > 0 && dst.h > 0) {
+        // The whole view, the mask's uv running on beyond 0..1 outside the map (the shader: full darkness there);
+        // clamped addressing, the clip lifted to the view.
+        const bool clipOn = SDL_RenderClipEnabled(r_);
+        SDL_Rect clip{};
+        if (clipOn) SDL_GetRenderClipRect(r_, &clip);
+        const SDL_Rect vclip{int(std::floor(view.x)), int(std::floor(view.y)), int(std::ceil(view.w)), int(std::ceil(view.h))};
+        SDL_SetRenderClipRect(r_, &vclip);
+        SDL_TextureAddressMode au = SDL_TEXTURE_ADDRESS_AUTO, av = SDL_TEXTURE_ADDRESS_AUTO;
+        SDL_GetRenderTextureAddressMode(r_, &au, &av);
+        SDL_SetRenderTextureAddressMode(r_, SDL_TEXTURE_ADDRESS_CLAMP, SDL_TEXTURE_ADDRESS_CLAMP);
+        const float x[2] = {view.x, view.x + view.w}, y[2] = {view.y, view.y + view.h};
+        SDL_Vertex v[4];
+        for (int k = 0; k < 4; ++k) {
+            const float px = x[k == 1 || k == 2], py = y[k >= 2];
+            v[k] = {SDL_FPoint{px, py}, SDL_FColor{1, 1, 1, 1}, SDL_FPoint{(px - dst.x) / dst.w, (py - dst.y) / dst.h}};
+        }
+        static const int idx[6] = {0, 1, 2, 0, 2, 3};
+        SDL_RenderGeometry(r_, mask, v, 4, idx, 6);
+        SDL_SetRenderTextureAddressMode(r_, au, av);
+        SDL_SetRenderClipRect(r_, clipOn ? &clip : nullptr);
+    } else {
+        SDL_RenderTexture(r_, mask, nullptr, &dst);
+    }
+    SDL_SetGPURenderState(r_, nullptr);
+    return true;
+}
+
+// ---- The shader-free twin of haze2d_fs (render/shroud_haze.hpp). ----
+
+void ShroudHaze2D::freeMips(Mips& m) {
+    for (SDL_Texture*& t : m.t) {
+        if (t) SDL_DestroyTexture(t);
+        t = nullptr;
+    }
+}
+
+// A fine layer with its own half-size levels (SDL's textures have no mip chain): level() picks the one whose texels
+// are about a screen pixel, so a zoomed-out view neither shimmers nor aliases.
+bool ShroudHaze2D::makeMips(Mips& m, std::vector<std::uint32_t> px, int n) {
+    for (SDL_Texture*& t : m.t) {
+        t = makeTexture(r_, px, n);
+        if (!t) return false;
+        if (n > 8) {
+            px = halve(px, n);
+            n /= 2;
+        }
+    }
+    return true;
+}
+SDL_Texture* ShroudHaze2D::level(const Mips& m, double texelsPerPx, const HazeLook& look) {
+    const double k = std::log2(std::max(1.0, texelsPerPx * double(look.wind[3])));
+    return m.t[std::clamp(int(std::floor(k + 0.35)), 0, 3)];
+}
+
+// Baked once on first use (~40 ms in a Debug build once the noise is there): everything that does not depend on the
+// light.
+bool ShroudHaze2D::initTextures() {
+    const HazeNoise& nz = hazeNoise();
+    const int C = HazeNoise::kCloudSize, W = HazeNoise::kWispSize, N = kBigN;
+    // The big shapes (kBigP x kBigP px in the wind's frame: u along it, v across): the slow masses - the cloud noise's
+    // alpha once over the period - and the billows - the cloud noise twice. Kept as height + slope (rise per px, the
+    // layers at the shader's own heights) for bakeRelief.
+    std::vector<float> M(std::size_t(N) * N);
+    for (int j = 0; j < N; ++j)
+        for (int i = 0; i < N; ++i)
+            M[std::size_t(j) * N + std::size_t(i)] = 0.5f + (noiseAt(nz.cloud, C, (i + 0.5) / N, (j + 0.5) / N, 3) - 0.5f) * kMacroGain;
+    bigH_.resize(M.size());
+    bigGu_.resize(M.size());
+    bigGv_.resize(M.size());
+    // (The cloud noise one level up, as the shader reads it: soft shapes and soft slopes, no creases.)
+    const std::vector<std::uint8_t> soft = hazeNoiseHalf(nz.cloud, C);
+    const int S = C / 2;
+    const float texel = float(kBigP / N), billow = float(kBigP / 2.0);
+    for (int j = 0; j < N; ++j)
+        for (int i = 0; i < N; ++i) {
+            auto m = [&](int x, int y) { return M[std::size_t((y + N) % N) * N + std::size_t((x + N) % N)]; };
+            const double u = (i + 0.5) / N * 2.0, v = (j + 0.5) / N * 2.0;  // (the billows: twice over the period)
+            const std::size_t o = std::size_t(j) * N + std::size_t(i);
+            auto slope = [&](int c) { return (noiseAt(soft, S, u, v, c) * 255.0f - 128.0f) * (HazeNoise::kSlopeRange / 127.0f); };
+            bigH_[o] = M[o] * 0.34f + noiseAt(soft, S, u, v, 0) * 0.26f + 0.15f;  // (+ the smaller layers at their mean)
+            bigGu_[o] = (m(i + 1, j) - m(i - 1, j)) / (2 * texel) * 250.0f + slope(1) / billow * 190.0f;
+            bigGv_[o] = (m(i, j + 1) - m(i, j - 1)) / (2 * texel) * 250.0f + slope(2) / billow * 190.0f;
+        }
+    std::vector<std::uint32_t> px(std::size_t(N) * N, 0);
+    bigPos_ = makeTexture(r_, px, N);
+    bigNeg_ = makeTexture(r_, px, N);
+    px.assign(std::size_t(S) * S, 0);
+    cloudTone_ = makeTexture(r_, px, S);
+    px.assign(std::size_t(C) * C, 0);
+    // Warm / cool patches (the cloud noise's alpha at the billows' scale), the gusts' waves (the same alpha, low).
+    for (std::size_t k = 0; k < px.size(); ++k) {
+        const float m = smooth(0.32f, 0.68f, float(nz.cloud[k * 4 + 3]) / 255.0f);
+        px[k] = rgba(m, m, m, m);
+    }
+    patch_ = makeTexture(r_, px, C);
+    for (std::size_t k = 0; k < px.size(); ++k) {
+        const float g = smooth(0.55f, 0.9f, float(nz.cloud[k * 4 + 3]) / 255.0f);
+        px[k] = rgba(g, g, g, g);
+    }
+    gust_ = makeTexture(r_, px, C);
+    // From the wisp noise: a signed tone (lighter in rgb, darker in alpha: one signed multiply) - the fine turbulence
+    // and the sand's granular mottling -, the dark specks of coarser sand (rgb = alpha: a darkening multiply), and
+    // the veils' streaks (alpha: what is left of the dust blown out over the ground).
+    std::vector<std::uint32_t> st(std::size_t(W) * W), gr(st.size()), vs(st.size());
+    for (std::size_t k = 0; k < st.size(); ++k) {
+        const float h = float(nz.wisp[k * 4]) / 255.0f, v = (h - 0.5f) * 2.0f, a = float(nz.wisp[k * 4 + 3]) / 255.0f;
+        const float pos = std::clamp(v, 0.0f, 1.0f), g = smooth(0.3f, 0.8f, a);
+        st[k] = rgba(pos, pos, pos, std::clamp(-v, 0.0f, 1.0f));
+        gr[k] = rgba(g, g, g, g);
+        vs[k] = rgba(0, 0, 0, 0.16f + 0.84f * smooth(0.3f, 0.7f, h));
+    }
+    const bool fine = makeMips(stria_, std::move(st), W) && makeMips(grain_, std::move(gr), W) && makeMips(veilStreak_, std::move(vs), W);
+    // The edge's clumps (alpha: what the broken zone keeps; the cloud noise one level up) and a round soft blob (alpha:
+    // the small gusts' puffs).
+    px.assign(std::size_t(S) * S, 0);
+    for (std::size_t k = 0; k < px.size(); ++k) px[k] = rgba(0, 0, 0, 0.1f + 0.9f * smooth(0.34f, 0.7f, float(soft[k * 4]) / 255.0f));
+    clump_ = makeTexture(r_, px, S);
+    // The lightning's glow: hzLightning's fall-off.
+    const int L = 64;
+    px.assign(std::size_t(L) * L, 0);
+    std::vector<std::uint32_t> blob(px.size());
+    for (int j = 0; j < L; ++j)
+        for (int i = 0; i < L; ++i) {
+            const float x = (float(i) + 0.5f) / float(L) * 2 - 1, y = (float(j) + 0.5f) / float(L) * 2 - 1, r2 = x * x + y * y;
+            const float g = r2 < 1 ? (1 - r2) * (1 - r2) * std::exp(-1.9f * r2) : 0.0f;
+            px[std::size_t(j) * L + std::size_t(i)] = rgba(g, g, g, 1);
+            blob[std::size_t(j) * L + std::size_t(i)] = rgba(1, 1, 1, std::max(0.0f, 1.0f - r2));
+        }
+    glow_ = makeTexture(r_, px, L);
+    blob_ = makeTexture(r_, blob, L);
+    return bigPos_ && bigNeg_ && cloudTone_ && patch_ && gust_ && glow_ && clump_ && blob_ && fine;
+}
+
+// The layers that depend on the light - the big shapes' and the medium clouds' lit / shadowed tone (hazePattern's
+// `lit`, `top`, `fold`) - for the look's light: re-baked when it has turned 3 degrees or its height changed (a fixed
+// time of day: once; the Cycle: every few seconds, ~2 ms in a Release build).
+void ShroudHaze2D::bakeRelief(const HazeLook& look) {
+    const float wx = look.wind[0], wy = look.wind[1];
+    const float la = look.sun[0] * wx + look.sun[1] * wy, lc = -look.sun[0] * wy + look.sun[1] * wx;  // the light in the wind's frame
+    const int key = int(std::lround(std::atan2(lc, la) * (180.0f / 3.14159265f) / 3.0f)) * 64 + int(std::lround(look.lo[3] * 12.0f));
+    if (key == bakedLight_) return;
+    bakedLight_ = key;
+    const float relief = look.lo[3] * 0.9f;
+    auto soft = [](float v) { return v / std::sqrt(1.0f + v * v); };
+    // The big shapes: the lit tone (added) and the shadowed tone (multiplied in) apart - they overlap.
+    const int N = kBigN;
+    std::vector<std::uint32_t> pos(bigH_.size()), neg(bigH_.size());
+    for (std::size_t k = 0; k < bigH_.size(); ++k) {
+        const float lit = soft(-(bigGu_[k] * la + bigGv_[k] * lc) * relief);
+        const float dens = smooth(0.38f, 0.66f, bigH_[k] + 0.15f);  // (thin dust lighter, dense dust darker; + the walls and the finer layers the bake leaves out, matched by eye / mean)
+        const float p = std::clamp((1.0f - dens) * 0.9f + std::max(lit, 0.0f) * 0.35f, 0.0f, 1.0f);
+        const float n = std::min(dens * 0.8f + std::max(-lit, 0.0f) * 0.35f, 1.0f) / 1.15f;
+        pos[k] = rgba(p, p, p, 1);
+        neg[k] = rgba(n, n, n, n);
+    }
+    SDL_UpdateTexture(bigPos_, nullptr, pos.data(), N * 4);
+    SDL_UpdateTexture(bigNeg_, nullptr, neg.data(), N * 4);
+    // The medium clouds, in their own frame (the wind's turned 20 degrees): one signed tone, lit in rgb, shadowed in
+    // alpha.
+    const int S = HazeNoise::kCloudSize / 2;
+    const std::vector<std::uint8_t> half = hazeNoiseHalf(hazeNoise().cloud, HazeNoise::kCloudSize);  // (one level up: soft)
+    const float l2a = float(la * kCloudAx[0] + lc * kCloudAx[1]), l2c = float(-la * kCloudAx[1] + lc * kCloudAx[0]);
+    std::vector<std::uint32_t> tone(std::size_t(S) * S);
+    for (std::size_t k = 0; k < tone.size(); ++k) {
+        const float gu = HazeNoise::slope(half[k * 4 + 1]), gv = HazeNoise::slope(half[k * 4 + 2]);
+        const float v = soft(-(gu * l2a + gv * l2c) * float(48.0 / kCloudP) * relief) * 0.35f - (float(half[k * 4]) / 255.0f - 0.5f) * 0.9f;
+        const float p = std::clamp(v, 0.0f, 1.0f) * 0.9f;
+        tone[k] = rgba(p, p, p, std::clamp(-v, 0.0f, 1.0f));
+    }
+    SDL_UpdateTexture(cloudTone_, nullptr, tone.data(), S * 4);
+}
+
+// One baked layer over `area`: the texture's u axis along `ax` (unit, in the map's px; v along its normal), its periods
+// perA x perC px, drifted `drift` px along the wind, tinted by the vertex colour (SDL_RenderGeometry ignores the
+// texture's colour / alpha mod). The texture repeats: with UVs outside 0..1 (SDL's automatic wrap) or, on the
+// software renderer (no wrap), as one quad per texture tile with UVs inside 0..1, clipped to the area.
+void ShroudHaze2D::drawLayer(SDL_Texture* tex, const SDL_FRect& area, const SDL_FRect& dst, const HazeLook& look, const double ax[2],
+                             double perA, double perC, double drift, SDL_BlendMode blend, const float rgb[3], float alpha, double offU,
+                             double offV) {
+    if (!tex || !SDL_SetTextureBlendMode(tex, blend)) return;
+    const SDL_FColor col{std::clamp(rgb[0], 0.0f, 1.0f), std::clamp(rgb[1], 0.0f, 1.0f), std::clamp(rgb[2], 0.0f, 1.0f),
+                         std::clamp(alpha, 0.0f, 1.0f)};
+    const double wx = look.wind[0], wy = look.wind[1], cx[2] = {-ax[1], ax[0]};
+    const double kx = double(look.map[0]) / dst.w, ky = double(look.map[1]) / dst.h;  // map px per screen px
+    // u = a0 + a1 sx + a2 sy, v = b0 + b1 sx + b2 sy (the screen point's map pixel, less the drift, in the layer's frame).
+    const double a1 = kx * ax[0] / perA, a2 = ky * ax[1] / perA;
+    const double a0 = (-dst.x * kx * ax[0] - dst.y * ky * ax[1] - drift * (wx * ax[0] + wy * ax[1])) / perA + offU;
+    const double b1 = kx * cx[0] / perC, b2 = ky * cx[1] / perC;
+    const double b0 = (-dst.x * kx * cx[0] - dst.y * ky * cx[1] - drift * (wx * cx[0] + wy * cx[1])) / perC + offV;
+    const float sx[4] = {area.x, area.x + area.w, area.x + area.w, area.x};
+    const float sy[4] = {area.y, area.y, area.y + area.h, area.y + area.h};
+    double u[4], v[4];
+    for (int k = 0; k < 4; ++k) {
+        u[k] = a0 + a1 * sx[k] + a2 * sy[k];
+        v[k] = b0 + b1 * sx[k] + b2 * sy[k];
+    }
+    const double u0 = std::floor(std::min({u[0], u[1], u[2], u[3]})), v0 = std::floor(std::min({v[0], v[1], v[2], v[3]}));
+    static const int idx[6] = {0, 1, 2, 0, 2, 3};
+    SDL_Vertex vert[4];
+    if (!noWrap_) {
+        for (int k = 0; k < 4; ++k) vert[k] = {SDL_FPoint{sx[k], sy[k]}, col, SDL_FPoint{float(u[k] - u0), float(v[k] - v0)}};
+        SDL_RenderGeometry(r_, tex, vert, 4, idx, 6);
+        return;
+    }
+    const double u1 = std::ceil(std::max({u[0], u[1], u[2], u[3]})), v1 = std::ceil(std::max({v[0], v[1], v[2], v[3]}));
+    const double det = a1 * b2 - a2 * b1;
+    if (std::abs(det) < 1e-12 || (u1 - u0) * (v1 - v0) > 4096) return;
+    auto screen = [&](double uu, double vv) {  // the inverse mapping
+        const double du = uu - a0, dv = vv - b0;
+        return SDL_FPoint{float((du * b2 - dv * a2) / det), float((dv * a1 - du * b1) / det)};
+    };
+    // (each tile split into pieces of at most ~256 screen px: the software rasteriser refuses big triangles)
+    auto len = [&](double du, double dv) {
+        const SDL_FPoint p0 = screen(0, 0), p1 = screen(du, dv);
+        return std::hypot(double(p1.x - p0.x), double(p1.y - p0.y));
+    };
+    const int nu = std::clamp(int(std::ceil(len(1, 0) / 256.0)), 1, 32), nv = std::clamp(int(std::ceil(len(0, 1) / 256.0)), 1, 32);
+    for (double tu = u0; tu < u1; tu += 1)
+        for (double tv = v0; tv < v1; tv += 1)
+            for (int i = 0; i < nu; ++i)
+                for (int j = 0; j < nv; ++j) {
+                    const float s0 = float(i) / float(nu), s1 = float(i + 1) / float(nu);
+                    const float t0 = float(j) / float(nv), t1 = float(j + 1) / float(nv);
+                    vert[0] = {screen(tu + s0, tv + t0), col, SDL_FPoint{s0, t0}};
+                    vert[1] = {screen(tu + s1, tv + t0), col, SDL_FPoint{s1, t0}};
+                    vert[2] = {screen(tu + s1, tv + t1), col, SDL_FPoint{s1, t1}};
+                    vert[3] = {screen(tu + s0, tv + t1), col, SDL_FPoint{s0, t1}};
+                    SDL_RenderGeometry(r_, tex, vert, 4, idx, 6);
+                }
+}
+
+// The pattern (the twin of hazePattern; the edge is not part of it), built with ADD / MUL only - both keep the target's
+// alpha, the edge's coverage. MUL is dst x (src rgb + 1 - src a): with a texture of rgb = a = n and the vertex colour
+// (A - k, A) it multiplies by 1 - k n per channel; with rgb = lighter, a = darker it is one signed tone.
+void ShroudHaze2D::drawPattern(const SDL_FRect& area, const SDL_FRect& dst, const HazeLook& look) {
+    const double t = look.wind[2] * double(storm_motion::kSlowMean), w[2] = {look.wind[0], look.wind[1]};  // (the storm-v5 speed)
+    const float det = look.mid[3], fp = look.wind[3];
+    float body[3], lift[3], dark[3], gain[3], warmUp[3], darkA = 0, warmA = 0;
+    for (int i = 0; i < 3; ++i) {
+        const float mid = std::max(look.mid[i], 1e-3f);
+        const float cool = 1.0f + (1.0f - look.warm[i]) * 0.2f;
+        body[i] = look.mid[i] * cool;                            // the body in the cool patches' tint
+        lift[i] = std::max(0.0f, look.hi[i] - look.mid[i]);      // towards the lit tone
+        dark[i] = 1.15f * std::max(0.0f, 1.0f - look.lo[i] / mid);  // towards the shadowed tone: x (1 - dark n)
+        gain[i] = std::clamp(look.hi[i] / mid - 1.0f, 0.0f, 1.0f);
+        warmUp[i] = look.warm[i] / cool - 1.0f;                  // the warm patches against the cool ones
+        darkA = std::max(darkA, dark[i]);
+        warmA = std::max(warmA, -warmUp[i]);
+    }
+    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_ADD);
+    SDL_SetRenderDrawColorFloat(r_, body[0], body[1], body[2], 1.0f);
+    SDL_RenderFillRect(r_, &area);
+    // Warm (red ochre) patches: x (1 + warmUp m) per channel.
+    const float warm[3] = {warmUp[0] + warmA, warmUp[1] + warmA, warmUp[2] + warmA};
+    if (!noWrap_) drawLayer(patch_, area, dst, look, w, kBigP / 2, kBigP / 2, kBigV * t, SDL_BLENDMODE_MUL, warm, warmA);
+    // The big shapes: their shadowed sides and folds, then their lit sides and tops.
+    const float shade[3] = {darkA - dark[0], darkA - dark[1], darkA - dark[2]};
+    drawLayer(bigNeg_, area, dst, look, w, kBigP, kBigP, kBigV * t, SDL_BLENDMODE_MUL, shade, darkA);
+    drawLayer(bigPos_, area, dst, look, w, kBigP, kBigP, kBigV * t, SDL_BLENDMODE_ADD, lift, 1.0f);
+    // The medium clouds rolling over them (one signed tone: lighter by the lit tone's share, darker evenly).
+    // (the shader's smaller layers fade into their mip levels when zoomed out: here they are weakened instead)
+    const float midK = 1.0f - 0.35f * smooth(1.2f, 3.0f, fp);
+    const float meanDark = (dark[0] + dark[1] + dark[2]) / 3.0f / 1.15f * 0.85f * midK;
+    const float tone[3] = {gain[0] * 0.85f * midK, gain[1] * 0.85f * midK, gain[2] * 0.85f * midK};
+    if (!noWrap_) drawLayer(cloudTone_, area, dst, look, kCloudAx, kCloudP, kCloudP, kCloudV * t, SDL_BLENDMODE_MUL, tone, meanDark, 0.41, 0.23);
+    // The fine turbulence and the sand's granular mottling at two scales (signed, around the dust's own tone), the
+    // dark specks of coarser sand at two depths (darker only), the rare slow surges (a little denser): nothing lighter
+    // than the dust is added. The finest layers all but gone when zoomed out (the shader's mip levels).
+    if (!noWrap_) {
+        auto grey = [](float v, float out[3]) { out[0] = out[1] = out[2] = v; };
+        float g[3];
+        const float fineK = 1.0f - 0.6f * smooth(1.2f, 3.0f, fp);
+        grey(0.05f * det, g);
+        drawLayer(level(stria_, 512.0 / 430.0, look), area, dst, look, kFineAx, 430, 430, 18 * t, SDL_BLENDMODE_MUL, g, g[0], 0.97, 0.16);
+        grey(0.10f * det * fineK, g);
+        drawLayer(level(stria_, 512.0 / 150.0, look), area, dst, look, kFineAx, 150, 150, 13 * t, SDL_BLENDMODE_MUL, g, g[0], 0.41, 0.13);
+        grey(0.12f * det * fineK, g);
+        drawLayer(level(stria_, 512.0 / 62.0, look), area, dst, look, kCloudAx, 62, 62, 13 * t, SDL_BLENDMODE_MUL, g, g[0], 0.07, 0.59);
+        grey(1.0f - 0.24f * det * fineK, g);
+        drawLayer(level(grain_, 512.0 / 150.0, look), area, dst, look, w, 150, 150, 13 * t, SDL_BLENDMODE_MUL, g, 1.0f, 0.13, 0.71);
+        grey(1.0f - 0.15f * det * fineK, g);
+        drawLayer(level(grain_, 512.0 / 210.0, look), area, dst, look, w, 210, 210, 21 * t, SDL_BLENDMODE_MUL, g, 1.0f, 0.57, 0.29);
+        grey(1.0f - 0.06f, g);
+        drawLayer(gust_, area, dst, look, w, 3000, 5200, 70 * t, SDL_BLENDMODE_MUL, g, 1.0f);
+    }
+    // The lightning: its glow alone (no bolt, not shaped by the dust).
+    if (look.flash[3] > 0.002f && glow_) {
+        const float zx = dst.w / std::max(1.0f, look.map[0]), zy = dst.h / std::max(1.0f, look.map[1]);
+        const SDL_FRect r{dst.x + (look.flash[0] - look.flash[2]) * zx, dst.y + (look.flash[1] - look.flash[2]) * zy,
+                          2 * look.flash[2] * zx, 2 * look.flash[2] * zy};
+        SDL_SetTextureBlendMode(glow_, SDL_BLENDMODE_ADD);
+        SDL_SetTextureColorModFloat(glow_, look.flashCol[0] * look.flash[3], look.flashCol[1] * look.flash[3], look.flashCol[2] * look.flash[3]);
+        SDL_RenderTexture(r_, glow_, nullptr, &r);
+    }
+}
+
+bool ShroudHaze2D::drawTextures(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look) {
+    if (!texTried_) {
+        texTried_ = true;
+        const char* name = SDL_GetRendererName(r_);
+        noWrap_ = name && std::strcmp(name, SDL_SOFTWARE_RENDERER) == 0;
+        texOk_ = initTextures();
+        if (!texOk_) SDL_Log("Sandstorm shroud: texture haze unavailable (%s) - black shroud", SDL_GetError());
+    }
+    if (!texOk_ || dst.w <= 0 || dst.h <= 0) return false;
+    bakeRelief(look);
+    // The view: the target is a copy of the current viewport (scale 1, as the map draws).
+    float scX = 1, scY = 1;
+    SDL_GetRenderScale(r_, &scX, &scY);
+    SDL_Rect vp{};
+    SDL_GetRenderViewport(r_, &vp);
+    if (scX != 1 || scY != 1 || vp.w <= 0 || vp.h <= 0) return false;
+    if (!target_ || targetW_ != vp.w || targetH_ != vp.h) {
+        for (SDL_Texture** t : {&target_, &scratch_}) {
+            if (*t) SDL_DestroyTexture(*t);
+            *t = nullptr;
+        }
+        target_ = createTargetTexture(r_, vp.w, vp.h, "shroudHaze");
+        targetW_ = vp.w;
+        targetH_ = vp.h;
+        if (!target_) return false;
+        SDL_SetTextureBlendMode(target_, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(target_, SDL_SCALEMODE_NEAREST);
+        // (a second one for the edge's stages: its dust is broken up there before it joins the storm's body)
+        if (!noWrap_) scratch_ = createTargetTexture(r_, vp.w, vp.h, "shroudHazeScratch");
+        if (scratch_) SDL_SetTextureScaleMode(scratch_, SDL_SCALEMODE_NEAREST);
+    }
+    SDL_Texture* const scratch = scratch_;
+    SDL_Texture* prev = SDL_GetRenderTarget(r_);
+    const bool vpSet = SDL_RenderViewportSet(r_), clipOn = SDL_RenderClipEnabled(r_);
+    SDL_Rect clip{};
+    if (clipOn) SDL_GetRenderClipRect(r_, &clip);
+    SDL_BlendMode drawBlend = SDL_BLENDMODE_NONE;
+    SDL_GetRenderDrawBlendMode(r_, &drawBlend);
+    SDL_FColor drawCol{};
+    SDL_GetRenderDrawColorFloat(r_, &drawCol.r, &drawCol.g, &drawCol.b, &drawCol.a);
+
+    // The area to fill: the map on screen, or with the storm beyond the map the whole view (the caller's clip - the
+    // map's rect - then does not apply; the software path's tiles are clipped to the area).
+    const bool beyond = look.map[2] > 0.5f;
+    const float vw = float(vp.w), vh = float(vp.h);
+    const SDL_FRect lim = beyond ? view : dst;
+    const float ax0 = std::max(0.0f, lim.x), ay0 = std::max(0.0f, lim.y);
+    const SDL_FRect area{ax0, ay0, std::min(vw, lim.x + lim.w) - ax0, std::min(vh, lim.y + lim.h) - ay0};
+    SDL_Rect areaClip{int(std::floor(area.x)), int(std::floor(area.y)), int(std::ceil(area.x + area.w)) - int(std::floor(area.x)),
+                      int(std::ceil(area.y + area.h)) - int(std::floor(area.y))};
+    if (clipOn && !beyond) SDL_GetRectIntersection(&areaClip, &clip, &areaClip);
+    if (area.w <= 0 || area.h <= 0) return true;  // (nothing of the map / the view to cover)
+    {
+        // 1. The edge's coverage as the target's alpha (rgb stays 0). Everything is made of copies of the mask: BLEND
+        // ones (alpha s + a (1 - s)) raise it and leave 1 where the mask is 1; `shift` px downwind; beyond the map the
+        // mask counts as fully dark.
+        const float zoom = dst.w / std::max(1.0f, look.map[0]);  // screen px per map px
+        const float t = look.wind[2] * storm_motion::kSlowMean;
+        const double w[2] = {look.wind[0], look.wind[1]};
+        static const float none[3] = {0, 0, 0};
+        SDL_SetTextureColorMod(mask, 0, 0, 0);
+        auto outside = [&](const SDL_FRect& r, float alpha, SDL_BlendMode blend) {  // the view outside the map's rect r
+            if (!beyond) return;
+            SDL_SetRenderDrawBlendMode(r_, blend);
+            SDL_SetRenderDrawColorFloat(r_, 0, 0, 0, alpha);
+            const float x0 = std::clamp(r.x, area.x, area.x + area.w), x1 = std::clamp(r.x + r.w, area.x, area.x + area.w);
+            const float y0 = std::clamp(r.y, area.y, area.y + area.h), y1 = std::clamp(r.y + r.h, area.y, area.y + area.h);
+            const SDL_FRect out[4] = {{area.x, area.y, x0 - area.x, area.h},
+                                      {x1, area.y, area.x + area.w - x1, area.h},
+                                      {x0, area.y, x1 - x0, y0 - area.y},
+                                      {x0, y1, x1 - x0, area.y + area.h - y1}};
+            for (const SDL_FRect& o : out)
+                if (o.w > 0 && o.h > 0) SDL_RenderFillRect(r_, &o);
+        };
+        auto cover = [&](float shift, float alpha) {
+            const SDL_FRect r{dst.x + look.wind[0] * shift * zoom, dst.y + look.wind[1] * shift * zoom, dst.w, dst.h};
+            SDL_SetTextureBlendMode(mask, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureAlphaModFloat(mask, alpha);
+            SDL_RenderTexture(r_, mask, nullptr, &r);
+            outside(r, alpha, SDL_BLENDMODE_BLEND);
+        };
+        auto begin = [&](SDL_Texture* tgt) {
+            SDL_SetRenderTarget(r_, tgt);
+            SDL_SetRenderViewport(r_, nullptr);
+            SDL_SetRenderClipRect(r_, nullptr);
+            SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(r_, 0, 0, 0, 0);
+            SDL_RenderClear(r_);
+            SDL_SetRenderClipRect(r_, &areaClip);
+        };
+        // (dst alpha x src alpha, colour untouched: breaks a coverage up / thins it. A custom blend: not on the
+        // software renderer.)
+        static const SDL_BlendMode kAlphaMul = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
+                                                                          SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_SRC_ALPHA,
+                                                                          SDL_BLENDOPERATION_ADD);
+        SDL_Texture* streak = noWrap_ ? nullptr : level(veilStreak_, 512.0 / 340.0, look);
+        const bool staged = streak && scratch && SDL_SetTextureBlendMode(streak, kAlphaMul) && SDL_SetTextureBlendMode(clump_, kAlphaMul) &&
+                            SDL_SetTextureBlendMode(mask, kAlphaMul);
+        const float sway = 1.0f + 0.14f * std::sin(t * 0.15f) * std::sin(t * 0.05f + 1.0f);  // (the reach breathes a little)
+        if (staged) {
+            // The storm's end in stages (twin of the shaders' hazeFront).
+            // Stages 2 + 3 - the body thinning out, then the broken zone: in the scratch target the mask times the
+            // clump noise at the billows' scale (d x c), blended into the target three times: 1 - (1 - d c)^3 - a soft
+            // threshold. Where the mask is dark nearly everything is covered (thin spots, no holes), further out only
+            // the noise's peaks are: separate clumps with the ground between them.
+            // (the mask twice - d^2 c: the dense dust stays on the storm's side, small explored pockets readable - and
+            // two clump layers drifting apart, so the puffs grow and thin out instead of only sliding; owner
+            // 2026-11-27)
+            begin(scratch_);
+            cover(0.0f, 1.0f);
+            SDL_SetTextureBlendMode(mask, kAlphaMul);
+            SDL_RenderTexture(r_, mask, nullptr, &dst);  // (beyond the map: alpha stays as cover set it)
+            drawLayer(clump_, area, dst, look, w, 330, 330, 8 * double(t), kAlphaMul, none, 1.0f, 0.57, 0.21);
+            const double cw[2] = {-look.wind[1], look.wind[0]};
+            drawLayer(clump_, area, dst, look, cw, 470, 470, 3 * double(t), kAlphaMul, none, 1.0f, 0.23, 0.81);
+            // The target: the body itself as the mask to the fourth power (1 only where the mask is 1: the hard rule),
+            // then those stages over what is left.
+            begin(target_);
+            SDL_SetTextureBlendMode(mask, SDL_BLENDMODE_NONE);
+            SDL_SetTextureAlphaModFloat(mask, 1.0f);
+            SDL_RenderTexture(r_, mask, nullptr, &dst);
+            outside(dst, 1.0f, SDL_BLENDMODE_NONE);
+            SDL_SetTextureBlendMode(mask, kAlphaMul);
+            for (int k = 0; k < 3; ++k) SDL_RenderTexture(r_, mask, nullptr, &dst);
+            const SDL_FRect all{0, 0, vw, vh};
+            SDL_SetTextureBlendMode(scratch_, SDL_BLENDMODE_BLEND);
+            for (int k = 0; k < 3; ++k) SDL_RenderTexture(r_, scratch_, nullptr, &all);
+            // Stage 4 - the veils: in the scratch target again, the mask and its copies further and further downwind,
+            // fainter each (long veils where the wind carries the dust), and the small gusts' puffs - all of it broken
+            // into wind-drawn streaks and clumps -, then over the target.
+            begin(scratch_);
+            cover(132.0f * sway, 0.10f);
+            cover(88.0f * sway, 0.15f);
+            cover(44.0f * sway, 0.22f);
+            cover(0.0f, 0.40f);
+            SDL_SetTextureBlendMode(blob_, SDL_BLENDMODE_BLEND);
+            for (const auto& q : look.puff) {
+                if (q[3] <= 0.002f) continue;
+                // (a tongue along the wind: the blob turned into the wind's frame, its head downwind)
+                const float cx = dst.x + q[0] * zoom, cy = dst.y + q[1] * zoom, la = q[2] * zoom, lc = q[2] * 0.42f * zoom;
+                const float ux = look.wind[0], uy = look.wind[1];
+                const SDL_FColor col{0, 0, 0, std::min(1.0f, q[3] * 1.6f)};
+                const SDL_Vertex v[4] = {{{cx - ux * la * 1.15f + uy * lc, cy - uy * la * 1.15f - ux * lc}, col, {0, 0}},
+                                         {{cx + ux * la * 0.77f + uy * lc, cy + uy * la * 0.77f - ux * lc}, col, {1, 0}},
+                                         {{cx + ux * la * 0.77f - uy * lc, cy + uy * la * 0.77f + ux * lc}, col, {1, 1}},
+                                         {{cx - ux * la * 1.15f - uy * lc, cy - uy * la * 1.15f + ux * lc}, col, {0, 1}}};
+                static const int idx[6] = {0, 1, 2, 0, 2, 3};
+                SDL_RenderGeometry(r_, blob_, v, 4, idx, 6);
+            }
+            drawLayer(streak, area, dst, look, w, 1100, 340, 25 * double(t), kAlphaMul, none, 1.0f, 0.31, 0.77);
+            drawLayer(clump_, area, dst, look, w, 190, 190, 12 * double(t), kAlphaMul, none, 1.0f, 0.09, 0.35);
+            SDL_SetRenderTarget(r_, target_);  // (back to the target, as it is)
+            SDL_SetRenderViewport(r_, nullptr);
+            SDL_SetRenderClipRect(r_, &areaClip);
+            SDL_SetTextureBlendMode(scratch_, SDL_BLENDMODE_BLEND);
+            SDL_RenderTexture(r_, scratch_, nullptr, &all);
+        } else {
+            // Without custom blends (the software renderer): an even veil downwind under the mask's own soft band.
+            begin(target_);
+            cover(132.0f * sway, 0.11f);
+            cover(88.0f * sway, 0.15f);
+            cover(44.0f * sway, 0.19f);
+            cover(0.0f, 1.0f);
+            cover(0.0f, 0.3f);
+        }
+        if (beyond) {  // the map's last half cell rises into the storm beyond it
+            const float e = 16.0f * zoom;
+            const float x0 = dst.x, y0 = dst.y, x1 = dst.x + dst.w, y1 = dst.y + dst.h;
+            const SDL_FColor in{0, 0, 0, 0}, rim{0, 0, 0, 1};
+            const SDL_Vertex v[16] = {{{x0, y0}, rim, {}},      {{x1, y0}, rim, {}},      {{x1 - e, y0 + e}, in, {}}, {{x0 + e, y0 + e}, in, {}},
+                                      {{x1, y0}, rim, {}},      {{x1, y1}, rim, {}},      {{x1 - e, y1 - e}, in, {}}, {{x1 - e, y0 + e}, in, {}},
+                                      {{x1, y1}, rim, {}},      {{x0, y1}, rim, {}},      {{x0 + e, y1 - e}, in, {}}, {{x1 - e, y1 - e}, in, {}},
+                                      {{x0, y1}, rim, {}},      {{x0, y0}, rim, {}},      {{x0 + e, y0 + e}, in, {}}, {{x0 + e, y1 - e}, in, {}}};
+            static const int idx[24] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15};
+            SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+            SDL_RenderGeometry(r_, nullptr, v, 16, idx, 24);
+        }
+        SDL_SetTextureBlendMode(mask, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureAlphaModFloat(mask, 1.0f);
+        SDL_SetTextureColorMod(mask, 255, 255, 255);
+        // 2. The pattern.
+        drawPattern(area, dst, look);
+        // 3. The edge's colour: thin dust takes the dust's lighter ochre (no dark ring, the dense curtains do not show
+        // through the veils): the pattern mixed towards the veil's tone by 1 - coverage (the shaders' hazeOver) -
+        // unchanged where the coverage is 1. A custom blend (the target's alpha as a factor): skipped where the
+        // renderer has none (software). (No sand strands any more: owner 2026-11-27, no pale streaks at all.)
+        static const SDL_BlendMode kVeilMix = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE_MINUS_DST_ALPHA, SDL_BLENDFACTOR_DST_ALPHA,
+                                                                         SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
+                                                                         SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
+        if (SDL_SetRenderDrawBlendMode(r_, kVeilMix)) {
+            float veil[3];
+            for (int i = 0; i < 3; ++i) veil[i] = look.mid[i] + 0.4f * (look.hi[i] - look.mid[i]);
+            SDL_SetRenderDrawColorFloat(r_, veil[0], veil[1], veil[2], 1.0f);
+            SDL_RenderFillRect(r_, &area);
+        }
+    }
+    // 4. Back to the map: haze x coverage + scene x (1 - coverage); where the mask is fully dark, the haze alone.
+    // (With the storm beyond the map the clip is the view's for this draw, then the caller's again.)
+    SDL_SetRenderTarget(r_, prev);
+    SDL_SetRenderViewport(r_, vpSet ? &vp : nullptr);
+    SDL_SetRenderClipRect(r_, beyond ? &areaClip : clipOn ? &clip : nullptr);
+    SDL_SetRenderDrawBlendMode(r_, drawBlend);
+    SDL_SetRenderDrawColorFloat(r_, drawCol.r, drawCol.g, drawCol.b, drawCol.a);
+    const SDL_FRect all{0, 0, vw, vh};
+    SDL_RenderTexture(r_, target_, nullptr, &all);
+    if (beyond) SDL_SetRenderClipRect(r_, clipOn ? &clip : nullptr);
+    return true;
+}
+
+}  // namespace d2k::render

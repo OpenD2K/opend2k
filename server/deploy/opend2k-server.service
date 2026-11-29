@@ -1,0 +1,39 @@
+# systemd unit for opend2k-server (installed by setup-debian.sh as /etc/systemd/system/opend2k-server.service).
+[Unit]
+Description=OpenD2K online server (room list, NAT punch-through, UDP relay)
+Documentation=https://github.com/OpenD2K/opend2k/blob/main/docs/online-play.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opend2k
+Group=opend2k
+ExecStart=/usr/local/bin/opend2k-server --config /etc/opend2k-server.conf --set stats_file=/var/lib/opend2k-server/stats.json
+Restart=always
+RestartSec=2
+
+# The server only needs its UDP port, plus one small file: the aggregate game counters (/var/lib/opend2k-server/stats.json).
+NoNewPrivileges=yes
+ProtectSystem=strict
+StateDirectory=opend2k-server
+StateDirectoryMode=0750
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+# Resource caps far above what it uses (a few MB, see docs/online-play.md "Resources").
+MemoryMax=256M
+TasksMax=16
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

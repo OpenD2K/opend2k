@@ -608,7 +608,7 @@ def main():
     with open(os.path.join(out, "LICENSES.md"), "w") as f:
         f.write("# Ground clutter pack: sources and licences\n\n")
         f.write("Built by tools/models/clutter_kit.py (OpenD2K). The pack as a whole is part of the OpenD2K art and "
-                "follows its licence (CC BY-SA 4.0); every external source below is CC0 1.0 (public domain "
+                "follows its licence (CC BY-NC-SA 4.0 from 0.0.4); every external source below is CC0 1.0 (public domain "
                 "dedication, https://polyhaven.com/license) - no attribution required, listed anyway.\n\n")
         f.write("| Source (Poly Haven, CC0) | URL | Used for |\n|---|---|---|\n")
         use = {"namaqualand_stones_01": "pebble_a-e, gravel_a/b (texture layer stones)",

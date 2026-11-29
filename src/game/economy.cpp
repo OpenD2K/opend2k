@@ -5,6 +5,7 @@
 // References: re/notes/economy.md; addresses in the comments.
 
 #include "game/world.hpp"
+#include "formats/colour_ramp.hpp"
 
 #include "game/geometry.hpp"
 #include "game/tables.hpp"
@@ -76,14 +77,14 @@ void World::updateCashDrip(Side& s) {
     std::int32_t step = (iabs(s.spiceDrip) + iabs(s.cashDrip)) / 16;
     if (step < 10) step = 10;
     if (s.cashDrip != 0) {
-        if (s.id == mySide_) speech("S_MONEYTICK", false, 15);
+        speechFor(s.id, "S_MONEYTICK", false, 15);
         const std::int32_t d = s.cashDrip;
         if (step < d) { s.cash += step; s.cashDrip = d - step; }
         else if (step < iabs(d)) { s.cash -= step; s.cashDrip = d + step; }
         else { s.cashDrip = 0; s.cash += d; }
     }
     if (s.spiceDrip != 0) {
-        if (s.id == mySide_) speech("S_MONEYTICK", false, 15);
+        speechFor(s.id, "S_MONEYTICK", false, 15);
         const std::int32_t d = s.spiceDrip;
         if (step < d) { s.spice += step; s.spiceDrip = d - step; }
         else if (step < iabs(d)) { s.spice -= step; s.spiceDrip = d + step; }
@@ -135,29 +136,36 @@ void World::updatePower() {
         }
         s.powerPercent = s.powerDemand != 0 ? (s.powerOutput * 100) / s.powerDemand : 200;
     }
-    Side& me = sides_[mySide_ & 7];
+    // The power / radar speech of the human players (the original: MySideID only).
+    for (int h = 0; h < kMaxSides; ++h)
+        if (isHuman(h)) powerSpeech(h);
+    // UNCERTAIN: the original copies the percent into +0x245b4 in the sidebar code
+    // (FUN_00425860, once per drawn frame); we do it once per tick, for all sides.
+    for (auto& s : sides_) s.powerPercentPrev = s.powerPercent;
+}
+
+void World::powerSpeech(int side) {
+    Side& me = sides_[side & 7];
+    bool& radarOnline = radarOnlineOf(side);
     if (me.powerPercentPrev != 0xffff) {
         auto hasOutpost = [&] {
             for (int i = me.firstBuilding; i != -1; i = me.nextObject(i))
                 if (buildingTemplate(me.buildings[i]).specialBehavior == building_behaviour::kOutpost) return true;
             return false;
         };
-        if (me.powerPercent < 100 && me.powerPercentPrev > 99) speech("S_POWERDOWN", false);
+        if (me.powerPercent < 100 && me.powerPercentPrev > 99) speechFor(side, "S_POWERDOWN", false);
         if (me.powerPercent > 99) {
             if (me.powerPercentPrev < 100) {
-                if (!hasOutpost()) speech("S_POWERUP", false);
-                else { speech("S_RADARONLINE", false); radarOnline_ = true; }
+                if (!hasOutpost()) speechFor(side, "S_POWERUP", false);
+                else { speechFor(side, "S_RADARONLINE", false); radarOnline = true; }
             } else if (!hasOutpost()) {
-                radarOnline_ = false;
-            } else if (!radarOnline_) {
-                speech("S_RADARONLINE", false);
-                radarOnline_ = true;
+                radarOnline = false;
+            } else if (!radarOnline) {
+                speechFor(side, "S_RADARONLINE", false);
+                radarOnline = true;
             }
         }
     }
-    // UNCERTAIN: the original copies the percent into +0x245b4 in the sidebar code
-    // (FUN_00425860, once per drawn frame); we do it once per tick, for all sides.
-    for (auto& s : sides_) s.powerPercentPrev = s.powerPercent;
 }
 
 // FUN_0044a9f0: one side per tick (gGameTicks & 7) repairs its buildings flagged 0x1.
@@ -362,12 +370,35 @@ bool World::nearestFreeTile(int& x, int& y, int radius) const {
 // and standing still asks for a carryall.
 void World::harvesterAirliftCheck(Unit& u) {
     const int dx = u.blockFromX - u.targetX, dy = u.blockFromY - u.targetY;
-    if (static_cast<int>(vars().harvesterDriveDistance) < dx * dx + dy * dy && u.posSteps == 0 &&
-        !(u.flags & kBlockToMarked)) {
+    if (static_cast<int>(vars().harvesterDriveDistance) < dx * dx + dy * dy && airliftRequestPoint(u)) {
         Side& s = sides_[u.side];
         const int pos = pickupQueuePos(s, u);
-        if (pos != -1 && addToPickupQueue(s, u, pos, 100)) unitAdjustState(u, UnitState::AwaitingAirlift);
+        if (pos != -1 && addToPickupQueue(s, u, pos, 100)) {
+            airliftRequested(u);
+            unitAdjustState(u, UnitState::AwaitingAirlift);
+        }
     }
+}
+
+// Where a driving unit may ask for a carryall (harvesters here, units bound for a repair pad in
+// updateMovingToRepairPad). The original asks at a tile centre: no step in progress (posSteps 0)
+// and no next tile reserved - with the original mover once per tile driven.
+// Not original: a Modern vehicle (modern_move.cpp) never rests on the centres it drives through
+// (its posSteps is an under-way flag), so it asks when it passes near its cell's centre instead;
+// otherwise a harvester under Modern movement asked only when traffic stopped it.
+bool World::airliftRequestPoint(const Unit& u) const {
+    if (u.flags & kBlockToMarked) return false;
+    if (u.posSteps == 0) return true;
+    return modernMovement_ && isModernVehicle(u) && modernNearCellCentre(u);
+}
+
+// Not original: a Modern vehicle that asked for a carryall on the move stands still where it is
+// while it waits (state 18 does not move it), as the original one does on its tile centre.
+void World::airliftRequested(Unit& u) {
+    if (!modernMovement_ || !isModernVehicle(u)) return;
+    u.mm.speed = 0;
+    u.posSteps = 0;
+    u.posStepsMax = 0;
 }
 
 void World::updateMovingToHarvest(Unit& u) {
@@ -722,7 +753,7 @@ void World::updateDeliveries(Side& s) {
     const auto& T = rules_.templates->bin;
     for (int i = 0; i < 10; ++i) {
         Delivery& d = s.deliveries[i];
-        if (s.id == mySide_ && d.type == 2 && d.active && !d.started) frigateSpeech(s, d);
+        if (isHuman(s.id) && d.type == 2 && d.active && !d.started) frigateSpeech(s, d);
         if (!d.active || d.started || gameTicks_ < d.time) continue;
         d.started = true;
         int ex = d.x, ey = d.y;
@@ -817,7 +848,7 @@ bool World::carryallDrop(Unit& c) {
         return false;
     }
     // Easy difficulty: every second unit of an enemy delivery is skipped.
-    if (!(difficulty == 0 && (k & 1) && diplomacy(c.side, mySide_) != 0)) {
+    if (!(difficulty == 0 && (k & 1) && hostileToHuman(c.side))) {
         int lx = x, ly = y;
         const int idx = addUnit(c.side, d.units[k], x, y, x, y, 0, 0);
         if (idx >= 0) {
@@ -1361,7 +1392,9 @@ bool World::orderStarportPurchase(int side) {
     bool any = false;
     for (int v : s.starportOrdered) any = any || v != 0;
     if (!any) return false;
-    s.starportPurchasePending = true;
+    // (Set when the order is generated, as GenerateStarportPurchaseOrder; multiplayer: only when
+    // it executes - a flag set on the issuing peer alone would differ between the peers.)
+    if (!mp_.active) s.starportPurchasePending = true;
     orders_.push_back({Order::StarportPurchase, side, kNoIndex, 0, 0});
     uiMentat(side, "PORTORDER", false);
     return true;
@@ -1557,10 +1590,21 @@ void World::makeUnitsStealthInRange(int x, int y, int side) {
 // Skirmish colour assignment (Game__MainLoopFrame 0x44a54e, GameType 1, after srand and before
 // Setup_SpawnMapObjects): slot 0 (the player) keeps gNetPlayerColor; slots 1..5 draw rand() & 7
 // until it is neither 4 nor 7 nor the colour of an earlier slot or of the player.
-void World::assignSkirmishColours(int playerColor) {
+void World::assignSkirmishColours(const std::array<int, kMaxSides>& fixed, int nFixed) {
     constexpr int kSlots = 6;  // NetPlayersColor 0x6b922d..0x6b9395, stride 0x3c
-    playerColors_[0] = playerColor & 0xff;
-    for (int i = 1; i < kSlots; ++i) {
+    nFixed = std::clamp(nFixed, 1, kMaxSides);
+    for (int i = 0; i < nFixed; ++i) {
+        const int f = fixed[static_cast<std::size_t>(i)];
+        playerColors_[static_cast<std::size_t>(i)] = f >= 0 && (f & kCustomColourFlag) ? f : f & 0xff;
+    }
+    // A computer player never draws a preset practically identical to a human's free colour (the rng draws stay the
+    // same without free colours, so the original skirmish is untouched).
+    auto nearCustom = [&](int c) {
+        for (int j = 0; j < nFixed; ++j)
+            if (customColour(j) >= 0 && formats::colourDistance(formats::presetRgb(c), std::uint32_t(customColour(j))) < formats::kMinColourDistance) return true;
+        return false;
+    };
+    for (int i = nFixed; i < kSlots; ++i) {
         bool clash = false;
         do {
             int c = 0;
@@ -1570,6 +1614,7 @@ void World::assignSkirmishColours(int playerColor) {
             clash = false;
             for (int j = 0; j < i; ++j)
                 if (playerColors_[j] == c || playerColors_[0] == c) clash = true;
+            if (nearCustom(c)) clash = true;
         } while (clash);
     }
 }

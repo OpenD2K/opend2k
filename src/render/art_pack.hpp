@@ -95,6 +95,16 @@ public:
     const ModArt* modArt() const { return mod_; }
 
     bool hasFrame(int frame) const;
+    // Building life (docs/enhanced-graphics.md "Building life"): a redesign pack may hold a loop of overlay
+    // frames for a building's main frame - its fans / turbines turning - drawn over the intact main frame
+    // (MapRenderer::drawBuilding, Enhanced only; the game state is not involved). Overlay k (1..n-1; k = 0 is the
+    // main frame alone) is stored as the ordinary pack frame lifeFrame(main, k) (DATA/<n>.png + masks, its own
+    // hotspot in hotspots.txt). Numbers above every DATA.R16 frame, so no other code ever asks for them.
+    static constexpr int kLifeFrameBase = 500000, kLifeFramesMax = 16;
+    static int lifeFrame(int mainFrame, int k) { return kLifeFrameBase + mainFrame * kLifeFramesMax + k; }
+    // Frames in the life loop of `mainFrame` (the main frame + the overlays k = 1.. present without a gap);
+    // 0 = the pack has no loop for it.
+    int lifeFrames(int mainFrame) const;
     // The frame's own hotspot from hotspots.txt in texels (x right, y down from the image's
     // top-left); false = use the original frame's hotspot.
     bool hotspot(int frame, int& x, int& y) const;

@@ -1,6 +1,7 @@
 #include "platform/original_menus.hpp"
 
 #include "formats/io.hpp"
+#include "platform/app_update.hpp"
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
 #include "platform/ui.hpp"
@@ -57,11 +58,9 @@ void OriginalMenus::setData(const std::string& dataDir, const Catalog* catalog) 
     // Sound page: the music files (the original lists its CD tracks, GetCDTracks).
     if (const std::string dir = formats::findFileNoCase(dataDir, "MUSIC"); !dir.empty()) {
         std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
-            const std::string f = e.path().filename().string();
+        formats::forEachDirEntry(dir, [&](const std::filesystem::directory_entry& e) {
             if (lower(e.path().extension().string()) == ".aud") tracks_.push_back(lower(e.path().stem().string()));
-            (void)f;
-        }
+        });
         std::sort(tracks_.begin(), tracks_.end());
     }
     // CreateCredits 0x43d2a0: the Text.UIB entries from CreditsStart to CreditsEnd, after a
@@ -146,7 +145,7 @@ const formats::UilPage* OriginalMenus::page(const std::string& menu) const {
         st.fields.resize(formats::UilWidget::fixedFields("BUTTON"));
         st.fields.push_back("D2kApplyLanguage");
         ws.push_back(st);
-        // Russian text: Fargus alone or with our fixes (Settings::russianTextFixes), toggled.
+        // Russian text: Fargus / Fargus + our fixes / OpenD2K's own (Settings::russianText), cycled.
         formats::UilWidget fx = clone(*cancel, "ruText", 320 - 35, cancel->y);  // between Cancel and Select (70 wide)
         fx.fields[0] = "NoText";
         fx.fields.resize(formats::UilWidget::fixedFields("BUTTON"));
@@ -285,6 +284,13 @@ bool OriginalMenus::special(const std::string& menu) {
         action_.kind = OriginalMenuAction::Campaign;
         return true;
     }
+    // MULTIPLAYERTYPE: Network (IPXLOBBY) and Internet (INETLOGON) lead to our Multiplayer pages (LAN discovery /
+    // direct IP; docs/multiplayer.md "Graphics: Original"): the same lobby as the Enhanced front end.
+    if (menu == "IPXLOBBY" || menu == "INETLOGON") {
+        action_.kind = OriginalMenuAction::Multiplayer;
+        action_.slot = menu == "IPXLOBBY" ? 0 : 1;
+        return true;
+    }
     if (menu == "LOBBY_SCREEN") {  // FUN_004738b0 case 1: GameType 1 -> SKIRMISH
         jump("SKIRMISH");
         return true;
@@ -319,7 +325,11 @@ void OriginalMenus::stackEmpty() { setStack({"MAINMENU"}); }
 
 void OriginalMenus::enter(const std::string& menu, UilState& s) {
     enterCommunity(menu, s);
-    if (menu == "MAINMENU") {
+    if (menu == "HOUSESELECTION") {
+        // Only below our own campaign's page (openCommunityCampaign): back on it = the campaign
+        // screens' house selection. (frame() clears the action set while the stack is being built.)
+        action_.kind = OriginalMenuAction::Campaign;
+    } else if (menu == "MAINMENU") {
         music_.clear();  // the main menu plays options.aud again (FUN_00473130)
     } else if (menu == "DIFFICULTY" || menu == "DIFFICULTY2") {
         for (int i = 0; i < 3; ++i) s.checks[kDifficultyChecks[i]] = settings_.skirmishDifficulty == i;
@@ -439,8 +449,10 @@ void OriginalMenus::fillLanguageInfo(UilState& s) {
     if (lang::isRussian(id))
         add("Translation folder: " + (src.translation.root.empty() ? std::string("none (Data Folder page)") : src.translation.root), true);
     if (lang::isRussian(id))
-        add(std::string("Text fixes (button below): ") + (settings_.russianTextFixes ? "on" : "off") + ", " +
-                (src.ruFixesDir.empty() ? std::string("none found (artpacks/lang/ru-fixes)") : src.ruFixesDir),
+        add(std::string("Russian text (button below): ") + settings_.russianText + "; fixes " +
+                (src.ruFixesDir.empty() ? std::string("none found (artpacks/lang/ru-fixes)") : src.ruFixesDir) + "; OpenD2K text " +
+                (src.ruOwnText.empty() ? std::string("none found") : src.ruOwnText) +
+                " (needs the Fargus fonts here; else English)",
             true);
     if (id == lang::Id::RussianAi)
         add("AI voices: " + (src.aiVoicesDir.empty() ? "none at " + src.aiVoicesRoot + " (download: Options > Art pack)" : src.aiVoicesDir) +
@@ -505,7 +517,7 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
     if (menu == "MAINMENU") {
         ov.hidden.insert("startNewGame");  // CInterface__Create removes it (debug builds only)
     } else if (menu == "MULTIPLAYERTYPE") {
-        for (const char* b : {"serialModem", "network", "internet"}) ov.disabled.insert(b);  // no network play
+        ov.disabled.insert("serialModem");  // (no serial / modem play; Network and Internet open our Multiplayer pages)
     } else if (menu == "SKIRMISH") {
         ov.hidden.insert("tooltip");
         ov.text["sideName"] = kHouseNames[std::clamp(settings_.skirmishHouse, 0, 2)];
@@ -561,7 +573,10 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
     } else if (menu == "D2K_LANGUAGE") {
         ov.text["title"] = "LANGUAGE";
         ov.text["select"] = "Select";
-        ov.text["ruText"] = settings_.russianTextFixes ? "Fixes: on" : "Fixes: off";  // Russian text fixes
+        {   // Russian text source (Settings::russianText)
+            const auto rt = formats::lang::ruTextFromCode(settings_.russianText).value_or(formats::lang::RuText::Fixes);
+            ov.text["ruText"] = rt == formats::lang::RuText::Fargus ? "Fargus" : rt == formats::lang::RuText::Fixes ? "Fixes" : "OpenD2K";
+        }
         if (!formats::lang::availability(formats::lang::Id::RussianPc, languageSources()).text) ov.disabled.insert("ruText");
         const auto it = states_.find(menu);
         const int sel = it == states_.end() || !it->second.lists.count("langList") ? -1 : it->second.lists.at("langList").sel;
@@ -641,7 +656,10 @@ void OriginalMenus::command(const std::string& menu, const std::string& op, cons
         }
     } else if (op == "D2kToggleRuText") {
         // App sees the language key change and reloads the front-end texts.
-        settings_.russianTextFixes = !settings_.russianTextFixes;
+        namespace lang = formats::lang;
+        const auto rt = lang::ruTextFromCode(settings_.russianText).value_or(lang::RuText::Fixes);
+        settings_.russianText = lang::ruTextCode(rt == lang::RuText::Fargus ? lang::RuText::Fixes
+                                                 : rt == lang::RuText::Fixes ? lang::RuText::OpenD2K : lang::RuText::Fargus);
     } else if (op == "D2kCycleGraphics") {
         // Our addition: the graphics preset (Settings::applyPreset), Original -> Enhanced -> 3D -> 3D Classic
         // (the two 3D presets need the 3D art pack); Custom (mixed values) is shown but not picked. Enhanced / 3D hand the front end to the
@@ -840,6 +858,13 @@ void OriginalMenus::drawScore(const UiStage& st) {
 void OriginalMenus::drawExtra(const std::string& menu, const UiStage& st, bool top) {
     if (menu == "CREDITS") drawCredits(st, top);
     else if (menu == "SCORE") drawScore(st);
+    else if (menu == "MAINMENU") {
+        // Not original: our version, one line above the page's own "V 1.06" (TEXTBOX_R versionnumber at 535, 385,
+        // 100 x 15, Black), right-aligned to the same edge, in the same font and colour (ROADMAP 0.0.4).
+        const float h = ui_.textHeight(1);
+        const float y = 385.0f + std::max(0.0f, (15.0f - h) / 2) - h - 1;
+        UilView::text(ui_, st, std::string("OpenD2K v") + appVersion(), 635, y, res_.colour("Black"), 2);
+    }
 }
 
 // ---- frame -------------------------------------------------------------------------------------

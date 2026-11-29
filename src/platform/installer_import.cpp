@@ -1,5 +1,7 @@
 #include "platform/installer_import.hpp"
+#include "platform/safe_fs.hpp"
 
+#include "platform/cd_import.hpp"
 #include "platform/data_dir.hpp"
 #include "platform/user_data.hpp"
 
@@ -64,11 +66,21 @@ ImportResult importInstaller(const std::string& installer, const std::string& cu
         r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         return r;
     };
+    {
+        std::error_code sec;
+        const auto sz = fs::file_size(installer, sec);
+        if (!sec) r.installerBytes = sz;
+    }
     nsis::Archive a;
     try {
         a = nsis::open(installer);
+    } catch (const nsis::Error& e) {
+        r.error = std::string("Not a usable installer: ") + e.what();
+        r.errorKind = e.kind();
+        return finish();
     } catch (const std::exception& e) {
         r.error = std::string("Not a usable installer: ") + e.what();
+        r.errorKind = nsis::ErrorKind::IO;
         return finish();
     }
     SDL_Log("Installer %s: %s", installer.c_str(), a.describe().c_str());
@@ -106,12 +118,13 @@ ImportResult importInstaller(const std::string& installer, const std::string& cu
             fs::remove_all(partial, ec);
             r.cancelled = x.cancelled;
             r.error = x.cancelled ? "Cancelled" : x.error;
+            if (!x.cancelled) r.errorKind = x.errorKind;
             return finish();
         }
         fs::remove_all(dest, ec);
-        fs::rename(partial, dest, ec);
-        if (ec) {
-            r.error = "Cannot move the unpacked files into place: " + ec.message();
+        std::string moveWhy;
+        if (!safefs::movePath(partial, dest, moveWhy)) {
+            r.error = "Cannot move the unpacked files into place: " + moveWhy;
             return finish();
         }
         std::ofstream(dest / kMarker, std::ios::binary) << sig << "files=" << x.files << "\n" << a.describe() << "\n";
@@ -142,6 +155,7 @@ ImportResult importInstaller(const std::string& installer, const std::string& cu
         if (!x.ok) {
             r.cancelled = x.cancelled;
             r.error = x.cancelled ? "Cancelled (some movies may be incomplete)" : x.error;
+            if (!x.cancelled) r.errorKind = x.errorKind;
             return finish();
         }
         r.ok = true;
@@ -158,7 +172,8 @@ namespace {
 // Android: SDL's file picker returns a content:// URI (the Storage Access Framework). Its file name:
 // the URI's last path segment, percent-decoded ("primary:Download/Dune 2000 ... .exe" -> the part after
 // the last '/' or ':'), "installer.exe" when it has no .exe name (some providers use numeric ids).
-std::string contentUriFileName(const std::string& uri) {
+// A CD image (.iso, .bin, .img: the CD import, platform/cd_import.hpp) keeps its name.
+std::string contentUriFileName(const std::string& uri, bool cd) {
     std::string dec;
     for (std::size_t i = 0; i < uri.size(); ++i) {
         if (uri[i] == '%' && i + 2 < uri.size() && std::isxdigit((unsigned char)uri[i + 1]) && std::isxdigit((unsigned char)uri[i + 2])) {
@@ -172,7 +187,12 @@ std::string contentUriFileName(const std::string& uri) {
     std::string name = cut == std::string::npos ? dec : dec.substr(cut + 1);
     for (char& c : name)
         if (c == '\\' || c == '?' || c == '*' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
-    if (name.size() < 5 || !startsWithNoCase(name.substr(name.size() - 4), ".exe")) name = "installer.exe";
+    const std::string ext = name.size() < 5 ? std::string() : name.substr(name.size() - 4);
+    if (cd) {
+        if (!startsWithNoCase(ext, ".iso") && !startsWithNoCase(ext, ".bin") && !startsWithNoCase(ext, ".img")) name = "cd.iso";
+    } else if (!startsWithNoCase(ext, ".exe")) {
+        name = "installer.exe";
+    }
     return name;
 }
 
@@ -226,17 +246,32 @@ bool copyFromUri(const std::string& uri, const std::string& dest, std::string& e
 
 }  // namespace
 
-InstallerImportTask::InstallerImportTask(std::string installer, std::string currentDataDir, std::string rootOverride)
-    : installer_(std::move(installer)) {
+InstallerImportTask::InstallerImportTask(std::string installer, std::string currentDataDir, std::string rootOverride, bool cd)
+    : installer_(std::move(installer)), cd_(cd || isCdSource(installer_)) {
     // A content:// URI (Android's file picker) is copied into the app's folder first, then unpacked
     // from there like a file put there by hand; the copy is deleted afterwards.
     std::string source;
     if (startsWithNoCase(installer_, "content://")) {
         source = installer_;
         const std::string dir = documentsDir();
-        installer_ = (fs::path(dir.empty() ? prefPath() : dir) / contentUriFileName(source)).string();
+        installer_ = (fs::path(dir.empty() ? prefPath() : dir) / contentUriFileName(source, cd_)).string();
     }
     thread_ = std::thread([this, source, cur = std::move(currentDataDir), root = std::move(rootOverride)] {
+        // An exception on this thread would end the program ("the installer crashes", issue #2):
+        // it becomes the import's error instead.
+        try {
+            run(source, cur, root);
+        } catch (const std::exception& e) {
+            result_.error = std::string("unexpected error: ") + e.what();
+        } catch (...) {
+            result_.error = "unexpected error";
+        }
+        finished_ = true;
+    });
+}
+
+void InstallerImportTask::run(const std::string& source, const std::string& cur, const std::string& root) {
+    {
         if (!source.empty()) {
             {
                 std::lock_guard lock(mutex_);
@@ -248,12 +283,11 @@ InstallerImportTask::InstallerImportTask(std::string installer, std::string curr
                     return !cancel_.load();
                 })) {
                 result_.error = err;
-                finished_ = true;
                 return;
             }
             fraction_ = 0.f;
         }
-        result_ = importInstaller(installer_, cur, root, [this](const nsis::Progress& p) {
+        const auto onProgress = [this](const nsis::Progress& p) {
             fraction_ = p.inputTotal ? float(double(p.inputDone) / double(p.inputTotal)) : 0.f;
             filesDone_ = p.filesDone;
             filesTotal_ = p.filesTotal;
@@ -262,13 +296,14 @@ InstallerImportTask::InstallerImportTask(std::string installer, std::string curr
                 current_ = p.current;
             }
             return !cancel_.load();
-        });
+        };
+        // The original CD (an image, a mounted CD or a copy of it) or a Gruntmods installer.
+        result_ = cd_ ? importCd(installer_, root, onProgress) : importInstaller(installer_, cur, root, onProgress);
         if (!source.empty()) {
             std::error_code ec;
             fs::remove(installer_, ec);  // our copy of the picked file
         }
-        finished_ = true;
-    });
+    }
 }
 
 InstallerImportTask::~InstallerImportTask() {

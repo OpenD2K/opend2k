@@ -1,6 +1,8 @@
+#include "platform/safe_fs.hpp"
 #include "platform/artpack_download.hpp"
 #include "formats/utf8_bom.hpp"
 
+#include "formats/fs_safe.hpp"
 #include "formats/sha256.hpp"
 #include "formats/zip_reader.hpp"
 #include "platform/app_update.hpp"
@@ -8,6 +10,7 @@
 #include "platform/language.hpp"
 #include "formats/language.hpp"
 #include "render/art_pack.hpp"
+#include "render/art_pack_layout.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -17,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 
@@ -156,7 +160,20 @@ void ArtPackDownloader::start(bool download, const std::vector<std::string>& nam
     if (worker_.joinable()) worker_.join();
     cancel_ = false;
     worker_ = std::thread([this, download] {
-        if (!download) work({});
+      try {
+        // Any exception here (std::filesystem without an error_code, a path the code page cannot
+        // convert, bad_alloc, ...) would end the program from this thread - a player saw "the
+        // installer crashes" (issue #2). It becomes a failed download with the reason instead.
+        auto guarded = [this](const std::vector<std::string>& names) {
+            try {
+                work(names);
+            } catch (const std::exception& e) {
+                fail(State::Failed, std::string("unexpected error: ") + e.what());
+            } catch (...) {
+                fail(State::Failed, "unexpected error");
+            }
+        };
+        if (!download) guarded({});
         for (;;) {
             std::vector<std::string> next;
             {
@@ -168,8 +185,12 @@ void ArtPackDownloader::start(bool download, const std::vector<std::string>& nam
                     return;
                 }
             }
-            work(next);
+            guarded(next);
         }
+      } catch (...) {  // (the queue handling itself; never let anything end the program from this thread)
+        fail(State::Failed, "unexpected error");
+        running_ = false;
+      }
     });
 }
 
@@ -302,9 +323,11 @@ bool ArtPackDownloader::installItem(const formats::ArtPackManifest& m) {
     }
     std::error_code ec;
     const fs::path dl = fs::path(user) / ".download";
-    fs::create_directories(dl, ec);
-    if (ec) {
-        fail(State::Failed, "cannot create " + dl.string() + ": " + ec.message());
+    // Judge by the result, not by ec: on some systems (a Windows 7 player's report) create_directories reports an
+    // error although the folder was made (safefs::ensureDir checks, and retries with CreateDirectoryW).
+    std::string dirWhy;
+    if (!safefs::ensureDir(dl, &dirWhy)) {
+        fail(State::Failed, "cannot create " + dl.string() + ": " + dirWhy);
         return false;
     }
     // Room for the zip and its unpacked copy (PNGs are stored, so about the same again).
@@ -483,7 +506,7 @@ bool ArtPackDownloader::install(const formats::ArtPackManifest& m, const std::st
     const fs::path user = dest.parent_path();
     const fs::path tmp = user / (".install-" + m.name), old = user / (".old-" + m.name);
     std::error_code ec;
-    fs::create_directories(user, ec);
+    safefs::ensureDir(user);
     // A voice set the player generated (no installed.ini: not from this download) stays untouched.
     if (foreignVoiceSet(m, dest.string())) {
         fail(State::Failed, kForeignVoiceSet + dest.string() + " - move it away first");
@@ -503,7 +526,7 @@ bool ArtPackDownloader::install(const formats::ArtPackManifest& m, const std::st
         fail(x.cancelled ? State::Cancelled : State::Failed, "unpacking failed: " + x.error);
         return false;
     }
-    if (!m.isExtra && !fs::exists(tmp / "pack.ini", ec)) {
+    if (!m.isExtra && !safefs::isFile(tmp / "pack.ini")) {
         fs::remove_all(tmp, ec);
         fail(State::Failed, "the unpacked pack has no pack.ini");
         return false;
@@ -514,22 +537,39 @@ bool ArtPackDownloader::install(const formats::ArtPackManifest& m, const std::st
           << "name=" << m.name << "\nversion=" << m.version << "\nsha256=" << m.sha256 << "\nlicence=" << m.licence << "\n";
         if (!raw.empty()) std::ofstream(tmp / "artpack-manifest.json", std::ios::binary) << raw;
     }
-    // Swap: the old copy moves aside first and is deleted only after the new one is in place.
+    // Swap: the old copy moves aside first and is deleted only after the new one is in place. On Windows an antivirus
+    // scanner / the indexer often still holds a just-written file open, so a rename is retried a few times (issue #2).
+    const int attempts = formats::kIsWindows ? 3 : 1;
+    auto pause = [](int n) { SDL_Delay(Uint32(250 * n)); };
+    // movePath = MoveFileExW on Windows (retried), std::filesystem elsewhere; judged by the result.
+    auto renameRetry = [&](const fs::path& from, const fs::path& to) {
+        const std::string f = formats::longPathSafe(from.string(), formats::kIsWindows), t = formats::longPathSafe(to.string(), formats::kIsWindows);
+        std::error_code e = formats::retryFs(
+            [&] {
+                std::string why;
+                if (safefs::movePath(fs::path(f), fs::path(t), why)) return std::error_code();
+                SDL_Log("Art pack: rename %s -> %s failed: %s", f.c_str(), t.c_str(), why.c_str());
+                return std::make_error_code(std::errc::io_error);
+            },
+            pause, attempts);
+        return e;
+    };
     const bool hadOld = fs::exists(dest, ec);
     if (hadOld) {
-        fs::rename(dest, old, ec);
+        ec = renameRetry(dest, old);
         if (ec) {
             fs::remove_all(tmp, ec);
-            fail(State::Failed, "cannot replace the installed pack (in use?): " + ec.message());
+            fail(State::Failed, "cannot replace the installed pack (a file is in use - close the game's other windows or exclude the folder from antivirus): " + ec.message());
             return false;
         }
     }
-    fs::rename(tmp, dest, ec);
+    ec = renameRetry(tmp, dest);
     if (ec) {
         const std::string msg = ec.message();
-        if (hadOld) fs::rename(old, dest, ec);
+        if (hadOld) renameRetry(old, dest);
         fs::remove_all(tmp, ec);
-        fail(State::Failed, "cannot install the pack: " + msg);
+        fail(State::Failed, "cannot install the pack into " + dest.string() + " (" + std::to_string(dest.string().size()) +
+                                " chars; antivirus or a path that is too long?): " + msg);
         return false;
     }
     fs::remove_all(old, ec);
@@ -555,6 +595,16 @@ InstalledArtPack ArtPackDownloader::installed(const std::string& name) {
         if (r.version.empty()) r.version = iniValue(root / "pack.ini", "version");
         r.hasModels = fs::is_directory(root / "models", ec);
         break;
+    }
+    if (!r.installed) {  // a hand install in the wrong place: say what is wrong (Options -> Art pack shows it)
+        const std::string user = render::ArtPack::userDir();
+        if (!user.empty() && name != "ru-ai-voices") {
+            const render::packlayout::Detection d = render::packlayout::detect(fs::path(user), name);
+            if (d.layout == render::packlayout::Layout::TooShallow || d.layout == render::packlayout::Layout::MissingMarker) {
+                r.hint = d.hint;
+                SDL_Log("Art pack %s: %s", name.c_str(), d.hint.c_str());
+            }
+        }
     }
     return r;
 }

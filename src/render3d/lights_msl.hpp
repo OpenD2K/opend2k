@@ -16,17 +16,30 @@ struct PointLights {
     float4 haze;            // Dust haze: xy wind direction (world x, z), z px drifted, w strength (0 = off)
     float4 grade;           // Realistic grade (docs/3d-mode.md): x the models' albedo scale (0 = off), y sand dust on models
     float4 dustColor;       // rgb: that dust's colour (the ground's sand)
-    float4 ssao;            // Ambient occlusion (docs/3d-mode.md): xy = 1 / the scene target's size (px -> uv), z = strength (0 = off)
+    float4 ssao;            // Ambient occlusion (docs/3d-mode.md): xy = 1 / the scene target's size (px -> uv), z = strength (0 = off), w = the models' share on the sun's light
     float4 edge;            // World beyond the map (docs/3d-mode.md "Shroud and the map edge"): x = 1 band / 2 full landscape (0 = off), y = the
                             // land beyond's fixed fog darkness, z = its vignette (darkening far out), w = its distance haze share
+    float4 drift;           // Sand drift (docs/3d-mode.md "Sand drift"): xy wind direction (world x, z), z clock (s), w strength (0 = off)
+    float4 driftColor;      // rgb: the airborne sand's albedo, a: the gusts' overall activity (0..1)
+    float4 drift2;          // Sand drift modes: x the ribbons' weight, y the ground's own sand flowing
+    float4 storm;           // Sandstorm shroud (docs/3d-mode.md "Sandstorm shroud"): x = 1 its pass covers the shroud (0 = off)
 };
+// The darkness the lit shaders apply for shroud darkness s. As it is - unless the Sandstorm shroud's pass covers the
+// shroud this frame (L.storm.x; render3d/shroud_haze3d.*): then only the innermost part of the soft band is darkened
+// here - black where the mask is black (full shroud: nothing hidden ever shows), nothing from 80 % down, 1 - x^2 of
+// the way between - and the storm's own edge covers the rest: lit ground between its dust instead of a dark rim
+// (haze3d_fs knows this rule: hazeFloor).
+float shroudLit(constant PointLights& L, float s) {
+    const float x = saturate((1.0 - s) * 5.0);
+    return L.storm.x > 0.5 ? 1.0 - x * x : s;
+}
 // The shroud darkness at world point p (xz, px; mapSize = the map in px) from the shroud mask t (clamp sampler s). Inside
 // the map, and always with the world beyond the map off, the mask itself. Beyond the map the land never depends on
 // exploration: the map edge's darkness - blurred along the edge (more with distance: no per-cell stripes; at a corner
 // the two edges weighted by direction) - blends over ~3 cells into the fixed fog level edge.y, then fades to full darkness between ~4.5 and ~11 cells out (only a band of the land beyond shows).
 float shroudAt(constant PointLights& L, texture2d<float> t, sampler s, float2 p, float2 mapSize) {
     const float2 o = max(max(-p, p - mapSize), float2(0.0));
-    if (L.edge.x < 0.5 || o.x + o.y <= 0.0) return t.sample(s, p / mapSize).a;
+    if (L.edge.x < 0.5 || o.x + o.y <= 0.0) return shroudLit(L, t.sample(s, p / mapSize).a);
     const float d = length(o);
     const float2 e = clamp(p, float2(0.0), mapSize);
     const float r = 80.0 * smoothstep(0.0, 96.0, d);  // sideways reach of the blur (0 at the edge: the map's own value)
@@ -43,9 +56,13 @@ float shroudAt(constant PointLights& L, texture2d<float> t, sampler s, float2 p,
     // edge.x 1 ("Near"): the explored edge opens the land beyond it - the edge's own darkness, blurred sideways - for
     // ~3 cells, fading to full darkness by ~5.5 cells (unexplored edges stay black); 2 ("Full"): the whole landscape at
     // the fixed fog level edge.y, a gentle vignette to the horizon.
-    if (L.edge.x < 1.5) return 1.0 - (1.0 - acc / wsum) * (1.0 - smoothstep(96.0, 176.0, d));
+    // With the Sandstorm shroud's pass on (L.storm.x), both modes: the world beyond seen through a permanent distant
+    // storm - the edge's darkness (an unexplored edge's storm goes on), else clear land rising smoothly to full
+    // darkness ~7 cells out (hazeBeyond in haze_msl.hpp; the pass draws the storm's stages over it).
+    if (L.storm.x > 0.5) return shroudLit(L, 1.0 - (1.0 - acc / wsum) * (1.0 - smoothstep(16.0, 224.0, d)));
+    if (L.edge.x < 1.5) return shroudLit(L, 1.0 - (1.0 - acc / wsum) * (1.0 - smoothstep(96.0, 176.0, d)));
     const float so = mix(acc / wsum, L.edge.y, smoothstep(0.0, 92.0, d));
-    return 1.0 - (1.0 - so) * (1.0 - L.edge.z * smoothstep(120.0, 1100.0, d));
+    return shroudLit(L, 1.0 - (1.0 - so) * (1.0 - L.edge.z * smoothstep(120.0, 1100.0, d)));
 }
 // Beyond the map: the share of the distance haze the land fades into with its distance from the map (0 inside / off).
 float edgeHazeK(constant PointLights& L, float2 p, float2 mapSize) {
@@ -57,6 +74,15 @@ float edgeHazeK(constant PointLights& L, float2 p, float2 mapSize) {
 float ssaoAt(constant PointLights& L, texture2d<float> t, sampler s, float2 fragXY) {
     if (L.ssao.z <= 0.0) return 1.0;
     return mix(1.0, t.sample(s, fragXY * L.ssao.xy, level(0.0)).r, L.ssao.z);
+}
+// The 3D models' share (docs/3d-mode.md "Ambient occlusion", 0.0.4): x = for the sky light, the broad term times
+// the small-scale crease term (green) at strength L.ssao.z; y = for the sun's light (and the pre-lit parts), the
+// crease term with 30 % of the broad one at share L.ssao.w - a model's sunlit faces darken in its creases, while
+// the broad term (which also falls on whole sloped roofs) stays mostly on the sky light. (1, 1) when off.
+float2 ssaoModelAt(constant PointLights& L, texture2d<float> t, sampler s, float2 fragXY) {
+    if (L.ssao.z <= 0.0) return float2(1.0);
+    const float2 a = t.sample(s, fragXY * L.ssao.xy, level(0.0)).rg;
+    return float2(mix(1.0, a.x * a.y, L.ssao.z), mix(1.0, a.y * mix(1.0, a.x, 0.3), L.ssao.w));
 }
 // Reimagined "Dust haze" (docs/3d-mode.md "Dust haze"; Arrakis has no clouds): wind-blown dust veils high up,
 // drifting across the map with the wind - broad soft streaks, long along the wind and narrow across it, that dim
@@ -125,9 +151,23 @@ float3 satur(constant PointLights& L, float3 c) {
     const float l = dot(c, float3(0.299, 0.587, 0.114));
     return max(mix(float3(l), c, L.info.z), 0.0);
 }
+// Night (the sun colour bluer than it is red: the moon; 0 by day, dawn and dusk): the lit ground's colour along the
+// moonlight's blue loses part of it with brightness - pale sand reads as moonlit silver-grey, not a glowing lilac sheet
+// (owner 2026-11-26); the darks keep the full blue, warm colours (spice, lamps, fires) are not touched (only the
+// part towards the moon's blue is taken out). Luminance-preserving. HLSL twin moonSilver at the top of shaders.hlsl.
+float3 moonSilver(constant PointLights& L, float3 rgb) {
+    const float3 w = float3(0.299, 0.587, 0.114);
+    const float ls = dot(L.sunColor.rgb, w);
+    const float night = saturate(((L.sunColor.b - L.sunColor.r) / max(ls, 1e-4) - 0.2) * 2.0);
+    if (night <= 0.0) return rgb;
+    const float3 m = normalize(L.sunColor.rgb - float3(ls) + float3(1e-5, 0.0, 0.0));
+    const float y = dot(rgb, w);
+    const float p = max(dot(rgb - float3(y), m), 0.0);
+    return rgb - m * (p * night * 0.85 * smoothstep(0.02, 0.14, y));
+}
 // Sum of the lights at world point p with normal n; wrap 0 = Lambert, 1 = no normal dependence
 // (billboards). Only the lights of p's grid cell are visited. Spot lights fade out over the outer
-// 45 % of their cone.
+// 45 % of their cone; soft headlight beams (colour w = 1) fade smoothly over the whole cone and with the distance.
 float3 pointLights(constant PointLights& L, const device uint4* G, float3 p, float3 n, float wrap) {
     float3 sum = float3(0.0);
     if (L.info.x < 0.5) return sum;
@@ -149,12 +189,21 @@ float3 pointLights(constant PointLights& L, const device uint4* G, float3 p, flo
         att *= att;
         const float3 dir = d * rsqrt(max(d2, 1e-4));
         const float4 sp = as_type<float4>(G[li + 2u]);
+        const float4 lc = as_type<float4>(G[li + 1u]);
         if (sp.w > -1.5) {
             const float cs = dot(-dir, sp.xyz);
-            att *= smoothstep(sp.w, sp.w + (1.0 - sp.w) * 0.45, cs);
+            if (lc.w > 0.5) {
+                // Soft headlight beam (lc.w 1; docs/3d-mode.md "Headlight beams"): a smooth bell over the cone's angle
+                // (no rim: 0 exactly at its edge sp.w) and the light thinning with the distance from the lamp
+                // (1 / (1 + (d / 0.4 r)^2), windowed to 0 at the radius): brightest at the lamps, no ellipse edge.
+                const float t = saturate((1.0 - cs) / max(1.0 - sp.w, 1e-4));
+                att *= max(exp(-3.2 * t) - 0.0408, 0.0) * 1.0425 / (1.0 + 6.0 * d2 / r2);
+            } else {
+                att *= smoothstep(sp.w, sp.w + (1.0 - sp.w) * 0.45, cs);
+            }
         }
         const float ndl = saturate(dot(n, dir) * (1.0 - wrap) + wrap);
-        sum += as_type<float4>(G[li + 1u]).rgb * (att * ndl);
+        sum += lc.rgb * (att * ndl);
     }
     return sum;
 }

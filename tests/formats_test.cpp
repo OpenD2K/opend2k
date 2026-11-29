@@ -2,12 +2,16 @@
 
 #include "formats/utf8_bom.hpp"
 #include "formats/io.hpp"
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "formats/language.hpp"
 #include "formats/map.hpp"
 #include "formats/mis.hpp"
 #include "formats/r16.hpp"
 #include "formats/templates.hpp"
 #include "formats/bintables.hpp"
+#include "formats/colour_ramp.hpp"
 #include "formats/community.hpp"
 #include "formats/mission_ini.hpp"
 #include "formats/aud.hpp"
@@ -16,6 +20,8 @@
 #include "formats/uib.hpp"
 #include "formats/uil.hpp"
 #include "formats/nsis.hpp"
+#include "formats/is3.hpp"
+#include "formats/iso9660.hpp"
 #include "formats/ps1_str.hpp"
 #include "formats/ps1_sound.hpp"
 #include "formats/ps1_models.hpp"
@@ -24,6 +30,7 @@
 #include "formats/release_info.hpp"
 #include "formats/sha256.hpp"
 #include "formats/zip_reader.hpp"
+#include "formats/fs_safe.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -34,8 +41,13 @@
 #include <cctype>
 #include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <cstring>
+#include <memory>
+#include <tuple>
 #include <sstream>
+#include <set>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -216,6 +228,10 @@ void testArtPackManifest() {
     CHECK(m.urls.size() == 3 && m.urls[0] == "https://example.org/a.zip" &&
           m.urls[1] == "https://github.com/OpenD2K/opend2k/releases/latest/download/b.zip" && m.urls[2] == "https://github.com/c.zip");
     CHECK(m.contains.size() == 2 && m.licence == "cc-by-sa-4.0" && m.minEngine == "0.0.1");
+    // The 0.0.4+ licence string is carried through as is.
+    CHECK(parseArtPackManifest(R"({"name":"p","version":"1","size":5,"sha256":")" + sha + R"(","file":"p.zip","licence":"cc-by-nc-sa-4.0"})",
+                               base, m, err));
+    CHECK(m.licence == "cc-by-nc-sa-4.0");
     // No urls: "file" next to the manifest (the local test server layout).
     CHECK(parseArtPackManifest(R"({"name":"p","version":"1","size":5,"sha256":")" + sha + R"(","file":"p.zip"})",
                                "http://127.0.0.1:8765/dir/artpack-manifest.json?x=1", m, err));
@@ -295,6 +311,32 @@ struct TestZip {
         return out;
     }
 };
+
+void testFsSafe() {
+    using namespace d2k::formats;
+    // Long-path form (Windows): only absolute drive / UNC paths near MAX_PATH change; slashes become backslashes.
+    const std::string deep = "E:\\Games\\QuiverLauncher-win-Portable\\Apps\\Dune2000-OpenD2K\\" + std::string(220, 'a');
+    CHECK(longPathSafe(deep, true) == "\\\\?\\" + deep);
+    CHECK(longPathSafe(deep, false) == deep);
+    CHECK(longPathSafe("E:\\Games\\x", true) == "E:\\Games\\x");
+    CHECK(longPathSafe("E:/" + std::string(250, 'b'), true) == "\\\\?\\E:\\" + std::string(250, 'b'));
+    CHECK(longPathSafe("\\\\?\\" + deep, true) == "\\\\?\\" + deep);
+    CHECK(longPathSafe("\\\\srv\\share\\" + std::string(250, 'c'), true) == "\\\\?\\UNC\\srv\\share\\" + std::string(250, 'c'));
+    CHECK(longPathSafe(std::string(300, 'r'), true) == std::string(300, 'r'));  // relative: unchanged
+    // retryFs: succeeds after transient errors, gives up after `attempts`, sleeps between tries only.
+    {
+        int calls = 0, sleeps = 0;
+        std::error_code ec = retryFs([&] { return ++calls < 3 ? std::make_error_code(std::errc::permission_denied) : std::error_code(); },
+                                     [&](int) { ++sleeps; }, 5);
+        CHECK(!ec && calls == 3 && sleeps == 2);
+        calls = sleeps = 0;
+        ec = retryFs([&] { ++calls; return std::make_error_code(std::errc::permission_denied); }, [&](int) { ++sleeps; }, 4);
+        CHECK(ec && calls == 4 && sleeps == 3);
+        calls = 0;
+        ec = retryFs([&] { ++calls; return std::make_error_code(std::errc::permission_denied); }, [&](int) {}, 1);
+        CHECK(ec && calls == 1);
+    }
+}
 
 void testZipReader() {
     namespace fs = std::filesystem;
@@ -383,7 +425,347 @@ void testNsisSynthetic() {
     CHECK(r.ok && r.files == 1);
     CHECK(d2k::formats::readFile((tmp / "out/sub/a.txt").string()) == std::vector<std::uint8_t>({'h', 'e', 'l', 'l', 'o'}));
     CHECK(!fs::exists(tmp / "evil.txt") && !fs::exists(tmp / "x.txt"));
+
+    // Error kinds (the UI picks its message from them): a cut-off download, a bit-rotted one, a foreign file.
+    using d2k::formats::nsis::ErrorKind;
+    auto kindOf = [&](const std::vector<std::uint8_t>& bytes) {
+        const std::string path = (tmp / "bad.exe").string();
+        { std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); }
+        try {
+            const auto ar = d2k::formats::nsis::open(path);
+            return d2k::formats::nsis::extract(ar, (tmp / "bad-out").string()).errorKind;
+        } catch (const d2k::formats::nsis::Error& e) {
+            return e.kind();
+        }
+    };
+    CHECK(kindOf(std::vector<std::uint8_t>(exe.begin(), exe.end() - 10)) == ErrorKind::Truncated);
+    CHECK(kindOf(std::vector<std::uint8_t>(exe.begin(), exe.end() - 30)) == ErrorKind::Truncated);
+    CHECK(kindOf(std::vector<std::uint8_t>(5000, 0x41)) == ErrorKind::NotAnInstaller);
+    CHECK(kindOf(std::vector<std::uint8_t>()) == ErrorKind::NotAnInstaller);
+    try {
+        d2k::formats::nsis::open((tmp / "missing.exe").string());
+        CHECK(false);
+    } catch (const d2k::formats::nsis::Error& e) {
+        CHECK(e.kind() == ErrorKind::IO);
+    }
     fs::remove_all(tmp);
+}
+
+// ---- the original CD import: PKWARE DCL (blast), InstallShield 3 .Z, ISO 9660 -------------------
+
+// In-memory byte source.
+class MemSource final : public d2k::formats::ByteSource {
+public:
+    explicit MemSource(std::vector<std::uint8_t> d) : d_(std::move(d)) {}
+    std::uint64_t size() const override { return d_.size(); }
+    bool read(std::uint64_t off, void* dst, std::size_t n) override {
+        if (off > d_.size() || n > d_.size() - off) return false;
+        std::memcpy(dst, d_.data() + off, n);
+        return true;
+    }
+
+private:
+    std::vector<std::uint8_t> d_;
+};
+
+// A DCL stream with uncoded literals only (header 0, dictionary 4): per byte a 0 bit and the 8 bits
+// low first; the end marker is a 1 bit, length symbol 15 (seven 0 bits: the inverted all-ones code)
+// and 8 one bits (length 519).
+std::vector<std::uint8_t> dclLiterals(const std::string& text) {
+    std::vector<int> bits;
+    for (unsigned char c : text) {
+        bits.push_back(0);
+        for (int i = 0; i < 8; ++i) bits.push_back((c >> i) & 1);
+    }
+    bits.push_back(1);
+    for (int i = 0; i < 7; ++i) bits.push_back(0);
+    for (int i = 0; i < 8; ++i) bits.push_back(1);
+    while (bits.size() % 8) bits.push_back(0);
+    std::vector<std::uint8_t> out = {0, 4};
+    for (std::size_t i = 0; i < bits.size(); i += 8) {
+        std::uint8_t b = 0;
+        for (int j = 0; j < 8; ++j) b = std::uint8_t(b | (bits[i + j] << j));
+        out.push_back(b);
+    }
+    return out;
+}
+
+void testBlast() {
+    using d2k::formats::is3::explode;
+    // The example stream from the PKWARE DCL documentation (quoted in blast.c).
+    const std::uint8_t doc[] = {0x00, 0x04, 0x82, 0x24, 0x25, 0x8f, 0x80, 0x7f};
+    const auto a = explode(doc, sizeof doc);
+    CHECK(std::string(a.begin(), a.end()) == "AIAIAIAIAIAIA");
+    const auto lit = dclLiterals("hello, IS3");
+    const auto b = explode(lit.data(), lit.size(), 10);
+    CHECK(std::string(b.begin(), b.end()) == "hello, IS3");
+    bool threw = false;
+    try {
+        explode(lit.data(), lit.size() - 2, 10);  // cut short: no end marker
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    threw = false;
+    try {
+        explode(lit.data(), lit.size(), 4);  // more output than the entry announces
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+// A tiny InstallShield 3 archive laid out like SETUP.Z: header, file data, directory table, file table.
+std::vector<std::uint8_t> syntheticIs3(const std::vector<std::pair<std::string, std::vector<std::string>>>& tree) {
+    auto put16 = [](std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t x) {
+        v[at] = std::uint8_t(x);
+        v[at + 1] = std::uint8_t(x >> 8);
+    };
+    auto put32 = [](std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t x) {
+        for (int i = 0; i < 4; ++i) v[at + i] = std::uint8_t(x >> (8 * i));
+    };
+    std::vector<std::uint8_t> z(255, 0);
+    put32(z, 0, d2k::formats::is3::kSignature);
+    struct F { std::uint16_t dir; std::string name; std::uint32_t size, csize, off; };
+    std::vector<F> files;
+    for (std::size_t d = 0; d < tree.size(); ++d)
+        for (const std::string& name : tree[d].second) {
+            const std::string content = "<" + tree[d].first + "/" + name + ">";
+            const auto packed = dclLiterals(content);
+            files.push_back({std::uint16_t(d), name, std::uint32_t(content.size()), std::uint32_t(packed.size()), std::uint32_t(z.size())});
+            z.insert(z.end(), packed.begin(), packed.end());
+        }
+    const std::size_t dirOff = z.size();
+    for (const auto& [dir, names] : tree) {
+        const std::size_t at = z.size(), entry = 6 + dir.size() + 5;
+        z.resize(at + entry, 0);
+        put16(z, at, std::uint32_t(names.size()));
+        put16(z, at + 2, std::uint32_t(entry));
+        put16(z, at + 4, std::uint32_t(dir.size()));
+        std::memcpy(z.data() + at + 6, dir.data(), dir.size());
+    }
+    const std::size_t fileOff = z.size();
+    for (const F& f : files) {
+        const std::size_t at = z.size(), entry = 0x1E + f.name.size() + 13;
+        z.resize(at + entry, 0);
+        put16(z, at + 0x01, f.dir);
+        put32(z, at + 0x03, f.size);
+        put32(z, at + 0x07, f.csize);
+        put32(z, at + 0x0B, f.off);
+        put16(z, at + 0x0F, 0x2169);  // DOS date / time
+        put16(z, at + 0x11, 0x9403);
+        put32(z, at + 0x13, 0x80);
+        put16(z, at + 0x17, std::uint32_t(entry));
+        z[at + 0x1D] = std::uint8_t(f.name.size());
+        std::memcpy(z.data() + at + 0x1E, f.name.data(), f.name.size());
+    }
+    put16(z, 0x0C, std::uint32_t(files.size()));
+    put32(z, 0x12, std::uint32_t(z.size()));
+    put32(z, 0x29, std::uint32_t(dirOff));
+    put32(z, 0x2D, std::uint32_t(fileOff - dirOff));
+    put16(z, 0x31, std::uint32_t(tree.size()));
+    put32(z, 0x33, std::uint32_t(fileOff));
+    put32(z, 0x37, std::uint32_t(z.size() - fileOff));
+    return z;
+}
+
+void testIs3Synthetic() {
+    namespace is3 = d2k::formats::is3;
+    const auto bytes = syntheticIs3({{"API", {"NL.CFG"}}, {"DUNE", {"DUNE2000.EXE", "README.TXT"}}, {"DUNE\\Data\\bin", {"VARS.BIN"}}});
+    MemSource src(bytes);
+    CHECK(is3::isArchive(src));
+    const is3::Archive a = is3::open(src);
+    CHECK(a.size == bytes.size() && a.dirs.size() == 3 && a.dirs[2] == "DUNE/Data/bin");
+    CHECK(a.files.size() == 4 && a.files[3].path == "DUNE/Data/bin/VARS.BIN" && a.files[3].dir == 2 && a.files[3].attributes == 0x80);
+    for (const is3::File& f : a.files) {  // (the content spells the directory with '\')
+        const auto d = is3::readFile(src, f);
+        std::string got(d.begin(), d.end());
+        std::replace(got.begin(), got.end(), '\\', '/');
+        CHECK(got == "<" + f.path + ">");
+    }
+    const auto v = is3::readFile(src, a.files[3]);
+    CHECK(std::string(v.begin(), v.end()) == "<DUNE\\Data\\bin/VARS.BIN>");
+    CHECK(a.compressedTotal() > 0);
+
+    auto throws = [](std::vector<std::uint8_t> b) {
+        MemSource m(std::move(b));
+        try {
+            is3::open(m);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    auto bad = bytes;
+    bad[0] ^= 0xFF;  // signature
+    CHECK(throws(bad));
+    bad = bytes;
+    bad[0x29] = 0xFF, bad[0x2A] = 0xFF, bad[0x2B] = 0xFF;  // directory table outside the file
+    CHECK(throws(bad));
+    CHECK(throws(std::vector<std::uint8_t>(bytes.begin(), bytes.begin() + 40)));
+    bad = bytes;
+    bad.resize(bytes.size() - 8);  // truncated: header size > file
+    CHECK(throws(bad));
+}
+
+// A tiny ISO 9660 image: sectors 16 PVD, [17 Joliet SVD], terminator, root directory at 20,
+// SETUP/ at 21, file data from 22: README.TXT;1, SETUP/SETUP.Z;1.
+std::vector<std::uint8_t> syntheticIso(bool joliet) {
+    constexpr std::size_t S = 2048;
+    std::vector<std::uint8_t> img(26 * S, 0);
+    auto both32 = [&](std::size_t at, std::uint32_t x) {
+        for (int i = 0; i < 4; ++i) {
+            img[at + i] = std::uint8_t(x >> (8 * i));
+            img[at + 7 - i] = std::uint8_t(x >> (8 * i));
+        }
+    };
+    auto record = [&](std::size_t at, std::uint32_t lba, std::uint32_t size, bool dir, const std::string& name, bool ucs2) {
+        std::string n = name;
+        if (ucs2) {
+            n.clear();
+            for (char c : name) n += std::string("\0", 1) + c;
+        }
+        const std::size_t len = 33 + n.size() + ((33 + n.size()) % 2);
+        img[at] = std::uint8_t(len);
+        both32(at + 2, lba);
+        both32(at + 10, size);
+        img[at + 25] = dir ? 2 : 0;
+        img[at + 32] = std::uint8_t(n.size());
+        std::memcpy(img.data() + at + 33, n.data(), n.size());
+        return len;
+    };
+    auto dirSector = [&](std::uint32_t lba, std::uint32_t parent, bool ucs2, const std::vector<std::tuple<std::uint32_t, std::uint32_t, bool, std::string>>& items) {
+        std::size_t at = lba * S;
+        at += record(at, lba, S, true, std::string("\0", 1), false);
+        at += record(at, parent, S, true, std::string("\1", 1), false);
+        for (const auto& [l, sz, d, nm] : items) at += record(at, l, sz, d, nm, ucs2);
+    };
+    const std::string readme = "readme", setupz = "IS3";
+    std::memcpy(img.data() + 22 * S, readme.data(), readme.size());
+    std::memcpy(img.data() + 23 * S, setupz.data(), setupz.size());
+    auto vd = [&](std::uint32_t lba, std::uint8_t type, std::uint32_t root) {
+        std::uint8_t* v = img.data() + lba * S;
+        v[0] = type;
+        std::memcpy(v + 1, "CD001", 5);
+        v[6] = 1;
+        if (type == 255) return;
+        std::memset(v + 40, ' ', 32);
+        std::memcpy(v + 40, "DUNE2000", 8);
+        record(lba * S + 156, root, S, true, std::string("\0", 1), false);
+        if (type == 2) std::memcpy(v + 88, "%/E", 3);
+    };
+    vd(16, 1, 20);
+    dirSector(20, 20, false, {{21, S, true, "SETUP"}, {22, 6, false, "README.TXT;1"}});
+    dirSector(21, 20, false, {{23, 3, false, "SETUP.Z;1"}, {22, 6, false, "NOEXT.;1"}});
+    if (joliet) {  // the Joliet tree (24, 25): mixed-case names
+        vd(17, 2, 24);
+        vd(18, 255, 0);
+        dirSector(24, 24, true, {{25, S, true, "Setup"}, {22, 6, false, "ReadMe.txt"}});
+        dirSector(25, 24, true, {{23, 3, false, "Setup.z"}});
+    } else {
+        vd(17, 255, 0);
+    }
+    return img;
+}
+
+// The same image as a raw MODE1 track (2352-byte sectors: sync, header, 2048 data, EDC/ECC left 0).
+std::vector<std::uint8_t> rawTrack(const std::vector<std::uint8_t>& iso) {
+    std::vector<std::uint8_t> raw;
+    for (std::size_t s = 0; s < iso.size() / 2048; ++s) {
+        std::uint8_t h[16] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 2, 0, 1};
+        raw.insert(raw.end(), h, h + 16);
+        raw.insert(raw.end(), iso.begin() + std::ptrdiff_t(s * 2048), iso.begin() + std::ptrdiff_t((s + 1) * 2048));
+        raw.resize(raw.size() + 288, 0);
+    }
+    return raw;
+}
+
+void testIso9660Synthetic() {
+    namespace iso = d2k::formats::iso9660;
+    for (int variant = 0; variant < 3; ++variant) {  // plain, raw MODE1 track, Joliet
+        auto img = syntheticIso(variant == 2);
+        if (variant == 1) img = rawTrack(img);
+        iso::Image im;
+        CHECK(im.open(std::make_unique<MemSource>(img)));
+        CHECK(im.volumeId() == "DUNE2000");
+        CHECK(im.joliet() == (variant == 2));
+        const iso::Entry* z = im.find("setup/setup.z");
+        CHECK(z && !z->directory && z->size == 3);
+        if (z) {
+            auto f = im.openFile(*z);
+            char b[3] = {};
+            CHECK(f->size() == 3 && f->read(0, b, 3) && std::string(b, 3) == "IS3");
+            CHECK(!f->read(1, b, 3));  // past the end of the file
+        }
+        const iso::Entry* r = im.find("README.TXT");
+        CHECK(r && r->size == 6);
+        if (variant == 2) CHECK(r && r->path == "ReadMe.txt" && im.find("Setup") && im.find("Setup")->directory);
+        else CHECK(r && r->path == "README.TXT" && im.find("SETUP/NOEXT"));  // ";1" and a trailing '.' removed
+    }
+    iso::Image bad;
+    CHECK(!bad.open(std::make_unique<MemSource>(std::vector<std::uint8_t>(40 * 2048, 0))));
+    auto loop = syntheticIso(false);  // a directory that names its parent as a child: must not recurse forever
+    {
+        std::size_t at = 21 * 2048 + 34 + 34;  // SETUP's first item -> point it at the root directory
+        loop[at + 25] = 2;
+        for (int i = 0; i < 4; ++i) {
+            loop[at + 2 + i] = std::uint8_t(20 >> (8 * i));
+            loop[at + 10 + i] = std::uint8_t(2048 >> (8 * i));
+        }
+    }
+    iso::Image l;
+    CHECK(!l.open(std::make_unique<MemSource>(loop)));  // too deep: an error, no hang / crash
+}
+
+// D2K_CD_ISO=<the original Dune 2000 CD image> (skipped otherwise; CI has no game data): SETUP.Z
+// opens from inside the image and every file unpacks; files that the Gruntmods 1.06 install kept
+// from 1.0 must match it byte for byte.
+void testCdImage(const std::string& data) {
+    const char* path = std::getenv("D2K_CD_ISO");
+    if (!path || !*path) {
+        std::printf("D2K_CD_ISO not set: original CD image test skipped\n");
+        return;
+    }
+    namespace iso = d2k::formats::iso9660;
+    namespace is3 = d2k::formats::is3;
+    iso::Image im;
+    CHECK(im.open(path));
+    const iso::Entry* z = im.find("SETUP/SETUP.Z");
+    CHECK(z != nullptr);
+    if (!z) return;
+    CHECK(im.find("MISSIONS/_A1V1.MIS") && im.find("MOVIES") && im.find("MUSIC/SCORE.AUD"));
+    auto src = im.openFile(*z);
+    const is3::Archive a = is3::open(*src);
+    CHECK(a.files.size() > 1000);
+    std::size_t done = 0, same = 0, compared = 0;
+    for (const is3::File& f : a.files) {
+        std::vector<std::uint8_t> bytes;
+        try {
+            bytes = is3::readFile(*src, f);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s: %s\n", f.path.c_str(), e.what());
+            continue;
+        }
+        ++done;
+        // The installed copy: "DUNE/Data/X" -> <data>/X (Gruntmods 1.06 changed some of them).
+        const std::string prefix = "DUNE/Data/";
+        if (f.path.compare(0, prefix.size(), prefix) == 0 && std::filesystem::exists(data)) {
+            std::string p = data;
+            std::string rest = f.path.substr(prefix.size());
+            for (std::size_t s; (s = rest.find('/')) != std::string::npos; rest = rest.substr(s + 1)) {
+                p = d2k::formats::findFileNoCase(p, rest.substr(0, s));
+                if (p.empty()) break;
+            }
+            if (!p.empty()) p = d2k::formats::findFileNoCase(p, rest);
+            if (!p.empty()) {
+                ++compared;
+                same += d2k::formats::readFile(p) == bytes;
+            }
+        }
+    }
+    CHECK(done == a.files.size());
+    std::printf("CD image %s: %zu files unpacked; %zu of %zu identical to the installed data\n", im.volumeId().c_str(), done, same, compared);
+    if (compared) CHECK(same * 10 > compared * 8);  // most data files are unchanged since 1.0
 }
 
 // The Gruntmods 1.6.7 installer next to the installed game (skipped if absent): a few files
@@ -930,6 +1312,42 @@ void testLanguageSynthetic() {
         CHECK(*om.find("B") == "\xC2" && *om.find("E") == "new");
     }
 
+    // OpenD2K's own Russian text (text_ru.tsv): UTF-8 key -> value over the English table. Order and size kept,
+    // "key#n" = the n-th occurrence, plain keys = every occurrence, unknown keys ignored, values to CP1251.
+    {
+        const std::string tsv =
+            "\xEF\xBB\xBF# comment\r\n"
+            "A\t\xD0\x90\r\n"                     // A -> "А"
+            "K#2\t\xD0\x91\n"                       // 2nd K -> "Б"
+            "C\t\xD0\x92\n"                         // every C -> "В"
+            "K#9\tnone\n"                            // no 9th K: ignored
+            "Missing\t\xD0\x93\n"                   // not in the table: not appended
+            "no tab line\n"
+            "Pct\t%s \xD0\xB8\xD0\xB3\xD1\x80\xD0\xB0 %d\n"  // "%s игра %d"
+            "#notakey\tx\n";
+        const lang::OwnText own = lang::parseOwnText(tsv);
+        CHECK(own.entries.size() == 6);
+        CHECK(own.entries[0].key == "A" && own.entries[0].occurrence == 0 && own.entries[0].value == "\xD0\x90");
+        CHECK(own.entries[1].key == "K" && own.entries[1].occurrence == 2);
+        const auto eb = uibBytes({{"A", "a"}, {"K", "k1"}, {"C", "x"}, {"K", "k2"}, {"C", "y"}, {"K", "k3"}, {"Pct", "%s game %d"}, {"Z", "z"}});
+        const StringTable en = d2k::formats::parseUib(std::vector<std::uint8_t>(eb.begin(), eb.end()));
+        const StringTable ru = lang::applyOwnText(en, own, 1251);
+        CHECK(ru.entries.size() == en.entries.size() && !ru.find("Missing"));
+        for (std::size_t i = 0; i < en.entries.size(); ++i) CHECK(ru.entries[i].first == en.entries[i].first);
+        CHECK(ru.entries[0].second == "\xC0" && ru.entries[1].second == "k1" && ru.entries[3].second == "\xC1" && ru.entries[5].second == "k3");
+        CHECK(ru.entries[2].second == "\xC2" && ru.entries[4].second == "\xC2");
+        CHECK(ru.entries[6].second == "%s \xE8\xE3\xF0\xE0 %d" && ru.entries[7].second == "z");
+        // Merged like a translation: over Text.UIB itself everything listed; over a mission's own table only the
+        // keys whose value equals the English one.
+        const StringTable m = lang::mergeTranslation(en, en, ru);
+        CHECK(m.entries.size() == en.entries.size() && m.entries[3].second == "\xC1" && m.entries[1].second == "k1");
+        const auto mb = uibBytes({{"A", "mission's own"}, {"C", "x"}, {"K", "k1"}, {"C", "y"}, {"K", "k2"}, {"K", "k3"}});
+        const StringTable mission = d2k::formats::parseUib(std::vector<std::uint8_t>(mb.begin(), mb.end()));
+        const StringTable mm = lang::mergeTranslation(mission, en, ru);
+        CHECK(*mm.find("A") == "mission's own" && mm.entries[1].second == "\xC2");
+        CHECK(lang::applyOwnText(en, lang::OwnText{}, 1251).entries == en.entries);
+    }
+
     // A translation folder laid out like game/ru-pc, and a Gruntmods-like data folder.
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / uniqueName("d2k_lang");
@@ -973,7 +1391,7 @@ void testLanguageSynthetic() {
         CHECK(!fx.ruFixesDir.empty());
         lang::Selection sel{lang::Id::RussianPc, lang::Id::RussianPc, lang::Id::RussianPc};
         CHECK(!lang::resolve(sel, fx).textOverlayUib.empty());
-        sel.ruTextFixes = false;
+        sel.ruText = lang::RuText::Fargus;
         CHECK(lang::resolve(sel, fx).textOverlayUib.empty());
         CHECK(lang::resolve({lang::Id::French, lang::Id::French, lang::Id::French}, fx).textOverlayUib.empty());
     }
@@ -1025,7 +1443,7 @@ void testLanguageSynthetic() {
         CHECK(!r.textOverlayUib.empty() && r.textOverlayUib == pc.textOverlayUib);
         CHECK(r.voicesDir == ai.aiVoicesDir && r.voicesDir != t.voicesDir && r.ps1Speech.empty());
         CHECK(r.movieDirs.size() == 1 && r.movieDirs[0] == t.moviesDir && r.movieLetter == 'e' && r.ps1Movies.empty());
-        sel.ruTextFixes = false;
+        sel.ruText = lang::RuText::Fargus;
         CHECK(lang::resolve(sel, ai).textOverlayUib.empty());
         // Voices only (no translation folder): offered, text stays English with a hint.
         lang::Sources vo = ai;
@@ -1034,6 +1452,32 @@ void testLanguageSynthetic() {
         CHECK(av.voices && !av.text && !av.movies && !av.needs.empty());
         const lang::Resolved rv = lang::resolve({lang::Id::RussianAi, lang::Id::RussianAi, lang::Id::RussianAi}, vo);
         CHECK(rv.sel.text == lang::Id::English && rv.codepage == 1252 && rv.voicesDir == ai.aiVoicesDir && rv.movieDirs.empty());
+        // OpenD2K's own text (text_ru.tsv) with the voices and no translation folder: Russian text, English fonts.
+        vo.ruOwnText = (root / "Voices" / "ru-ai" / "text_ru.tsv").string();
+        const auto ao = lang::availability(lang::Id::RussianAi, vo);
+        CHECK(ao.voices && ao.text && !ao.movies);
+        lang::Selection os{lang::Id::RussianAi, lang::Id::RussianAi, lang::Id::RussianAi};  // (default: Fixes -> OpenD2K)
+        const lang::Resolved ro = lang::resolve(os, vo);
+        CHECK(ro.sel.text == lang::Id::RussianAi && ro.codepage == 1251 && ro.ruText == lang::RuText::OpenD2K);
+        CHECK(ro.ownTextTsv == vo.ruOwnText && ro.textUib.empty() && ro.textOverlayUib.empty() && ro.fontFnt.empty() && !ro.bitmapCyrillic);
+        os.bitmapFontsOnly = true;  // Graphics: Original without Cyrillic bitmap fonts: English text
+        const lang::Resolved roo = lang::resolve(os, vo);
+        CHECK(roo.sel.text == lang::Id::English && roo.codepage == 1252 && roo.ownTextTsv.empty() && roo.voicesDir == ai.aiVoicesDir);
+        // With the translation folder: the chosen source; OpenD2K's text keeps the Fargus fonts (Original works).
+        lang::Sources both = ai;
+        both.ruOwnText = vo.ruOwnText;
+        os.ruText = lang::RuText::OpenD2K;
+        const lang::Resolved rb = lang::resolve(os, both);
+        CHECK(rb.ruText == lang::RuText::OpenD2K && !rb.ownTextTsv.empty() && rb.textUib.empty() && rb.bitmapCyrillic);
+        CHECK(rb.sel.text == lang::Id::RussianAi && !rb.fontFnt.empty());
+        os.ruText = lang::RuText::Fargus;
+        const lang::Resolved rf = lang::resolve(os, both);
+        CHECK(rf.ruText == lang::RuText::Fargus && rf.ownTextTsv.empty() && !rf.textUib.empty() && rf.textOverlayUib.empty());
+        os.ruText = lang::RuText::OpenD2K;  // chosen but not found: the Fargus text (+ fixes)
+        const lang::Resolved rn = lang::resolve(os, ai);
+        CHECK(rn.ruText == lang::RuText::Fixes && !rn.textUib.empty() && rn.ownTextTsv.empty());
+        CHECK(lang::ruTextFromCode("opend2k") == lang::RuText::OpenD2K && lang::ruTextFromCode("FARGUS") == lang::RuText::Fargus);
+        CHECK(!lang::ruTextFromCode("x") && std::string(lang::ruTextCode(lang::RuText::Fixes)) == "fixes");
     }
     std::error_code ec;
     fs::remove_all(root, ec);
@@ -1075,23 +1519,421 @@ void testLanguageData(const std::string& data) {
     }
 }
 
+// ---- OpenD2K's own missions (formats/mission_ini.hpp findBuiltinMission; docs/emperor-campaign.md) ----
+
+// Synthetic: a built-in mission folder holds <stem>.ini + <stem>.MIS; the map is the BaseMap of the
+// data folder and never a path. Built-in missions form their own campaign.
+void testBuiltinMissionsSynthetic() {
+    using namespace d2k::formats;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / uniqueName("d2k_builtin_missions");
+    const std::string data = (root / "data").string(), camp = (root / "campaigns" / "demo").string();
+    writeFile(root / "data" / "maps" / "BASE1.MAP", "map");
+    writeFile(root / "data" / "Missions" / "Other.map", "map");
+    writeFile(root / "campaigns" / "demo" / "X1.ini", "[Basic]\nName=Demo - Mission 1\nSideId=3\nBaseMap=base1\n");
+    writeFile(root / "campaigns" / "demo" / "X1.MIS", "mis");
+    writeFile(root / "campaigns" / "demo" / "X2.ini", "[Basic]\nName=Demo - Mission 2\nBaseMap=NotThere.MAP\n");
+    writeFile(root / "campaigns" / "demo" / "X2.MIS", "mis");
+    writeFile(root / "campaigns" / "demo" / "X3.ini", "[Basic]\nName=Demo - Mission 3\nBaseMap=../Missions/Other\n");
+    CHECK(parseMissionIni(parseIni("[Basic]\nBaseMap=H5V1\n")).baseMap == "H5V1");
+    CHECK(parseMissionIni(parseIni("[Basic]\nName=x\n")).baseMap.empty());
+    std::error_code ec;
+    const MissionFiles x1 = findBuiltinMission(data, {camp}, "x1");  // stems are case-insensitive
+    CHECK(x1.builtin() && x1.dir == camp && x1.baseMap == "base1");
+    CHECK(fs::equivalent(x1.ini, root / "campaigns" / "demo" / "X1.ini", ec) && fs::equivalent(x1.mis, root / "campaigns" / "demo" / "X1.MIS", ec));
+    CHECK(fs::equivalent(x1.map, root / "data" / "maps" / "BASE1.MAP", ec));  // the player's own map
+    const MissionFiles x2 = findBuiltinMission(data, {camp}, "X2");
+    CHECK(x2.builtin() && x2.baseMap == "NotThere" && x2.map.empty());  // that map is not in this data
+    const MissionFiles x3 = findBuiltinMission(data, {camp}, "X3");
+    CHECK(x3.builtin() && x3.map.empty() && x3.mis.empty());  // BaseMap is a name, never a path
+    CHECK(!findBuiltinMission(data, {camp}, "Other").builtin() && !findBuiltinMission(data, {}, "X1").builtin());
+    CHECK(fs::equivalent(findDataMap(data, "other.MAP"), root / "data" / "Missions" / "Other.map", ec));
+    CHECK(findDataMap(data, "X1.MAP").empty());
+    fs::remove_all(root, ec);
+
+    // Grouping: our missions make their own campaign with a fixed id, also next to community
+    // missions of the same series name, and also with a single mission; AllMissionsOpen unlocks.
+    const std::vector<CommunityMissionRef> refs = {
+        {"E5V1", "The Hidden Hand - Mission 5: Port of Call", "OpenD2K", 3, "", "emperor"},
+        {"E2V1", "The Hidden Hand - Mission 2a: No Witnesses", "OpenD2K", 3, "", "emperor"},
+        {"E2V2", "The Hidden Hand - Mission 2b: No Witnesses", "OpenD2K", 3, "", "emperor"},
+        {"HH8", "The Hidden Hand - Mission 8", "Someone", 0, "", ""},
+        {"HH9", "The Hidden Hand - Mission 9", "Someone", 0, "", ""},
+        {"S1", "Solo - Mission 1", "OpenD2K", 3, "", "solo"},
+    };
+    const auto camps = buildCommunityCampaigns(refs, "");
+    CHECK(camps.size() == 3);
+    const CommunityCampaign* ours = nullptr;
+    for (const auto& c : camps) {
+        if (c.builtin == "emperor") ours = &c;
+        if (c.builtin.empty()) CHECK(c.id == "the_hidden_hand" && c.steps.size() == 2 && c.steps[0].stems.front() == "HH8");
+        if (c.builtin == "solo") CHECK(c.steps.size() == 1 && c.id == "opend2k_solo");
+    }
+    CHECK(ours && ours->id == "opend2k_emperor" && ours->name == "The Hidden Hand" && ours->side == 3 && ours->steps.size() == 2);
+    if (ours && ours->steps.size() == 2) {
+        CHECK((ours->steps[0].stems == std::vector<std::string>{"E2V1", "E2V2"}) && ours->steps[0].label == "Mission 2");
+        CHECK(ours->steps[1].stems == std::vector<std::string>{"E5V1"} && ours->steps[1].label == "Mission 5");
+        CommunityCampaign c = *ours;
+        const CommunityProgress none;
+        CHECK(communityStepUnlocked(c, 0, none) && !communityStepUnlocked(c, 1, none));
+        c.allOpen = true;
+        CHECK(communityStepUnlocked(c, 1, none) && communityNextStep(c, none) == 0);
+    }
+}
+
+// The mission compiler (tools/mission/mis_tool.py) against original .MIS files, read with our
+// loader: decompile to the text spec, compile it again - the same bytes and the same MisFile.
+// Needs the game data and Python (skipped otherwise). No original bytes are kept anywhere.
+void testMissionCompiler(const std::string& data) {
+#if defined(D2K_PYTHON) && defined(D2K_MISSION_TOOL)
+    using namespace d2k::formats;
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / uniqueName("d2k_mis_compiler");
+    std::error_code ec;
+    fs::create_directories(tmp, ec);
+    auto tool = [&](const std::string& args) {
+        std::string cmd = std::string("\"") + D2K_PYTHON + "\" -I \"" + D2K_MISSION_TOOL + "\" " + args;
+#ifdef _WIN32
+        cmd = "\"" + cmd + "\" > NUL";  // cmd.exe strips one pair of quotes
+#else
+        cmd += " > /dev/null";
+#endif
+        return std::system(cmd.c_str()) == 0;
+    };
+    int done = 0;
+    const std::pair<const char*, const char*> files[] = {{"maps", "_A2V1.MIS"}, {"maps", "_H5V1.MIS"}, {"maps", "_O9V2.MIS"},
+                                                         {"Missions", "_FEYS01V1.MIS"}};
+    for (const auto& [dir, name] : files) {
+        const std::string src = findFileNoCase(data + "/" + dir, name);
+        if (src.empty()) continue;
+        const std::string spec = (tmp / (std::string(name) + ".txt")).string(), out = (tmp / name).string();
+        if (!tool("decompile \"" + src + "\" \"" + spec + "\"")) {
+            std::puts("mission compiler: Python could not run tools/mission/mis_tool.py, skipping");
+            break;
+        }
+        CHECK(tool("compile \"" + spec + "\" \"" + out + "\""));
+        if (!fs::exists(out, ec)) continue;
+        const auto a = readFile(src), b = readFile(out);
+        CHECK(a == b);
+        const MisFile ma = loadMis(src), mb = loadMis(out);
+        CHECK(ma.techLevel == mb.techLevel && ma.startingMoney == mb.startingMoney && ma.houseId == mb.houseId);
+        CHECK(ma.allegiance == mb.allegiance && ma.aiSegments == mb.aiSegments && ma.timeLimit == mb.timeLimit);
+        CHECK(ma.events == mb.events && ma.conditions == mb.conditions && ma.tileset == mb.tileset);
+        CHECK(ma.tileAttributes == mb.tileAttributes && ma.extended == mb.extended);
+        CHECK(ma.extEvents == mb.extEvents && ma.extConditions == mb.extConditions);
+        // The spec is text a person can read: named sides and typed events, not a hex dump.
+        const auto text = readFile(spec);
+        const std::string s(text.begin(), text.end());
+        CHECK(s.find("side 1 house=") != std::string::npos && s.find("\nevent ") != std::string::npos);
+        ++done;
+    }
+    fs::remove_all(tmp, ec);
+    if (done) std::printf("mission compiler: %d original .MIS files identical after decompile + compile\n", done);
+#else
+    (void)data;
+    std::puts("mission compiler: no Python at configure time, skipping the round trip");
+#endif
+}
+
+// The shipped campaign folders: our own work only - .ini / .mis.txt / .MIS and, for a mission on a
+// map of our own, .map.txt (the layout) / .MAP (built from it by tools/mission/map_tool.py); a
+// mission without its own map names a BaseMap of the player's data. Never an original map. Every
+// mission is an extended .MIS and has the text of every message it shows; no [Vars] (the campaign
+// runs on the stock rules).
+void testLocalizedIniSynthetic() {
+    using namespace d2k::formats;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / uniqueName("d2k_localized_ini");
+    const std::string base = (root / "M1.ini").string();
+    writeFile(root / "M1.ini", "[Basic]\nName=Demo - Mission 1: Harbour\nSideId=3\nBriefing=One.__Two.\n[Text]\n9001=Hello\n9002=Bye\n");
+    // Partial overlay (UTF-8): Name and message 9001 only; the briefing and 9002 fall back to the base file.
+    writeFile(root / "M1.de.ini", "[Basic]\nName=Demo - Mission 1: Hafen \xC3\xBC" "ber\n[Text]\n9001=Hallo\n");
+    writeFile(root / "M1.ru.ini", "[Basic]\nBriefing=\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.__\xD0\x94\xD0\xB2\xD0\xB0.\n");
+    CHECK(isLocalizedIniName("E5V1.de.ini") && isLocalizedIniName("e5v1.RU.INI") && !isLocalizedIniName("E5V1.ini") &&
+          !isLocalizedIniName("campaign.ini") && !isLocalizedIniName("E5V1.de.MIS"));
+    CHECK(!localizedIniPath(base, "de").empty() && localizedIniPath(base, "fr").empty() && localizedIniPath(base, "").empty());
+    const MissionIni en = loadMissionIni(base, "");
+    CHECK(en.name == "Demo - Mission 1: Harbour" && en.text.at(9001) == "Hello");
+    const MissionIni fr = loadMissionIni(base, "fr");  // no French file: the English one
+    CHECK(fr.name == en.name && fr.briefing == en.briefing && fr.text == en.text);
+    const MissionIni de = loadMissionIni(base, "de");
+    CHECK(de.codepage == lang::kUtf8 && de.name == "Demo - Mission 1: Hafen \xC3\xBC" "ber" && de.briefing == "One.__Two." &&
+          de.text.at(9001) == "Hallo" && de.text.at(9002) == "Bye" && de.sideId == 3);
+    const MissionIni ru = loadMissionIni(base, "ru");
+    CHECK(ru.name == en.name && ru.briefing == "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.__\xD0\x94\xD0\xB2\xD0\xB0." && ru.text == en.text);
+    // The base file in Latin-1 stays right next to a UTF-8 overlay.
+    writeFile(root / "M2.ini", "[Basic]\nName=Caf\xE9 - Mission 1\n[Text]\n9001=Gr\xE2" "ce\n9002=ok\n");
+    writeFile(root / "M2.fr.ini", "[Text]\n9002=d'accord \xC3\xA9\n");
+    const MissionIni m2 = loadMissionIni((root / "M2.ini").string(), "fr");
+    CHECK(m2.codepage == lang::kUtf8 && m2.name == "Caf\xC3\xA9 - Mission 1" && m2.text.at(9001) == "Gr\xC3\xA2" "ce" &&
+          m2.text.at(9002) == "d'accord \xC3\xA9");
+    // The language names and the suffix of each.
+    CHECK(std::string(lang::campaignSuffix(lang::Id::English)).empty() && std::string(lang::campaignSuffix(lang::Id::French)) == "fr" &&
+          std::string(lang::campaignSuffix(lang::Id::German)) == "de" && std::string(lang::campaignSuffix(lang::Id::Spanish)) == "es");
+    for (lang::Id id : {lang::Id::RussianPs1, lang::Id::RussianPc, lang::Id::RussianAi}) CHECK(std::string(lang::campaignSuffix(id)) == "ru");
+    // Translated mission names still group: "Mission" in Spanish / Russian.
+    CHECK(parseCommunityMissionName("La Mano Oculta - Misi\xC3\xB3n 5: Escala").valid &&
+          parseCommunityMissionName("La Mano Oculta - Misi\xC3\xB3n 5: Escala").number == 5);
+    CHECK(parseCommunityMissionName("\xD0\xA1\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD0\xB0\xD1\x8F - \xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F 7: X").number == 7);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+void testCampaignFolders() {
+#ifdef D2K_CAMPAIGNS_DIR
+    using namespace d2k::formats;
+    namespace fs = std::filesystem;
+    const fs::path root = D2K_CAMPAIGNS_DIR;
+    std::error_code ec;
+    if (!fs::is_directory(root, ec)) {
+        std::puts("campaigns/ not found, skipping the campaign folder checks");
+        return;
+    }
+    int missions = 0;
+    std::map<std::string, int> localized;
+    for (const auto& dir : fs::directory_iterator(root, ec)) {
+        if (!dir.is_directory(ec)) continue;
+        for (const auto& e : fs::directory_iterator(dir.path(), ec)) {
+            const std::string name = e.path().filename().string();
+            if (e.is_directory(ec)) {
+                // voice/: OpenD2K's own generated speech (the announcer, tools/voice/emperor_announcer.py, and the unit
+                // replies VSELn / VCONFn / ISELn / ICONFn, tools/voice/emperor_unit_radio.py), Westwood AUD files named
+                // by event, nothing else; voice/ru|de|fr|es/ the same for that speech language (only events voice/ has).
+                CHECK(name == "voice");
+                std::set<std::string> english;
+                auto checkVoice = [&](const fs::path& folder, bool ru) {
+                    int lines = 0;
+                    for (const auto& v : fs::directory_iterator(folder, ec)) {
+                        const std::string vn = v.path().filename().string();
+                        if (!ru && v.is_directory(ec)) {
+                            CHECK(vn == "ru" || vn == "de" || vn == "fr" || vn == "es");
+                            continue;
+                        }
+                        CHECK(v.is_regular_file(ec) && vn.ends_with(".AUD") && vn.size() > 4);
+                        for (char ch : vn.substr(0, vn.size() - 4)) CHECK((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'));
+                        if (ru) CHECK(english.count(vn) == 1);
+                        else english.insert(vn);
+                        const AudClip clip = loadAud(v.path().string());
+                        CHECK(clip.sampleRate == 22050 && clip.channels == 1 && !clip.samples.empty());
+                        ++lines;
+                    }
+                    CHECK(lines > 0);
+                    std::printf("campaign voice: %d generated lines in %s\n", lines, folder.string().c_str());
+                };
+                checkVoice(e.path(), false);
+                for (const char* sub : {"ru", "de", "fr", "es"})
+                    if (fs::is_directory(e.path() / sub, ec)) checkVoice(e.path() / sub, true);
+                continue;
+            }
+            std::string low = name;
+            for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (isLocalizedIniName(name)) {
+                // <stem>.<fr|de|es|ru>.ini: UTF-8 texts with exactly the keys of the English <stem>.ini, per [Basic] /
+                // [Text] (docs/campaign-localization.md); the merged file is a valid mission name.
+                const std::string stem0 = e.path().stem().stem().string();
+                const std::string suffix = low.substr(low.size() - 6, 2);
+                const std::string basePath = findFileNoCase(dir.path().string(), stem0 + ".ini");
+                CHECK(!basePath.empty());
+                if (basePath.empty()) continue;
+                const IniFile en = readIni(basePath), tr = readIni(e.path().string());
+                const std::string trRaw = [&] {
+                    std::ifstream f(e.path(), std::ios::binary);
+                    return std::string(std::istreambuf_iterator<char>(f), {});
+                }();
+                CHECK(lang::isUtf8(trRaw) && trRaw.find('\r') == std::string::npos);
+                CHECK(!tr.count("vars") && !tr.count("data") && !tr.count("sides"));
+                // [Basic]: Name and Briefing only (the rest - side, music, map - is the English file's).
+                const IniSection* tb = iniSection(tr, "Basic");
+                CHECK(tb && tb->size() == 2 && (*tb)[0].first == "Name" && (*tb)[1].first == "Briefing");
+                const std::string enBrief = iniGet(en, "Basic", "Briefing"), trBrief = iniGet(tr, "Basic", "Briefing");
+                auto count = [](const std::string& hay, const std::string& needle) {
+                    int n = 0;
+                    for (std::size_t p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + needle.size())) ++n;
+                    return n;
+                };
+                CHECK(!trBrief.empty() && count(trBrief, "__") == count(enBrief, "__"));
+                {
+                    std::string t = trBrief;  // only "__" paragraph breaks: a single '_' is a line break to the game
+                    for (std::size_t p = t.find("__"); p != std::string::npos; p = t.find("__")) t.erase(p, 2);
+                    CHECK(t.find('_') == std::string::npos);
+                }
+                // [Text]: the same ids, in the same order, none empty.
+                const IniSection* et = iniSection(en, "Text");
+                const IniSection* tt = iniSection(tr, "Text");
+                CHECK(et && tt && et->size() == tt->size());
+                if (et && tt && et->size() == tt->size())
+                    for (std::size_t i = 0; i < et->size(); ++i) CHECK((*et)[i].first == (*tt)[i].first && !(*tt)[i].second.empty());
+                // The merged mission name still parses as "<campaign> - Mission <n>: <title>" with the same number.
+                const MissionIni merged = loadMissionIni(basePath, suffix);
+                const MissionIni plain = loadMissionIni(basePath);
+                CHECK(merged.name != plain.name && merged.briefing != plain.briefing && merged.sideId == plain.sideId);
+                CHECK(parseCommunityMissionName(lang::sourceToUtf8(merged.name, merged.codepage)).valid);
+                CHECK(parseCommunityMissionName(lang::sourceToUtf8(merged.name, merged.codepage)).number ==
+                      parseCommunityMissionName(plain.name).number);
+                CHECK(merged.text.size() == plain.text.size() && merged.codepage == lang::kUtf8);
+                // The loader gives the translated file's own briefing and messages.
+                CHECK(merged.briefing == trBrief && merged.name == iniGet(tr, "Basic", "Name"));
+                CHECK(tt && !tt->empty() && merged.text.at(std::atoi((*tt)[0].first.c_str())) == (*tt)[0].second);
+                ++localized[suffix];
+                continue;
+            }
+            const bool ini = low.ends_with(".ini"), spec = low.ends_with(".mis.txt"), mis = low.ends_with(".mis");
+            // A .MAP here is a map of our own: it must have its layout spec (<stem>.map.txt, the
+            // source map_tool.py builds it from) next to it - never an original map.
+            const bool mapSpec = low.ends_with(".map.txt"), map = low.ends_with(".map");
+            CHECK(ini || spec || mis || mapSpec || map);
+            if (map) CHECK(!findFileNoCase(dir.path().string(), e.path().stem().string() + ".map.txt").empty());
+            if (!ini || low == "campaign.ini") continue;
+            const std::string stem = e.path().stem().string();
+            const MissionIni mi = loadMissionIni(e.path().string());
+            const bool ownMap = !findFileNoCase(dir.path().string(), stem + ".MAP").empty();
+            CHECK(mi.present && (ownMap != !mi.baseMap.empty()) && mi.sideId == 3 && !mi.briefing.empty() && mi.vars.empty());
+            CHECK(parseCommunityMissionName(mi.name).valid);
+            const std::string misPath = findFileNoCase(dir.path().string(), stem + ".MIS");
+            CHECK(!misPath.empty() && !findFileNoCase(dir.path().string(), stem + ".mis.txt").empty());
+            if (misPath.empty()) continue;
+            CHECK(fs::file_size(misPath, ec) == 143014);
+            const MisFile m = loadMis(misPath);
+            CHECK(m.extended && !m.tileset.empty() && !m.tileAttributes.empty() && m.houseId[3] == 3);
+            for (const auto& ev : m.extEvents) {
+                if (ev[13] != 17) continue;  // Show Message: its text id (data + 21) must be in [Text]
+                std::uint32_t id = 0;
+                std::memcpy(&id, ev.data() + 47 + 21, 4);
+                CHECK(mi.text.count(static_cast<int>(id)) == 1);
+            }
+            ++missions;
+        }
+    }
+    CHECK(missions >= 2);
+    // The Emperor campaign is translated into every game language, mission by mission.
+    for (const char* lg : {"fr", "de", "es", "ru"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
+    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d\n", missions,
+                localized["fr"], localized["de"], localized["es"], localized["ru"]);
+#endif
+}
+
+// forEachDirEntry never throws: a missing folder and an unreadable one visit nothing (the range-for over
+// fs::directory_iterator(dir, ec) used to throw filesystem_error from operator++).
+void testDirIterationNeverThrows() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path base = fs::temp_directory_path(ec) / "d2k_dir_iter_test";
+    fs::remove_all(base, ec);
+    fs::create_directories(base / "ok" / "sub", ec);
+    std::ofstream(base / "ok" / "a.txt") << "x";
+    std::ofstream(base / "ok" / "sub" / "b.txt") << "y";
+    int n = 0;
+    d2k::formats::forEachDirEntry(base / "ok", [&](const fs::directory_entry&) { ++n; });
+    CHECK(n == 2);
+    n = 0;
+    d2k::formats::forEachDirEntry(base / "ok", [&](const fs::directory_entry&) { ++n; return true; });  // stops early
+    CHECK(n == 1);
+    n = 0;
+    d2k::formats::forEachDirEntryRecursive(base / "ok", [&](const fs::directory_entry&) { ++n; });
+    CHECK(n == 3);
+    n = 0;
+    bool threw = false;
+    try {
+        d2k::formats::forEachDirEntry(base / "missing", [&](const fs::directory_entry&) { ++n; });
+        d2k::formats::forEachDirEntryRecursive(base / "missing", [&](const fs::directory_entry&) { ++n; });
+        d2k::formats::forEachDirEntry(base / "ok" / "a.txt", [&](const fs::directory_entry&) { ++n; });  // not a folder
+#ifndef _WIN32
+        fs::create_directories(base / "locked", ec);
+        std::ofstream(base / "locked" / "c.txt") << "z";
+        fs::permissions(base / "locked", fs::perms::none, ec);
+        d2k::formats::forEachDirEntry(base / "locked", [&](const fs::directory_entry&) { ++n; });
+        d2k::formats::forEachDirEntryRecursive(base / "locked", [&](const fs::directory_entry&) { ++n; });
+        fs::permissions(base / "locked", fs::perms::owner_all, ec);
+#endif
+    } catch (...) {
+        threw = true;
+    }
+    CHECK(!threw);
+    // (root can read a chmod 000 folder; everywhere else nothing is visited)
+#ifndef _WIN32
+    CHECK(n == 0 || ::geteuid() == 0);
+#else
+    CHECK(n == 0);
+#endif
+    fs::remove_all(base, ec);
+}
+
+// Free player colours: ramp generation and the distinctness rule (formats/colour_ramp.hpp).
+void testColourRamp(const std::string& data) {
+    using namespace d2k::formats;
+    auto Lstar = [](Rgba c) { return rgbToLab(rgbaToRgb(c)).L; };
+    // Any base colour: shade 8 is the base, the lightness never goes down from shade 0 to 15.
+    for (std::uint32_t base : {0x2850D0u, 0xD03030u, 0x30A040u, 0xE0C020u, 0xA040C0u, 0x40C8C8u, 0xF08020u, 0x7A7A7Au, 0x483010u}) {
+        const auto r = makeColourRamp(base);
+        CHECK(r[8] == rgbToRgba(base));
+        for (int k = 1; k < 16; ++k) CHECK(Lstar(r[std::size_t(k)]) >= Lstar(r[std::size_t(k - 1)]) - 0.5);
+        CHECK(Lstar(r[0]) < Lstar(r[8]) && Lstar(r[15]) > Lstar(r[8]));
+    }
+    // The distance rule: blue and sky blue are both fine, near-identical reds are not.
+    const std::uint32_t blue = 0x2850D0, sky = 0x6EC0F0, red = 0xD03030, red2 = 0xD43634, crimson = 0xDC1C3C;
+    std::printf("  dE2000: blue/sky blue %.1f, red/near-red %.1f, red/crimson %.1f, Atreides/Ordos presets %.1f, green/lime %.1f\n", colourDistance(blue, sky),
+                colourDistance(red, red2), colourDistance(red, crimson), colourDistance(presetRgb(0), presetRgb(2)), colourDistance(0x30A040, 0x80E040));
+    CHECK(colourDistance(blue, sky) > 20);
+    CHECK(colourDistance(red, red2) < 4);
+    const std::uint32_t others[] = {blue, red};
+    CHECK(checkCustomColour(sky, others).ok());
+    CHECK(checkCustomColour(0x2C54D4, others).problem == ColourProblem::TooClose);
+    const ColourVerdict nr = checkCustomColour(red2, others);
+    CHECK(nr.problem == ColourProblem::TooClose && nr.closeTo == 1);
+    CHECK(nr.suggestion != 0 && checkCustomColour(nr.suggestion, others).ok());
+    CHECK(colourDistance(red, crimson) < kMinColourDistance + 3);  // (crimson is the borderline case, noted in the docs)
+    CHECK(checkCustomColour(0x050505, {}).problem == ColourProblem::TooDark);
+    CHECK(checkCustomColour(0xF8F8F8, {}).problem == ColourProblem::TooPale);
+    CHECK(checkCustomColour(0x808080, {}).problem == ColourProblem::TooGrey);
+    const ColourVerdict dark = checkCustomColour(0x040410, {});
+    CHECK(dark.suggestion != 0 && checkCustomColour(dark.suggestion, {}).ok());
+    // HSV round trip.
+    float h = 0, s = 0, v = 0;
+    rgbToHsv(0x2850D0, h, s, v);
+    CHECK(hsvToRgb(h, s, v) == 0x2850D0u);
+    // The original ramps: the presets are shade 8 of COLOURS.BIN, and the generated ramp of each base lies close.
+    if (!std::filesystem::exists(data + "/bin/COLOURS.BIN")) return;
+    const HouseColours cols = loadColours(data + "/bin/COLOURS.BIN");
+    double worst = 0;
+    for (int hse = 0; hse < 8; ++hse) {
+        CHECK(presetRgb(hse) == rgbaToRgb(cols[std::size_t(hse)][8]));
+        if (hse == 4 || hse == 7) continue;  // the grey and the worm's brown-grey are not chromatic ramps
+        const auto g = makeColourRamp(presetRgb(hse));
+        double sum = 0;
+        for (int k = 0; k < 16; ++k) sum += colourDistance(rgbaToRgb(g[std::size_t(k)]), rgbaToRgb(cols[std::size_t(hse)][std::size_t(k)]));
+        std::printf("  ramp %d: mean dE2000 vs the original %.2f\n", hse, sum / 16);
+        worst = std::max(worst, sum / 16);
+    }
+    CHECK(worst < 8.0);
+}
+
 int main() {
     using namespace d2k::formats;
 
     // Synthetic: RGB555 conversion expands 5-bit channels to full range.
     CHECK(rgb555ToRgba(0x7FFF) == 0xFFFFFFFFu);
     CHECK(rgb555ToRgba(0x7C00) == 0xFF0000FFu);  // pure red -> R byte 0xFF
+    testDirIterationNeverThrows();
     testCommunitySynthetic();
+    testBuiltinMissionsSynthetic();
+    testLocalizedIniSynthetic();
+    testCampaignFolders();
     testLanguageSynthetic();
     testPs1SpeechSynthetic();
 
     testNsisSynthetic();
+    testBlast();
+    testIs3Synthetic();
+    testIso9660Synthetic();
+    testCdImage(D2K_GAME_DATA_DIR);
     testFormat80();
     testSha256();
     testUtf8Bom();
     testArtPackManifest();
     testReleaseInfo();
     testZipReader();
+    testFsSafe();
+    testColourRamp(D2K_GAME_DATA_DIR);
 
     const std::string data = D2K_GAME_DATA_DIR;
     if (!std::filesystem::exists(data + "/BLOXBASE.R16")) {
@@ -1177,6 +2019,7 @@ int main() {
 
     testCommunityData(data);
     testLanguageData(data);
+    testMissionCompiler(data);
 
     std::printf("%s\n", failures ? "FAILED" : "all format tests passed");
     return failures ? 1 : 0;

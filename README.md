@@ -13,9 +13,23 @@ quality-of-life features, each behind a setting.
 > **You need your own copy of Dune 2000.** OpenD2K contains no game data. The free community
 > *Gruntmods Edition* installer works directly, on every platform — no Windows or Wine needed to unpack it.
 
-Current release: **0.0.3** — [download the latest release](https://github.com/OpenD2K/opend2k/releases/latest) · what changed: [CHANGELOG.md](CHANGELOG.md).
+Current release: **0.0.4** — [download the latest release](https://github.com/OpenD2K/opend2k/releases/latest) · what changed: [CHANGELOG.md](CHANGELOG.md).
 Downloads: [Releases](https://github.com/OpenD2K/opend2k/releases) · Bugs: [Issues](https://github.com/OpenD2K/opend2k/issues) ·
-Ideas and questions: [Discussions](https://github.com/OpenD2K/opend2k/discussions)
+Ideas and questions: [Discussions](https://github.com/OpenD2K/opend2k/discussions) · Chat: [Discord](https://discord.opend2k.com)
+
+## What's new in 0.0.4
+
+- **Multiplayer**: internet (three server regions, public and private rooms, no account), LAN and direct IP; Mac and
+  Windows players play together. Versus, co-op skirmish and **co-op campaign** (shared base, play the ally,
+  or your own base), with the host's lobby rules for everybody. See [Multiplayer and co-op](#multiplayer-and-co-op).
+- **The Emperor campaign** "The Hidden Hand": nine new missions for the Sardaukar - OpenD2K's own story, maps and text.
+- **Sandstorm shroud** (Enhanced / 3D): unexplored ground under a drifting dust storm instead of black; in 3D a storm
+  of sand smoke with lightning inside it.
+- **Tactical pause** (Space), one-press **attack-move** (A), **Mac trackpad** scrolling, the original game's
+  **letter hotkeys**, free player colours, an infantry size option, difficulty and crates / worms in the Enhanced
+  menus, a minimap that navigates without a radar, crates as 3D models, redesigned buildings (version 2) for all houses.
+- **Windows 7 / 8.1**, a **safe start mode** after a crash, and a **portable mode**. Many fixes from your reports -
+  thank you! Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## Trailer
 
@@ -56,6 +70,9 @@ for comparison). Right: the same battle in OpenD2K's Enhanced 2D mode with the r
 - **Original or modern controls**, extended production queues, factory rally points, game speed and other
   quality-of-life options — every non-original feature can be switched off. An optional cheat menu.
 - **Save anywhere**: complete save games (battles and the campaign map) that continue bit-identically.
+- **Multiplayer and co-op**: internet, LAN and direct IP; versus, co-op skirmish and the campaigns in co-op;
+  replays of every network game.
+- **The Emperor campaign** "The Hidden Hand" (OpenD2K's own, nine missions), next to the three original campaigns.
 - **Community content**: Gruntmods community campaigns and custom missions, including the community
   patch's extended mission events. Play any mission as any side.
 - **Time of day and lighting** (optional, Enhanced and 3D): dawn, dusk, night or a day–night cycle, modern
@@ -63,7 +80,7 @@ for comparison). Right: the same battle in OpenD2K's Enhanced 2D mode with the r
 - **Languages**: English, French, German, Spanish (from the game data), and Russian (the PC translation or
   the Russian PlayStation dub).
 - **Android, iPad and iPhone**: touch controls and a phone layout. Android: a sideloaded APK. iPad / iPhone:
-  built from source and installed with your own Apple ID ([docs/ios.md](docs/ios.md)).
+  an unsigned IPA to sideload, or built from source with your own Apple ID ([docs/ios.md](docs/ios.md)).
 
 ## Getting the game data
 
@@ -80,6 +97,8 @@ OpenD2K also finds a game folder placed next to it and the usual install locatio
 
 ## Install and run
 
+Have the original CD? Choose **Original CD / ISO…** on the data page.
+
 Downloads are on the [Releases](https://github.com/OpenD2K/opend2k/releases) page.
 
 **macOS 11 or later** (Apple Silicon and Intel): `OpenD2K-<version>-macos-universal.zip`. Unzip and move
@@ -90,6 +109,9 @@ Downloads are on the [Releases](https://github.com/OpenD2K/opend2k/releases) pag
 **Windows 10 (1903) / 11, x64**: `OpenD2K-<version>-windows-x64.zip`. Unzip anywhere and start
 `OpenD2K.exe` (`d2k.exe` is the same program with a console window and the command-line options).
 SmartScreen may warn about an unknown publisher: *More info → Run anyway*.
+Windows 7 and 8.1 work too (confirmed by players, not tested by us): there is no Direct3D 12 there, so 3D uses Vulkan if
+your graphics driver has it. On Windows 7 keep your Windows user name and the game folder in Latin letters, or use the
+portable mode below (a folder next to `OpenD2K.exe`, no AppData); see *Troubleshooting: saves, art packs, data folder*.
 
 **Linux x86-64** (glibc 2.38 and libstdc++ of GCC 13 or newer: Ubuntu 24.04, Debian 13, Fedora 39 or later):
 `OpenD2K-<version>-linux-x86_64.tar.gz`. Unpack and run `./d2k` in the folder. Needs X11 or Wayland, and
@@ -121,8 +143,8 @@ cutscenes and the downloaded art pack all live in one folder outside the app. Th
 
 - **Windows**: press **Win+R**, paste `%APPDATA%\OpenD2K` and press Enter (or paste it into File Explorer's address
   bar), then open `Dune 2000`. The real path is `C:\Users\<you>\AppData\Roaming\OpenD2K\Dune 2000`; `AppData` is
-  hidden in Explorer by default, which is why typing the path is easier. Portable builds keep everything in an
-  `OpenD2K Data` folder next to the game's `.exe` instead.
+  hidden in Explorer by default, which is why typing the path is easier. In portable mode (below) everything is in
+  the `UserData` folder next to `OpenD2K.exe` instead.
 - **Mac**: in Finder choose **Go → Go to Folder...**, paste `~/Library/Application Support/OpenD2K/Dune 2000` and
   press Enter.
 - **Linux**: `~/.local/share/OpenD2K/Dune 2000` (or `$XDG_DATA_HOME/OpenD2K/Dune 2000`).
@@ -130,6 +152,45 @@ cutscenes and the downloaded art pack all live in one folder outside the app. Th
 
 Version 0.0.2 used a folder named `d2k-mac` instead of `OpenD2K`; newer versions move it to the new place by
 themselves on the first start, so your settings and saves are kept.
+
+### Troubleshooting: the game does not start or freezes
+
+If a start crashes or is killed, the next start runs once in **safe mode** (windowed, Graphics API Auto, no 3D, no HDR
+output) and says so; your saved settings are not touched. You can force it by holding **Shift** while the game starts
+or with `--safe-mode`. Then fix the setting in **Options → Graphics** (for example the Graphics API, fullscreen or the
+3D look). To edit `settings.ini` by hand it is in the folder above: Windows `%APPDATA%\OpenD2K\Dune 2000\settings.ini`,
+Mac `~/Library/Application Support/OpenD2K/Dune 2000/settings.ini`, Linux `~/.local/share/OpenD2K/Dune 2000/settings.ini`
+(delete the file to reset everything; `gpuDriver=auto`, `fullscreen=0` and `graphics=enhanced` are the usual fixes).
+`opend2k.log` in the same folder says what failed - please attach it to a bug report. If the picture is too heavy at
+your screen's full resolution, use **Options → Graphics → Display → Resolution (fullscreen)**.
+
+### Troubleshooting: saves, art packs, data folder (Windows 7, portable mode)
+
+**Where everything is.** Settings, `saves\`, `opend2k.log`, `artpacks\`, the unpacked game data, downloads: Windows
+`%APPDATA%\OpenD2K\Dune 2000\` (the log's second line says exactly which folder is used). **Options → Data folder →
+Open data folder** opens it. A failed save now says `Could not save to <file>: <reason>` and writes the same to the log.
+
+**Keep everything next to the game (portable mode).** Create an empty text file named `portable.txt` (or an empty folder
+named `portable`) next to `OpenD2K.exe`. The game then keeps ALL its data - settings, saves, logs, art packs, game data,
+downloads - in a `UserData` folder next to the exe and never touches AppData. Move the whole folder to move the game.
+(A `portable` folder that is NOT empty is the old read-only content mode of private builds.) The same from the command
+line, for any folder: `OpenD2K.exe --user-dir D:\OpenD2K-Data`. If the folder cannot be written the game says so in the log
+and uses the normal folder. Do not put the game into `C:\Program Files` for this.
+
+**Art packs installed by hand.** Each zip holds one folder; extract the zips so that the folders sit directly in the
+`artpacks` folder (`%APPDATA%\OpenD2K\Dune 2000\artpacks\`, or `UserData\artpacks\` in portable mode):
+
+| zip | folder it must create inside `artpacks\` | game finds it by |
+|---|---|---|
+| `OpenD2K-redesign-pack-<v>.zip` | `opend2k-redesign\` | `opend2k-redesign\pack.ini` |
+| `OpenD2K-reimagined-models-pack-<v>.zip` | `models-reimagined\` | its `models\` folder |
+| `OpenD2K-photo-terrain-pack-<v>.zip` | `photo-terrain\` | its `*.d2kt` files |
+| `OpenD2K-ground-clutter-pack-<v>.zip` | `ground-clutter\` | its `clutter\` folder |
+| `OpenD2K-ru-ai-voices-pack-<v>.zip` | not an art pack: contents go to `Voices\ru-ai\` (`GAMESFX\`, `text_ru.tsv`) | `Voices\ru-ai\GAMESFX` |
+
+The `.sha256` files and `installed.ini` are not needed (only the in-game download writes them). The game also accepts a
+folder one level too deep (`artpacks\<zip name>\opend2k-redesign\pack.ini`); if the files lie directly in `artpacks\`
+or the folder has no `pack.ini`, **Options → Art pack** says what to fix.
 
 ### Updating
 
@@ -145,7 +206,12 @@ asks only when it finds nothing. The art pack is downloaded again only when a ne
 ### The redesigned art pack
 
 `OpenD2K-redesign-pack-<version>.zip` holds the redesigned 3D models and the sprites rendered from them (~580 MB).
-**Easiest: Options → Art pack → Download** in the game (also offered on the Graphics page's 3D tab). The game
+The 0.0.4 pack brings the version 2 buildings of all houses, the new crates and the fixed Harkonnen light factory.
+Optional extras for the 3D (Reimagined) look: `OpenD2K-reimagined-models-pack-<version>.zip`,
+`OpenD2K-photo-terrain-pack-<version>.zip` and `OpenD2K-ground-clutter-pack-<version>.zip`; and the Russian AI
+voices `OpenD2K-ru-ai-voices-pack-<version>.zip`.
+**Easiest: Options → Art pack → Download** in the game (**Get all for 3D** takes the extras too; also offered on the
+Graphics page's 3D tab). The game
 fetches it from this repository's GitHub release, checks its SHA-256, installs it into the settings folder's
 `artpacks/` and selects it. It looks for a newer pack only when you open Options (switch that off on the same
 page) and downloads nothing unless you press Download; the only data sent is a standard web request.
@@ -159,6 +225,26 @@ desktops); without it the page links to the release. Then:
 
 Without the pack, Enhanced uses the original sprites and 3D shows the built-in models and sprites.
 
+## Multiplayer and co-op
+
+**Main menu → Multiplayer** (both front ends). Everybody needs the same OpenD2K version and their own game data.
+- **Internet** (first tab): the public games of all three server regions (America, Europe, Asia) in one list, with
+  their ping. Join one with a double click, or type a friend's **room code** (Paste takes an invite). To host, pick
+  the mode (Versus / Co-op skirmish / Co-op mission), *Choose map...* and **Host public game** or **Host private game**
+  (listed or code-only, optionally with a password) and send the room code to your friends. No account, no port
+  forwarding: the game connects directly where it can and through the server's relay where it cannot.
+- **Host on LAN / Join on LAN**: games on your network are found by themselves; *Join on LAN* also takes an IP
+  address (UDP port 47100) for direct play.
+- **The lobby**: houses, free colours, teams, start positions, computer players, chat and Ready. The host's rules
+  apply to everybody (credits, tech level, worms, crates, game speed, unit movement, tactical pause...); your
+  graphics, controls and sound stay your own. In the game: **Enter** chats, **Alt + click** pings the map, every
+  network game is saved under **Replays**.
+- **Co-op mission**: play any original, community or Emperor mission with a friend. The host chooses how the partner
+  plays: **Shared base** (one base and one credit pool), **Play the ally** (the mission's allied side) or **Own base**
+  (an MCV on a free plateau; the enemy gets stronger), the partner's house, and whether cutscenes play together.
+  Both read the briefing and press Ready before the battle starts. A community map or mission the partner lacks is
+  sent by the host in the lobby.
+
 ## Controls
 
 The original mouse scheme is the default (Options → Controls: Original / Modern). The most useful keys:
@@ -169,18 +255,22 @@ The original mouse scheme is the default (Options → Controls: Original / Moder
 | Right click | Original: deselect · Modern: move / attack |
 | Ctrl + click | force attack (any unit, building or the ground) |
 | Alt + click | force move (crushers drive over infantry) |
-| S / D | stop / deploy (MCV) |
+| S / D | stop / deploy (MCV; a second click on a selected MCV deploys it too) |
 | Ctrl+1..9 / 1..9 | assign / recall control groups |
-| Right drag, arrow keys | scroll the map · mouse wheel: zoom |
+| Right drag, arrow keys | scroll the map · mouse wheel: zoom · Mac trackpad: two-finger scroll pans, pinch zooms (Options → Scroll wheel / trackpad) |
 | Tab | (Enhanced / 3D) hold to see the original 1998 graphics |
-| Esc / P | pause menu |
-| **Attack-move** | hold **A** and click the ground (Original: left click · Modern: right click, or A then left click), also on the minimap: the selected units walk there and fight every enemy they meet on the way, then guard. Options → Attack-move (on in the Enhanced / 3D presets) |
+| Esc | in-game menu (Modern controls: P too) |
+| Space | **tactical pause**: the battle stops, you keep giving orders (Options → Tactical pause; on in Enhanced / 3D) |
+| T / Y / G / R / X | the original's hotkeys: repair, sell, guard, retreat, scatter |
+| P | make the selected building primary (Original controls; Shift+P with Modern controls) |
+| H / N / E / Home | centre on the base / next unit / select all units on screen / centre on the selection (E and Home: in 3D with Modern controls they turn / reset the camera) |
+| **Attack-move** | press **A** once, then click the ground (also on the minimap; A again, Esc or a right click cancels; holding A while clicking works too): the selected units walk there and fight every enemy they meet on the way, then guard. Options → Attack-move (on in the Enhanced / 3D presets) |
 | **Factory rally point** | select one of your factories (barracks, factories, starport) with no units selected, then Alt + click on the ground (Original) or right click (Modern); new units drive there. The same click on the factory clears it. Options → Factory rally points |
 | **Production queue** (Extended, default) | unit icon: left click +1, Shift + left +10, **right click: build forever (∞)**, right click on ∞: stop, Ctrl + right click: one fewer. Options → Production queue: Original for the 1998 behaviour |
-| **3D camera** | Q / E rotate, Page Up / Down or Ctrl + wheel tilt, middle drag rotate + tilt, Home reset |
+| **3D camera** | rotate: **, / .** (Original controls, where E and Home are the 1998 hotkeys) or **Q / E** and , / . (Modern controls); reset: End (Modern: also Home); tilt: Page Up / Down or Ctrl + wheel; middle drag rotates + tilts |
 
 Touch (iPad / iPhone / Android): tap to select / order, two-finger drag to scroll, pinch to zoom, long press for
-tooltips. All controls and options: [docs/STATUS.md](docs/STATUS.md).
+tooltips, a Pause button for the tactical pause. All keys and options: [docs/STATUS.md](docs/STATUS.md) ("Controls").
 
 ## Building from source
 
@@ -205,12 +295,11 @@ The original single-player game is complete and playable: campaigns, skirmish, A
 screens. What works, every option and the controls: [docs/STATUS.md](docs/STATUS.md).
 
 Next:
-- **0.0.3**: moving parts on the most-seen buildings (wind trap turbines, repair arm, refinery machinery,
-  factory doors), smoother infantry animation, building damage transitions, easier game-data setup (the game
-  picks up the Gruntmods installer from your Downloads folder), fixes from your reports.
-- **Later**: high-detail redesigned models for every unit and building; multiplayer (LAN, then internet, replays);
-  shadows from lamps and fires; incremental art pack updates; and finally a new Emperor campaign in the style of
-  the original ones.
+- **0.0.5**: a Controls menu with key rebinding, auto save and "select all combat units", a readability pass for the
+  3D (Reimagined) look, smoother 3D infantry animation, choosing the MCV's start spot in co-op Own base, Quick match,
+  fixes from your reports.
+- **Later**: high-detail redesigned models for every unit and building, weathered units, ranked play, incremental
+  art pack updates.
 
 Ideas are welcome in [Discussions](https://github.com/OpenD2K/opend2k/discussions); bugs go to
 [Issues](https://github.com/OpenD2K/opend2k/issues) (see [CONTRIBUTING.md](CONTRIBUTING.md)).
@@ -240,8 +329,14 @@ OpenD2K stands on the work of the Dune 2000 community:
   reference for the mission, map and rules file formats.
 - **Gruntmods** — the Gruntmods Edition of Dune 2000, its community campaigns and the cutscene installers.
 - The Dune 2000 community at CnCNet, FED2K and Gruntmods for decades of documentation, patches and missions.
+- Contributors: **petik3** (macOS startup crash fix, pull request #8) and **aurimasAPG** (analysis and fix of the
+  launch crash under App Translocation, #22 / #23), and everyone who reported bugs and suggested features - the
+  [CHANGELOG](CHANGELOG.md) names them with each change.
 - [ambientCG](https://ambientcg.com) and [Poly Haven](https://polyhaven.com) — the CC0 terrain textures and rock
   scans of the designed terrain ([assets/terrain/LICENSES.md](assets/terrain/LICENSES.md)).
+- Piper TTS (MIT, [rhasspy/piper](https://github.com/rhasspy/piper)) and its CC0 voices Thorsten-Voice by Thorsten
+  Müller (German), Gilles (French, Kaggle single-speaker dataset) and DaveFX (Spanish): the Emperor unit replies in
+  German, French and Spanish (`docs/ai-voices.md`).
 - Preview images that show the original 1998 art (the watermarked pictures in `assets/previews`, shown on the
   Graphics and welcome pages, and the left half of `docs/media/original-vs-enhanced.jpg`) are screenshots of *Dune 2000* © Westwood Studios / Electronic Arts, shown for
   comparison; they are not covered by OpenD2K's licences ([assets/LICENSES.md](assets/LICENSES.md)).
@@ -271,6 +366,8 @@ with no warranty. Third-party components keep their own licences ([third_party/L
 the shipped 3D models and assets are listed in [assets/LICENSES.md](assets/LICENSES.md).
 
 The downloadable redesign art pack (rendered sprites and 3D models, Options → Art pack) is licensed under
-**Creative Commons Attribution-ShareAlike 4.0** (`CC BY-SA 4.0`): share and adapt it with credit to "OpenD2K
-contributors" and share changed art under the same licence. The scripts that generate the models are part of this
+**Creative Commons Attribution-NonCommercial-ShareAlike 4.0** (`CC BY-NC-SA 4.0`, from 0.0.4): share and adapt it
+for non-commercial purposes with credit to "OpenD2K contributors", and share changed art under the same licence
+(see [LICENSE-ART.md](LICENSE-ART.md); the same goes for the other art downloads: Reimagined models, ground
+clutter, Russian AI voices, Russian text). Packs released as 0.0.1-0.0.3 stay CC BY-SA 4.0. The scripts that generate the models are part of this
 repository (GPL-3.0-or-later). The original Dune 2000 game data is **not** part of this project — you need your own copy (Gruntmods Edition).

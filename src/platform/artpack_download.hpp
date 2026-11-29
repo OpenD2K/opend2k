@@ -47,6 +47,7 @@ struct InstalledArtPack {
     std::string name, version, root;  // version "" = unknown (a pack copied by hand)
     std::string sha256;               // of the zip it came from (installed.ini), "" = unknown
     bool hasModels = false;
+    std::string hint;                 // not installed but something looks like a wrong hand install (render/art_pack_layout.hpp)
 };
 
 class ArtPackDownloader {

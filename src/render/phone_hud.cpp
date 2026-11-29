@@ -156,7 +156,7 @@ void PhoneHud::layout(const Params& p, const game::World& w, int side) {
     }
 
     // --- radar (top left, under the bar; the map's aspect) ---
-    if (p.radarActive && p.radarMode != 2) {
+    if ((p.radarActive || p.radarNavigate) && p.radarMode != 2) {
         const float size = std::round(icon_ * (p.radarMode == 1 ? 6.8f : 3.8f));
         const float mw = float(std::max(1, p.mapW)), mh = float(std::max(1, p.mapH));
         float rw = size, rh = size;
@@ -392,7 +392,7 @@ void PhoneHud::draw(const game::World& w, int side, float alpha, bool extendedQu
         case PhoneHudAction::Menu: skin_.glyph(e.v, UiSkin::Icon::Menu, kGlyph); break;
         case PhoneHudAction::HideUi: skin_.glyph(e.v, UiSkin::Icon::EyeOff, kGlyph); break;
         case PhoneHudAction::Radar:
-            skin_.glyph(e.v, UiSkin::Icon::Radar, !p_.radarActive ? kGlyphDim : p_.radarMode == 1 ? skin_.accent() : p_.radarMode == 2 ? kGlyphDim : kGlyph);
+            skin_.glyph(e.v, UiSkin::Icon::Radar, !(p_.radarActive || p_.radarNavigate) ? kGlyphDim : p_.radarMode == 1 ? skin_.accent() : p_.radarMode == 2 ? kGlyphDim : kGlyph);
             break;
         case PhoneHudAction::CancelMode: {
             const Colour a = skin_.accent();

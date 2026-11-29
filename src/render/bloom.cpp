@@ -29,6 +29,19 @@ Bloom::~Bloom() {
     if (white_) SDL_DestroyTexture(white_);
 }
 
+void Bloom::nightTint(const float sun[3], float out[3]) {
+    // Night as moonSilver (render3d/lights_msl.hpp): the sun colour bluer than it is red = the moon (1 at night, 0 by
+    // day, at dawn and dusk; the Cycle passes smoothly between them). Only the channels the moon has more of than its
+    // luminance (blue) get a higher threshold, so warm glows (lamps, headlights, fire) keep theirs. Small: the pale
+    // moonlit ground sits right at the threshold (which acts on linear light: SDL takes the colour mod as sRGB on the
+    // linear level), and +2.5 % on blue (0.06 x the moon's blue excess) is what turns its glow from blue (B - (R+G)/2
+    // = 4.7 / 255 on the E5V1 gravel) to grey (~0.3) - measured 2026-11-26.
+    const float ls = std::max(0.299f * sun[0] + 0.587f * sun[1] + 0.114f * sun[2], 1e-4f);
+    const float night = std::clamp(((sun[2] - sun[0]) / ls - 0.2f) * 2.6f, 0.0f, 1.0f);
+    constexpr float kK = 0.06f;
+    for (int i = 0; i < 3; ++i) out[i] = 1.0f + night * kK * std::max(sun[i] / ls - 1.0f, 0.0f);
+}
+
 void Bloom::release() {
     for (int i = 0; i < kLevels; ++i) {
         if (lv_[i]) SDL_DestroyTexture(lv_[i]);
@@ -52,6 +65,7 @@ bool Bloom::ensure(int w, int h) {
     // Level 0 at a quarter of the view (an eighth on views over 3 Mpx): the glow is wide and soft,
     // so its first level need not be finer, and the fill cost stays small on Retina views.
     const int div = w * h > 3000000 ? 8 : 4;
+    div_ = div;
     int lw = std::max(1, w / div), lh = std::max(1, h / div);
     for (int i = 0; i < kLevels; ++i) {
         for (SDL_Texture** t : {&lv_[i], &tmp_[i]}) {
@@ -81,9 +95,10 @@ bool Bloom::ensure(int w, int h) {
     return true;
 }
 
-bool Bloom::apply(SDL_Texture* scene, int srcW, int srcH, const SDL_FRect& dst, float strength, float threshold) {
+bool Bloom::apply(SDL_Texture* scene, int srcW, int srcH, const SDL_FRect& dst, float strength, float threshold,
+                  const float* tint) {
     if (strength <= 0.001f) return false;
-    if (!compute(scene, srcW, srcH, threshold)) return false;
+    if (!compute(scene, srcW, srcH, threshold, tint)) return false;
     float left = strength;
     while (left > 0.001f) {
         const float m = std::min(1.0f, left);
@@ -97,7 +112,7 @@ bool Bloom::apply(SDL_Texture* scene, int srcW, int srcH, const SDL_FRect& dst, 
     return true;
 }
 
-SDL_Texture* Bloom::compute(SDL_Texture* scene, int srcW, int srcH, float threshold) {
+SDL_Texture* Bloom::compute(SDL_Texture* scene, int srcW, int srcH, float threshold, const float* tint) {
     if (!scene || srcW < 16 || srcH < 16) return nullptr;
     if (!ensure(srcW, srcH)) return nullptr;
     SDL_Texture* target = SDL_GetRenderTarget(r_);
@@ -127,23 +142,52 @@ SDL_Texture* Bloom::compute(SDL_Texture* scene, int srcW, int srcH, float thresh
         SDL_RenderTexture(r_, src, &s, &d);
         SDL_SetTextureColorModFloat(src, 1, 1, 1);
     };
-    // 1. Quarter size, minus the threshold.
+    // 1. Quarter size, minus the threshold. The copy is a tent filter twice a level-0 texel wide: div x div bilinear taps
+    // 2 scene texels apart (each averages 2 x 2), weighted (1, 3, 3, 1) / 8 per axis (div 4; div 8: 1, 3, .. 7, 7, .. 1).
+    // One tap read 4 of the div x div texels under a glow texel, so the glow of small bright texels (pale gravel, a
+    // headlight cone's edge) aliased in and out as the view moved by fractions of a pixel: the night's flicker while
+    // panning (owner 2026-11-26). A colour mod drawn on a linear target is taken as sRGB-coded: the weights are coded.
     into(lv_[0]);
     SDL_SetTextureScaleMode(scene, SDL_SCALEMODE_LINEAR);
-    draw(scene, srcW, srcH, lw_[0], lh_[0], SDL_BLENDMODE_NONE, 1);
+    SDL_SetTextureBlendMode(scene, addMode());
+    {
+        const int n = std::clamp(div_, 1, 8);
+        const bool linearTarget = SDL_GetNumberProperty(SDL_GetTextureProperties(lv_[0]), SDL_PROP_TEXTURE_COLORSPACE_NUMBER,
+                                                        SDL_COLORSPACE_SRGB) == SDL_COLORSPACE_SRGB_LINEAR;
+        float axisW[8] = {}, sumW = 0;
+        for (int i = 0; i < n; ++i) sumW += axisW[i] = float(n - std::abs(2 * i - n + 1));
+        const SDL_FRect all{0, 0, float(lw_[0]), float(lh_[0])};
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) {
+                float wgt = axisW[i] * axisW[j] / (sumW * sumW);
+                if (linearTarget) wgt = wgt <= 0.0031308f ? wgt * 12.92f : 1.055f * std::pow(wgt, 1.0f / 2.4f) - 0.055f;
+                SDL_SetTextureColorModFloat(scene, wgt, wgt, wgt);
+                const SDL_FRect s{float(2 * i - n + 1), float(2 * j - n + 1), float(srcW), float(srcH)};
+                SDL_RenderTexture(r_, scene, &s, &all);
+            }
+        SDL_SetTextureColorModFloat(scene, 1, 1, 1);
+    }
     SDL_SetTextureBlendMode(scene, sceneBlend);
     SDL_SetTextureScaleMode(scene, sceneScale);
     {
+        // (Per channel, times the tint: nightTint.)
         const float t = std::clamp(threshold, 0.0f, 1.0f);
-        SDL_SetTextureColorModFloat(white_, t, t, t);
+        float c[3] = {t, t, t};
+        if (tint)
+            for (int i = 0; i < 3; ++i) c[i] = std::clamp(t * tint[i], 0.0f, 1.0f);
+        SDL_SetTextureColorModFloat(white_, c[0], c[1], c[2]);
         const SDL_FRect all{0, 0, float(lw_[0]), float(lh_[0])};
         SDL_RenderTexture(r_, white_, nullptr, &all);
     }
-    // 2. Down: a 4-tap tent at each level (blur), then half size for the next.
+    // 2. Down: a 4-tap blur at each level, then half size for the next. The taps sit 2/3 of a texel off the centre,
+    // so each bilinear tap mixes two texels 1/3 : 2/3 and the four make a 3 x 3 box. (They sat a whole texel off: each
+    // tap then copied single texels, the 'blur' stamped every bright texel as four dots two texels apart - a lattice
+    // of crosses that crawled over the ground as the camera moved: the night's flickering headlight glow and gravel.)
+    constexpr float kTap = 2.0f / 3.0f;
     for (int i = 0; i < kLevels; ++i) {
         into(tmp_[i]);
         for (int k = 0; k < 4; ++k)
-            draw(lv_[i], lw_[i], lh_[i], lw_[i], lh_[i], addMode(), 0.25f, (k & 1) ? 1.0f : -1.0f, (k & 2) ? 1.0f : -1.0f);
+            draw(lv_[i], lw_[i], lh_[i], lw_[i], lh_[i], addMode(), 0.25f, (k & 1) ? kTap : -kTap, (k & 2) ? kTap : -kTap);
         if (i + 1 < kLevels) {
             into(lv_[i + 1]);
             draw(tmp_[i], lw_[i], lh_[i], lw_[i + 1], lh_[i + 1], SDL_BLENDMODE_NONE, 1);

@@ -113,6 +113,7 @@ constexpr Row kRows[] = {
 #include "render/ui_text_cheats.inc"
 #include "render/ui_text_artpack.inc"
 #include "render/ui_text_welcome.inc"
+#include "render/ui_text_multiplayer.inc"
 };
 
 int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru

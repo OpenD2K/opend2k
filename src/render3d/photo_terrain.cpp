@@ -141,7 +141,7 @@ bool PhotoTerrain::load(const std::string& dir, int aniso) {
             s = *end == ',' ? end + 1 : end;
         }
     }
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev_);
+    SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "3D photo terrain upload");
     if (!cmd) return false;
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
     std::vector<SDL_GPUTransferBuffer*> temps;
@@ -224,7 +224,7 @@ bool PhotoTerrain::load(const std::string& dir, int aniso) {
         }
     }
     SDL_EndGPUCopyPass(cp);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    gpuSubmit(cmd, "3D photo terrain upload");
     for (SDL_GPUTransferBuffer* tb : temps) SDL_ReleaseGPUTransferBuffer(dev_, tb);
     if (!ok) return false;
     SDL_GPUSamplerCreateInfo si{};

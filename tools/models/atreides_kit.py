@@ -178,11 +178,13 @@ def _frame(a, b):
     return a, b, d, side, up
 
 
-def sweep(name, a, b, profile, material, segs=20, bev=0.0, squash=1.0, arc=(0.0, 360.0), point=0.0):
+def sweep(name, a, b, profile, material, segs=20, bev=0.0, squash=1.0, arc=(0.0, 360.0), point=0.0, caps=(True, True)):
     """Solid of revolution about the axis a -> b (3D points): profile = [(t, r)] with t 0..1 along the axis.
     squash scales the section along the axis' "up" direction; arc (deg, 0 = side, 90 = up) limits the section
     (a closed D-shape for a vault: arc=(0, 180)). point > 0 makes the section a pointed arch: its height becomes
-    1 - |cos|^point (1 = a triangle, 1.5 = a pointed arch) instead of sin."""
+    1 - |cos|^point (1 = a triangle, 1.5 = a pointed arch) instead of sin.
+    caps = (start, end): close the solid's two ends (False = leave that end open; a band laid over the end of a
+    vault must not cap there - its cap would lie in the vault's own end plane and z-fight with it)."""
     a, b, d, side, up = _frame(a, b)
     full = arc[1] - arc[0] >= 359.9
     n = segs if full else segs + 1
@@ -196,7 +198,11 @@ def sweep(name, a, b, profile, material, segs=20, bev=0.0, squash=1.0, arc=(0.0,
             ring.append(tuple(p + side * (math.cos(ang) * max(r, 0.02)) + up * (hgt * max(r, 0.02) * squash)))
         rings.append(ring)
     bm = bmesh.new()
-    rings_solid(bm, rings)
+    vs = rings_solid(bm, rings, cap=False)
+    if caps[0]:
+        bm.faces.new(vs[0][::-1])
+    if caps[1]:
+        bm.faces.new(vs[-1])
     return new_obj(name, bm, material, bev)
 
 
@@ -220,9 +226,11 @@ def tank(name, a, b, r, material, segs=20, cap=0.3, bev=0.0):
     return sweep(name, a, b, prof, material, segs, bev)
 
 
-def hoop(name, a, b, t0, t1, r, material, segs=20, arc=(0.0, 360.0), squash=1.0):
-    """A band round a sweep / tank / vault: from t0 to t1 along the axis a -> b at radius r (use r + 0.2..0.4)."""
-    return sweep(name, a, b, [(t0, r), (t1, r)], material, segs, squash=squash, arc=arc)
+def hoop(name, a, b, t0, t1, r, material, segs=20, arc=(0.0, 360.0), squash=1.0, caps=(True, True)):
+    """A band round a sweep / tank / vault: from t0 to t1 along the axis a -> b at radius r (use r + 0.2..0.4).
+    caps = (start, end), see sweep: pass False for an end that lies in the host solid's own end plane (t0 = 0 or
+    t1 = 1 on a capped vault), else the two coplanar caps flicker."""
+    return sweep(name, a, b, [(t0, r), (t1, r)], material, segs, squash=squash, arc=arc, caps=caps)
 
 
 def dome(name, c, r, z0, h, material, segs=24, steps=6):

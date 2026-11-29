@@ -60,6 +60,15 @@ session draws the Enhanced 2D map.
 
 ### Direct3D 12 / validation rules
 
+**Windows default: Vulkan first, Direct3D 12 when no Vulkan device can be made** (`createWindowAndRenderer`; Options >
+Graphics API Auto, `SDL_GPU_DRIVER` overrides; the log says which one and why: "GPU driver: ..."). 0.0.4 briefly had
+Direct3D 12 first for a player's "black squares / checkered tiles" - that was the 3D Classic tile-array layer bug, fixed
+in `terrain_fs` (the +0.25 layer bias). Direct3D 12 in SDL 3.4 stalls after texture uploads (20+ ms hitches while the
+art streams in during scrolling: p99 22 ms against 7.5 ms on Vulkan, Legion RTX 3080) and has no custom renderer
+shaders. **A start that does not finish** (`starting.marker` left over; the marker records `driver=`) makes the next
+start a safe-mode start on the *other* API, for that start only (`App::decideSafeMode`; issue #7: an AMD driver crashed
+in Vulkan fullscreen). On Direct3D 12 anisotropic filtering and HDR stay off (below).
+
 **Anisotropic filtering is off on Direct3D 12** (`createWindowAndRenderer`): with SDL 3.4.20 an anisotropic
 sampler in the 3D mode broke the device - right after the tile array every texture / buffer creation failed
 with `DXGI_ERROR_INVALID_CALL` and the game crashed (all terrain styles; 2D was fine). Bisected on an RTX 3080
@@ -106,6 +115,21 @@ graphics modes. Rules it enforces that bit us:
   (device removed: DXGI_ERROR_INVALID_CALL, then NULL uniform buffers inside SDL). So: keep bulk GPU
   work (thousands of blits / mip levels) in its own command buffers and keep per-frame sampler
   rebinds well under ~2000 (SDL skips a rebind of the same texture + sampler).
+
+**GPU failures (issue #3, 2026-11-27)**: a player on Fedora (Intel UHD 620, Mesa 26.2 ANV, 0.0.3) saw the briefing
+stay on screen with the battle music playing (dead buttons), then a SIGSEGV in `VULKAN_INTERNAL_CreateUniformBuffer`
+(SDL 3.4.20 dereferences the NULL buffer when the allocation fails, reached from `SDL_BindGPUGraphicsPipeline` of the
+3D shadow pass). SDL does not recover from a failed submission: the command buffer is never recycled, so after a lost
+device every frame leaks its uniform / transfer buffers and the screen keeps the last picture until memory runs out.
+Not reproduced on lavapipe (llvmpipe 25.2, also under the validation layer: no errors; SPIR-V passes `spirv-val`).
+Now (`render3d/gpu.*`): every 3D pipeline is made through `createPipeline` (failures logged by name) and draws of a
+nullptr pipeline are skipped; the 3D submissions go through `gpuAcquire` / `gpuSubmit` / `gpuSubmitWithFence`, which log
+the first failures with `SDL_GetError`; a failure while the 3D mode runs (or model pipelines that failed) drops the game
+to the Enhanced battlefield with an on-screen message (Session::sync3d / takeNotice); a lost device (an error naming
+VK_ERROR_DEVICE_LOST / DXGI_ERROR_DEVICE_REMOVED, also SDL's own "Failed to acquire swapchain texture" line, seen by a
+log hook) shows a message box, sets the Enhanced preset when 3D was on and closes the app (App::handleLostGpu). A failed
+game start (Session construction) or an exception in a game frame returns to the menu with a notice.
+`D2K_GPU_FAIL=submit:N | lost:N | sdllost:N` simulates the three cases.
 
 Rejected alternatives: a second device/window (no texture sharing, two swapchains), reading the 3D
 frame back to the CPU (far too slow), `SDL_GPURenderState` (custom fragment shaders only — no
@@ -175,7 +199,15 @@ of the continuous coordinate (no mip seams at tile borders). Light: ambient 0.62
 N·L × shadow, normalised so flat ground shows the tile colours exactly as in 2D; slopes facing the
 sun get brighter, the others darker. Shroud: the Enhanced soft shroud mask (`SoftShroud::mask`)
 multiplies terrain and objects (a sprite takes the darkness of its ground point, so tall sprites do
-not leak past the edge). Distance haze towards a dusty fog colour (also the clear colour).
+not leak past the edge). The shaders sample it with a linear clamp sampler at `world xz / map size`,
+so they do not depend on its resolution: 4x4 texels per cell (8 px) since soft shroud version 2
+(0.0.4; 2x2 before), with the analytic ~3-tile edge, the unit light and the reveal dissolve all in
+the texels themselves (docs/enhanced-graphics.md "Soft shroud") - no shader change, and every fully
+shrouded cell is exactly black over its whole area under that filter. `Options::shroudFade`
+(Shroud = Soft) is passed to `SoftShroud::setFrame` with the frame's `dt` before `mask()`, so the 3D
+view dissolves exactly like Enhanced 2D; the mask is brought up to date inside the frame's
+motion-interpolation scope, so the unit light follows the drawn units. (With Shroud = Classic the 3D
+view uses the same mask without the dissolve.) Distance haze towards a dusty fog colour (also the clear colour).
 
 ### Building foundations
 
@@ -212,6 +244,43 @@ only exists during `build`).
   (where footprints touch: the middle of their heights; likewise where two cones disagree). Paths end at
   `kFoundationReach`; the last 32 px blend back to the natural height. Only the vertices whose height changed
   (+ the shadow march's reach) get new normals and baked sun visibility; the mesh is re-uploaded.
+- **Easing on removal** (`updateFoundations(w, dt)`): a building that dies keeps its pad while its death sequence is
+  drawn (it stays in the footprint list until `freeBuilding`); then the ground returns to the natural relief with a
+  critically damped spring per vertex (`kFoundationEaseOmega` 4.5 /s, ~1.5 s, no abrupt start) instead of snapping in
+  one frame (11.4 px in one frame on H5V1 before; at most 0.63 px per frame after). `Terrain::height()`, picking and
+  the mesh all follow the drawn ground. A new footprint, or one whose height moved, still levels at once (its model
+  stands on that height). `D2K_FOUNDATION_INSTANT=1` = the old snap (A/B); dt < 0 (tools, one-frame renders) = instant.
+  Only a footprint that is NEW (position / mask not in the old list) snaps the rectangle. A footprint that merely changed
+  height - a neighbour went away and the pair limits relaxed, the usual case in a dense base - eases too (before, any
+  height change disabled the easing for the whole rectangle: a destroyed refinery in E9V1 snapped the ground 22.5 px in
+  one frame; now at most 0.6 px per frame). `foundationAt` adds the pad's current easing offset, so models follow the
+  drawn ground; a spice refresh over an easing pad keeps its offset. `D2K_TERRAIN_JUMP_LOG=1` logs the largest
+  per-frame vertex change (check), `D2K_LIST_BUILDINGS=1` with `--kill-building` lists every building.
+- **Sticky levelled ground** (2026-11-29, owner: "if a building is destroyed, the terrain stays the same"). A footprint
+  that disappears (destroyed or sold) becomes a permanent *ghost* pad (`Terrain::ghosts_`, a `Foundation` with `ghost`
+  set): same cells, the height it was drawn at, kept for ever as a footprint in `setFoundations`, so nothing changes at
+  removal (no easing back; E9V1 refinery 58 49: 0 vertices) and the concrete / scorch decals and the clutter
+  suppression (`foundationAt`) stay consistent. A newer pad replaces older ghosts on the cells it covers. A new building
+  over ghosts takes the pad height instead of the quantile: all its cells on pads within `kFoundationPadTolerance`
+  (1.5 px) = the biggest pad's height exactly (a turret on a wind trap pad: 0 vertices changed); a partial overlap = the
+  mean of the overlapped pads' heights, so only the natural cells (and the odd pad cell) change, at placement as before.
+  A pad is FROZEN once levelled (`Foundation::frozen`: a live building already in `found_` keeps that height): removing
+  or adding any other building never re-levels it or the ground and rocks around it; only a new building levels its own
+  cells (pair relaxation moves only new pads). Selling or destroying: 0 vertices change over the whole map. Render state only, not saved: after a load (or `build()`) the pads are
+  re-derived from the current buildings as at map start; pads of buildings destroyed before the save are gone (owner
+  accepted). `D2K_FOUNDATION_EASEBACK=1` = the previous easing-back behaviour (A/B), `D2K_SPAWN_AT="tick:side:type:tx:ty;..."`
+  cheat-spawns buildings for checks. Check (E9V1, camera lock 58 49): destroy 0 changed, turret 0, light factory at
+  57,49 snaps 213 vertices (max 3.3 px) at placement.
+- **Building death fade** (Reimagined + Modern effects, `ModelRenderer::prepare`; `D2K_BUILDING_DEATH_FADE=0` = the old
+  pop). The original draws a destroyed building whole for its 30-tick death (state 17) and frees it on the last tick;
+  its explosions are short, so in 3D the whole model (every part: roofs, pads, base plates) and its sun shadow left the
+  frame in ONE frame (H5V1 wind trap, 60 fps recording: 12.9 mean abs level change in the footprint at the removal frame
+  against ~3 around it). Now, from the death timer (interpolated by the real frame time against the measured tick
+  period, so it moves every frame): the model chars (the vehicle hulks' shader: `Draw::wreck`), its lamps go out, from
+  40% it crumbles away and sinks into the footprint (the body matrix is squashed to 10%), and from 55% it no longer casts
+  a shadow; it is gone before the removal tick. Only a building seen dying from timer >= 2 does this (sold / removed
+  ones, timer 0 / 1, keep their own animation). The slab (the cells' concrete flag) stays, as in the original, with the
+  explosion scorch. Simulation untouched. After: 3.0 at the removal frame. Enhanced 2D crumbles its sprite already.
 - **Why** (owner, 2026-11-17, 3D Reimagined: "when I build some building it ... could make some hills where the
   units can go up", a refinery south of the construction yard on 2PLAY1). The first version levelled to the mean
   and blended back over a fixed 14 px skirt. Reimagined's relief is 1.6-2.4x taller and its guide lets passable
@@ -446,6 +515,20 @@ smears down a vertical face). Now:
   rust-brown, spice deeper orange-red, darker where thick, mottled clumps + grit at every zoom (it went flat at
   mid zoom). Reimagined off: unchanged (screenshots identical apart from the run-to-run building animations).
 
+**Cliffs, round 3 (2026-11-27)** - owner: "straight, table-like walls, a dotted seam along the top edge, an abrupt foot".
+Reimagined only (3D Classic is byte-identical on H5V1; plain Faithful untouched):
+- *Seam*: the pale `rim` line of `terrain3_fs` is computed from the UNSCULPTED guide, so on the carved relief it floated
+  off the real edge as a dotted line. It is now off where the sandstone cliffs are on (`rim * (1 - reim[0].x * reim[3].z)`,
+  MSL + HLSL, SPIR-V regenerated).
+- *Eroded walls* (`Terrain::reimaginedSculpt`): the lookup position is warped by ~40 px waves (+-6 px effective) and
+  ~12 px ones, so the outline wanders in AND out (the old cuts only lowered); rim rounding (convex edges cut towards the
+  6 px ring average), +-3 % height unevenness on steep parts, strata with jittered thickness and ragged edges. `carve`
+  now fades in over 1..6 px from a cell vehicles use (was 2..10): those cells are untouched, as before.
+- *Foot* (`Terrain::reimaginedScree`, impassable cells only): a 45 degree scree apron, up to 26 px high, ~20 px wide;
+  `DesignedTerrain::placeStones` adds small rubble blocks on it (H5V1: 512 -> 1310 loose stones).
+- H5V1 cost (Debug, 128x128): terrain 527437 -> 532504 triangles, build 1560 -> 1640 ms, CPU update+render at zoom
+  0.6 / 1.6: 5.3 / 2.5 -> 6.0 / 3.2 ms (noisy: another agent was running), frame 9.5 / 8.3 -> 10.2 / 8.3 ms.
+
 **Passable ground (2026-11-16)** - owner: an MCV "dropped into a pit" on A9V2 (a 1-cell sand tongue reaching into
 a rock plateau). Root cause, in the guide (not the sculpting): its height channel was not continuous on the cells
 ground units use. The tiles' sand pixels (classified by colour, connected to the open sand) lie at 0 even where they
@@ -536,7 +619,7 @@ twin in `shaders.hlsl`, SPIR-V regenerated).
   1.1-1.4 ms: the cost is the many small triangles, not the pixels (no shadow sampling: -0.1 ms; half the pieces:
   -0.3 ms), hence the welded indexed meshes, lighter LODs, LOD 1 in the shadow pass and no gravel / slabs below 0.75.
   Placement ~2 ms per map, the per-frame cull + upload well under 1 ms CPU.
-- Evidence: ~/Desktop/d2k-compare/ground-clutter/README.md.
+- Evidence: d2k-compare/ground-clutter/README.md. (private review notes)
 
 **Cinematic particles** (needs Modern effects; `render3d/cinematic_fx.*`, shaders `fx_vs` / `fx_fs` in
 `cinematic_msl.hpp` + `shaders.hlsl`): a render-only GPU-instanced particle system on top of the Modern effects
@@ -630,7 +713,7 @@ mask) drawn by `model_pbr_fs`, and simplified versions for small views. docs/3d-
   particle budgets were never reached in these scenes (~1000 cinematic particles of 7000), and the
   half-resolution pass was not involved. Cost unchanged (frame time pinned at the 120 Hz display in both builds;
   3D GPU pass tank fight 4.48 -> 4.50 ms, bombardment 2.41 -> 2.55 ms, within the run-to-run noise).
-  Evidence: ~/Desktop/d2k-compare/artillery-and-smoke-flicker/README.md.
+  Evidence: d2k-compare/artillery-and-smoke-flicker/README.md. (private review notes)
 
 **Effects intensity (2026-11-16)** - "with a lot of tanks it's just smoke and explosions": the cinematic particles
 follow Options → Graphics → Effects intensity (docs/enhanced-graphics.md "Effects intensity"; `render/fx_budget.hpp`).
@@ -643,7 +726,7 @@ screen (the oldest die down over 4 s), rate / life x(1 - 0.35 busy). `seeThrough
 more), applied with the cap fade to the instance alpha (no shader change). Cinematic = no budget (light
 see-through only). Bigfight (32 tanks a side, `D2K_VFX_DEMO=bigfight`, zoom 2.5), share of the view changed > 48/255
 by the effects / unit pixels kept within 40/255: Cinematic 16.8 % / 70.0 %, Balanced 6.8 % / 86.5 %, Clean
-5.1 % / 88.9 %; bombardment 24.8 / 10.1 / 6.6 % covered. Evidence: ~/Desktop/d2k-compare/effects-readability/README.md.
+5.1 % / 88.9 %; bombardment 24.8 / 10.1 / 6.6 % covered. Evidence: d2k-compare/effects-readability/README.md. (private review notes)
 
 **Lit smoke (2026-11-18)** - "the smoke still reads as dark, unlit, round balls" (docs/reimagined-audit.md gap 5):
 - *The unlit part was not ours.* Half of the dark smoke in a Reimagined scene came from the Modern effects' own
@@ -706,10 +789,10 @@ crater geometry (the craters are shaded decals), more clutter variety (scrub var
 map; smoke is lit per puff (no light marching through the column: a puff does not shade the one behind it), a
 column seen close is still a string of overlapping billows (no flipbook / volume), a depth-aware upsample of
 the half-resolution pass (bilinear now: a 1-px soft halo where smoke meets a model's silhouette).
-Comparison shots and an honest assessment: ~/Desktop/d2k-compare/reimagined-v1/README.md (first milestone),
-~/Desktop/d2k-compare/reimagined-effects-v2/README.md (effects, second round),
-~/Desktop/d2k-compare/reimagined-effects-v3/README.md (effects, third round),
-~/Desktop/d2k-compare/reimagined-terrain-v2/README.md (terrain, second round).
+Comparison shots and an honest assessment: d2k-compare/reimagined-v1/README.md (private review notes) (first milestone),
+d2k-compare/reimagined-effects-v2/README.md (private review notes) (effects, second round),
+d2k-compare/reimagined-effects-v3/README.md (private review notes) (effects, third round),
+d2k-compare/reimagined-terrain-v2/README.md (private review notes) (terrain, second round).
 
 ## Sun shadows (shadow map)
 
@@ -759,7 +842,9 @@ Owner: "we should not allow original sprites to go to 3D mode, because they don'
   first by name). In 3D the objects' 2D art is that pack whatever the "Art" row says (`Session::syncVisuals`;
   the 3D tiles still follow the "Art" row). A type without a model is a billboard of the pack's **redesigned
   frame**; a frame the pack lacks is not drawn (`Renderer3D::objectSprite`; `D2K_3D_ORIGINAL_FALLBACK=1`
-  draws the original for debugging). **Exception - community campaigns' own art** (docs/community-campaigns.md
+  draws the original for debugging). **Exception - PS1 models** (2026-11-25, docs/3d-models.md): the types the
+  disc lacks are billboards of the ORIGINAL sprites (the player's data), and the camera keeps its default yaw.
+  **Exception - community campaigns' own art** (docs/community-campaigns.md
   §8): a frame a mission's mods folder changed, or a type whose template / art it changed, has no model or
   redesign; it is a billboard of the campaign's own sprite (log: `billboard of the campaign's own sprite`).
   Each such type is logged once: `3D fallback: unit 22 FR NON STEALTH: no
@@ -777,7 +862,8 @@ Owner: "we should not allow original sprites to go to 3D mode, because they don'
   every unit and building type has a model except **FR NON STEALTH** (the Fremen's non-stealth variant: a billboard
   of its redesigned frame); concrete never becomes an object. With PS1 models: the infantry (light infantry,
   trooper, engineer, thumper, Sardaukar, Fremen x 2, saboteur, grenadier, MP Sardaukar), the Fremen barracks and the
-  three walls are billboards of redesigned frames.
+  three walls are billboards (walls: flat decals) of the original sprites (since 2026-11-25; before: redesigned
+  frames).
 - Not objects, still from the original art in 3D: **crates** (ground decals; Modern effects draw the spice bloom
   mound), the **craters** (terrain damage decals), the repair wrench icon, and with **Classic effects** the
   explosions and projectiles (14 explosion and 10 projectile types in the weapons gallery; Modern effects - the 3D
@@ -852,7 +938,51 @@ terrain styles use it (the plain faithful relief only lifts flyers a little); th
 unaffected. Check: `D2K_VFX_DEMO=carryall D2K_VFX_DEMO_SITE=15,13 D2K_VFX_DEMO_EDGE=2 ./build/d2k
 --map A1V1.MAP --graphics 3d --reimagined on --reveal --zoom 2 --at 15 17 --camera-tilt 60
 --camera-yaw 90 --vfx-demo --record DIR --frames 800 --record-fps 30` (a carryall reinforcement of a
-harvester flying up the rock spine from the south edge; `D2K_VFX_DEMO_UNIT=name` another unit).
+harvester flying up the rock spine from the south edge; `D2K_VFX_DEMO_UNIT=name` another unit). With models,
+the cargo's extra hang under the carrier's belly: docs/3d-models.md "Carried cargo".
+
+### Flyer motion (2026-11-26, ROADMAP 0.0.4 "Flyers that feel airborne")
+
+YouTube feedback ("flying units need some motion to look like flying objects"): the 3D flyer models (carryall,
+ornithopter, frigate) flew rigid. Render-only (`render3d/flyer_motion.hpp` `FlyerMotion`, stepped per drawn frame by
+`ModelRenderer::updateFlyers` before any draw, per flyer `side << 16 | index`; applied in `unitPlacement`):
+
+- **Bank** into turns: roll = the eased facing's yaw rate x 0.13 rad per rad/s, faded in with the flying speed
+  (full from 40 px/s: a carryall turning on the spot over its cargo hardly banks), clamped to 0.40 rad (~23 degrees;
+  frigate 0.21 rad, ~12), through a critically damped spring (7 rad/s, ~0.5 s). + = right side down, into a
+  clockwise turn. Measured in the airlift demo at GameSpeed 100: up to ~22 degrees in a carryall's turn.
+- **Pitch**: nose down while speeding up, nose up while braking (along-track acceleration x 0.00045 rad per
+  px/s^2) and up to 0.07 rad more while coming down to land (descent >= 18 px/s), clamped to 0.12 rad (~7 degrees),
+  spring 5 rad/s. Measured: about +-5 degrees as a carryall sets off / stops.
+- **Hover** while a flyer holds position (slower than 10 px/s, gone above 32 px/s, eased over 0.6 s: a carryall
+  coming down to a pickup or a drop, hanging with its cargo, waiting): a time-based bob of 1.3 px (every ~2.6 s),
+  a sway of 2.6 degrees roll / 1.7 degrees pitch at other slow rates and a 1 px drift sideways, phase per unit.
+  Never terrain-based: the cruising height stays "Flyers" above's one level.
+- Everything fades out over the last 25 px above the sim's touch-down height (10 px), so a carryall still lands
+  on its cell / on its cargo's roof exactly; the bank / pitch turn about the model's middle (`GpuModel` top /
+  bottom).
+- The flyers' eased facing (`easeInfantryYaw`) runs on the same render clock (it stepped with the game clock, i.e.
+  in tick-sized jumps, which a banked turn showed). The clock is the frame time while the game runs; a pause holds
+  everything.
+- The ornithopter's wings beat fast and continuously: docs/3d-models.md "Wing beat".
+- **Cargo** hangs rigidly under the carrier's drawn body (`unitPlacement`: the carrier's matrix x the old height
+  difference) - a delivery's cargo (drawn with the carrier's slot) and a picked-up unit (`carrierOf`: its carryall,
+  `World::dragCargo`) alike, so it banks and sways with the carryall. This also removed a slide: over the tick of a
+  pickup the picked-up unit's own tick interpolation moved it from its old ground position to the carryall's
+  (up to ~16 px in 3 frames at GameSpeed 75). Without flyer motion the cargo is drawn where it was before. Shadows
+  follow (the projected / sun shadows use the body matrix); picking (`rayUnit`) and anchors use the same placement;
+  health bars keep the simulation's heights.
+- **Gate**: `ModelRenderer::setFlyerMotion` from the session = Reimagined on, Vehicle animation Modern and Effects
+  Modern (the 3D (Reimagined) preset). 3D Classic, Original vehicle animation / Classic effects and the PS1 models
+  keep the original's rigid flight, the 3 wing poses and the stepped facing clock; the Death Hand keeps its own
+  flight. The simulation is untouched.
+
+Checks: `D2K_FLYER_LOG=1` logs every flyer's speed / acceleration / yaw rate / roll / pitch / hover / bob per frame.
+`D2K_CAM_FOLLOW=carryall|ornithopter|frigate` keeps the camera on the player's first flyer of that kind (a carryall:
+one that carries, delivers or comes down for a unit). `D2K_VFX_DEMO=airlift --vfx-demo --at 21 28 --map H5V1.MAP`
+(a refinery 16-24 tiles from the spice, a nearly full harvester and an idle carryall that airlifts it both ways);
+`D2K_VFX_DEMO=ornithopter` (air strikes, docs/3d-models.md); `D2K_VFX_DEMO=carryall` (a delivery). Unit test:
+game_test `testFlyerMotion`.
 
 ### Shroud and the map edge
 
@@ -861,7 +991,11 @@ Same visibility as 2D, and nothing ever shows against the void:
 - objects on a fully shrouded cell (units, flyers, explosions, bullets, crates, craters, effects,
   selection rings, health bars) and buildings whose whole footprint is shrouded are **not drawn
   at all** (with their shadows and bases); anything outside the map (arriving carryalls /
-  frigates) is hidden as well;
+  frigates) is hidden as well. Exception (owner 2026-11-27): a flyer's **shadow** (and its cargo's) still falls
+  where the sun puts it - while the model is gone or fading at the fog edge, a full copy of its draws stays in the
+  sun's shadow map / the projected shadows only (`Draw::shadowOnly`; a translucent model casts none) - so it glides
+  on over revealed ground while the craft is over the shroud and shows exactly as the ground under it (black under
+  full shroud, faded by the soft shroud). Cloaked enemy units still leave nothing;
 - every remaining pixel takes the shroud darkness of the map point it covers **in the 2D view**
   (billboards carry the 2D top-left of their image per corner; decals the ground under them), so
   partly revealed buildings are cut exactly like by the 2D overlay; fully dark pixels are
@@ -1102,7 +1236,7 @@ by the picture's grade. Asset work (baked AO / wear, gap 2) and SSAO are later b
 ### Vehicle wrecks (Reimagined, 2026-11-18)
 
 Setting "Vehicle wrecks" (`settings.ini vehicleWrecks`, on by default; `--vehicle-wrecks on|off`, env
-`D2K_WRECKS_OFF=1`; Options → Graphics → 3D and the in-game options in 3D). It needs Reimagined, Modern effects
+`D2K_WRECKS_OFF=1`; Options → Graphics → Effects since 0.0.4, and the in-game options; it also gives Enhanced 2D its sprite hulks: docs/enhanced-graphics.md "Vehicle wrecks"). It needs Reimagined, Modern effects
 and 3D models (the cinematic particles and a model to leave behind). Off = a vehicle's death exactly as before.
 `render3d/wrecks.*` (state), `render3d/models.*` (the hulk's draws), `render3d/cinematic_fx.*` (its fire). The same
 setting covers shot-down flyers ("Aircraft crashes" below).
@@ -1330,6 +1464,47 @@ Not yet:
 - the dish ignores the outpost's own stepped variants;
 - the turbines' speed follows health, not the side's actual power balance (a wind trap always "produces").
 
+### Wildlife (0.0.4)
+
+Settings::wildlife (docs/enhanced-graphics.md "Wildlife": the animals, their meshes and animation, their life, settings,
+debug switches). In 3D (any terrain, any "3D models" setting - Sprites included -, with or without Reimagined)
+`Renderer3D::Options::wildlife` hands the frame's `render::Wildlife` to `Renderer3D::addWildlife` (in `collect`) and
+`Wildlife3D` (`render3d/wildlife3d.*`, owned by the renderer, created on first use):
+
+- **The meshes** are real geometry drawn with the 3D models' own shaders - `model_vs` / `model_fs` through
+  Wildlife3D's own pipelines and buffers (nothing of `ModelRenderer` is used; no new shader, so nothing to
+  regenerate for SPIR-V / DXIL). `Wildlife3D::collect` poses every animal that is on screen or whose shadow is, at a
+  level of detail by its size on screen, stands the ground animals on the terrain under them (height + the slope
+  from four height samples), and writes all of them into one dynamic vertex / index buffer in the model vertex
+  layout (world-space positions, the model matrix is the identity; vertex colour = the painted albedo, a little
+  more saturated and warmer than in 2D against the cool sky light; `params` = lit, untextured, two-sided; `pbr.x`
+  = the vertex's gloss, so they get the models' sky + fill light and the sun's highlight - broad and faint on fur,
+  a glint on eyes and chitin). `prepare` uploads; `draw` runs in the scene pass right after the models:
+  depth-tested and depth-writing, opaque (a hawk fading at the map's edge goes through a blended pipeline), with
+  the frame's `ModelFrame` uniforms - sun and sky of the time of day, the sun shadow map (received), ambient
+  occlusion, the battle's lights from the light grid, dust haze, shroud, fog. With the Realistic grade the model
+  shader scales every model's albedo down; the animals get that factor back (they are not worn machines).
+- **Shadows of the ground animals**: `drawDepth` adds mice and scorpions as casters to the sun shadow map (a
+  smaller depth bias than the models': their shadows must start at their feet) - a mouse casts the shadow of its
+  ears and tail, long at dusk - and all animals to the ambient occlusion's camera depth. A faint contact blot
+  (0.11) under them ties them to the ground.
+- **Shadows of the flyers**: soft silhouettes laid on the ground. (They are not in the shadow map: the Reimagined
+  terrain's contact-hardening filter - `shadowSoft`, made for cliffs - loses a wing's thin shadow.) Each flyer's
+  mesh is rasterised from straight above along the sun (`WildRaster::shadow`, the same code Enhanced 2D uses) into
+  a 512 x 512 atlas texture, blurred more the higher it flies, and `addWildlife` lays it on the terrain as a decal
+  (`groundQuad`: it follows slopes) where the sun puts it - 5-7 cells from a soaring hawk at the Reimagined day's
+  30 degree sun. A banking hawk's shadow thins to a line and widens again as it circles. With "Sun shadows" off
+  the ground animals get the same silhouettes.
+- **On the ground** (`addWildlife`, the sprite pipeline): burrows (a dark mouth, the pale fan of thrown sand) and
+  hop prints as soft decals, the thrown sand as small soft billboards.
+
+The flyers are kept under 45 % of the camera's height over the ground, so in a close view a hawk passes well below
+the eye instead of filling the screen (at the 6x zoom it flies at ~90 px instead of 100-134). While an animal is
+small on screen (under 5 screen px per world px) its posed mesh is kept for a few frames (`Wildlife3D::posed_`: a
+sitting animal is posed 12 times a second, a soaring hawk 20, a bat 40, a hopping one 60) and so are the flyers'
+silhouettes (`WildSpriteCache`; the decal itself moves every frame). Cost: one draw call per pass for all of them;
+CPU see docs/enhanced-graphics.md "Wildlife" (0.4 ms a frame in the busiest measured case, 128x128 map).
+
 ### Photo terrain (Reimagined, 2026-11-18)
 
 The second finding of the audit against the *Defcon Zero* trailers (docs/reimagined-audit.md, gaps 7 and 10): after
@@ -1448,17 +1623,44 @@ building occlusion (`min`, the same crease), on rocks the darker of it and their
 the baked map (fine cavities times broad ones), and the blot under each ground unit is drawn at 55 % while the
 occlusion is on. The sprites of types without a model, the clutter and the particles do not take it.
 
+**Stronger on the models (0.0.4, owner 2026-11-24 from a YouTube comment "add AO to all units to make the shapes
+stand out").** Before, the models got only the sky-light share above, so their sunlit faces - most of a model - barely
+changed (~1.5/255), and the buildings got nothing at all: the redesign buildings' textured body carries an emissive
+map, so it is loaded as a pre-lit part (`model_gltf.cpp` `lit` 0.35: the baked atlas holds the light, model_fs's
+flat branch only tints it by the time of day) and never reached the lit code. Now:
+- *A crease term* (the occlusion texture's **green**, R8G8 now; `ssao_fs`): the same taps at a small scale - 6 taps
+  within 5 world px, an occluder counting within 10 px, strength 3 - computed in the same pass, blurred with the red
+  one. It finds the creases between a model's parts, under a turret, between hull and tracks, a building's recesses
+  and pipes; zoomed out until its radius is under a half-resolution pixel it fades out like the broad one.
+- *The models' use* (`ssaoModelAt` / `SSAO_MODEL`, model_fs + model_pbr_fs): the sky light x broad x crease (strength
+  `ssao.z` = 1, as before plus the crease); the **sun's light x mix(1, crease x mix(1, broad, 0.3), 0.6)**
+  (`PointLightsU::ssao[3]`). The sun gets mostly the crease term: the broad one also falls over whole sloped roofs (the
+  barracks' arches went uniformly grey with it at full share), so only 30 % of it reaches the sun term. The pre-lit
+  parts (the buildings' bodies, flat-shaded skin) take the sun share too, their texture standing for the sun.
+- The ground, rocks and spice keep reading the red channel only (`ssaoAt`): unchanged. Off = no pass, and the
+  models' factors are exactly 1, as before. 3D Classic (tile terrain, Reimagined off) and Original never run it.
+
+Candidates shown to the owner (T7 `OpenD2K-work/0.0.4/ao/`: H5V1 with `D2K_VFX_DEMO=base-units`, day and dusk, normal
+zoom / zoom 2 / ~4x, each off | today | new | stronger, plus 1:1 details): **new** (default: sun 0.6, crease strength 3)
+and **stronger** (`D2K_SSAO=14,4.5,0.16,1,48,0.85,5,4.5,10`: deeper, the barracks' roofs start to look grimy). Mean
+change against AO off on the ~4x view (day): today 5.4/255, new 7.5, stronger 9.1; on the models alone new vs today
+~3/255 mean, up to ~32 at the 99th percentile. Not done: (c) baked AO in the generated models (Blender) - not needed.
+
 **Sun shadows**: the contact-hardening filter asked for with this already exists on the terrain (`shadowSoft`,
 "Reimagined": the penumbra grows with the distance to the caster); the models' own 3 x 3 PCF is unchanged.
 
 **Cost** (this Mac, 1280 x 800, Debug build, Modern lighting + HDR, `D2K_GPU_TIMING=1 D2K_SSAO_AB=1`): A5V1 base
 +0.35 ms (5.52 ms with, 5.17 without), 2PLAY1 zoom 0.6 +0.17 ms, the big-fight demo at zoom 2 +0.23 ms; at 2560 x 1600
 (A5V1) +0.74 ms. Most of it is the depth pre-pass's geometry; the two
-full-screen passes run over a quarter of the pixels. `D2K_SSAO="radius,strength,bias,share,reach"` overrides the
-numbers (tuning).
+full-screen passes run over a quarter of the pixels. The crease term (0.0.4) adds ~0.05 ms (H5V1 base-units demo,
+1280 x 800, `D2K_SSAO_AB=1`: zoom 2 +0.14 -> +0.20 ms, normal zoom +0.16 -> +0.14 ms, i.e. within the noise).
+`D2K_SSAO="radius,strength,bias,share,reach,sun,crease radius,crease strength,crease reach"` overrides the numbers
+(tuning; defaults 14,4.5,0.16,1,48,0.6,5,3,10; trailing ones may be left out; `...,0,0` = the look before 0.0.4).
 
 **Check**: `./build/d2k --map A5V1.MAP --graphics 3d --reimagined on --terrain3d faithful --effects modern --lighting
-modern --hdr on --reveal --zoom 2 --screenshot out.bmp` with and without `--ambient-occlusion off`.
+modern --hdr on --reveal --zoom 2 --screenshot out.bmp` with and without `--ambient-occlusion off`. The models:
+`D2K_VFX_DEMO=base-units D2K_VFX_DEMO_SITE=6,8 ./build/d2k --map H5V1.MAP --graphics-preset 3d --reveal --vfx-demo
+--frames 3 --at 9 10 --zoom 4 --screenshot out.bmp` (a base and a parked group: tanks, harvester, quad, devastator).
 
 **Not done / known**: half resolution, so a crease's edge is 2 px coarse (visible only on flat colour, zoomed in);
 only what the camera sees occludes - the ground behind a building (north of it) gets its crease from the building
@@ -1703,6 +1905,398 @@ Aerial perspective by view distance (not screen y, so zoom / tilt / yaw behave),
 - Check: `./build/d2k --map 2PLAY1.MAP --skirmish --graphics 3d --reimagined on --terrain3d faithful --reveal
   --camera-tilt 60 --at 32 36 --frames 30 --screenshot on.bmp` and the same with `--aerial-haze off`.
 
+### Sandstorm shroud (2026-11-27)
+
+Settings **Shroud look: Sandstorm** (docs/enhanced-graphics.md "Sandstorm shroud": the look, the lightning, the edge,
+the setting, the preset, the leak check; storm-v3 2026-11-27: a slow brown haboob instead of lit clouds, no pale
+streaks, the edge part of the cloud and kept off small explored pockets, lightning every 3 .. 8 s - the shader is shared,
+so 3D got all of it). Render only; `Options::sandstormShroud` / `stormLightning`;
+`render3d/shroud_haze3d.*`, shader `haze3d_fs` (render3d/haze_msl.hpp + shaders.hlsl, SPIR-V regenerated), the noise
+textures `render3d/haze_textures.*`.
+
+After the scene pass (and the cinematic particles' half-size composite), before the submit - so the tone map, bloom,
+Realistic grade and display adjustments treat it like the rest of the picture - one full-screen pass over the
+resolved scene (`fxc_vs`):
+- **darkness per pixel** = that of the surface it shows: the half-size camera depth of terrain, rocks, models and
+  animals (the ambient occlusion's pre-pass when it ran this frame, else the same draws - `viewDepthPass` - into the
+  class's own half-size depth), each texel's world position from the depth and the camera basis, then the shroud mask
+  there with the lit shaders' own rule (`shroudAt` twin incl. the world beyond the map; without it the terrain's 8 px
+  edge fade, and the storm's edge stages within the map's last 16 px). The four nearest texels' darknesses (and
+  ground points) are blended bilinearly. Nothing drawn (the void
+  beyond the land): darkness 1, so the sandstorm goes on beyond the map instead of a black void;
+- **the world beyond the map** (2026-11-27; owner: the explored map edge ended in a hard sawtooth line and the storm
+  replaced the surroundings): with Shroud look: Sandstorm the half-size depth pre-pass (`viewDepthPass`, also the
+  ambient occlusion's) now draws the surroundings' mesh too (black shroud: the depth as before) - before, the pass saw the void there and covered the land beyond with the full storm,
+  cut along the terrain mesh's half-res silhouette (the sawtooth). With the pass on, the lit shaders' `shroudAt` /
+  `SHROUD_AT` and the pass's `hz3Shroud` use one rule beyond the map for both surroundings modes: the edge's darkness
+  blurred along the edge (an unexplored edge's storm goes on) over the distant storm's ramp `hazeBeyond` =
+  smoothstep(16, 224 px) - clear land at the edge, full storm 7 cells out (Near used 96 .. 176 px, Full a fog level
+  and a vignette: both unchanged with the black shroud). The stages (`hz3Upwind`) read the same ramp, the look-ups
+  are bent beyond the map too (`hazeEdgeWarp`: none only right at the edge), and a thin airlight `hazeBeyondVeil`
+  (0 at the edge, 0.3 from 5 cells) lies over the land - so the land beyond fades into the storm in billows, clumps
+  and veils like the shroud's own edge, never along a line. 3D Classic (no surroundings): unchanged;
+- **the lit shaders leave the soft band to the pass** (second pass 2026-11-27, for the staged edge): while the pass
+  runs - `ShroudHaze3D::ready()` is asked before the scene is drawn and sets `PointLightsU::storm.x` - every lit
+  shader passes its shroud darkness through `shroudLit` (lights_msl.hpp; HLSL `shroudLit` / `SHROUD_AT`): black
+  where the mask is black as ever (full shroud: nothing hidden shows, whatever the pass does), nothing from 80 % of
+  the mask's darkness down, `1 - x^2` of the way between. So the ground in the outer band is lit ground - the storm's
+  clumps and veils lie over it instead of over a dark rim. Without the pass (black shroud, a failed pipeline, the
+  `D2K_SANDSTORM_AB` off blocks) the flag is 0 and the shroud darkens as before;
+- **blend** (premultiplied; alpha ZERO / ONE so the target's alpha stays): the storm's colour times its coverage is
+  added, and of the scene - already lit x (1 - shroudLit) - the pass keeps (1 - coverage) / (1 - shroudLit): lit x
+  (1 - coverage) in the end. The coverage is never below shroudLit (`hazeFloor`); towards full darkness the pass
+  covers the scene whatever was drawn (alpha -> 1 over darkness 0.8 .. 0.98), so a fully shrouded pixel is the
+  storm alone. The edge's other look-ups (bent point, 64 / 128 px upwind) read the mask at the surface's ground
+  point;
+- **no relief**: the storm's pattern comes from where each pixel's view ray meets a flat plane at the camera's own
+  ground height (the eased terrain height under the look-at point), never from the terrain - no cliff, height or
+  parallax shows through; the footprint for the noise's mip level comes from the plane point's screen derivatives, so
+  the far part of a tilted view goes soft by itself. (A plane at a fixed height let the camera's terrain-following
+  height change the pattern's scale - visible in the leak check, fixed.) The light: the terrain style's own sun
+  turned by the time of day (`hazeLook(..., baseSun)`);
+- the lightning's and the small gusts' view is the ground the screen's four corner rays reach (far ones cut short at
+  three camera distances);
+- objects on fully shrouded cells are not drawn at all (above), so they are in neither the scene nor the depth; a
+  hidden object could only ever add darkness 1 at its own position anyway.
+- **left out while no shroud is near the view**: when the whole view lies inside the map (the screen's four corner
+  rays reach the storm's plane inside it) and the shroud mask is clear for eight cells round the ground they span
+  (`SoftShroud::anyDark`; the storm's veils and gusts reach about five cells from the mask's own band, and the
+  mask's reveal dissolve counts as dark), nothing of the storm would be drawn: no pass that frame, and the lit shaders
+  get the plain shroud rule (the same picture: checked pixel-identical with the pass forced,
+  `D2K_SANDSTORM_ALWAYS=1`). The pipeline and the noise textures are still made at the start, and the clock runs on.
+- at night the lightning's light gets a little less blue than in 2D (the night grade deepens it);
+- **Cost** (M4 Pro, window 2560x1600, `D2K_GPU_TIMING=1 D2K_SANDSTORM_AB=1`: the pass on / off in alternate 30-frame
+  blocks of one run - the GPU time of the frame's command buffer, submit to fence; 540 frames each). The 4PLAY10
+  skirmish start, nearly the whole view storm: **1.9 ms** (eight runs: 1.77 .. 1.96; a frame 12.0 ms with it, 10.2
+  without: +18 %; the same without the ambient occlusion's depth; ~0.2 ms at 1280x800). The first version measured
+  the same way: 2.0 .. 2.4 ms (+21 %) - the "0.2-0.4 ms" noted for it came from separate runs and was within their
+  noise. Of the 1.9 ms the storm's pattern is ~0.65 ms (1.1 .. 1.25 ms with a flat colour instead), the rest the
+  pass itself with its depth / mask look-ups. A fully explored view inside the map: 0 (left out; 0.6 .. 0.7 ms with
+  the pass forced, every pixel leaving after its look-ups). So: not the 0.5 ms hoped for when the view is full of
+  storm - a little less than the first version, and nothing when there is no shroud to draw. Ideas (not done): the
+  storm at half resolution (its body is soft), or as the last draw of the scene pass instead of a pass of its own.
+- `D2K_SANDSTORM_OFF=1`: the black shroud (A/B).
+
+### Sand smoke (3D Reimagined default, smoke 2026-11-27)
+
+Owner (recording 2026-11-27, volstorm2): the raymarched storm "walks on its own when the camera moves and rotates" and
+"still looks like a carpet on top of the map - I want something like sand fog in 3D, like smoke". In his frames the storm
+was a flat streaky sheet with a soft edge, no 3D structure. So **3D (Reimagined)** now draws the storm the way RTS games
+draw cloud-like fog of war: an opaque flat base plus many large soft puffs standing in the world over the shrouded
+ground. The raymarched volume stays for comparison (`D2K_STORM_RAYMARCH=1`, "Volumetric sandstorm" below), v5's flat
+storm with `D2K_STORM_FLAT=1` (also the fallback); **3D Classic, Enhanced 2D and Original are unchanged**.
+`ShroudHaze3D::drawPuffs` (render3d/shroud_haze3d.*), shaders `haze3dpuff_vs` / `haze3dpuff_fs` / `haze3dpuffc_fs`
+(render3d/haze_msl.hpp `kHaze3dPuff` + the HLSL twin at the end of shaders.hlsl, SPIR-V regenerated). Inputs: the
+volume's height texture and 3D noise (`uploadVolumeInputs`).
+
+- **Base**: v5's flat pass (`draw`, unchanged code, so v5's rules hold: opaque wherever the shroud is full, the edge's
+  stages, the clear discs, the lit shaders' soft band) with its detail toned down (`HazeLook::mid.a` x 0.45) - the dense
+  bottom of the storm; the puffs carry the structure.
+- **Anchored in the world**: under full shroud the storm's floor - the base's plane and the puffs' ground - is the sand's
+  own level (`kStormFloor` 0 world px), no longer the camera's eased ground height: v5 / the volume moved the whole storm
+  up and down with the camera (up to ~50 px between sand and plateaus) whenever it panned over hills. Nothing uses screen
+  space, a frame counter or a history: each frame is a pure function of the camera, the storm's clock, the light and the
+  explored map. Checks: two camera moves from opposite starts to the same pose give the same storm to the bit (only the
+  chimney smoke differs); straight down, a yaw turn of 37 degrees with the clock stopped (`D2K_STORM_FREEZE=1`) is a pure
+  image rotation - rotated back, yaws 37 / 90 / 160 / 250 leave a storm residual of median 2 / 1 / 2 / 2 levels (mean
+  4.0 / 1.7 / 3.9 / 4.1), at or below the terrain's own (resampling of sharp edges; 90 degrees is nearly lossless: 1.7
+  vs 1.6). Path independence with tilt and zoom: three poses (60 degrees / zoom 2, 35 degrees / yaw 200 / zoom 3.2,
+  top down / zoom 1.2), each reached by two camera moves from opposite starts (yaw +-130, tilt 10 vs 62, zoom 1 vs 4, the
+  look-at 20 cells apart), clock stopped: only the buildings' chimney smoke differs (the cinematic particles' own clock),
+  the storm to the bit. Clip `frozen_camera_all` (smoke-review): the storm stopped while the camera pans, turns, tilts
+  and zooms at once.
+- **Puffs** (`haze3dpuff_vs`, one instance each, 6 vertices from the vertex id, no vertex buffer, one draw): a world grid
+  of slots (52 px) over the ground the view's corner rays reach between the lowest ground and the tallest puff (+ a puff's
+  reach and drift, within the map and its 256 px storm margin), two lifecycles per slot. The grid is the same at every
+  zoom (never coarsened: the largest map with its margin is ~16000 puffs, the cap 40000 is only a safety net), so zooming
+  never re-shuffles the puffs; the window's edge stays off screen. Each lifecycle (14 .. 26 s) is born at a hashed point of its slot, drifts with v5's local wind
+  (`pfMotion`, hzMotion's twin; 6 px per unit of v5's drift - the billows' pace), grows, turns, rises and fades in and
+  out; then the next incarnation starts elsewhere in the slot. **The animation lives at the edge** (owner 2026-11-27:
+  "STATIC, not moving from any side, with smoke-like animation at the edges"): deep inside a puff grows by 30 %, rises
+  15 % of its radius and turns at 0.05 rad/s at most - slow, heavy, calm; at the storm's edge it grows by 70 %, rises
+  0.9 of its radius, curls at up to 0.22 rad/s and erodes into wisps as it ages (its density's floor rising to 0.5), so
+  the dust billows out over the explored edge and dissolves; the mask under its drifting centre fades it out where it
+  reaches revealed ground. Everything
+  comes from a hash of the slot, the lifecycle and the incarnation, so the same storm is drawn every frame.
+  The mask decides where and how: none where its darkness is below 0.45 (explored ground), small (x 0.6), low and thin
+  at the storm's edge, big, tall and dense well inside (the mask 80 px round it; the tallest only where it is full
+  160 px out). A slow world field (~8 cells, drifting with the wind) piles them into billow towers (up to 136 px + the
+  radius) with lower, darker dust between them. Their ground: the terrain's height at the edge (the volume's height
+  texture), the storm's floor under full shroud (smoothstep 0.8 .. 0.98 of the darkness, as the volume's ground) - no
+  hidden relief shapes a puff. The quad faces the eye, but its texture axes are a world-horizontal direction turned by the
+  puff's own spin and projected onto that plane: a puff turns with the world, never with the camera.
+- **Look** (`haze3dpuff_fs`, half resolution into two targets - 1 / f of it on big views, f = sqrt(half-size px /
+  0.35 M) in 1 .. 2, set by the render size only): the blob's shape from the volume's tiling 3D noise (two scales) read on the sphere the impostor stands for, in the puff's own frame (turned by its spin): a lumpy
+  outline, billows inside, loose wisps round it - turning or tilting the view shows another side of the same blob, never
+  a picture turning with the screen (a first version painted a 2D shape on the camera-facing quad: its detail slid over
+  the blob as the camera tilted). Soft-particle fade against the half-size scene depth (0.5 x radius + 6 px), the depth
+  replaced by the storm's floor where the surface is under full shroud (exactly as the march did - nothing hidden shapes
+  the result); a puff whose centre stands at an own unit's clear disc is mostly clear (decided in the vertex stage, by its
+  place in the world - not by what lies behind it on the screen, which changes as the camera turns); right in front of
+  the eye a puff fades instead of being cut. Light like smoke: the impostor's sphere normal bent by the noise's slope
+  across the quad (from the screen derivatives through q's own - no extra look-ups; lumps lit on their sun side), wrapped towards the time of day's sun
+  (`sun_`: a low dusk sun lights the billows from the side), dark undersides, low puffs darker, thin dust (rims, the gaps
+  where only rims overlap) a light mid tone - never dark lines; v5's three dust tones by that light with a brightness range
+  of its own (the dusk / night tones lie close together).
+- **Lightning** (owner: keep it exactly as it is): the schedule, spots and limits are storm_lightning.hpp's, unchanged
+  (every 1 .. 2.7 s, never near explored ground). In 3D the flash lights the smoke from inside - the puffs round the
+  strike glow, the thin dust most - and the bolt shows through it: each puff pixel adds the bolt's channel where its view
+  ray meets the storm's floor (where the base draws it, with the same wobble), soft and diffused (core width 6 px, a halo),
+  so it is never hidden behind the puffs. The flash's colour, strength and window are the lightning's own.
+- **Blending**: weighted blended order-independent transparency (two half-size targets: premultiplied colour x weight +
+  weight, RGBA16F; the revealage, R16F), weight = alpha x e^((surface depth - puff depth) / 16 px) clamped to e^6 - the
+  nearest puffs dominate as if sorted, yet nothing is sorted and nothing pops when the camera turns. `haze3dpuffc_fs`
+  resolves them over the scene (premultiplied, the target's alpha kept), before the tone map like v5.
+- **Aircraft**: flyers are in the half-size depth, so puffs in front of a craft cover it and puffs behind it do not -
+  a craft flying into the storm sinks into the billows; edgefix's fade by the storm's density at its ground point
+  (`SoftShroud::flyerFadeBeyond`) and the render-only ghosts finish it as before; flyshadow's rule (no shadow from a
+  hidden craft) unchanged.
+- **Leak checks** (review scripts `smoke-review/tools/`): (1) hidden content - the same map, camera and explored ground,
+  once as it is and once with the ground two cells or more inside the shroud raised 60 px (`D2K_LEAK_HIDDEN_BUMP=1`,
+  checks only; `D2K_CAMERA_GROUND=0` fixes the camera's look-at height so the bump cannot move the camera): **0 pixels
+  differ** in the black region (H5V1 top down and tilted 50 degrees, 2PLAY1 skirmish start); the black-shroud frames differ
+  only by the raised relief's sun shadows on lit ground (the renderer's, not the storm's). (2) v5's 2PLAY1 / 2PLAY2 method
+  (same camera, `D2K_CAMERA_GROUND=0`): day 46295 px differ at erode 0 (max 47 levels), night 40970 (max 15); shrunk by
+  48 px ~2100 .. 2500 px (max 4 .. 8), by 64 px ~500 .. 600 (max 2 .. 4), **0 from 96 px**; the differing pixels lie within
+  89 .. 91 px of either map's explored ground (median 20 .. 21). The volume had 0 from 48 px: big billows reach further -
+  a puff standing on one map's explored edge, or one the other map has where the first is explored, covers the hidden
+  ground behind it, so the two maps' storms differ by about a billow's size next to their *explored* areas. None of it
+  follows hidden content: check 1 (hidden relief changed, explored ground the same) differs in 0 pixels inside the black
+  region (also with a lightning flash held at its peak) except one rim pixel (1 px from lit ground, 4 levels) in the
+  tilted dusk view; 0 from 1 px in.
+- `D2K_STORM_PUFF_AB=1` (with `D2K_GPU_TIMING=1`): the puffs on / off in alternate 30-frame blocks - their own cost.
+- **Cost** (M4 Pro, H5V1, owner's settings: 3D Reimagined, MSAA 4x, Auto 3D resolution; `D2K_GPU_TIMING=1`, in-run A/B
+  `D2K_STORM_PUFF_AB=1`, 840 + 840 frames each, Debug build, other jobs on the machine). 1920x1200 px window: the puffs
+  +0.51 ms (mission start view), +0.72 ms (tilted cliff view `--at 9 22 --zoom 2 --camera-tilt 60`; puffs at 1/1.17 of
+  the half-size view). 5120x1924 px window (the largest the LG ultrawide gives without fullscreen; 1/1.5): +0.55 /
+  +1.10 ms. The whole storm (base + puffs, `D2K_SANDSTORM_AB`) cost about what the raymarched volume did (an earlier
+  build: 0.93 vs 0.92 ms at 1920x1200, 1.58 vs 2.00 ms at 5120x1924). Most of it is the overdraw of the soft quads; the
+  3D-noise blobs first cost twice that (five 3D look-ups a pixel, +2.4 ms tilted at 5K) - two look-ups, the derivative
+  normals, the clear discs moved to the vertex stage and the size factor f brought it back.
+
+**smoke2 (2026-11-28; owner, recording 0158: "the fog goes through a far hill when rotating", "it shows some pixels",
+"when a unit discovers an area it looks a bit flickery").**
+- **A full-size depth** (`ShroudHaze3D::ensureDepthFull`, the same depth-only draws at full size: `viewDepthPass(target,
+  1.0)`), made only for the sand smoke. The puffs' soft-particle test reads it (before: the half-size depth, up to a
+  texel off at silhouettes), and so does the base: each pixel's surface from four taps half a texel off (a 2 x 2 box, a
+  one-pixel soft edge next to the multisampled geometry) instead of the half-size depth's 2 px stairs.
+- **Joint upsampling** of the puffs (`haze3dpuffc_fs`): the 3 x 3 low-res texels round each pixel, a soft spatial falloff
+  times how well the depth at each texel's centre matches this pixel's own (e^(-|dz| / (1.5 % z + 1))). At a hill's
+  silhouette the hill's pixels take the hill's texels (no smoke) and the storm beside it the storm's: crisp, no halo,
+  no stairs (with only the four nearest texels a pixel next to a hill could find none on its own side).
+- **No hidden depth weighs anything**: that depth is replaced by the storm's floor where the surface lies under full
+  shroud (`pfDepthAt`, once per low-res texel by `haze3dpfz_fs`, plus once per pixel). A first version weighted the
+  upsample by the raw depth: the hidden-relief leak check caught it (2000 .. 19000 px differed); now 0.
+- **The impostor's front** is 0.4 x its radius before its centre (was 0.7): a puff whose centre lies behind a crest
+  does not reach over it.
+- **Reveal smoothing** (`haze3dsm_fs`): the puffs read the shroud mask eased per texel over time - a reveal thins them
+  over about a second (exp. ease-out, tau 0.33 s, plus a small linear step so it ends), a darkening that is not a full
+  re-shroud comes back only slowly (tau 4 s: no flicker when a unit's light moves on), a fully shrouded texel at once.
+  Time only, per world texel, nothing about the camera; only the puffs read it - the opaque base keeps the real mask
+  (with the soft shroud's own reveal dissolve), so what is hidden stays hidden. `D2K_STORM_SMOOTH_OFF=1`: off (A/B).
+  Measured on a tank exploring along the edge (lightning off, the tank's own path excluded): 20 % fewer rough pixel
+  events (second difference > 8 levels) than without it; frame strips showed no flicker either way in that test.
+- `D2K_START_ORDERS="k:tx:ty;..."` (recordings): move orders for the player's k-th unit at the game's start.
+- **Cost** (whole storm, base + puffs, `D2K_SANDSTORM_AB`, M4 Pro, 540 + 540 frames): 1920x1200 0.49 / 0.79 ms (start /
+  tilted cliff view), 5120x1924 1.46 / 1.59 ms - before smoke2 1.16 / 1.94 ms at the same sizes.
+
+**smoke3 (2026-11-28; owner screenshots 10.36.59 / 10.37.06 / 10.37.21, A9V1 tilted: smoke over a nearer cliff face, the
+storm overlapping a cliff and ending in a hard line over explored ground; a carryall popping in and out with its shadow).**
+- **Diagnosis** (`D2K_STORM_PUFFS_OFF=1`, checks only: the base alone): on A9V1 at the owner's angle the smoke over the
+  cliff face was already in the base - the flat storm painted its edge stages (billows, veils, sand) on every surface by
+  the shroud at that surface's ground point, so a cliff face standing over band cells got veils painted up its rock. Now
+  the edge's dust thins with the surface's height over the storm's floor (`Haze3U::xtra.x` = 26 px, e^(-h / 26); only
+  for the sand smoke's base - v5 / 3D Classic unchanged), faded out towards full darkness (none from 0.98: no hidden
+  surface's height shapes the opaque storm - an ungated first version moved 394 px in the hidden-relief check); the
+  floor of the band (the black shroud's own darkness) stays.
+- **Puffs only on the storm's side of the band**: none where the (eased) mask's darkness is below 0.7 (was 0.45), fading in
+  up to 0.97; at the edge they rise 0.45 R (was 0.9) and grow 45 % (was 70 %) - tilted, the edge puffs no longer spread
+  over the band's visible ground. Their soft front reaches 0.25 R forward (was 0.4) with a shorter fade. (Narrowing the
+  depth's replacement by the floor to darkness 0.95+ was tried: no visible change at the cliffs, and the hidden-relief
+  check moved - kept at 0.8 .. 0.98.)
+- Checks: hidden relief 0 .. 2 px in the black region (rim pixels 1 px from lit ground) in H5V1 top / 50 / 60 degrees,
+  A9V1 at the owner's angle, 2PLAY1; 2PLAY1 vs 2PLAY2 0 from 96 px. Cost (whole storm): 1920x1200 0.97 / 1.17 ms,
+  5120x1924 1.49 / 1.40 ms (start / tilted).
+- **The eased puff mask snaps with the shroud field** (`ShroudField::snapped`: the first ticks, loads, big reveals) -
+  before, the start's initial reveal faded for a second under the puffs.
+- **Flyers** (models.cpp `drawFlyer`): with the soft mask its continuous fade decides (it is 0 over every fully shrouded
+  cell; the cell test flipped at cell borders); each world flyer's fade is eased over time (in ~0.35 s, out ~0.25 s)
+  and its shadow switches with hysteresis (on above 0.75, off below 0.45) instead of at 0.6 every frame.
+  `D2K_FLYER_FADE_LOG=file` (checks): per frame and flyer the cell test, the raw and eased fade, the shadow. On A9V1's
+  start (frames 0 .. 1700, static camera) the player's carryall faded in and out once with either rule - the owner's
+  pop did not reproduce here; the easing and the hysteresis make one impossible whatever drives the raw fade.
+
+**smoke4 (2026-11-28; owner screenshots 11.55.17 .. 11.56.12: a puff over a cliff on explored ground and a blob at its
+foot; revealing too fast with a circular boundary; flat dust patches left on revealed ground; earlier: the hard edge line
+at shallow tilts).**
+- **The base follows the eased mask too** (`ShroudHaze3D::easeMask`, before the base and the puffs): the storm's darkness
+  there is max(mask, eased) - a reveal dissolves over 2 .. 3 s (tau 0.75 s x 0.45 .. 1.55 by a fixed noise per mask texel,
+  so the clearing breaks up in ragged lobes instead of following the sight radius's circle), a darkening shows at once,
+  and the coverage is never below the mask's; the lit shaders' floor (`hazeFloor`) stays the real mask's. The edge's
+  look-ups take the same max. Slot 4 of `haze3d_fs` (the mask itself for v5 / 3D Classic).
+- **No flat patches on revealed ground**: the small gusts (render/storm_gusts.hpp: puffs drifting a few cells into the
+  open) are off for the sand smoke's base, and its veils / loose sand end inside the shroud's band (x smoothstep(0.02,
+  0.3) of the darkness at the bent look-up point) - those were the crisp flat blobs left beside the units.
+- **The own units' clear zones** get a ragged rim (fixed world noise) instead of a circle.
+- **Puffs** stand only where the eased darkness is >= 0.85 (was 0.7), fading in to 0.99: none at a cliff on explored ground.
+- **Shallow views**: the edge's dense ramp is stretched by the view's pitch alone (`hazeFront(..., widen)`: 1.4 at
+  |fwd.y| <= 0.45 .. 1 from 0.85) - world-anchored, it changes only with the tilt.
+- Checks: hidden relief 0 .. 1 rim px (H5V1 three angles, A9V1 two, 2PLAY1); 2PLAY1 vs 2PLAY2 0 from 96 px. Cost (whole
+  storm): 1920x1200 1.11 / 1.54 ms, 5120x1924 1.90 / 1.90 ms (start / tilted; smoke3 0.97 / 1.17 and 1.49 / 1.40) - the
+  eased mask's look-ups in the base; over the 1.5 ms aim at 5K.
+
+### Volumetric sandstorm (3D Reimagined, volstorm 2026-11-27; since smoke only with `D2K_STORM_RAYMARCH=1`)
+
+Owner (screenshots 2026-11-27, tilted camera at cliffs next to the storm): the v5 storm in 3D was a flat layer draped
+over the terrain and projected from above - streaks on cliff walls, tall cliffs poking through as pale ghosts, nothing
+depending on the viewing angle. A first volume (a layer with a top at ~100 px) still read as "a paper layer hovering at a
+specific height"; the owner wants "something like SMOKE, but sand". So with **3D (Reimagined)** the whole 3D storm (top
+down and tilted) is now ground-hugging sand smoke; **3D Classic, Enhanced 2D and Original are unchanged** (3D Classic
+checked pixel-identical). Top down it looks like v5 (same colours, pattern, motion); tilting shows its depth. The look -
+v5's colours, pattern, motion speeds, local winds, edge stages, clear discs, lightning - is the same code; the volume
+decides where along each view ray the dust is seen and how much. `ShroudHaze3D::drawVolume` (render3d/shroud_haze3d.*),
+shaders `haze3dmap_fs` / `haze3dvol_fs` / `haze3dcomp_fs` (render3d/haze_msl.hpp `kHaze3dVol` + the HLSL twin at the end
+of shaders.hlsl, SPIR-V regenerated). `D2K_STORM_FLAT=1`: v5's flat pass (A/B; also the fallback if anything fails).
+
+Inputs: a 64^3 tiling 3D value noise (R8, three octaves, baked once), the terrain's height over the map + 256 px (R16,
+512^2 texels, re-read at most every 2 s after a terrain change: `Renderer3D::hazeGroundGen_`).
+
+Three passes after the scene (where v5's one pass was):
+- **dust map** (world space, always 1024^2 RGBA8 at 4+ px per texel - one grid for every map size; the part over the map
+  and its margin computed every frame, the rest cleared to full storm): per texel v5's column there - its coverage
+  (hazeFront's stages + hazeOver incl. the shroud's floor, the world beyond the map's veil; 1 where the mask is black),
+  the pattern's share in its colour, where the dust rises in plumes (slow drifting noise), and **the ground** the dust
+  lies on: the terrain's height - but the camera's flat ground (planeY) where the shroud is full (smoothstep 0.8 .. 0.98
+  of the darkness), so no hidden cliff or hollow ever shapes the dust. Low ground (below the mean of the ground 64 px
+  round it: hollows, the foot of a cliff) holds more dust (coverage^(1 + 0.8 low));
+- **march** (half resolution = the half-size scene depth's texels; RGBA16F), in coordinates relative to the camera's
+  ground height (the same bits whatever the terrain under the camera; `Camera3D::eyeAboveGround`): each ray through the
+  slab planeY - 96 .. planeY + 200 px, 12 steps (8 when the half-size view exceeds 1.3 M px; `D2K_STORM_STEPS=n`) crowded
+  towards the ray's end where it meets the ground, jittered by a static interleaved gradient noise (no temporal noise;
+  `D2K_STORM_NO_JITTER=1`). Density = the column's optical depth -ln(1 - coverage) x exp(-h / H) / H x shape, h the
+  height over the local ground, H = 34 px (~1 cell; x 2.2 in plumes): **densest at the ground**, clinging to the terrain
+  and the cliff walls, no top surface. shape = smoothstep(0.30, 0.78, smoke + 0.42 exp(-h/H)), smoke = two octaves of
+  the 3D noise warped by a third, drifting with v5's local wind (8 px/s per unit of its drift) and rising 3 px/s: solid
+  near the ground, only thick pockets and wisps higher up - a ragged, billowing fade. Light like smoke: the density
+  22 px towards the sun shades each sample (lit edges, dark undersides), 0.78 .. 1.12, plus slightly darker low down.
+  The ray stops at the surface it shows, **except where that surface is under full shroud**: then it goes on to the
+  camera's flat ground (exactly - a `mix` with 1.0 would let the hidden depth in through rounding);
+- **composite** (full resolution, premultiplied like v5): the march upsampled (bilinear, weighted by depth likeness to
+  the nearest texel; plain bilinear towards full darkness), v5's pattern half way between v5's plane point and where
+  the dust is seen (no contour bands from the steps), times the smoke light, then v5's rules: coverage at least the
+  shroud's own darkness at the surface (hazeFloor), opaque towards full darkness, the own units' clear discs.
+  **Hard rule**: a fully shrouded surface is opaque storm whose colour depends only on the camera, the clock, the light
+  and the explored map.
+
+**volstorm2 (2026-11-27; owner: "I see a lot of pixels, and the sand JUMPS when moving the screen", and a harvester on
+revealed ground half swallowed by dust).**
+- **No screen-space pattern, nothing crawls**: the march's jitter (interleaved gradient noise) gets a new offset every
+  frame and a **temporal resolve** pass (`haze3dres_fs`, half resolution, two RGBA16F history textures) blends each frame
+  into the history found where its dust was last frame - the seen point reprojected with last frame's camera
+  (`ShroudHaze3D` keeps it, in this frame's camera-ground-relative coordinates) -, clamped to this frame's 3x3
+  neighbourhood (no ghosting), new frame weight 0.12; a camera cut (a jump of more than max(64 px, half the eye's height)
+  or a turn of more than ~14 degrees) or a new view size restarts it. The 3D noise's drift is one offset for the whole
+  world (the storm's wind at v5's mean 5/12 speed), no longer taken from each ray's own ground point (that made the
+  structure swim with the camera). Static camera: frame-to-frame change 0.115 levels mean (v5's flat storm 0.066, the
+  wind alone), 99th percentile 1 level as v5. Steps: 8 (6 above 1.3 M half-res px) - the resolve accumulates them.
+- **Units on revealed ground stay readable**: a ray to revealed ground keeps 0.6 of its dust (smoothstep 0.3 .. 0.9 of the
+  surface's darkness), a ray to an own unit / building with a clear disc (render/storm_clear.hpp) loses 90 % of the dust in
+  front of it - the disc as a clear cylinder along the view -, and near revealed ground the dust stays low (its height
+  scale x (0.4 + 0.6 d^2), plumes only where d^4 is near 1). None of this can show shrouded ground: a ray to a fully
+  shrouded surface is opaque storm whatever its dust, and all of it depends on the explored map and own units only.
+- **Softer when tilted**: the pattern's fine grain is read with a footprint up to 2.2 x as wide (mix by |view y|; top down
+  as v5).
+- Leak check (same method): day 4072 px (max 35, the rim) / night 2720 / dusk 3273 at erode 0, all within 39 px of
+  explored ground; 0 from 48 px in. Cost: start view +0.91 ms over v5 with 12 steps on a quiet Mac; with 8 steps measured
+  only while another job loaded the GPU (frame times ~1.7 x normal): +1.9 / +1.7 ms there (to re-measure on a quiet Mac).
+
+Aircraft: the smoke covers what it is in front of (flyers are in the half-size depth); the flyer fade itself is
+edgefix's (`SoftShroud::flyerFadeBeyond`, `render3d/flyer_ghosts.hpp`), unchanged here.
+
+**Leak check** (v5's: 2PLAY1 / 2PLAY2, same camera, black vs sandstorm; review tools `volstorm-review/tools/leak.sh`,
+`leakcheck.py`, `leakdist.py`). Day 4271 px differ (max 21 levels) at erode 0, Night 2949 (max 5), Dusk 3473 (max 12), a
+held flash as day; v5 at this checkout 78 (max 9). All lie next to explored ground (median 6 .. 8 px, max 39): the smoke
+standing over one map's explored edge is in front of the hidden ground just beyond it, so it differs by the *explored*
+area of that map - nothing hidden. Shrunk by 32 px: 95 / 39 / 55 px (max 1 .. 2); from 48 px 0 everywhere (v5: 0 from 48).
+(Two map-dependent leaks were found and fixed on the way: the dust map's size followed the map's - its look-ups
+rounded differently -, and absolute heights rounded differently with the camera's ground height.)
+
+**Cost** (M4 Pro, H5V1, 1920x1200, `D2K_GPU_TIMING=1 D2K_SANDSTORM_AB=1`, storm on / off in alternate 30-frame blocks,
+540 + 540 frames): mission start view v5 0.73 ms -> 1.81 ms (+1.08); tilted cliff view (`--at 9 22 --zoom 2
+--camera-tilt 60`) 0.63 -> 1.74 ms (+1.11); 16 steps cost ~0.3 ms more and looked the same. Run-to-run noise ~0.15 ms.
+
+### Sand drift (Reimagined, 2026-11-21)
+
+Not original, render only, Reimagined terrain only (the faithful designed terrain, `terrain3_fs`). Owner: "some kind of
+dust storms, they should look soft, not big storms, just to show that something is happening with the sand" - then
+"it will be just wind, not storm - yes, sand-drift". Round 2 (owner on round 1: "looks cool, I think just shouldn't be
+so often"; and "I imagined the sand from the textures will fly a bit"): gusts much rarer, and a second look - the
+ground's own sand flowing - with a switch to compare them. Setting **Sand drift** (on by default with Reimagined, not part
+of a preset; Options -> Graphics -> Effects next to Dust haze (one switch for 3D and Enhanced 2D: docs/enhanced-graphics.md
+"Dust haze and sand drift"), and in game; settings.ini `sandDrift` on|off,
+`--sand-drift on|off`, env `D2K_SAND_DRIFT_OFF=1`).
+
+Two looks inside a gust (`D2K_SAND_DRIFT_MODE=ribbons|ground|both`; default `both`, `kDriftMode` in renderer3d.cpp;
+`PointLightsU::drift2` x / y = their weights):
+- **ribbons** (round 1): thin, soft, pale ribbons of sand skim low along the ground;
+- **ground**: the ground's own sand lifts into a thin broken veil and streams - in sheets and patches (not lines),
+  the photo terrain's own sand scan (layer 0 sand, 1 rippled sand on dune cells; without the photo terrain a fine grain
+  noise) re-sampled where the flow comes from (`driftFlowAt`: 2 px above the ground with parallax, carried downwind at
+  62 px/s; two taps 3 px apart along the wind for a little motion smear, its grain x 2.6 as the ground's own), laid over
+  the static ground at the veil's opacity (at most 90 %, 40 % of it in the shade) and 10 % lighter: the texture itself
+  appears to slide downwind and settle. Veil = gust x two elongated noises (85 x 24 px sheets at 46 px/s, broken by a
+  40 x 52 px one at 30 px/s), x (0.85 .. 1.45) on faces into the wind / crests, x (1 .. 0.35) in the lee. A sprinkle of
+  bright hopping grains was tried and left out (1.5 px hash cells twinkled like noise and lined up along the wind). In
+  a still it is nearly invisible by design (it is the same sand); in motion the patches of flowing grain read as the
+  surface blowing;
+- **both**: the two together (the default for now - the owner compares).
+
+What the ribbons show: every so often a gust passes and thin, soft, pale ribbons of sand skim low along the ground in the wind
+direction (the one wind of `CinematicFx::kWindX/kWindZ`, as the dust haze, smoke and dust use), snaking, breaking into
+long wisps, flowing downwind and fading in and out with the gust. Only over open sand (dunes, the bare edges of spice
+fields): never on rock, cliffs, concrete or thick spice; nothing over the shroud (the terrain's own shroud term darkens
+it with the ground); never over units or buildings (it is part of the ground, drawn before them).
+- **One shader function** (`sandDrift` / `driftLayer`: MSL in `terrain_v3_msl.hpp`, HLSL twin before `terrain3_fs` in
+  `shaders.hlsl`), called near the end of `terrain3_fs` after the light, before the dust haze and the fog. Parameters in
+  the point light block (`PointLightsU::drift` = wind direction xy, the effect clock, strength; `driftColor` = the
+  airborne sand's albedo, the gusts' overall activity; `drift2` = the looks' weights; the block grew 176 -> 224 bytes;
+  all 0 = off: one uniform branch, nothing computed).
+- **Gusts**: one value-noise field in wind-aligned coordinates (~560 px along the wind, ~330 across) travelling with
+  the wind at 38 px/s (the dust haze veils drift at 15) - patches that sweep across the map, a few seconds over any
+  spot; round 2: rare - smoothstep(0.84 - 0.14 act, 0.97 - 0.08 act) of the noise, ~8 % of the sand under a gust in a
+  lull, ~11 % at a middling activity, ~16 % at the busiest (round 1: 16 / 30 / 45 %), so a given spot sees a gust
+  roughly every 30-60 s. The overall activity `driftColor.a` = incommensurate slow sine waves of the clock
+  (0.42 + ..., clamped 0 .. 1: long calm lulls and busier spells, never periodic; `D2K_SAND_DRIFT_ACT=<0..1>` fixes
+  it for tuning). Off a gust nothing more is computed.
+- **Streamers** (two layers in a gust): streamlines across the wind (`n = b / gap + bend`), bent by a noise that changes
+  far more along the wind than across it, so the ribbons snake but never fold, loop or cross (contour lines of a plain
+  noise did - hooks and rings - and short noise blobs read as rain scratches); each ribbon its own width and strength
+  (a hash of its index), a soft profile (no hard core; never under ~1 screen px, so no shimmer), broken into long
+  wisps that flow downwind. Low layer 1.5 px above the ground, 12 px apart, ~2.8 px half width, 74 px/s; high layer
+  4 px up, 26 px apart, ~8 px wide and softer, 52 px/s, both seen with parallax from the camera (the sample point moves
+  with the view: the layers sit above the ground when the view tilts or pans). Faces into the wind feed the low layer
+  (x 0.75 .. 1.35), lee faces (behind a dune crest) the high one (x 0.6 .. 1.5: sand spilling over the crest).
+  Faded out when zoomed far out (2 .. 4.5 world px per screen px), cover at most 65 %.
+- **Look**: the airborne sand's albedo = the map's sand in the Reimagined palette (vivid or graded), paler (0.72 x sand
+  + 0.3) and x 1.3 (x 1.16 with the Realistic grade, whose filmic grade raises contrast), lit as grains in the air -
+  the sun from above (not by the slope), the sky, the ground's shadow - and in the shade at 30 % of its cover (shaded
+  ground shows hardly any). At night 55 %. No shadow of its own (a shadow layer was tried: invisible at 1.5 px, a third
+  more cost).
+- **Clock**: real time (the frame dt; a fixed step in `--record-fps` recordings), wrapped hourly - smooth at any game
+  speed and when paused. Not part of the simulation (`src/game` untouched; the simtest hash is unchanged).
+- **Not done**: the small dust devils of the first brief (optional, "if they look like storms or smoke, leave them
+  out") - a twisting translucent column is particles, and soft particle columns read as smoke; left out.
+- **Cost** (M4 Pro, Debug build, 1920 x 1080, MSAA 4x + HDR, A9V1 open sand at the default zoom; `D2K_GPU_TIMING=1
+  D2K_SAND_DRIFT_AB=1` switches it on / off in alternate 30-frame blocks of one run and logs the 3D GPU pass per state):
+  round 2 (rare gusts) +0.16 ms with the natural gusts, both looks; at the busiest (`D2K_SAND_DRIFT_ACT=1`) both
+  +0.24 ms, ribbons +0.25 ms, ground +0.17 ms (A/B noise ~0.03 ms; most of it is the per-pixel gust test). Round 1
+  (frequent gusts, ribbons): +0.14 / +0.26 ms. Nothing when off. The very first version (three noise octaves per
+  layer, a shadow layer: 17 noise taps in a gust) cost 0.5-0.7 ms.
+- Check: `./build/d2k --map A9V1.MAP --graphics 3d --reimagined on --terrain3d faithful --lighting modern --hdr on
+  --effects modern --natural-grade off --reveal --at 30 24 --record-fps 30 --frames 300 --screenshot on.bmp` and the
+  same with `D2K_SAND_DRIFT_OFF=1` (add `D2K_SAND_DRIFT_ACT=1` for busy gusts, `D2K_SAND_DRIFT_MODE=ground` etc. for one
+  look).
+
 ### Dynamic lights
 
 The effects' light list (`Effects::lights()`: explosions and their flashes, muzzle flashes,
@@ -1755,6 +2349,65 @@ additive billboards. Bloom over the composite (`render::Bloom`). The lamps' list
 built for the camera's whole ground footprint (the 3D view rectangle grown to the footprint's corners and
 edge middles, last frame's camera), so the lamps of a wide or tilted view's sides are there too.
 
+### Headlight beams (soft beams, 2026-11-27)
+
+Owner 2026-11-27 ("the flashlights here come more natural", the OpenZ 1.5 night raid): the hard-edged warm oval
+each vehicle threw ahead of itself read as a flat decal. With the Reimagined look and Modern effects
+(`SceneLights::setSoftBeams`, set by the session: Modern effects and, in 3D, Reimagined; 3D Classic keeps the old
+cones) the headlight cones are soft beams (`Lamp::soft`):
+- **Ground light** (`buildPointLights`, `pointLights` in lights_msl.hpp / shaders.hlsl, `GridLight::color[3]` = 1):
+  a spot from the lamps, nearly level (aimed at the ground at 0.9 of its reach), radius 1.25 x reach, cone
+  1.35 x the lamp's spread. Over the angle a bell, `exp(-3.2 t)` with t = (1 - cos) / (1 - cos edge), shifted to 0
+  at the edge (no rim); over the distance `1 / (1 + 6 d²/r²)` times the usual `(1 - d²/r²)²` window - brightest at
+  the vehicle, no ellipse edge. The ordinary N·L (terrain wrap 0.3) does the rest: the far ground is lit at a
+  grazing angle (dim), bumps and rocks facing the lamps catch the light, slopes facing away get less; models and
+  billboards in the beam are lit by the same function. Colour a cool white `0xC6D8FF` (lamps `0xF2F6FF` with a
+  small white-hot core flare for the bloom), intensity x 1.4 (`D2K_BEAM_GAIN` overrides for tuning).
+- **Light shaft in the air** (`Renderer3D::addHeadlightBeams`): per soft cone an additive ribbon (5 segments,
+  denser at the lamps) from the lamps to 0.95 x reach, sinking to 0.3 x lamp height above the ground at its far
+  end, turned about its axis to face the eye (side = axis x direction to the eye at its middle: world-anchored,
+  stable while panning; checked with a recorded pan, the frames' 98th-percentile brightness changes smoothly).
+  Width = the lamps' spacing growing with the spread; across it the texture's bell, along it per-corner alpha
+  `(1 - f)^1.5 / (1 + 2 f)`; dust streaks in the texture (`SceneLights::beamTexture`, periodic every half of its
+  width) drift outwards at 0.07 periods per effect second (per-lamp phase). Faded out when seen along its axis,
+  shown with the lamps' strength (0 by day, ~0.5 at dusk, 1 at night). At most 96 nearest the look-at point, the
+  farthest quarter of those fading out by distance (`D2K_MAX_BEAMS`, `D2K_SHAFT_GAIN`, `D2K_BEAMS_OFF=1` for tests).
+- Cost (M4 Pro, 1280 x 800 Debug, `D2K_VFX_DEMO=bigfight` at night, 64 tanks, 87 lamps): GPU 6.69 ms with the
+  shafts, 6.56 ms without (+0.13 ms); the old cones 6.4 - 7.0 ms (noise).
+- Check: `D2K_VFX_DEMO=column ./build/d2k --map H5V1.MAP --vfx-demo --graphics 3d --reimagined on --lighting modern
+  --effects modern --headlights natural --reveal --record-fps 30 --at 26 30 --zoom 2.4 --time-of-day night --frames 140 --screenshot out.bmp`.
+- **HIDDEN in 0.0.4** (owner 2026-11-27: Natural looks buggy; to be fixed and re-enabled in 0.0.5, docs/ROADMAP.md):
+  the option row is gone from the Options pages and the in-game options, and Warm is always used. A saved
+  `headlights=natural` in settings.ini is kept (not erased) but ignored; only the development command-line option
+  `--headlights natural` still turns Natural on (for this run only).
+- **Setting "Headlights"** (owner 2026-11-27: he prefers the warm look; settings.ini `headlights` warm|natural,
+  `--headlights`; Options -> Graphics -> Lighting, the in-game options; not part of a preset): **Warm** (default) = the
+  warm cones of before (`setSoftBeams(false)`: `kHead`, the hard cone, no shafts, the old lamp flares), **Natural** =
+  the soft beams above. Natural applies with Modern effects in Enhanced 2D and Reimagined 3D; 3D Classic and
+  Original keep the warm cones either way.
+
+**From the lamps** (owner 2026-11-27, "they should come from the real lamp holes"; both styles): a vehicle model's
+lamps are its `fx_light_head_N` / `fx_light_tail_N` anchors (docs/3d-models.md "Anchors"). The Reimagined pack's
+vehicles got their own (before, an overlay glb without a models.ini section of its own took the base pack's section,
+whose lamp points were measured on the older models - the Atreides tank's lamps hung in front of its tracks):
+`tools/models/lamp_anchors.py artpacks/models-reimagined --write --base artpacks/opend2k-redesign` casts each lamp of
+its LAMPS table onto the real mesh (a ray along the hull at the lamp's lateral offset / height, the turret and
+barrel skipped; the first surface = the lens / housing face), the offsets taken from the generators' lamp parts
+where the design has them (combat tank: `reimagined_combat_tank.py` headlamp lenses on the glacis; siege tank: the
+cyan lamps on the pod tips; sonic tank: the pale lamps at both ends of the pods; missile tank: the teal rear lamps =
+tail) and otherwise chosen on the hull front (`--preview DIR`: front / rear elevations with the lamps marked).
+A new overlay section copies the base section's other lines (muzzles, `anchor2d_dy`), since it replaces it.
+- The anchors go through the hull's matrix of the frame (`ModelHook::unitAnchors`: facing, terrain tilt, the vehicle
+  motion's bounce / pitch / roll / recoil; turret anchors with the turret), and so does the lamps' forward axis
+  (`AnchorWorld::fwd` = the matrix's -z, `EffectAnchor::fx/fy/fz`): the beam leaves along it (`Lamp::dirX/Y`), its rise
+  `Lamp::dirZ` tips the 3D spot and the shaft's far end with the hull's pitch (on top of the usual downward aim).
+- Enhanced 2D: the pack frames are rendered from the main pack's models and `PackAnchors` projects that pack's own
+  anchors per (eased) facing, so the 2D cones already start at those models' lamps; unchanged.
+- PS1 models (`artpacks/ps1-models`) have no lamp anchors (and no lamp geometry): their vehicles show no head lamps
+  in 3D, as before.
+- Check: `D2K_VFX_DEMO=lamps [D2K_VFX_DEMO_ONLY="SIEGE TANK"] [D2K_VFX_DEMO_FACING=12] [D2K_VFX_DEMO_COLS=5]` (every
+  ground vehicle parked, all facing one way) with the command above (`--at 40 40 --zoom 9` for a close-up).
+
 ### Drop-in build-up (Building placement: Drop-in, 2026-11-15)
 
 Not original, render only, Graphics: 3D with building models (ROADMAP §4R second reference: buildings that
@@ -1797,7 +2450,7 @@ out, it folds and lifts off). Timeline over the progress p (`render/building_dro
 
 Not original, render only, Graphics: 3D with building models (the art pack's and, with Reimagined, the
 `models-reimagined` ones). Owner: Drop-in "doesn't look good" - buildings should be built up from the ground
-part by part like in *Defcon Zero* (reference analysis: ~/Desktop/d2k-compare/building-assemble/README.md).
+part by part like in *Defcon Zero* (reference analysis: d2k-compare/building-assemble/README.md (private review notes)).
 Settings "Building placement" Rise from rock / Drop-in / **Assemble** (settings.ini `buildingPlacement`
 rise|dropin|assemble, `--building-placement`); Assemble is the Enhanced / 3D presets' default (Original: Rise;
 not part of the preset match). A settings.ini from before that names the Enhanced / 3D preset and still has the
@@ -1885,7 +2538,7 @@ a 30° FOV, so zoom levels match the 2D mode at the look-at point.
 | arrows / edge scroll / right drag | pan along the screen axes (turned by the yaw) |
 | wheel | zoom towards the terrain point under the cursor (0.3–4) |
 | Ctrl+wheel, Page Up / Page Down | tilt (sprites: 20°..50° from vertical; models: 0..66°) |
-| Q / E (held), middle drag (x) | rotate — only with 3D models; sprites lock the yaw to north-up |
+| Q / E (Modern controls) or , / . (any controls) held, middle drag (x) | rotate — only with 3D models; sprites lock the yaw to north-up |
 | middle drag (y) | tilt |
 | Home | back to north-up, default tilt (35°) |
 
@@ -1933,14 +2586,14 @@ p50 frame time (fps); before = the 48-light block with 10 lamp slots at 5K / ~11
 
 Every lamp in view is lit now at the same or lower cost (the grid visits ~0-13 lights per pixel where the old
 block looped over all of them). The rest of the army scene's frame is its 330 tank models. Scripts, logs and
-pictures: ~/Desktop/d2k-compare/many-lights/README.md.
+pictures: d2k-compare/many-lights/README.md. (private review notes)
 
 ## Performance (2026-11-14: 5K ultrawide, the owner's saves)
 
 Owner: "in 3D on this Mac it works slowly" (M4 Pro; LG UltraWide 100 Hz, 5120x1924 px at Render resolution
 Full; built-in 120 Hz XDR; the 3D preset, Quality High). Measured with `D2K_FRAME_LOG` (+ `D2K_DISPLAY`,
 `D2K_QUIT_AFTER`), VSync off, windowed, Xcode's Metal System Trace (`xctrace record --template 'Metal System
-Trace' --attach PID`) for the GPU split; numbers and the scripts' description: ~/Desktop/d2k-compare/3d-perf/
+Trace' --attach PID`) for the GPU split; numbers and the scripts' description: d2k-compare/3d-perf/ (private review notes)
 README.md. The GPU was the whole cost (CPU 1-2 ms a frame). What it was and what changed:
 
 - **Rocks drawn without culling** (the faithful terrain's ~1000 loose stones, ~1.4k triangles each, twice a
@@ -1962,9 +2615,11 @@ README.md. The GPU was the whole cost (CPU 1-2 ms a frame). What it was and what
   of Quality): the 3D pass at a share of the view's pixels per axis, scaled up into the view (the UI and the
   overlays stay sharp). The targets are allocated at the largest share and a smaller one renders into their
   top-left part (viewport), so the share can change every frame without a hitch. **Auto**
-  (`platform/resolution3d.hpp`): 100 % up to 6 MP (MSAA 4x; 7.5 at 2x, 9 without), so a 5120x1924 view starts
-  at 75 %; then while the frames are GPU-bound and slower than the display rate it steps down 5 % at a time
-  (to 60 %), and after steady frames probes a step back up (waiting longer after each failed probe).
+  (`platform/resolution3d.hpp`): 100 % up to 3.5 MP (MSAA 4x; 4.5 at 2x, 5.5 without; 6 / 7.5 / 9 until
+  2026-11-27, see "Performance (2026-11-27)" below), so a 5120x2160 ultrawide's 4480x2160 view starts at 60 %;
+  then while the frames are GPU-bound and slower than the display rate it steps down 5 % at a time (to 50 %;
+  never while the window is unfocused / minimized and throttled on purpose), and after steady frames probes
+  a step back up (waiting longer after each failed probe).
   One-frame runs keep the cap (reproducible). Render resolution (the whole window: Full / Half) is untouched.
 - Quality High stays the 3D preset's default: MSAA 2x saves ~15 % at the same resolution, but Auto's lower
   share costs less in sharpness than the jaggies of 2x on the models.
@@ -1973,6 +2628,61 @@ Motion (owner: "tank movements not smooth"): the unit models now turn by the eas
 effects (`Effects::unitVisual`, as the 2D sprites, headlights and muzzles do; `ModelHook::setEffects`) instead
 of the 32 simulation steps; positions were already interpolated between ticks (render/motion.*). Vehicle
 animation: no idling tremble and no random bumps (see docs/enhanced-graphics.md "Vehicle animation").
+
+## Performance (2026-11-27: Mac, 3D Reimagined at 5K)
+
+Owner: 3D "a disaster" on the Mac - hot, fans loud, fps dropping (M4 Pro MacBook + LG ULTRAWIDE 100 Hz,
+fullscreen 5120x2160, 3D Reimagined preset: MSAA 4x, HDR, photo terrain, ambient occlusion, sandstorm shroud,
+VSync on, frame limit 120). Measured in a RelWithDebInfo build with the owner's settings.ini (D2K_PREF_DIR),
+`D2K_FRAME_LOG` + `D2K_QUIT_AFTER`, `D2K_GPU_TIMING=1` (the 3D command buffer's GPU time, submit -> fence),
+the in-run A/B switches (`D2K_SANDSTORM_AB` / `D2K_SSAO_AB` / `D2K_PHOTO_AB` / `D2K_CLUTTER_AB` /
+`D2K_SAND_DRIFT_AB`) and `xcrun xctrace record --template 'Metal System Trace' --attach PID` for the GPU time
+per render pass. Other agents' builds and recordings shared the machine during parts of it: +-1-2 ms noise,
+so the decisions rest on in-run A/B pairs and on before / after runs back to back.
+
+Where it went (5120x2160, the 3D view 4480x2160):
+
+- **The GPU, not the CPU.** CPU 0.8-1.5 ms a frame (update + render), 13-26 % of one core for the process;
+  the rest of every frame was the wait for the GPU.
+- **The 3D pass costs ~2 ms per MP at MSAA 4x** on top of ~4 ms that does not scale with it (vertex work of
+  the shadow / depth / scene passes, the UI and the tone-map compose at the output size). At Auto's old start
+  (75 %, 5.4 MP) the 3D command buffer took ~14.5 ms; the dynamic part walked down to its 60 % floor and still
+  missed 100 Hz (H5V1 64 fps, 2PLAY1 battle 55 fps).
+- Per feature at 60 % (in-run A/B, GPU ms): sandstorm shroud 2.6 (at 75 %: 3.9 - the full-resolution composite
+  and the half-resolution march both scale with the scene), ground clutter 0.66, ambient occlusion 0.14, photo
+  terrain ~0, sand drift ~0.
+- **Frames rendered for nothing:** with VSync on, presents ran at ~119 per second against 100 vsyncs (the
+  compositor keeps the newest frame per refresh and hands the drawables back early); the frame limit 120 was
+  above the display's rate, so nothing capped the loop.
+- The whole-window half-float canvas (an SDR display with display adjustments) is cheap on Apple GPUs: a 10-bit
+  canvas instead changed nothing measurable (tried, not kept). The model LODs and the rest of the passes were
+  not the cost either.
+
+Changes: the frame cap under VSync is always the display rate x1.02 (`platform/frame_pacing.hpp`; also with a
+higher frame limit; the safety cap and throttles sleep instead of spinning); Auto's budget 3.5 MP at 4x (floor
+50 %, no stepping down while throttled).
+
+| 5120x2160 fullscreen (Auto) | before: fps, avg / p99 ms, 3D share | after |
+|---|---|---|
+| H5V1, sandstorm | 63.6, 15.7 / 22.1, 60 % | 102, 9.8 / 10.7, 60 % |
+| H5V1, storm off | 70.5, 14.2 / 17.9, 60 % | 102, 9.8 / 10.6, 60 % |
+| H5V1, tilt 62 yaw 35 | 87.4, 11.4 / 13.6, 60 % | 102, 9.8 / 10.4, 60 % |
+| 2PLAY1 battle (bases, units) | 54.7, 18.3 / 29.9, 60 % | 68.2, 14.7 / 15.7, 50 % |
+| **1920x1200 window, 120 Hz built-in** | | |
+| H5V1, sandstorm | 115, 8.7 / 12.1, 85 % | 120, 8.3 / 11.0, 100 % |
+| 2PLAY1 battle | 120, 8.3 / 9.9, 100 % | 120, 8.3 / 9.8, 100 % |
+
+Volumetric sandstorm v2 (volstorm2: temporal resolve, 8 steps / 6 above 1.3 MP half-size), measured after
+the rebase with `D2K_GPU_TIMING=1 D2K_SANDSTORM_AB=1` against the flat storm: 1920x1200 window (100 %) +0.57 ms,
+5120x2160 fullscreen (Auto 60 %, 3.5 MP) +1.88 ms. The step count hardly matters there (6 steps: 1.80 ms,
+8: 1.91 ms) - the full-resolution composite / resolve is most of it, and it already shrinks with the 3D
+resolution, so the steps stay as they are. With it, H5V1 at 5K holds the display rate (99.3 fps, p99 11.1 ms;
+Auto settles at 55-60 %).
+
+("102 fps" is the x1.02 cap on the 100 Hz display: every refresh gets a new frame, none is wasted.) The
+battle scene stays GPU-bound at 5K: its scene pass alone takes ~9.5 ms at 50 % (many building models, units,
+effects). A stronger GPU can take a fixed 75 % / 100 % (Options -> Graphics -> 3D resolution); Frame rate
+limit 60 halves the heat on a 120 Hz display for those who prefer quiet.
 
 ## Performance (M4 Pro, 120 Hz, 1728x1080 window)
 
@@ -2026,3 +2736,21 @@ renderer submit).
   passes, then the billboards / effects; selection outlines from the model silhouettes.
 - **Done (first models): docs/3d-models.md** — "3D models: New (art pack) / PS1 (disc)" (Sprites removed 2026-11-13):
   the PS1 disc's models decoded at runtime, glTF packs via cgltf, the AI image-to-3D experiment.
+
+### Smoothed flight height (panfly, 2026-11-27)
+Carryalls / ornithopters / frigates (Reimagined and Classic, render only) no longer take the stateless flight ground
+at face value: `FlightSmoother` (render3d/flight.hpp, one per drawn flyer, stepped once per frame from
+`Renderer3D::collect`) targets the highest terrain over a footprint ring slid up to 112 px ahead along the drawn
+heading (and the map-wide cruise level), and eases to it through a critically damped spring (omega 3.4 up / 1.3
+down, rate limited 70 / 32 px/s, floored at the footprint's current maximum). It climbs before a cliff and settles
+gently after. Cargo takes its carrier's value; ghost flyers inherit their craft's. Landing / pickup / drop-off still
+blend to the exact ground from 50 px of sim altitude down, unchanged. `D2K_FLIGHT_LOG=1` logs plain / stateless /
+smoothed ground per frame (A1V1 carryall run up the rock spine: stateless 66 px/s peak change, smoothed 9 px/s).
+
+## Input check (enter orders through the real input path)
+
+`D2K_INPUT_CHECK=1 ./build/d2k --map H5V1.MAP --graphics 3d|enhanced --frames 9000 --screenshot x.bmp` (`src/platform/input_check.cpp`):
+places a repair pad, a refinery, a damaged tank and a harvester, then for 9 camera poses (tilt 66/38/22/0, yaw 0/40/180; Original left
+click and Modern right click) sends synthetic SDL mouse events through `Session::handleEvent` over a grid of screen points on each
+building (its 3D model included) and checks the order is queued and the cursor is Enter; finally real docking is run. Exit code 0 =
+pass. A unit drawn in front of a cell takes the click (as in the original), so it is not counted as a failure.

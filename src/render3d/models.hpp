@@ -13,10 +13,12 @@
 #include "render/building_assemble.hpp"
 #include "render/building_dropin.hpp"
 #include "render3d/model_assembly.hpp"
+#include "render3d/flyer_motion.hpp"
 #include "render3d/model_drive.hpp"
 #include "render3d/model_gltf.hpp"
 #include "render3d/renderer3d.hpp"
 
+#include <initializer_list>
 #include <SDL3/SDL.h>
 
 #include <map>
@@ -73,6 +75,10 @@ public:
     static std::string packPath(const std::string& name);
 
     bool active() const override { return source_ != Source::Sprites && (!models_.empty() || anyPending_); }
+    bool fixedYaw() const override { return source_ == Source::Ps1; }
+    bool originalFallback() const override { return source_ == Source::Ps1; }
+    // A pipeline failed to create (ensurePipelines): nothing can be drawn (Session falls back to Enhanced).
+    bool pipelinesFailed() const { return pipelineFailed_; }
     // glTF packs (docs/memory.md): only the types of this game are read - those on the map and those the
     // houses in play can build (Templates ownerHouse); any other type is read the first frame it appears
     // (prepare). Call before load() (without it every type is read).
@@ -87,12 +93,32 @@ public:
     }
     bool hasUnitModel(int unitType) const override;
     bool hasBuildingModel(int buildingType) const override;
+    bool hasCrateModel() const override { return crateModel_ >= 0 && std::size_t(crateModel_) < gpu_.size(); }
     int buildingGlowBlink(int buildingType) const override;
     bool unitTrackContact(int unitType, TrackContact& out) const override;
     void setVehicleMotion(const render::VehicleMotion* vm) override { vm_ = vm; }
     void setEffects(const render::Effects* fx) override { fx_ = fx; }
     void setSmoothDrive(const render::SmoothDrive* d) override { drive_ = d; }
     void setTickPhase(float phase) override { tickPhase_ = std::clamp(phase, 0.0f, 1.0f); }
+    // Flyer motion (render3d/flyer_motion.hpp; docs/3d-mode.md "Flyer motion"): the flyers bank, pitch and hover,
+    // the ornithopter's wings beat fast and continuously. The session sets it for the Reimagined look with
+    // Modern vehicle animation and effects; off (3D Classic, Original effects / animation) = the original's rigid
+    // flight and 3 wing poses. Never with the PS1 models.
+    // running = the game is not paused (the motion and the wings hold while it is).
+    void setFlyerMotion(bool on, bool running = true) {
+        flyerMotionOn_ = on;
+        flyRunning_ = running;
+    }
+    bool flyerMotion() const { return flyerMotionOn_ && source_ != Source::Ps1; }
+    // Infantry size (Settings::infantryScale, ROADMAP 0.0.4; render only): infantry models drawn - and picked
+    // (rayUnit), their anchors and health bars placed (unitModelHeight) - this much bigger about their feet.
+    void setInfantryScale(float s) { infantryScale_ = std::clamp(s, 0.5f, 2.0f); }
+    float infantryScale() const { return infantryScale_; }
+    // Infantry: original sprites (Settings::infantry3d, GitHub issue #6; render only): the infantry types count
+    // as having no model (hasUnitModel / unitPlacement say no), so Renderer3D draws, shadows and picks them as
+    // billboards of the original sprites, like the PS1 models' soldiers.
+    void setInfantrySprites(bool on) { infantrySprites_ = on; }
+    bool infantrySprites() const { return infantrySprites_; }
     void setWrecks(Wrecks* w) override { wrecks_ = w; }
     float unitModelHeight(int unitType) const override;
     float buildingModelHeight(int buildingType) const override;
@@ -144,6 +170,14 @@ private:
         bool projectShadow = false;  // no shadow polygons (glTF): the mesh is flattened along the sun
         bool emissive = false;       // the texture alpha carries emission (Model3D::emissiveInAlpha)
         float top = 0;               // the highest vertex (model space y, px above the origin)
+        float bottom = 0;            // the lowest vertex (model space y; a flyer's belly)
+        // Height profile (unit models; carried cargo, hangExtra): per kProfileRes px column of the model seen from
+        // above (model space x, z from profX0 / profZ0), the lowest (under) and the highest (over) surface point of
+        // the rest pose; +inf / -inf = no surface in that column.
+        static constexpr float kProfileRes = 2.0f;
+        float profX0 = 0, profZ0 = 0;
+        int profW = 0, profH = 0;
+        std::vector<float> under, over;
         SDL_GPUTexture* tex = nullptr;  // null = white
         SDL_GPUBuffer* vb = nullptr;    // the page (vertex / index buffers) its ranges are in
         SDL_GPUBuffer* ib = nullptr;
@@ -186,6 +220,13 @@ private:
         // (a hulk's blown-off turret is a draw of its own).
         float wreck[2] = {0, 0};
         std::uint8_t parts = 3;
+        bool ghost = false;  // flyer motion's faint wing (body pose only: no house, no turret, no shadow)
+        // A flyer or its cargo: model_fs reads the shroud where the view ray through each pixel meets the
+        // flight ground (FU light.w 2), not straight below - the ground it is seen against, as in 2D.
+        bool air = false;
+        // A flyer over a shrouded cell (and its cargo): only its shadow, which falls where the sun puts it and shows
+        // or not by the shroud there (the terrain under it); the mesh itself is not drawn (owner 2026-11-27).
+        bool shadowOnly = false;
     };
     // Animation (docs/3d-models.md "Animation"): per model, how the simulation's animation state
     // picks a pose.
@@ -200,6 +241,10 @@ private:
         // (row -> pose of KEY_poseNN.glb; -1 = rest).
         bool rows = false;
         std::vector<int> rowPoses;
+        // Flyer motion's wing beat (buildWingBeat): bodyPoses[beatFirst + k] = WingBeat phase k (blended
+        // from rows 0 / 1 / 2), bodyPoses[ghostFirst + 0 / 1] = only the wing triangles at row 0's / row 2's
+        // stroke end (the faint blur wings). -1 = none.
+        int beatFirst = -1, ghostFirst = -1;
     };
     // How a unit's model is posed this frame (from the same state that picks its 2D frame).
     struct UnitPose {
@@ -210,6 +255,16 @@ private:
         float yaw = 0, shiftE = 0, shiftN = 0, scale = 1, alpha = 1;
     };
     UnitPose unitPose(const game::Unit& u, int type, int model) const;
+    // Flyer motion: the blended wing-beat poses of a model with unit art rows 0 / 2 as body mesh variants
+    // (the ornithopter; loadVariants), appended to its bodyPoses.
+    void buildWingBeat(int model);
+    // Steps every drawn flyer's FlyerMotion once per frame (collect, before the draws).
+    void updateFlyers(const ModelFrame& f, const game::World& w);
+    // The flyer motion applied to a placement: body = translate(at) * yaw * (pivot) roll * pitch (pivot), + bob /
+    // drift; nullptr = none for this unit.
+    const FlyerMotion* flyerState(const game::Unit& u) const;
+    // A carried unit's carryall (World::dragCargo), nullptr = none.
+    const game::Unit* carrierOf(const game::World& w, const game::Unit& u) const;
     void easeInfantryYaw(const ModelFrame& f, const game::Unit& u, int type, int model);
     int buildingPose(const game::World& w, const game::Building& b, int model) const;
     // False when the pack has no variants for the key (the overlay pack then falls back to the main pack's).
@@ -325,11 +380,25 @@ private:
                  bool flying);
     // Vehicle wrecks: the hulks' draws (collect), and the pose a dying unit hands its hulk.
     void addWrecks(const ModelFrame& f);
+    // Pick-up crates (docs/3d-models.md "Crates"): the model "prop/CRATE" (built-in pack, an art pack may override
+    // it), a little above the ground with a slow bob, a yaw per cell and the crate colour of its art image.
+    void addCrates(const ModelFrame& f);
+    int crateModel_ = -1;
     void poseWreck(const ModelFrame& f, const game::World& w, Wrecks::Hulk& h, const game::Unit* u);
     bool smallOnScreen(const ModelFrame& f, const GpuModel& g, const Vec3& at) const;
     // Placement of an object's model this frame (also for the anchors): body / turret matrices.
     bool unitPlacement(const Terrain& terr, const game::World& w, const game::Unit& u, int type, float height,
                        bool flying, Mat4& body, Mat4& turret, Mat4& tilt, Vec3& at) const;
+    // Carried cargo (docs/3d-models.md "Carried cargo"): the simulation hangs a carryall's cargo 10 px under it,
+    // less than a model's height, so the meshes overlapped. Render-only extra height (px) for a flyer drawn at
+    // `height`: the carrier is lifted near the ground and the cargo lowered in the air, so the cargo's top stays
+    // kHangGap under the carrier's belly. hangExtra = the separation missing for that carrier / cargo pair.
+    float flyerHang(const game::World& w, const game::Unit& u, int type, float height) const;
+    float hangExtra(int carrierType, int cargoType) const;
+    float landingGround(const Terrain& terr, const game::World& w, const game::Unit& u, float& gx, float& gy) const;
+    static void buildProfile(GpuModel& g, std::initializer_list<const formats::MeshPart*> parts);
+    mutable std::unordered_map<std::uint32_t, float> hangPair_;  // hangExtra per carrier << 16 | cargo model
+    mutable std::unordered_map<std::uint32_t, float> hangExtra_;  // per carrier: its last cargo's (lift-off)
     bool buildingPlacement(const Terrain& terr, const game::Building& b, Mat4& body, Mat4& turret, float& groundY) const;
     // Per building model: its low surfaces seen from above (groundOffset), model space.
     struct Deck {
@@ -434,6 +503,20 @@ private:
     bool dropIn_ = false;
     // The time into the next tick of the last collected frame (the drop-in pose between ticks).
     mutable float tickFrac_ = 0;
+    // The share of the current simulation tick that has passed in real time (the frame time against the measured
+    // tick period): a building's death fade moves every frame, not once per tick.
+    float smoothTickFrac_ = 0;
+    double tickClock_ = 0, tickStart_ = 0, tickPeriod_ = 0.05;
+    std::uint32_t tickSeen_ = 0xFFFFFFFFu;
+    // collect(): the fade of the flyer being added at the edge of the shroud (addUnit multiplies the alpha).
+    float flyerFade_ = 1;
+    // smoke3: each world flyer's fade eased over time (no pops when it crosses the shroud's / storm's edge) and its shadow
+    // switched with hysteresis. Key: side << 16 | unit index.
+    struct FlyerFadeState {
+        float v = 0, t = 0;
+        bool shadow = false;
+    };
+    std::unordered_map<std::uint32_t, FlyerFadeState> flyerFades_;
     // Drop-in progress of a building (buildupProgress at tickFrac_) when its model drops in, else < 0.
     float dropInProgress(const game::Building& b) const;
     // Assemble: the parts per model (buildings), the setting, the buildings drawn finished although in
@@ -452,12 +535,16 @@ private:
     float assembleProgress(int side, int index, const game::Building& b) const;
     // Animation.
     std::vector<AnimInfo> anim_;  // per model
+    std::vector<std::uint8_t> dying_;  // per side x 1000 slots: a building seen in its death (state 17, timer >= 2)
     std::vector<std::uint8_t> glowBlink_;  // per model: models.ini glow = blink (1) | pulse (2)
     // Infantry frame-map poses blend towards the next frame of their strip by the 3-tick frame counter and the
     // tick phase (setTickPhase): the walk cycle runs continuously at any GameSpeed. D2K_MODERN_ANIM=0: the
     // original's steps (one pose per 2D frame).
     bool smoothAnim_ = true;
     float tickPhase_ = 0;         // setTickPhase
+    float infantryScale_ = 1;     // setInfantryScale
+    bool infantrySprites_ = false;  // setInfantrySprites
+    bool spriteInfantry(int type) const;  // infantrySprites_ and an infantry type: drawn as a sprite
     // Infantry: the drawn yaw per unit (side << 16 | index), eased towards the frame map's (8 directions: a
     // turn was a 45 degree snap). Updated by addUnit, read by unitPlacement.
     struct InfantryYaw {
@@ -466,6 +553,18 @@ private:
         int type = -1;
     };
     std::unordered_map<std::uint32_t, InfantryYaw> infantryYaw_;
+    // Flyer motion (setFlyerMotion): per flyer (side << 16 | index) its motion state; the render clock it runs on
+    // (seconds, stands still while the game is paused) and the game clock it last saw.
+    struct FlyerEntry {
+        FlyerMotion m;
+        int type = -1;
+        std::uint32_t frame = 0;
+    };
+    std::unordered_map<std::uint32_t, FlyerEntry> flyers_;
+    bool flyerMotionOn_ = false;
+    bool flyRunning_ = true;
+    double flyClock_ = 0;
+    std::uint32_t flyFrame_ = 0;
     bool animOff_ = false;        // D2K_ANIM_OFF=1: rest poses only (measurements)
     std::unordered_map<std::uint64_t, std::vector<float>> poseCache_;  // (model, anim, time) -> palette
     std::unordered_map<std::uint64_t, int> frameSlots_;                // this frame: key -> first entry

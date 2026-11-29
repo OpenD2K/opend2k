@@ -1,4 +1,8 @@
 #include "platform/app.hpp"
+#include "platform/mp_start.hpp"
+#include "platform/net_game.hpp"
+#include "platform/mp_downloads.hpp"
+#include "platform/mp_files.hpp"
 #include "platform/user_data.hpp"
 #include "formats/utf8_bom.hpp"
 #include "platform/preset_previews.hpp"
@@ -13,8 +17,11 @@
 #include "formats/io.hpp"
 #include "platform/audio.hpp"
 #include "platform/data_dir.hpp"
+#include "platform/frame_pacing.hpp"
+#include "platform/cd_import.hpp"
 #include "platform/installer_import.hpp"
 #include "platform/language.hpp"
+#include "platform/log_file.hpp"
 #include "platform/menu.hpp"
 #include "platform/movies.hpp"
 #include "platform/game_options.hpp"
@@ -32,6 +39,7 @@
 #include "render/text.hpp"
 #include "render3d/gpu.hpp"
 
+#include <ctime>
 #include <cstring>
 #include <algorithm>
 #include <cstdio>
@@ -40,6 +48,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <sstream>
 #include <string>
 #include <filesystem>
 #include <utility>
@@ -67,12 +76,25 @@ void logMapSummary(const GameData& g) {
 }  // namespace
 
 App::App(Options opt) : opt_(std::move(opt)) {
+    if (!opt_.userDir.empty()) platform::setUserDir(opt_.userDir);  // before anything asks for prefPath()
     // Test / one-frame / recording runs never move a pre-0.0.3 user folder (user_data.hpp).
     if (opt_.smoke || !opt_.menuScreenshot.empty() || opt_.simtest || opt_.soundTest || !opt_.renderPreviews.empty() ||
-        !opt_.screenshot.empty() || !opt_.recordDir.empty())
+        !opt_.screenshot.empty() || !opt_.recordDir.empty() || !opt_.coopTable.empty())
         platform::migrationAllowed() = false;
     settings_ = Settings::load();
-    persist_ = !opt_.smoke && opt_.menuScreenshot.empty() && !opt_.simtest && !opt_.soundTest && opt_.renderPreviews.empty();
+    persist_ = !opt_.smoke && opt_.menuScreenshot.empty() && !opt_.simtest && !opt_.soundTest && opt_.renderPreviews.empty() && opt_.coopTable.empty();
+    // opend2k.log next to settings.ini (log_file.hpp): normal runs only, never one-frame / test / recording runs.
+    if (persist_ && opt_.screenshot.empty() && opt_.recordDir.empty() && !std::getenv("D2K_NO_LOG_FILE")) {
+        std::string header = std::string("OpenD2K ") + appVersion() + " on " + SDL_GetPlatform() + ", SDL " +
+                             std::to_string(SDL_MAJOR_VERSION) + "." + std::to_string(SDL_MINOR_VERSION) + "." +
+                             std::to_string(SDL_MICRO_VERSION);
+        const std::time_t now = std::time(nullptr);
+        char ts[32] = "";
+        if (const std::tm* lt = std::localtime(&now)) std::strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", lt);
+        header += std::string("\nStarted ") + ts + "\nUser data: " + prefPath() + "\nCommand line:";
+        for (const std::string& a : opt_.rawArgs) header += " " + a;
+        startLogFile(prefPath(), header + "\n");
+    }
     // --render-previews: exactly one art pack (--preview-pack, else the installed opend2k-redesign) is
     // visible, from a temporary folder holding a link to it, so the Art row's values are "original",
     // "upscaled" and that pack - what a player with the released pack sees.
@@ -113,6 +135,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
         SDL_Log("Device %s: %s profile", deviceModel().c_str(), settings_.deviceProfile.c_str());
     }
     if (!opt_.savesDir.empty()) setSavesDirOverride(opt_.savesDir);
+    if (!opt_.mpDownloads.empty()) setMpDownloadsRoot(opt_.mpDownloads);
     // Art pack download (platform/artpack_download.hpp): URL / folder overrides; one-frame runs
     // never check for updates on their own (only with an explicit --artpack-manifest).
     if (!opt_.artpackDir.empty()) render::ArtPack::setUserDirOverride(opt_.artpackDir);
@@ -127,6 +150,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.graphics.empty())
         settings_.graphics = Settings::parseGraphics(opt_.graphics);
     if (!opt_.models3d.empty()) settings_.models3d = Settings::models3dFrom(opt_.models3d);
+    if (!opt_.infantry3d.empty()) settings_.infantry3d = Settings::infantry3dFrom(opt_.infantry3d);
     if (!opt_.modelPack.empty()) settings_.modelPack = opt_.modelPack;
     if (!opt_.terrain3d.empty()) settings_.terrain3d = Settings::terrain3dFrom(opt_.terrain3d);
     if (!opt_.terrain2d.empty()) settings_.terrain2d = Settings::terrain2dFrom(opt_.terrain2d);
@@ -136,6 +160,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.dustHaze.empty()) settings_.dustHaze = opt_.dustHaze != "off" && opt_.dustHaze != "0";
     if (!opt_.groundDust.empty()) settings_.groundDust = opt_.groundDust != "off" && opt_.groundDust != "0";
     if (!opt_.aerialHaze.empty()) settings_.aerialHaze = opt_.aerialHaze != "off" && opt_.aerialHaze != "0";
+    if (!opt_.sandDrift.empty()) settings_.sandDrift = opt_.sandDrift != "off" && opt_.sandDrift != "0";
     if (!opt_.mapSurroundings.empty()) {
         settings_.mapSurroundings = opt_.mapSurroundings != "off" && opt_.mapSurroundings != "0";
         if (opt_.mapSurroundings == "full") settings_.mapSurroundingsFull = true;
@@ -143,6 +168,10 @@ App::App(Options opt) : opt_(std::move(opt)) {
     }
     if (!opt_.naturalGrade.empty()) settings_.naturalGrade = opt_.naturalGrade != "off" && opt_.naturalGrade != "0";
     if (!opt_.vehicleWrecks.empty()) settings_.vehicleWrecks = opt_.vehicleWrecks != "off" && opt_.vehicleWrecks != "0";
+    if (!opt_.headlights.empty()) {  // development only (Natural is hidden in 0.0.4)
+        settings_.headlights = Settings::headlightsFrom(opt_.headlights);
+        settings_.headlightsNaturalDev = settings_.headlights == Settings::Headlights::Natural;
+    }
     if (!opt_.photoTerrain.empty()) settings_.photoTerrain = opt_.photoTerrain != "off" && opt_.photoTerrain != "0";
     if (!opt_.ambientOcclusion.empty()) settings_.ambientOcclusion = opt_.ambientOcclusion != "off" && opt_.ambientOcclusion != "0";
     if (opt_.gameSpeed >= 0) settings_.gameSpeed = std::clamp(opt_.gameSpeed, Settings::kMinGameSpeed, Settings::kMaxGameSpeed);
@@ -182,6 +211,11 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.controls.empty())
         settings_.controls = opt_.controls == "modern" ? Settings::Controls::Modern : Settings::Controls::Original;
     if (!opt_.attackMove.empty()) settings_.attackMove = onOff(opt_.attackMove);
+    if (!opt_.mpServer.empty()) settings_.mpServers = opt_.mpServer;  // --server: the Internet tab's servers too
+    if (!opt_.minimapNav.empty()) settings_.minimapNav = opt_.minimapNav == "auto" ? Settings::MinimapNav::Auto : opt_.minimapNav == "navigate" || onOff(opt_.minimapNav) ? Settings::MinimapNav::Navigate : Settings::MinimapNav::Original;
+    if (!opt_.wildlife.empty()) settings_.wildlife = onOff(opt_.wildlife);
+    if (opt_.tacticalPause) settings_.tacticalPause = true;
+    if (!opt_.upgradeReminder.empty()) settings_.upgradeReminder = onOff(opt_.upgradeReminder);
     if (!opt_.smoothCamera.empty()) settings_.smoothCamera = onOff(opt_.smoothCamera);
     if (!opt_.smoothDriving.empty()) settings_.smoothDriving = onOff(opt_.smoothDriving);
     if (!opt_.buildingPlacement.empty()) settings_.buildingPlacement = Settings::buildingPlacementFrom(opt_.buildingPlacement);
@@ -198,12 +232,18 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.moviesLanguage.empty()) settings_.languageMovies = opt_.moviesLanguage;
     if (!opt_.translationDir.empty()) settings_.translationDir = opt_.translationDir;
     if (!opt_.aiVoicesDir.empty()) settings_.aiVoicesDir = opt_.aiVoicesDir;
-    if (!opt_.ruText.empty()) settings_.russianTextFixes = opt_.ruText != "fargus";
+    if (formats::lang::ruTextFromCode(opt_.ruText)) settings_.russianText = opt_.ruText;
     if (!opt_.ps1Image.empty() && !persist_) settings_.ps1Image = opt_.ps1Image;
+    if (!opt_.infantryScale.empty()) settings_.infantryScale = Settings::infantryScaleFrom(opt_.infantryScale);
+    else if (!persist_) settings_.infantryScale = 100;
     if (!opt_.panelTransparency.empty()) settings_.panelTransparency = Settings::panelTransparencyFrom(opt_.panelTransparency);
     else if (!persist_) settings_.panelTransparency = Settings::PanelTransparency::Off;
     if (!opt_.shroud.empty()) settings_.shroud = opt_.shroud == "classic" ? Settings::Shroud::Classic : Settings::Shroud::Soft;
     else if (!persist_) settings_.shroud = settings_.effects == Settings::Effects::Modern ? Settings::Shroud::Soft : Settings::Shroud::Classic;
+    if (!opt_.shroudLook.empty()) settings_.shroudLook = opt_.shroudLook == "sandstorm" ? Settings::ShroudLook::Sandstorm : Settings::ShroudLook::Black;
+    else if (!persist_) settings_.shroudLook = Settings::ShroudLook::Black;  // (one-frame runs: reproducible)
+    if (!opt_.stormLightning.empty()) settings_.stormLightning = opt_.stormLightning != "off" && opt_.stormLightning != "0";
+    else if (!persist_) settings_.stormLightning = true;
     // Graphics: 3D draws every object from the OpenD2K 3D art pack (never the original sprites): without
     // one installed, a saved or --graphics 3d choice runs as Enhanced.
     if (settings_.threeD() && !Settings::modelPackInstalled()) {
@@ -232,8 +272,332 @@ App::~App() {
     shutdownVideo();
 }
 
+namespace {
+// settings.ini text without the fields that change on their own (the day / night phase, the last zoom).
+std::string stableSettingsText(const Settings& st) {
+    std::ostringstream o;
+    st.write(o);
+    std::istringstream in(o.str());
+    std::string line, out;
+    while (std::getline(in, line))
+        if (line.rfind("cyclePhase=", 0) != 0 && line.rfind("lastZoom=", 0) != 0) out += line + "\n";
+    return out;
+}
+}  // namespace
+
 void App::persistSettings() {
+    if (persist_ && safeMode_) {
+        // Safe start: the saved settings stay as they were until the player changes something.
+        if (stableSettingsText(settings_) == safeBaseline_) return;
+        safeMode_ = false;  // changed: from now on the settings are the player's again
+    }
     if (persist_ && !settings_.save()) SDL_Log("Could not save settings to %s", Settings::path().c_str());
+}
+
+// ---- safe start mode (issue #7) ----------------------------------------------------------------------------------------
+
+void App::startMarker(bool on) {
+    const std::string dir = prefPath();
+    if (dir.empty()) return;
+    const std::filesystem::path f = std::filesystem::path(dir) / "starting.marker";
+    std::error_code ec;
+    if (on) {
+        std::ofstream o(f, std::ios::trunc);
+        o << "OpenD2K is starting; this file is removed once the window has drawn for a few seconds.\n";
+        // The Graphics API in use (once the device exists): a start that does not finish makes the next one try
+        // the other (decideSafeMode).
+        if (SDL_GPUDevice* dev = renderer_ ? render3d::gpuDeviceOf(renderer_) : nullptr)
+            if (const char* d = SDL_GetGPUDeviceDriver(dev)) o << "driver=" << d << "\n";
+        markerActive_ = true;
+        markerSinceNs_ = 0;
+    } else if (markerActive_) {
+        std::filesystem::remove(f, ec);
+        markerActive_ = false;
+    }
+}
+
+// Right after SDL_Init(video), before the window and the GPU device exist.
+void App::decideSafeMode() {
+    if (!persist_ || !opt_.screenshot.empty() || !opt_.recordDir.empty() || kTouchPlatform) return;
+    const std::string dir = prefPath();
+    std::error_code ec;
+    const bool leftover = !dir.empty() && std::filesystem::exists(std::filesystem::path(dir) / "starting.marker", ec);
+    SDL_PumpEvents();
+    const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    if (opt_.safeMode) safeReason_ = "--safe-mode";
+    else if (shift) safeReason_ = "Shift held at start";
+    else if (leftover) safeReason_ = "the last start did not finish";
+#ifdef _WIN32
+    // A start that did not finish: the next tries the other Graphics API than the one it died on (issue #7: an AMD
+    // driver crashed in Vulkan fullscreen) - for this start only; settings.ini keeps its choice.
+    if (leftover && !opt_.safeMode && !std::getenv("SDL_GPU_DRIVER")) {
+        std::ifstream in(std::filesystem::path(dir) / "starting.marker");
+        std::string line;
+        while (std::getline(in, line))
+            if (line.rfind("driver=", 0) == 0) {
+                const std::string d = line.substr(7);
+                safeDriver_ = d == "vulkan" ? "direct3d12" : d == "direct3d12" ? "vulkan" : "";
+            }
+    }
+#endif
+    if (!safeReason_.empty()) {
+        SDL_Log("Safe mode (%s): windowed, Graphics API %s, no 3D / HDR output, render scale 100%%; settings.ini stays as saved "
+                "until something is changed",
+                safeReason_.c_str(), safeDriver_.empty() ? "auto" : (safeDriver_ + " (the last start used the other)").c_str());
+        settings_.fullscreen = false;
+        settings_.gpuDriver = "auto";
+        settings_.fullscreenScale = 100;
+        settings_.hdrOutput = false;
+        if (settings_.threeD()) settings_.graphics = Settings::Graphics::Enhanced;  // (no 3D)
+        safeMode_ = true;
+        safeBaseline_ = stableSettingsText(settings_);
+    }
+    startMarker(true);
+}
+
+// SDL's GPU renderer (3.4) draws into its own backbuffer and re-creates it at the swapchain's new size only in
+// SDL_RenderPresent. In the frame after a window size change (a fullscreen switch above all) the renderer already
+// reports the new output size, so every draw sets a viewport / scissor bigger than the old backbuffer - SDL_gpu's
+// debug mode asserts ("Viewport size exceeds current render target dimensions", stack: a mid-frame
+// SDL_UpdateTexture flushing the queue); without it the oversized scissor goes to the driver, undefined in Vulkan:
+// NVIDIA shrugs it off, the AMD / Intel (Mesa) drivers of issues #3 / #7 froze on the next frames and crashed.
+// So the first thing after a size change is one present of a cleared frame - no draw, no viewport (a clear is the
+// render pass's load op), the logical presentation (render scale) off for it - which brings the backbuffer to the
+// swapchain's size before anything is drawn.
+// Called before each frame draws (the main loop, beginFrame - the loading screens too): a change of the window's
+// pixel size since the backbuffer was last made / flushed.
+void App::flushAfterResize() {
+    if (!renderer_ || !window_ || kTouchPlatform || !render3d::gpuDeviceOf(renderer_)) return;  // (others: no backbuffer)
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    if (pw <= 0 || ph <= 0 || (pw == backbufferW_ && ph == backbufferH_)) return;
+    backbufferW_ = pw, backbufferH_ = ph;
+    SDL_Texture* prev = SDL_GetRenderTarget(renderer_);
+    SDL_SetRenderTarget(renderer_, nullptr);
+    if (appliedScale_ < 1.0f) {
+        SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        appliedScale_ = 1.0f;  // applyRenderScale sets it again right after
+        appliedOutW_ = appliedOutH_ = 0;
+        renderScaleFactor() = 1.0f;
+    }
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+    SDL_RenderClear(renderer_);
+    SDL_RenderPresent(renderer_);
+    SDL_SetRenderTarget(renderer_, prev);
+    int w = 0, h = 0;
+    SDL_GetRenderOutputSize(renderer_, &w, &h);
+    SDL_Log("Window: size changed - one blank present so the GPU renderer's backbuffer is %dx%d before drawing", w, h);
+}
+
+// Settings::fullscreenScale: in fullscreen the whole drawing is at that share of the output's pixels and scaled up with
+// linear filtering (an SDL logical presentation: every texture / render target the game makes follows the smaller size).
+// Checked every frame: the output size changes a moment after a fullscreen switch.
+void App::applyRenderScale() {
+    if (!window_ || !renderer_ || kTouchPlatform) return;
+    float want = 1.0f;
+    const bool full = settings_.fullscreen && persist_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN);
+    if (full && settings_.fullscreenScale < 100) want = float(settings_.fullscreenScale) / 100.0f;
+    if (const char* f = std::getenv("D2K_FORCE_RENDER_SCALE")) want = std::clamp(float(std::atof(f)) / 100.0f, 0.25f, 1.0f);  // tests
+    int ow = 0, oh = 0;
+    SDL_GetRenderOutputSize(renderer_, &ow, &oh);
+    if (want == appliedScale_ && ow == appliedOutW_ && oh == appliedOutH_) return;
+    appliedOutW_ = ow;
+    appliedOutH_ = oh;
+    if (want != appliedScale_) SDL_Log("Render scale %.0f%% (was %.0f%%), drawable %dx%d", double(want * 100), double(appliedScale_ * 100), ow, oh);
+    appliedScale_ = want;
+    renderScaleFactor() = want;
+    if (want >= 1.0f) {
+        SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    } else {
+        const int lw = std::max(1, int(std::lround(float(ow) * want))), lh = std::max(1, int(std::lround(float(oh) * want)));
+        if (!SDL_SetRenderLogicalPresentation(renderer_, lw, lh, SDL_LOGICAL_PRESENTATION_STRETCH)) {
+            SDL_Log("Render scale: logical presentation failed (%s) - full resolution", SDL_GetError());
+            renderScaleFactor() = appliedScale_ = 1.0f;
+            SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        } else {
+            int cw = 0, ch = 0;
+            SDL_GetCurrentRenderOutputSize(renderer_, &cw, &ch);
+            SDL_Log("Render scale: drawing %dx%d (renderer reports %dx%d), scaled up to %dx%d", lw, lh, cw, ch, ow, oh);
+        }
+    }
+}
+
+void App::setFullscreen(bool on) {
+    settings_.fullscreen = on;
+    if (window_) SDL_SetWindowFullscreen(window_, on);
+    persistSettings();
+}
+
+bool App::handleFullscreenShortcut(const SDL_Event& e) {
+    if constexpr (kTouchPlatform) {
+        return false;  // iPad / Android: always full screen, no shortcut
+    } else {
+#ifdef __APPLE__
+        // The window went in / out of fullscreen by SDL's Window menu (Ctrl+Cmd+F), the green button or our own
+        // call: the setting follows, so it is saved and the Options toggle shows it.
+        if (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+            macFsEventSeen_ = true;
+            const bool on = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+            if (settings_.fullscreen != on) {
+                settings_.fullscreen = on;
+                persistSettings();
+            }
+            return false;
+        }
+#endif
+        if (e.type != SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP) return false;
+        const SDL_Keymod mod = e.key.mod;
+        const bool enter = e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER;
+        const bool altEnter = enter && (mod & SDL_KMOD_ALT) && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_SHIFT));
+#ifdef __APPLE__
+        const bool ctrlCmdF = e.key.key == SDLK_F && (mod & SDL_KMOD_CTRL) && (mod & SDL_KMOD_GUI) &&
+                              !(mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT));
+#else
+        const bool ctrlCmdF = false;
+#endif
+        if (!altEnter && !ctrlCmdF) return false;
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+            // Ctrl+Cmd+F is also SDL's Window menu shortcut on macOS: when the menu took it, its fullscreen event
+            // comes in the same batch - applied after the batch only when none came (no double toggle).
+            if (ctrlCmdF) macFsRequest_ = true;
+            else setFullscreen(!settings_.fullscreen);
+        }
+        return true;  // the release (and repeats) too: no game hotkey sees the shortcut
+    }
+}
+
+void App::finishFullscreenShortcut() {
+    if (macFsRequest_ && !macFsEventSeen_) setFullscreen(!settings_.fullscreen);
+    macFsRequest_ = macFsEventSeen_ = false;
+}
+
+// --- networked multiplayer (docs/multiplayer.md Phase B) ------------------------------------
+
+bool App::netConnectStart(std::string& error) {
+    const std::uint64_t rules = mpRulesHash(dataDir_);
+    if (opt_.mpHost) {
+        // The command-line host: a lobby that starts by itself once --players N are here (joiners are ready at once).
+        net::LobbySettings set = lobbySettingsFrom(opt_, settings_, dataDir_);
+        net::LobbyPlayer me;
+        me.name = !opt_.mpName.empty() ? opt_.mpName : settings_.playerName.empty() ? std::string("Host") : settings_.playerName;
+        me.house = settings_.skirmishHouse;
+        me.color = settings_.skirmishColour & 7;
+        me.customRgb = std::uint32_t(settings_.customColour);
+        netConnect_ = hostFromOptions(opt_, settings_, set, me, rules, error);
+        if (netConnect_) {
+            netConnect_->attachContent(dataDir_);
+            net::LobbyHost& lh = *netConnect_->lobbyHost();
+            if (!opt_.mpLoad.empty() && !netConnect_->hostLoad(opt_.mpLoad, error)) {
+                netConnect_.reset();
+                error = "cannot load " + opt_.mpLoad + ": " + error;
+                return false;
+            }
+            for (int a = 0; a < opt_.skirmishAi && opt_.mpLoad.empty(); ++a) lh.addComputer();
+            lh.autoStart = std::clamp(opt_.mpPlayers, 2, 8);
+            lh.autoSeed = opt_.seed ? opt_.seed : static_cast<std::uint32_t>(std::time(nullptr) ^ (SDL_GetTicks() << 8));
+            lh.autoDataHash = mpDataHash(dataDir_, net::startFromLobby(lh.state(), 1));
+        }
+    } else {
+        const std::string name = !opt_.mpName.empty() ? opt_.mpName : settings_.playerName.empty() ? std::string("Player") : settings_.playerName;
+        netConnect_ = joinFromOptions(opt_, settings_, name, rules, SDL_GetTicks(), error);
+        if (netConnect_) {
+            netConnect_->attachContent(dataDir_);
+            netConnect_->lobbyClient()->autoReady = true;
+        }
+    }
+    if (netConnect_)
+        for (const std::string& l : netConnect_->statusLines()) SDL_Log("Multiplayer: %s", l.c_str());
+    return netConnect_ != nullptr;
+}
+
+void App::netConnectFrame() {
+    const std::uint64_t now = SDL_GetTicks();
+    netConnect_->poll(now);
+    auto giveUp = [&](const std::string& why) {
+        SDL_Log("Multiplayer: %s", why.c_str());
+        netConnect_.reset();
+        menu_->open(MenuPage::Main);
+        menu_->showNotice(why);
+    };
+    if (netConnect_->failed()) return giveUp(netConnect_->error());
+    if (netConnect_->started()) {
+        const game::MpStart mp = netConnect_->start();
+        if (!netConnect_->isHost() && mpDataHash(dataDir_, mp) != mp.dataHash) {
+            const std::string why = "Map / data mismatch: " + gameStartOf(mp).map + " or its mission file differs from the host's";
+            netConnect_->abort(why);
+            return giveUp(why);
+        }
+        GameStart gs = gameStartOf(mp);
+        gs.mpSavePath = netConnect_->savePath();  // a resumed save: this machine's copy
+        if (!startGame(gs)) {
+            if (netConnect_) {
+                if (!netConnect_->isHost()) netConnect_->abort("could not start: " + startError_);
+                giveUp("Could not start the network game: " + startError_);
+            }
+        }
+        return;
+    }
+    static std::vector<std::string> lastLines;
+    const auto lines = netConnect_->statusLines();
+    if (lines != lastLines) {
+        for (std::size_t i = 0; i < lines.size(); ++i)
+            if (i >= lastLines.size() || lines[i] != lastLines[i]) SDL_Log("Multiplayer: %s", lines[i].c_str());
+        lastLines = lines;
+    }
+    int w = 0, h = 0;
+    d2k::platform::currentRenderOutputSize(renderer_, &w, &h);
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+    SDL_RenderClear(renderer_);
+    ui_->gradient({0, 0, float(w), float(h)}, Colour{26, 18, 10, 255}, Colour{0, 0, 0, 255});
+    const float s = h >= 1100 ? 2.f : 1.f;
+    float y = h * 0.3f;
+    ui_->text("Multiplayer (LAN / IP)", w / 2.0f, y, theme::kTitle, 2 * s, Align::Centre);
+    y += ui_->textHeight(2 * s) + 16 * s;
+    for (const std::string& l : lines) {
+        ui_->text(l, w / 2.0f, y, theme::kDim, s, Align::Centre);
+        y += ui_->textHeight(s) + 6 * s;
+    }
+}
+
+int App::runMpHeadlessMode() {
+    const std::string dir = discoverDataDir(opt_.dataDir, settings_.dataDir);
+    if (dir.empty()) {
+        std::printf("MP-RESULT status=error error=\"no Dune 2000 data folder found (use --data DIR)\"\n");
+        return 1;
+    }
+    applyLanguage(settings_, dir, opt_.ps1Image, appMoviesDir(opt_.gameDataRoot));
+    Settings lobby;  // headless: the default lobby values (reproducible), --mp-rules / --seed on top
+    lobby.dataDir = dir;
+    // D2K_MP_REPORT_DIR: where a desync report goes (tests keep it out of the user folder).
+    const char* rd = std::getenv("D2K_MP_REPORT_DIR");
+    return runMpHeadless(opt_, lobby, dir, rd && *rd ? std::string(rd) : prefPath() + "desync");
+}
+
+// --replay FILE --replay-verify: plays the replay headless from its start and compares every recorded sync hash
+// and the final one (docs/multiplayer.md "Replays"). Prints REPLAY-RESULT; 0 = reproduced.
+int App::runReplayVerify() {
+    const std::string dir = discoverDataDir(opt_.dataDir, settings_.dataDir);
+    auto fail = [](const std::string& why) {
+        std::printf("REPLAY-RESULT status=error error=\"%s\"\n", why.c_str());
+        std::fflush(stdout);
+        return 1;
+    };
+    if (dir.empty()) return fail("no Dune 2000 data folder found (use --data DIR)");
+    try {
+        const game::Replay r = readReplayFile(opt_.replay);
+        GameStart st = gameStartOf(r.start);
+        const GameData g = loadGameData(dir, st);
+        auto w = makeMpWorld(g, r.start);
+        if (!r.startWorld.empty()) game::loadWorldState(*w, r.startWorld, r.startWorldVersion);
+        const game::ReplayCheck c = game::verifyReplay(*w, r);
+        std::printf("REPLAY-RESULT status=%s ticks=%u hash=%016llx recorded=%016llx checks=%d mismatches=%d first_mismatch=%u orders=%zu\n",
+                    c.ok ? "ok" : "mismatch", c.ticks, static_cast<unsigned long long>(c.finalHash), static_cast<unsigned long long>(r.endHash),
+                    c.checks, c.mismatches, c.firstMismatch, r.orders.size());
+        std::fflush(stdout);
+        return c.ok ? 0 : 2;
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    }
 }
 
 int App::runSimTest() {
@@ -247,6 +611,17 @@ int App::runSimTest() {
     start.map = opt_.map;
     start.tileset = opt_.tileset;
     start.movement = opt_.movement;
+    if (opt_.mpSelftest) {  // --mp-selftest: a multiplayer map (default 4PLAY1), 2 humans + 1 AI
+        if (start.map == Options::kDefaultMap) start.map = "4PLAY1.MAP";
+        start.skirmish = true;
+        start.sk.aiPlayers = 1;
+        start.sk.techLevel = 7;
+        start.sk.crates = true;
+        Settings host;  // defaults, never this machine's settings.ini
+        host.rallyPoints = true;
+        host.unlimitedOrders = true;
+        start.mp = hotSeatStart(start, {0, 1}, host, 12345);
+    }
     GameData g;
     try {
         g = loadGameData(dir, start);
@@ -255,6 +630,21 @@ int App::runSimTest() {
         return 1;
     }
     logMapSummary(g);
+    if (opt_.mpSelftest) return platform::runMpSelfTest(g);
+    if (opt_.balanceProbe) {  // --balance-probe (sim_test.hpp)
+        ProbeOptions p;
+        if (opt_.ticks > 0) p.ticks = opt_.ticks;
+        p.pilot = opt_.pilot == "ai" ? ProbeOptions::Ai : opt_.pilot == "rush" ? ProbeOptions::Rush
+                  : opt_.pilot == "hold" ? ProbeOptions::Hold : opt_.pilot == "build" ? ProbeOptions::Build : ProbeOptions::Idle;
+        if (opt_.difficulty >= 0) p.difficulty = opt_.difficulty;
+        p.seed = opt_.seed;
+        p.pilotFrom = opt_.pilotFrom;
+        p.assaultFrom = opt_.assaultFrom;
+        p.strikeSide = opt_.strikeSide;
+        p.strikeFrom = opt_.strikeFrom;
+        p.buildLimit = opt_.buildLimit;
+        return platform::runBalanceProbe(g, p);
+    }
     return platform::runSimTest(g);
 }
 
@@ -305,6 +695,7 @@ bool App::initVideo() {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
+    decideSafeMode();  // (may window the start and drop 3D / HDR output / a forced Graphics API; writes the start marker)
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
     if (settings_.fullscreen && persist_) flags |= SDL_WINDOW_FULLSCREEN;
     // One-frame / recording runs (--screenshot, --record, --smoke, --menu-screenshot, --simtest):
@@ -324,7 +715,9 @@ bool App::initVideo() {
     // (Direct3D 12 - the Graphics API setting or SDL_GPU_DRIVER: no extended-range output; its start-up
     // sequence - a window one pixel short, then resized - crashes there. render3d::gpuHdrOk.)
     const char* envDrv = std::getenv("SDL_GPU_DRIVER");
-    const bool d3d12Wanted = envDrv ? std::strcmp(envDrv, "direct3d12") == 0 : persist_ && settings_.gpuDriver == "direct3d12";
+    // (Auto = Vulkan first on Windows - render3d/gpu.cpp - so only an explicit choice / the safe mode's switch.)
+    const bool d3d12Wanted = envDrv ? std::strcmp(envDrv, "direct3d12") == 0
+                                    : safeDriver_ == "direct3d12" || (persist_ && settings_.gpuDriver == "direct3d12");
     // (A hidden window - one-frame runs: screenshots, tests - never acquires a swapchain image, so the GPU
     // renderer's backbuffer would keep the one-pixel-short size while the output reports the full size:
     // viewport / scissor past the backbuffer, SDL asserts, Vulkan loses the device. Nothing to show there.)
@@ -335,8 +728,10 @@ bool App::initVideo() {
     // Windows: Options > Graphics > Graphics API (Settings::gpuDriver) for this start; the SDL_GPU_DRIVER
     // environment variable still wins. Auto = Vulkan first, then Direct3D 12 (render3d/gpu.cpp).
 #ifdef _WIN32
-    if (persist_ && settings_.gpuDriver != "auto" && !std::getenv("SDL_GPU_DRIVER"))
-        SDL_SetHint(SDL_HINT_GPU_DRIVER, settings_.gpuDriver.c_str());
+    if (!std::getenv("SDL_GPU_DRIVER")) {
+        if (!safeDriver_.empty()) SDL_SetHint(SDL_HINT_GPU_DRIVER, safeDriver_.c_str());
+        else if (persist_ && settings_.gpuDriver != "auto") SDL_SetHint(SDL_HINT_GPU_DRIVER, settings_.gpuDriver.c_str());
+    }
 #endif
     // The SDL GPU renderer when available: the 3D mode shares its device (render3d/gpu.hpp).
     if (!render3d::createWindowAndRenderer(D2K_APP_TITLE, winW, wantHdr ? winH - 1 : winH, flags, &window_, &renderer_)) {
@@ -344,11 +739,13 @@ bool App::initVideo() {
         SDL_Quit();
         return false;
     }
+    SDL_GetWindowSizeInPixels(window_, &backbufferW_, &backbufferH_);  // (the GPU renderer made its backbuffer at this size)
     SDL_SetWindowMinimumSize(window_, std::min(800, winW), std::min(500, winH - 1));
     {
         SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_);
         setActiveGpuDriver(dev ? SDL_GetGPUDeviceDriver(dev) : "");  // (the Graphics API row's label)
     }
+    if (markerActive_) startMarker(true);  // (again: now with the Graphics API in use)
 #if !defined(__APPLE__) && !defined(__ANDROID__)
     {  // The window icon (title bar, task bar; tools/make_icons.py). macOS / iOS / Android: the bundle's icon.
         static const unsigned char kIcon[] = {
@@ -376,6 +773,7 @@ bool App::initVideo() {
     setHdrOutputStart(settings_.hdrOutput, hdrExtended_);
     updateHdrHeadroom(true);
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    applyRenderScale();
     {
         int ww = 0, wh = 0, ow = 0, oh = 0;
         SDL_GetWindowSize(window_, &ww, &wh);
@@ -433,6 +831,16 @@ bool App::edrDisplay(bool log) {
     if (e && std::strcmp(e, "off") == 0) return false;
     const float h = potentialEdrHeadroom(window_);
     const SDL_DisplayID d = SDL_GetDisplayForWindow(window_);
+#if !defined(__APPLE__)
+    // Windows / Linux: an extended-range swapchain only while the desktop really runs in HDR (SDL's window property);
+    // on an SDR desktop it brought nothing but a second swapchain format to recreate on every fullscreen switch (the
+    // Vulkan crashes of issues #3 / #7).
+    {
+        const bool on = SDL_GetBooleanProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
+        if (log) SDL_Log("HDR output: %s - the desktop is %s", SDL_GetDisplayName(d) ? SDL_GetDisplayName(d) : "?", on ? "in HDR mode" : "SDR (SDR swapchain)");
+        return on;
+    }
+#endif
     if (log || h >= 0)
         SDL_Log("HDR output: %s - potential EDR headroom %.2f%s", SDL_GetDisplayName(d) ? SDL_GetDisplayName(d) : "?", double(h),
                 h >= 0 && h <= 1.0f ? " (an SDR display: SDR swapchain)" : "");
@@ -478,6 +886,7 @@ render::DisplayAdjust App::displayAdjust() const {
 // The frame's target: the canvas (half float, sRGB-coded values; EDR: kept above 1) or the window.
 // SDR uses the canvas only while a display adjustment is set (presentFrame applies it).
 void App::beginFrame() {
+    flushAfterResize();  // (a no-op unless the window's size changed; the main loop calls it before the render scale)
     frameResolved_ = false;
     canvasFrame_ = hdrExtended_;
     if (!canvasFrame_ && !displayAdjust().identity()) {
@@ -493,7 +902,7 @@ void App::beginFrame() {
         return;
     }
     int w = 0, h = 0;
-    SDL_GetRenderOutputSize(renderer_, &w, &h);
+    scaledOutputSize(renderer_, w, h);  // (the logical presentation's size at a fullscreen render scale)
     float cw = 0, ch = 0;
     if (canvas_) SDL_GetTextureSize(canvas_, &cw, &ch);
     if (!canvas_ || int(cw) != w || int(ch) != h) {
@@ -515,7 +924,7 @@ void App::resolveFrame() {
         SDL_SetRenderViewport(renderer_, nullptr);
         SDL_SetRenderClipRect(renderer_, nullptr);
         int w = 0, h = 0;
-        SDL_GetRenderOutputSize(renderer_, &w, &h);
+        scaledOutputSize(renderer_, w, h);
         hdrOut_->presentCanvas(canvas_, SDL_FRect{0, 0, float(w), float(h)}, hdrExtended_, displayAdjust());
     } else if (SDL_GetRenderTarget(renderer_)) {
         SDL_SetRenderTarget(renderer_, nullptr);
@@ -526,6 +935,10 @@ void App::resolveFrame() {
 void App::presentFrame() {
     resolveFrame();
     SDL_RenderPresent(renderer_);
+    if (markerActive_) {  // the start survived: ~5 s of frames drawn (safe start mode marker)
+        if (markerSinceNs_ == 0) markerSinceNs_ = SDL_GetTicksNS();
+        else if (presents_ >= 30 && SDL_GetTicksNS() - markerSinceNs_ > 5000000000ull) startMarker(false);
+    }
     if (++presents_ == 10) {  // the swapchain as SDL_gpu set it up (drawables, display sync, format)
         if (const std::string info = metalLayerInfo(window_); !info.empty()) SDL_Log("Swapchain: %s", info.c_str());
     }
@@ -572,7 +985,10 @@ void App::applySync() {
     const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(disp);
     SDL_Log("Display: %s at %.0f Hz, VSync %s (%d), frame limit %s", SDL_GetDisplayName(disp) ? SDL_GetDisplayName(disp) : "?",
             dm ? double(dm->refresh_rate) : 0.0, Settings::vsyncName(settings_.vsync), now,
-            settings_.fpsLimit > 0 ? std::to_string(settings_.fpsLimit).c_str() : "none");
+            settings_.fpsLimit > 0 ? std::to_string(settings_.fpsLimit).c_str() : settings_.fpsLimit == 0 ? "unlimited" : "display refresh");
+    SDL_Log("Present: renderer %s, VSync %s, frame cap: %s (menus/pause/unfocused 30, minimized 10)",
+            SDL_GetRendererName(renderer_) ? SDL_GetRendererName(renderer_) : "?", vsync_ ? "effective" : "not effective",
+            framePaceName(framePace(settings_.fpsLimit, vsync_, dm ? dm->refresh_rate : 0.0f).why));
     if (hdrExtended_) setHdrSwapchain(true);  // SDL_SetRenderVSync may have reset it to SDR
 }
 
@@ -616,6 +1032,7 @@ void App::enterBackground(bool bg) {
 }
 
 void App::shutdownVideo() {
+    startMarker(false);  // a clean exit
     if (window_) SDL_RemoveEventWatch(&App::appEventWatch, this);
     hdrOut_.reset();
     if (canvas_) SDL_DestroyTexture(canvas_);
@@ -705,7 +1122,7 @@ bool App::loadData(const std::string& dir) {
 void App::drawLoading(const std::string& what) {
     beginFrame();
     int w = 0, h = 0;
-    SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
+    d2k::platform::currentRenderOutputSize(renderer_, &w, &h);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
     ui_->gradient({0, 0, float(w), float(h)}, Colour{26, 18, 10, 255}, Colour{0, 0, 0, 255});
@@ -720,11 +1137,15 @@ bool App::startGame(const GameStart& startIn) {
     // "Unit movement" (not original): fixed for the whole game from here on (restart keeps it).
     if (start.movement < 0) start.movement = opt_.movement >= 0 ? opt_.movement : settings_.modernMovement ? 1 : 0;
     if (!opt_.smoke && opt_.menuScreenshot.empty()) drawLoading(start.title.empty() ? start.map : start.title);
+    SDL_Log("Mission start: difficulty %s (%d) map %s", start.sk.difficulty == 0 ? "Easy" : start.sk.difficulty == 2 ? "Hard" : "Normal",
+            start.sk.difficulty, start.map.c_str());
     std::unique_ptr<GameData> g;
+    startError_.clear();
     try {
         g = std::make_unique<GameData>(loadGameData(dataDir_, start));
     } catch (const std::exception& e) {
         SDL_Log("Failed to load game data: %s", e.what());
+        startError_ = e.what();
         return false;
     }
     logMapSummary(*g);
@@ -734,6 +1155,19 @@ bool App::startGame(const GameStart& startIn) {
     cfg.ticks = opt_.ticks;
     cfg.reveal = opt_.reveal;
     cfg.classicPeek = opt_.classicPeek;
+    cfg.tacticalPause = opt_.tacticalPause;
+    cfg.mpView = opt_.mpView;
+    if (netConnect_ && netConnect_->started() && start.mp) {  // the network game takes the socket
+        cfg.net = netConnect_->takeGame(SDL_GetTicks());
+        cfg.net->reportDir = prefPath() + "desync";
+        netConnect_.reset();
+    }
+    if (pendingReplay_ && start.replay) {  // the replay viewer
+        cfg.replay = pendingReplay_;
+        if (pendingReplay_->recordedBy >= 0 && pendingReplay_->recordedBy < static_cast<int>(pendingReplay_->start.players.size()))
+            cfg.mpView = pendingReplay_->start.sideOf(pendingReplay_->recordedBy);
+    }
+    pendingReplay_.reset();
     if (opt_.killBuilding) { cfg.killX = opt_.killBuilding->first; cfg.killY = opt_.killBuilding->second; }
     cfg.battle = opt_.battle;
     cfg.vfxDemo = opt_.vfxDemo;
@@ -758,7 +1192,18 @@ bool App::startGame(const GameStart& startIn) {
         if (sounds_->setOverlay(g->modsDataDir)) sounds_->startPrefetch();
     }
     render::mem::checkpoint("game data loaded");
-    session_ = std::make_unique<Session>(renderer_, std::move(g), settings_, audio_.get(), sounds_.get(), cfg);
+    // A failure while the game is set up (the renderer, the 3D mode, out of memory): a message on the page the game
+    // was started from, which stays usable (issue #3: a start that died half-way left a dead briefing page).
+    try {
+        session_ = std::make_unique<Session>(renderer_, std::move(g), settings_, audio_.get(), sounds_.get(), cfg);
+        session_->setMovies(movies_.get());
+    } catch (const std::exception& e) {
+        session_.reset();
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to start the game: %s", e.what());
+        startError_ = e.what();
+        if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_)) SDL_WaitForGPUIdle(dev);
+        return false;
+    }
     render::mem::checkpoint("session created");
     if (!opt_.recordDir.empty() || opt_.fixedStep) {
         std::error_code ec;
@@ -770,6 +1215,24 @@ bool App::startGame(const GameStart& startIn) {
     opt_.killBuilding.reset();
     opt_.ticks = 0;
     opt_.battle = opt_.selectAll = opt_.vfxDemo = false;
+    return true;
+}
+
+// The replay viewer (docs/multiplayer.md "Replays"): the replay's game start, then its orders.
+bool App::startReplay(const std::string& path, std::string& error) {
+    try {
+        pendingReplay_ = std::make_shared<game::Replay>(readReplayFile(path));
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    GameStart st = gameStartOf(pendingReplay_->start);
+    st.replay = true;
+    st.title = std::string(render::tr("Replay")) + " - " + (pendingReplay_->title.empty() ? st.map : pendingReplay_->title);
+    if (!startGame(st)) {
+        error = startError_;
+        return false;
+    }
     return true;
 }
 
@@ -803,7 +1266,7 @@ bool App::loadSavedGame(int slot, std::string& error) {
     const int ticksAfter = opt_.ticks;  // --load N --ticks M: M ticks after loading
     opt_.ticks = 0;
     if (!startGame(gameStartOf(meta))) {
-        error = "Could not load the game data for " + meta.map;
+        error = "Could not load the game data for " + meta.map + (startError_.empty() ? std::string() : ": " + startError_);
         return false;
     }
     try {
@@ -844,13 +1307,23 @@ bool App::saveScreenshot(const std::string& path) {
 // options.aud from the start each time it is entered, other front-end pages stop the music;
 // Game__MainLoopFrame 0x448550 starts the mission's track) and the UI click sound (FUN_00437600
 // plays "BUTTON" through FUN_004762f0 at volume 100 in menus, SFXVolume in game).
+// The house whose random track list follows a mission's first track (MusicPlayer::play), or -1: loop it.
+// Campaign and custom missions: the player's house (re/notes/audio.md §5). A skirmish loops arakatak in
+// the original; with "Skirmish music: Shuffle" (Settings::musicShuffle, not original) it goes on like the campaign.
+int App::musicHouse(const GameData& g) const {
+    if (g.campaignMusic) return std::clamp(g.playerSide, 0, 2);
+    if (!settings_.musicShuffle) return -1;
+    const int house = g.mission.houseId[std::size_t(std::clamp(g.playerSide, 0, 7))];
+    return house >= 0 && house <= 2 ? house : 3;  // (3+: the shared tracks only)
+}
+
 void App::updateSound() {
     if (!audio_) return;
     audio_->update();
     if (movies_ && movies_->active()) {
         // CMovie (FUN_0048d730) stops the music and the sample channels; the page music starts
         // again when the movie is over.
-        music_.stop();
+        music_.silenceForMovie(*audio_, "playing");
         musicMenuPage_ = -1;
         musicSession_ = nullptr;
         audio_->stopAll();
@@ -862,17 +1335,14 @@ void App::updateSound() {
         musicSession_ = session_.get();
         musicMenuPage_ = -1;
         if (session_) {
-            const GameData& g = session_->data();
-            const int house = g.campaignMusic ? std::clamp(g.playerSide, 0, 2) : -1;
-            music_.play(g.musicTrack, house);
+            music_.play(session_->data().musicTrack, musicHouse(session_->data()));
         }
     }
     if (session_) {
         if (const std::string m = session_->takeMusicRequest(); !m.empty()) {
             std::string t = m;
             if (const auto dot = t.rfind('.'); dot != std::string::npos) t.resize(dot);
-            const GameData& g = session_->data();
-            music_.play(t, g.campaignMusic ? std::clamp(g.playerSide, 0, 2) : -1);
+            music_.play(t, musicHouse(session_->data()));
         }
     }
     if (!session_) {
@@ -913,6 +1383,48 @@ void App::updateSound() {
     }
 }
 
+void App::drawGameNotice() {
+    if (gameNotice_.empty() || !ui_) return;
+    if (SDL_GetTicks() - gameNoticeSince_ > 15000) {  // 15 s, then gone
+        gameNotice_.clear();
+        return;
+    }
+    int ow = 0, oh = 0;
+    d2k::platform::currentRenderOutputSize(renderer_, &ow, &oh);
+    SDL_SetRenderViewport(renderer_, nullptr);
+    SDL_SetRenderClipRect(renderer_, nullptr);
+    Ui::ModernScope modern(*ui_, true);  // the TrueType font: any text, any language
+    const float ts = std::max(1.0f, float(oh) / 720.0f);
+    const float bw = std::min(float(ow) - 32, 640 * ts), pad = 10 * ts;
+    const float textH = ui_->wrapped(gameNotice_, {0, 0, bw - 2 * pad, 10000}, theme::kText, ts, 0, false);
+    const SDL_FRect box{std::round((float(ow) - bw) / 2), std::round(40 * ts), bw, textH + 2 * pad};
+    ui_->fill(box, Colour{0, 0, 0, 200});
+    ui_->outline(box, theme::kBad, 1);
+    ui_->wrapped(gameNotice_, {box.x + pad, box.y + pad, bw - 2 * pad, textH + 4}, theme::kText, ts);
+}
+
+bool App::handleLostGpu() {
+    if (!render3d::gpuDeviceLost()) return false;
+    const std::string why = render3d::gpuFailureText();
+    const bool was3d = settings_.graphics == Settings::Graphics::ThreeD;
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "GPU device lost (%s)%s - closing", why.c_str(),
+                 was3d ? ", Graphics set to Enhanced for the next start" : "");
+    if (was3d) {
+        settings_.applyPreset(Settings::GraphicsPreset::Enhanced);
+        persistSettings();
+    }
+    // One-frame / test runs: the log line only.
+    if (opt_.smoke || !opt_.menuScreenshot.empty() || !opt_.screenshot.empty() || !opt_.recordDir.empty()) return true;
+    std::string msg = render::trf("The graphics driver stopped responding (GPU device lost: %s), so OpenD2K has to close.",
+                                  why.c_str());
+    if (was3d)
+        msg += std::string("\n\n") + render::tr("Graphics was set to Enhanced for the next start. Graphics: 3D can be "
+                                                  "turned on again in Options > Graphics.");
+    msg += std::string("\n\n") + render::tr("Please report it with opend2k.log (Options > Open data folder).");
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenD2K", msg.c_str(), window_);
+    return true;
+}
+
 void App::drawPerfOverlay() {
     if (!settings_.perfOverlay || perfFrameMs_.empty() || !ui_) return;
     const std::size_t n = std::min<std::size_t>(perfFrameMs_.size(), 60);
@@ -925,7 +1437,7 @@ void App::drawPerfOverlay() {
     }
     const double avgF = sumF / double(n), avgC = sumC / double(n);
     int ow = 0, oh = 0;
-    SDL_GetCurrentRenderOutputSize(renderer_, &ow, &oh);
+    d2k::platform::currentRenderOutputSize(renderer_, &ow, &oh);
     static const std::string model = deviceModel();
     char line[200];
     SDL_snprintf(line, sizeof line, "%.0f fps   frame %.1f ms (max %.1f)   cpu %.1f ms   %dx%d   %s %s", avgF > 0 ? 1000.0 / avgF : 0.0,
@@ -954,7 +1466,7 @@ void App::drawCursor() {
     // Mouse coordinates are window points; the renderer draws in output pixels.
     int ww = 0, wh = 0, ow = 0, oh = 0;
     SDL_GetWindowSize(window_, &ww, &wh);
-    SDL_GetCurrentRenderOutputSize(renderer_, &ow, &oh);
+    d2k::platform::currentRenderOutputSize(renderer_, &ow, &oh);
     if (!opt_.cursorAt && ww > 0 && wh > 0) {
         x *= float(ow) / float(ww);
         y *= float(oh) / float(wh);
@@ -987,20 +1499,24 @@ void App::drawCursor() {
     cursor_->draw(id, x, y, scale, hq);
 }
 
-// --install-from: unpack the Gruntmods installer (or reuse the copy) and use that data folder.
+// --install-from: unpack the Gruntmods installer (or reuse the copy) and use that data folder;
+// --install-from-cd: the same from the original CD (platform/cd_import.hpp).
 int App::runInstallFrom() {
     SDL_Log("Building the game data from %s ...", opt_.installFrom.c_str());
     int lastDecile = -1;
     const std::string current = opt_.dataDir.empty() ? settings_.dataDir : normalizeDataDir(opt_.dataDir);
-    const ImportResult r = importInstaller(opt_.installFrom, current, opt_.gameDataRoot,
-                                           [&](const formats::nsis::Progress& p) {
-                                               const int d = p.inputTotal ? int(p.inputDone * 10 / p.inputTotal) : 0;
-                                               if (d != lastDecile) {
-                                                   lastDecile = d;
-                                                   SDL_Log("  %3d%%  %zu/%zu files", d * 10, p.filesDone, p.filesTotal);
-                                               }
-                                               return true;
-                                           });
+    const auto progress = [&](const formats::nsis::Progress& p) {
+        const int d = p.inputTotal ? int(p.inputDone * 10 / p.inputTotal) : 0;
+        if (d != lastDecile) {
+            lastDecile = d;
+            SDL_Log("  %3d%%  %zu/%zu files", d * 10, p.filesDone, p.filesTotal);
+        }
+        return true;
+    };
+    // --install-from-cd, or a CD image / CD folder given to --install-from: the original CD.
+    const ImportResult r = opt_.installFromCd || isCdSource(opt_.installFrom)
+                               ? importCd(opt_.installFrom, opt_.gameDataRoot, progress)
+                               : importInstaller(opt_.installFrom, current, opt_.gameDataRoot, progress);
     if (!r.ok) {
         SDL_Log("Install from %s failed: %s", opt_.installFrom.c_str(), r.error.c_str());
         return 1;
@@ -1050,7 +1566,23 @@ int App::run() {
         return ArtPackDownloader::instance().runBlocking(opt_.artpackInstall, [](const std::string& l) { SDL_Log("%s", l.c_str()); });
     if (!opt_.httpGetUrl.empty())
         return httpGetToFile(opt_.httpGetUrl, opt_.httpGetOut, [](const std::string& l) { SDL_Log("%s", l.c_str()); });
+    if (!opt_.coopTable.empty()) {  // --coop-table OUT [--coop-review DIR] (docs/multiplayer.md "Co-op modes")
+        const std::string dir = discoverDataDir(opt_.dataDir, settings_.dataDir);
+        if (dir.empty()) {
+            SDL_Log("--coop-table: no Dune 2000 data folder found (use --data DIR)");
+            return 1;
+        }
+        const std::string t = coopTable(dir, opt_.coopReview);
+        std::FILE* f = std::fopen(opt_.coopTable.c_str(), "wb");
+        if (!f) return 1;
+        std::fwrite(t.data(), 1, t.size(), f);
+        std::fclose(f);
+        SDL_Log("Co-op table: %s", opt_.coopTable.c_str());
+        return 0;
+    }
     if (opt_.simtest) return runSimTest();
+    if (opt_.mpHeadless && (opt_.mpHost || !opt_.mpJoin.empty())) return runMpHeadlessMode();
+    if (!opt_.replay.empty() && opt_.replayVerify) return runReplayVerify();
     if (opt_.soundTest) return runSoundTest();
     if (!initVideo()) return 1;
     if (!opt_.smoke && !opt_.mute && opt_.menuScreenshot.empty()) audio_ = std::make_unique<Audio>();
@@ -1066,11 +1598,18 @@ int App::run() {
     } else {
         SDL_Log("No Dune 2000 data folder found");
         menu_->triedDataDirs = tried;
-        const bool wantsDataPage = !opt_.menuScreenshot.empty() && opt_.menuPage == "datadir";
+        const bool wantsDataPage = !opt_.menuScreenshot.empty() && opt_.menuPage.rfind("datadir", 0) == 0;
         if ((opt_.smoke || !opt_.menuScreenshot.empty()) && !wantsDataPage) {
             SDL_Log("Failed to load game data: no data folder (use --data DIR)");
             return 1;
         }
+    }
+
+    // Safe start mode after a failed start (not for --safe-mode / Shift: the player asked for it): say so once, in the
+    // front end's language.
+    if (safeMode_ && safeReason_ == "the last start did not finish" && menu_) {
+        render::setUiLanguage(settings_.languageText.empty() ? settings_.language : settings_.languageText);
+        menu_->showNotice(render::tr("The last start failed - started in safe mode. Check Options \xe2\x86\x92 Graphics."));
     }
 
     // --render-previews OUTDIR: the shipped Graphics previews (platform/preset_previews.hpp).
@@ -1082,6 +1621,23 @@ int App::run() {
         return previews_->renderShippedSet(opt_.renderPreviews, settings_);
     }
 
+    // --replay FILE: the replay viewer.
+    if (!opt_.replay.empty() && !dataDir_.empty()) {
+        std::string err;
+        if (!startReplay(opt_.replay, err)) {
+            SDL_Log("Replay: %s", err.c_str());
+            if (opt_.smoke || !opt_.menuScreenshot.empty()) return 1;
+            menu_->showNotice(err);
+        }
+    } else
+    // --host / --join: the network game's connection phase (docs/multiplayer.md Phase B).
+    if ((opt_.mpHost || !opt_.mpJoin.empty()) && !dataDir_.empty()) {
+        std::string err;
+        if (!netConnectStart(err)) {
+            SDL_Log("Multiplayer: %s", err.c_str());
+            menu_->showNotice(err);
+        }
+    } else
     // --map: straight into that mission, as before the menu existed.
     if (!opt_.map.empty() && !dataDir_.empty()) {
         GameStart start;
@@ -1097,6 +1653,10 @@ int App::run() {
             start.sk.techLevel = settings_.skirmishTech;
             start.sk.startingCredits = std::uint32_t(settings_.skirmishCredits);
             start.sk.difficulty = settings_.skirmishDifficulty;
+            // --mp-local-sides: a multiplayer start without a network (hot-seat / debug); the
+            // lobby rules are taken from this machine's settings once, here.
+            if (!opt_.mpLocalSides.empty())
+                start.mp = hotSeatStart(start, opt_.mpLocalSides, settings_, opt_.seed ? opt_.seed : 1u, opt_.mpColours);
         }
         if (!startGame(start) && (opt_.smoke || !opt_.menuScreenshot.empty())) return 1;
         if (session_ && opt_.saveSlot >= 0) {
@@ -1166,6 +1726,21 @@ int App::run() {
         while (SDL_PollEvent(&e)) {
             eventToPixels(e, pixelsPerPt);  // mouse positions in output pixels from here on (platform/pointer.hpp)
             if (e.type == SDL_EVENT_QUIT) running = false;
+            if (audio_) {
+                if (e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !e.adevice.recording) audio_->deviceEvent(true);
+                else if (e.type == SDL_EVENT_AUDIO_DEVICE_ADDED && !e.adevice.recording) audio_->deviceEvent(false);
+                else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND || e.type == SDL_EVENT_WILL_ENTER_FOREGROUND)
+                    audio_->foreground();
+            }
+            if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+                e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+                int dw = 0, dh = 0, ww2 = 0, wh2 = 0;
+                SDL_GetWindowSizeInPixels(window_, &dw, &dh);
+                SDL_GetWindowSize(window_, &ww2, &wh2);
+                SDL_Log("Window: %s - drawable %dx%d pixels, window %dx%d points, fullscreen %d",
+                        e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ? "resized" : "fullscreen change", dw, dh, ww2, wh2,
+                        (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) ? 1 : 0);
+            }
             if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) retargetHdr();
             if (e.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) updateHdrHeadroom(false);
             if constexpr (kAndroid) {
@@ -1184,6 +1759,7 @@ int App::run() {
                 }
             }
             if (!persist_) continue;  // one-frame / recording runs take no input (hidden window)
+            if (handleFullscreenShortcut(e)) continue;  // Alt+Enter / Ctrl+Cmd+F: menus, game, movies alike
             if (movies_->active()) {
                 movies_->handleEvent(e);  // skip keys; nothing else gets input during a movie
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) swallowMouseUp_ = true;
@@ -1191,6 +1767,13 @@ int App::run() {
             }
             if (swallowMouseUp_ && e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 swallowMouseUp_ = false;  // the release of the click that skipped a movie
+                continue;
+            }
+            if (netConnect_ && !session_) {  // waiting for players / the start: Esc cancels
+                if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
+                    netConnect_.reset();
+                    menu_->open(MenuPage::Main);
+                }
                 continue;
             }
             const bool sessionInput = session_ && !session_->paused() && session_->endState() == game::GameEnd::None;
@@ -1222,37 +1805,91 @@ int App::run() {
                 if (session_) session_->handleEvent(e);  // ignored while paused; keeps the camera keys alive after the end
             }
         }
+        // D2K_TEST_CLICK=X,Y,F[;X,Y,F...] (tests of one-frame runs, which take no real input): left clicks on
+        // the menu at output pixel X,Y - pressed in frame F, released in frame F+1.
+        if (static const char* clicks = std::getenv("D2K_TEST_CLICK"); clicks && *clicks && !session_) {
+            static int frameNo = 0;
+            float cx = 0, cy = 0;
+            int at = 0;
+            for (const char* click = clicks; click && *click; click = std::strchr(click, ';') ? std::strchr(click, ';') + 1 : nullptr)
+            if (std::sscanf(click, "%f,%f,%d", &cx, &cy, &at) == 3 && (frameNo == at || frameNo == at + 1)) {
+                SDL_Event m{};
+                m.type = SDL_EVENT_MOUSE_MOTION;
+                m.motion.x = cx;
+                m.motion.y = cy;
+                ui_->handleEvent(m);
+                SDL_Event b{};
+                b.type = frameNo == at ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                b.button.button = SDL_BUTTON_LEFT;
+                b.button.down = frameNo == at;
+                b.button.clicks = 1;
+                b.button.x = cx;
+                b.button.y = cy;
+                ui_->handleEvent(b);
+                SDL_Log("Test click %s at %.0f,%.0f (frame %d)", frameNo == at ? "down" : "up", cx, cy, frameNo);
+            }
+            ++frameNo;
+        }
 
+        finishFullscreenShortcut();
         enterBackground(background_);
         if (inBackground_) {  // iPad in the background: no drawing, just wait
             SDL_Delay(100);
             continue;
         }
+        flushAfterResize();
+        applyRenderScale();
         beginFrame();
         // Our own labels (render/ui_text.hpp) follow the text language.
         render::setUiLanguage(settings_.languageText.empty() ? settings_.language : settings_.languageText);
         if (movies_->active()) {
+            if (menu_ && !session_) menu_->pollNetDuringMovie();  // (a cutscene watched from the lobby: stay connected)
+            if (session_ && session_->endMovieActive()) session_->update();  // (the end movie of a co-op game: the lockstep goes on)
             movies_->render();
         } else if (session_) {
             const bool sessionInput = !session_->paused() && session_->endState() == game::GameEnd::None;
             if (sessionInput) touch_->update(*session_, *ui_);
             else touch_->reset();
-            {
-                render::FrameProbe::Scope ps("update");
-                session_->update();
+            // A failure inside the game (e.g. the 3D mode's first frame running out of memory): back to the menu
+            // with a message instead of a dead window (issue #3).
+            std::string gameError;
+            try {
+                {
+                    render::FrameProbe::Scope ps("update");
+                    session_->update();
+                }
+                ui_->beginFrame();
+                {
+                    render::FrameProbe::Scope ps("render");
+                    session_->render(*ui_);
+                }
+                // On-screen touch buttons: always on the iPad, elsewhere once a touch screen was used.
+                if (sessionInput && (kTouchPlatform || touch_->used() || session_->phoneLayout())) touch_->draw(*session_, *ui_);
+                ui_->endFrame();
+            } catch (const std::exception& e) {
+                gameError = e.what();
             }
-            ui_->beginFrame();
-            {
-                render::FrameProbe::Scope ps("render");
-                session_->render(*ui_);
+            if (!gameError.empty()) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "The game stopped: %s", gameError.c_str());
+                const std::string title = session_->start().title.empty() ? session_->start().map : session_->start().title;
+                ui_->endFrame();
+                session_.reset();
+                SDL_FlushRenderer(renderer_);
+                if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_)) SDL_WaitForGPUIdle(dev);
+                if (opt_.smoke || !opt_.menuScreenshot.empty() || !opt_.screenshot.empty()) return 1;
+                menu_->open(MenuPage::Main);
+                menu_->showNotice(render::trf("%s stopped: %s", title.c_str(), gameError.c_str()));
             }
-            // On-screen touch buttons: always on the iPad, elsewhere once a touch screen was used.
-            if (sessionInput && (kTouchPlatform || touch_->used() || session_->phoneLayout())) touch_->draw(*session_, *ui_);
-            ui_->endFrame();
+        } else if (netConnect_) {
+            netConnectFrame();
         } else {
             if (previews_) previews_->work();  // offscreen, between the menu frames
             const MenuResult res = menu_->frame();
             if (res.kind == MenuResult::Quit) running = false;
+            if (res.kind == MenuResult::NetStart) {  // a lobby's game starts: netConnectFrame loads it next frame
+                netConnect_ = menu_->takeNet();
+                persistSettings();
+            }
             if (menu_->wantSave) {  // e.g. the first-run welcome page's choice
                 menu_->wantSave = false;
                 persistSettings();
@@ -1279,17 +1916,48 @@ int App::run() {
                     menu_->loadError = err;
                 }
             }
+            if (res.kind == MenuResult::WatchReplay) {
+                std::string err;
+                if (!startReplay(res.path, err)) menu_->showNotice(render::trf("Could not play the replay: %s", err.c_str()));
+            }
             if (res.kind == MenuResult::Start) {
                 persistSettings();
-                if (!startGame(res.start)) menu_->dataDirError = "Could not load " + res.start.map;
+                if (!startGame(res.start))
+                    menu_->showNotice(render::trf("Could not start %s: %s", res.start.title.empty() ? res.start.map.c_str() : res.start.title.c_str(),
+                                                  startError_.c_str()));
             }
         }
 
+        if (session_) {
+            if (std::string n = session_->takeNotice(); !n.empty()) {
+                gameNotice_ = std::move(n);
+                gameNoticeSince_ = SDL_GetTicks();
+            }
+            drawGameNotice();
+        }
         if (!movies_->active()) drawCursor();
         else if (cursor_ && SDL_CursorVisible()) SDL_HideCursor();  // (the system cursor: none over a movie)
         drawPerfOverlay();
+        if (handleLostGpu()) {
+            running = false;
+            rc = 1;
+            break;
+        }
         const bool lastFrame = framesLeft <= 1;
         std::string shot = !lastFrame ? std::string() : !opt_.menuScreenshot.empty() ? opt_.menuScreenshot : opt_.screenshot;
+        // D2K_MP_SHOT=PATH,TICK (windowed network games, docs/multiplayer-testing.md): one screenshot once the game
+        // reaches that tick, then the game is left (the others see the leave).
+        if (static const char* mpShot = std::getenv("D2K_MP_SHOT"); mpShot && session_ && session_->isNetGame()) {
+            static bool taken = false;
+            const std::string spec = mpShot;
+            const auto comma = spec.rfind(',');
+            const std::uint32_t at = comma == std::string::npos ? 300u : std::uint32_t(std::atoi(spec.c_str() + comma + 1));
+            if (!taken && session_->gameTicks() >= at) {
+                taken = true;
+                shot = spec.substr(0, comma);
+                running = false;
+            }
+        }
         if (!opt_.recordDir.empty() && session_) {  // --record: every frame (D2K_RECORD_FROM=N: from frame N on;
                                                     // D2K_RECORD_EVERY=K: every K-th frame from there)
             static const int from = [] { const char* e = std::getenv("D2K_RECORD_FROM"); return e ? std::atoi(e) : 0; }();
@@ -1312,17 +1980,32 @@ int App::run() {
         }
         if (!syncApplied_ || appliedVsync_ != settings_.vsync) applySync();
         {
-            // Frame pacing: the frame limit (Settings::fpsLimit; also under vsync when it is below
-            // the refresh rate), else the display rate when vsync is wanted but unavailable;
-            // VSync Off without a limit runs uncapped.
+            // Frame pacing (platform/frame_pacing.hpp): the frame limit (Settings::fpsLimit; also under vsync when it is
+            // below the refresh rate), else the display rate - under vsync too, just above it (a composited present does
+            // not always wait), and when vsync is wanted but unavailable; Unlimited runs uncapped.
             const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
-            const float hz = mode && mode->refresh_rate > 0 ? mode->refresh_rate : 60.0f;
-            float paceHz = 0;
-            if (settings_.fpsLimit > 0 && (!vsync_ || float(settings_.fpsLimit) < hz - 1.0f)) paceHz = float(settings_.fpsLimit);
-            else if (!vsync_ && settings_.vsync != Settings::VSync::Off) paceHz = hz;
+            const FramePace pace = framePace(settings_.fpsLimit, vsync_, mode ? mode->refresh_rate : 0.0f);
+            float paceHz = pace.hz;
+            bool precise = pace.precise;
+            // Throttle hard when nothing moves fast: menus, the lobby, a paused game, an unfocused or minimized window.
+            const bool oneFrameMode = opt_.smoke || opt_.frames > 1 || !shot.empty() || !opt_.menuScreenshot.empty() || !opt_.recordDir.empty();
+            if (!oneFrameMode) {
+                const SDL_WindowFlags wf = SDL_GetWindowFlags(window_);
+                float cap = 0;
+                if (wf & SDL_WINDOW_MINIMIZED) cap = 10.0f;
+                else if (!(wf & SDL_WINDOW_INPUT_FOCUS)) cap = 30.0f;
+                else if (!session_ || session_->paused()) cap = 30.0f;
+                if (cap > 0 && (paceHz <= 0 || cap < paceHz)) {
+                    paceHz = cap;
+                    precise = false;
+                }
+            }
             if (paceHz > 0) {
                 const Uint64 frame = Uint64(1e9 / paceHz), now = SDL_GetTicksNS();
-                if (nextFrameNs_ > now && nextFrameNs_ - now <= frame) SDL_DelayPrecise(nextFrameNs_ - now);
+                if (nextFrameNs_ > now && nextFrameNs_ - now <= frame) {
+                    if (precise) SDL_DelayPrecise(nextFrameNs_ - now);
+                    else SDL_DelayNS(nextFrameNs_ - now);  // (a safety cap or a throttle: no spinning)
+                }
                 nextFrameNs_ = std::max(nextFrameNs_ + frame, SDL_GetTicksNS());
             } else {
                 nextFrameNs_ = SDL_GetTicksNS();

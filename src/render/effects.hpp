@@ -231,6 +231,7 @@ public:
         std::uint32_t c;  // RGBA; alpha = intensity
         float z = 0;      // height of the source above the ground (world px)
         bool blast = false;  // an explosion's fireball: the 3D cinematic particles light it themselves
+        bool tail = false;   // a lingering glow (fireball, fire, wreck): fades in / out smoothly (smoothLights)
     };
     const std::vector<Particle>& particles() const { return particles_; }
     const std::vector<Tread>& treads() const { return treads_; }  // a ring (serial 0 = empty)
@@ -304,6 +305,39 @@ public:
     // drift flag) or under what a carryall carried (a dead carried unit on the flash's pixel) starts no fire and
     // leaves no hulk mark on the ground under the point it was hit at.
     void airCrashes(bool on) { airCrashes_ = on; }
+
+    // ---- Vehicle hulks of the Enhanced 2D view (docs/enhanced-graphics.md "Vehicle wrecks"; Settings::vehicleWrecks,
+    // with Modern effects; render/effects_hulks.cpp). The 2D counterpart of the 3D hulks (render3d/wrecks.*): where a
+    // ground vehicle died, MapRenderer draws its last sprite frame (facing kept) charred dark for a few seconds, then
+    // it fades out; a live unit driving into it makes it go at once. The same death test as 3D: DestroyUnit's flash
+    // (EX_WHITEN1) on the pixel of a ground vehicle in state Dead. Infantry and flyers get none. Render only (the
+    // World is only read); effect seconds, so it freezes with the game. Off (default) = nothing is kept.
+    struct VehicleHulk {
+        int side = 0, index = 0, type = 0, house = 0;
+        float x = 0, y = 0;            // ground point (world px): where it died
+        float facing = 0, turret = 0;  // the drawn body / turret facings at death (0..32, eased)
+        float age = 0, life = 8;       // effect s
+        float cover = 0;               // 0..1: a live unit is in it (1 = gone)
+        float seed = 0;                // 0..1 (the embers' flicker)
+    };
+    struct HulkLook {
+        float shade = 0.25f;  // rgb multiplier (charring)
+        float ember = 0;      // 0..1: the glow in it while it burns
+        float alpha = 1;      // fades at the end / when driven into
+    };
+    static HulkLook hulkLook(const VehicleHulk& h, float time);
+    void setVehicleHulks(bool on) {
+        hulksOn_ = on;
+        if (!on) hulks_.clear();
+    }
+    const std::vector<VehicleHulk>& vehicleHulks() const { return hulks_; }
+    // The dying unit (side, index) has a hulk: it is drawn as the hulk instead.
+    bool hulkOwns(int side, int index) const {
+        for (const VehicleHulk& h : hulks_)
+            if (h.side == side && h.index == index) return true;
+        return false;
+    }
+    float time() const { return time_; }
     void recordEvents(bool on) {
         recordEvents_ = on;
         if (!on) events_.clear();
@@ -346,8 +380,9 @@ public:
         float shade = 1;       // rgb multiplier (charring)
         float dx = 0, dy = 0;  // tremble, world px
         float sink = 0;        // average sink (barrels, shadows)
+        float fade = 1;        // 1 -> 0: the base art left on the ground fades out before the building is freed
     };
-    bool collapseLook(int side, int index, CollapseLook& out) const;
+    bool collapseLook(int side, int index, CollapseLook& out, float minAge = 0.0f) const;
     // Flat marks on the ground (rebuilt every update), drawn after the building bases, under
     // the buildings and units: shockwave rings, scorch, rubble, glowing embers.
     struct GroundMark {
@@ -405,6 +440,11 @@ private:
     std::vector<Particle> particles_;
     bool recordEvents_ = false;
     bool airCrashes_ = false;  // airCrashes()
+    // Vehicle hulks (render/effects_hulks.cpp): the death flashes seen this update, the hulks.
+    bool hulksOn_ = false;
+    std::vector<std::pair<float, float>> hulkFlashes_;
+    std::vector<VehicleHulk> hulks_;
+    void updateHulks(const game::World& w, float dt);
     bool flyerFlash_ = false;  // the explosion being spawned drifts (a flyer's death)
     std::vector<FxEvent> events_;
     void note(FxEvent::Kind k, const game::World& w, float x, float y, float z, float scale, bool armour = false);
@@ -414,6 +454,15 @@ private:
     static constexpr std::size_t kMaxEvents = 2048;
     std::vector<Tread> treads_;
     std::vector<Light> lights_;  // rebuilt every update
+    // Tracked tail lights (Light::tail): a light that stops (its explosion ends, its fire dies) lingers as a fading
+    // ghost, one that appears ramps up, so the light and the lit ground never switch in one frame. Render only.
+    struct TailLight {
+        Light l;           // last seen (alpha as drawn)
+        float born = 0, seen = 0;
+        bool hit = false;
+    };
+    std::vector<TailLight> tails_;
+    void smoothLights(float dt, bool first);
     std::vector<Particle> beams_;  // rebuilt every update
     // A sonic shot: origin, head, and a fade after the bullet ended.
     struct SonicBeam {
@@ -641,7 +690,7 @@ private:
     std::vector<std::uint8_t> exReplace_; // the original sprite is replaced (replacesExplosion)
     std::vector<WeaponClass> weaponClass_;
     std::vector<std::uint8_t> wheeled_;
-    std::array<std::uint32_t, formats::kHouseCount> gasBody_{}, gasGlow_{};  // per house (setHouseColours)
+    std::array<std::uint32_t, formats::kColourRows> gasBody_{}, gasGlow_{};  // per house (setHouseColours)
     bool primed_ = false;
     std::uint32_t rng_ = 0x9E3779B9u;
     float time_ = 0;

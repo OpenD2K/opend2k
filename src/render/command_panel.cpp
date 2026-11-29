@@ -94,13 +94,15 @@ void CommandPanel::drawBlock(const game::World& w, int side, int cursorMode, boo
         const State s = !on ? State::Disabled : pressed_ == b ? State::Pressed : lit ? State::Lit : hot == b ? State::Hot : State::Normal;
         skin_.button(buttonRect(b), kDefs[b].icon, s, *kLabels[b] ? tr(kLabels[b]) : "");
     }
-    // A gentle pulse on UPGRADE while upgrades wait (the original only shows the button).
-    if (enabled(kUpgrade, w, side) && !upgradeLit && !w.upgradeQueue(side).active) {
-        const float p = 0.5f + 0.5f * std::sin(float(SDL_GetTicks()) / 300.0f);
+    // Upgrade reminder (Settings::upgradeReminder; the original only shows the button): the whole UPGRADE button
+    // breathes softly in the accent colour while an upgrade can be started; still while one runs or the list is open.
+    if (upgradePulse_ >= 0 && !upgradeLit && !w.upgradableBuildings(side).empty() && !w.upgradeQueue(side).active) {
+        const float p = std::clamp(upgradePulse_, 0.0f, 1.0f);
         const SDL_FRect rc = buttonRect(kUpgrade);
         const Colour a = skin_.accent();
-        skin_.fill({rc.x + skin_.px(3), rc.y + rc.h - skin_.px(3), rc.w - skin_.px(6), std::max(1.0f, skin_.px(1))},
-                   Colour{a.r, a.g, a.b, Uint8(80 + 150 * p)});
+        const float in = std::max(1.0f, skin_.px(1));
+        skin_.fill({rc.x + in, rc.y + in, rc.w - 2 * in, rc.h - 2 * in}, Colour{a.r, a.g, a.b, Uint8(8 + 64 * p)});
+        skin_.outline({rc.x + in, rc.y + in, rc.w - 2 * in, rc.h - 2 * in}, Colour{a.r, a.g, a.b, Uint8(20 + 200 * p)}, std::max(1.0f, skin_.px(1.5f)));
     }
 }
 

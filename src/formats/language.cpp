@@ -151,9 +151,12 @@ std::string subDir(const std::string& dir, const std::string& name) {
 
 bool hasFileWithExt(const std::string& dir, const std::string& ext) {
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_regular_file(ec) && e.file_size(ec) > 0 && lowerStr(e.path().extension().string()) == ext) return true;
-    return false;
+    bool found = false;
+    forEachDirEntry(dir, [&](const fs::directory_entry& e) {
+        if (e.is_regular_file(ec) && e.file_size(ec) > 0 && lowerStr(e.path().extension().string()) == ext) found = true;
+        return found;
+    });
+    return found;
 }
 
 // Any non-empty "<stem>_<letter>.vqa" in the folders.
@@ -161,11 +164,14 @@ bool hasMovies(const std::vector<std::string>& dirs, char letter) {
     const std::string tail = std::string("_") + letter + ".vqa";
     for (const std::string& d : dirs) {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(d, ec)) {
-            if (!e.is_regular_file(ec) || e.file_size(ec) == 0) continue;
+        bool found = false;
+        forEachDirEntry(d, [&](const fs::directory_entry& e) {
+            if (!e.is_regular_file(ec) || e.file_size(ec) == 0) return false;
             const std::string n = lowerStr(e.path().filename().string());
-            if (n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0) return true;
-        }
+            found = n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0;
+            return found;
+        });
+        if (found) return true;
     }
     return false;
 }
@@ -190,6 +196,16 @@ std::optional<Id> fromCode(const std::string& c) {
 }
 
 bool isRussian(Id id) { return id == Id::RussianPs1 || id == Id::RussianPc || id == Id::RussianAi; }
+
+const char* campaignSuffix(Id id) {
+    switch (id) {
+        case Id::French: return "fr";
+        case Id::German: return "de";
+        case Id::Spanish: return "es";
+        case Id::English: return "";
+        default: return "ru";
+    }
+}
 
 int codepageOf(Id id) { return isRussian(id) ? 1251 : 1252; }
 
@@ -235,6 +251,77 @@ std::string upper(std::string s, int cp) {
 
 int activeCodepage() { return gActiveCodepage; }
 void setActiveCodepage(int cp) { gActiveCodepage = cp == 1251 ? 1251 : 1252; }
+
+namespace {
+bool gBitmapFontsCyrillic = false;
+}
+bool bitmapFontsCyrillic() { return gBitmapFontsCyrillic; }
+void setBitmapFontsCyrillic(bool on) { gBitmapFontsCyrillic = on; }
+
+const char* ruTextCode(RuText t) {
+    switch (t) {
+    case RuText::Fargus: return "fargus";
+    case RuText::Fixes: return "fixes";
+    case RuText::OpenD2K: return "opend2k";
+    }
+    return "fixes";
+}
+
+std::optional<RuText> ruTextFromCode(const std::string& code) {
+    const std::string c = lowerStr(code);
+    if (c == "fargus") return RuText::Fargus;
+    if (c == "fixes") return RuText::Fixes;
+    if (c == "opend2k" || c == "own") return RuText::OpenD2K;
+    return std::nullopt;
+}
+
+OwnText parseOwnText(const std::string& utf8) {
+    OwnText t;
+    std::size_t pos = 0;
+    if (utf8.rfind("\xEF\xBB\xBF", 0) == 0) pos = 3;  // BOM
+    while (pos < utf8.size()) {
+        std::size_t end = utf8.find('\n', pos);
+        if (end == std::string::npos) end = utf8.size();
+        std::string line = utf8.substr(pos, end - pos);
+        pos = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const std::size_t tab = line.find('\t');
+        if (tab == std::string::npos || tab == 0) continue;
+        OwnText::Entry e;
+        e.key = line.substr(0, tab);
+        e.value = line.substr(tab + 1);
+        if (const std::size_t h = e.key.rfind('#'); h != std::string::npos && h > 0 && h + 1 < e.key.size()) {
+            const std::string n = e.key.substr(h + 1);
+            if (std::all_of(n.begin(), n.end(), [](char c) { return c >= '0' && c <= '9'; }) && n.size() < 6) {
+                e.occurrence = std::stoi(n);
+                e.key.resize(h);
+                if (e.occurrence <= 0) continue;
+            }
+        }
+        t.entries.push_back(std::move(e));
+    }
+    return t;
+}
+
+StringTable applyOwnText(const StringTable& english, const OwnText& own, int codepage) {
+    StringTable out = english;
+    if (own.entries.empty()) return out;
+    // key -> positions of its occurrences in the table.
+    std::unordered_map<std::string, std::vector<std::size_t>> pos;
+    for (std::size_t i = 0; i < out.entries.size(); ++i) pos[out.entries[i].first].push_back(i);
+    for (const OwnText::Entry& e : own.entries) {
+        const auto it = pos.find(e.key);
+        if (it == pos.end()) continue;
+        const std::string v = toCodepage(e.value, codepage);
+        if (e.occurrence == 0) {
+            for (std::size_t i : it->second) out.entries[i].second = v;
+        } else if (static_cast<std::size_t>(e.occurrence) <= it->second.size()) {
+            out.entries[it->second[static_cast<std::size_t>(e.occurrence) - 1]].second = v;
+        }
+    }
+    return out;
+}
 
 bool isUtf8(const std::string& s) {
     bool multi = false;
@@ -309,8 +396,9 @@ Translation scanTranslation(const std::string& root) {
         if (depth >= 4) return;
         std::error_code ec;
         std::vector<fs::path> subs;
-        for (const auto& e : fs::directory_iterator(dir, ec))
+        forEachDirEntry(dir, [&](const fs::directory_entry& e) {
             if (e.is_directory(ec)) subs.push_back(e.path());
+        });
         std::sort(subs.begin(), subs.end());
         for (const auto& s : subs) walk(s, depth + 1);
     };
@@ -342,7 +430,7 @@ Availability availability(Id id, const Sources& s) {
         else if (!a.movies) a.needs = std::string("no ") + englishName(id) + " cutscenes (English ones play)";
         break;
     case Id::RussianPc:
-        a.text = !s.translation.textDir.empty();
+        a.text = !s.translation.textDir.empty() || !s.ruOwnText.empty();
         a.voices = !s.translation.voicesDir.empty();
         a.movies = !s.translation.moviesDir.empty();
         if (!a.any()) a.needs = "needs the Russian translation folder (ru-pc)";
@@ -352,17 +440,18 @@ Availability availability(Id id, const Sources& s) {
     case Id::RussianPs1:
         a.voices = s.ps1Russian;
         a.movies = s.ps1Russian;
-        a.text = !s.translation.textDir.empty();
+        a.text = !s.translation.textDir.empty() || !s.ruOwnText.empty();
         if (!s.ps1Russian) a.needs = "needs the Russian PS1 disc image";
         else if (!a.text) a.needs = "text needs the Russian translation folder (ru-pc)";
         break;
     case Id::RussianAi:
         // Offered only with the generated voice set; text and movies as Russian (translation).
         a.voices = !s.aiVoicesDir.empty();
-        a.text = a.voices && !s.translation.textDir.empty();
+        // Text: the translation's, or OpenD2K's own (text_ru.tsv, shipped with the voices).
+        a.text = a.voices && (!s.translation.textDir.empty() || !s.ruOwnText.empty());
         a.movies = a.voices && !s.translation.moviesDir.empty();
         if (!a.voices) a.needs = "no AI voices: download them in Options > Art pack";  // (the ru-ai-voices extra)
-        else if (!a.text) a.needs = "text needs the Russian translation folder (ru-pc)";
+        else if (!a.text) a.needs = "no Russian text: update the AI voices download";
         else if (!a.movies) a.needs = "no Russian cutscenes in the translation folder (English ones play)";
         break;
     }
@@ -379,16 +468,34 @@ Resolved resolve(const Selection& sel, const Sources& s) {
     r.codepage = codepageOf(text);
     if (isRussian(text)) {
         const std::string& d = s.translation.textDir;
-        r.textUib = findFileNoCase(subDir(d, "Ui_data"), "Text.uib");
+        const std::string fargus = findFileNoCase(subDir(d, "Ui_data"), "Text.uib");
+        // The fonts with Cyrillic glyphs exist only in the translation folder (Fargus); OpenD2K's text uses them too.
         r.fontFnt = findFileNoCase(d, "font.fnt");
         r.fontColFnt = findFileNoCase(d, "fontcol.fnt");
         r.fontBin = findFileNoCase(subDir(d, "Bin"), "Font.bin");
-        if (sel.ruTextFixes && !r.textUib.empty() && !s.ruFixesDir.empty())
+        r.bitmapCyrillic = !r.fontFnt.empty() && !r.fontBin.empty();
+        // Which text: the chosen one, else whichever exists (no Fargus folder -> OpenD2K's own).
+        RuText rt = sel.ruText;
+        if (rt != RuText::OpenD2K && fargus.empty()) rt = RuText::OpenD2K;
+        if (rt == RuText::OpenD2K && s.ruOwnText.empty()) rt = RuText::Fixes;
+        r.ruText = rt;
+        if (rt == RuText::OpenD2K) r.ownTextTsv = s.ruOwnText;
+        else r.textUib = fargus;
+        if (rt == RuText::Fixes && !r.textUib.empty() && !s.ruFixesDir.empty())
             r.textOverlayUib = findFileNoCase(s.ruFixesDir, "Text.uib");
         // (Its UI_gfx has no Russian art — English Easy/Normal/Hard, the plain title without the
         // Gruntmods credit — so data/UI_GFX stays; uiGfxDir remains for translations that have some.)
         // The Gruntmods data has a Russian sidebar art file too (Setup__LoadUI_LanguageFile "ui_%s.r16").
         r.uiR16 = findFileNoCase(s.dataDir, "UI_RUS.R16");
+        // Graphics: Original draws all text with the bitmap fonts: without Cyrillic ones, English text (our own
+        // Cyrillic bitmap font is a later step; docs/languages.md).
+        if (sel.bitmapFontsOnly && !r.bitmapCyrillic) {
+            const Selection keep = r.sel;
+            r = Resolved{};
+            r.sel = keep;
+            r.sel.text = Id::English;
+            r.codepage = 1252;
+        }
     } else if (text != Id::English) {
         const std::string suf = info(text).suffix;
         r.textUib = gruntmodsText(s.dataDir, text);

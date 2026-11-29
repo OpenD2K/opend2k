@@ -8,6 +8,17 @@ module -
     reimagined_wind_trap_ordos.py      ORDOS_WIND_TRAP
     reimagined_refinery_v2.py          ATREIDES_REFINERY    (the approved model's own parts + detail)
     reimagined_construction_yard_v2.py ATREIDES_CONSTRUCTION_YARD (the same; its crane's nodes and poses: REST / POSES)
+    reimagined_refinery_harkonnen.py / reimagined_refinery_ordos.py, reimagined_construction_yard_harkonnen.py /
+    reimagined_construction_yard_ordos.py   the Harkonnen / Ordos twins of the two (house-neutral fittings: ho_common.py)
+    reimagined_barracks_v2.py / reimagined_light_factory_v2.py / reimagined_heavy_factory_v2.py   the Atreides
+    barracks and factories (the approved model + round-2 detail, small fittings: factory_v2_common.py)
+    reimagined_{barracks,light_factory,heavy_factory}_{harkonnen,ordos}.py   their Harkonnen / Ordos twins (main pack's model)
+    reimagined_{silo,outpost,repair_pad}_v2.py, reimagined_{silo,outpost}_{harkonnen,ordos}.py   silos, outposts (pose
+    variants: fill levels, the dish), the repair pad
+    reimagined_{medium,large}_gun_turret_v2.py, reimagined_star_port_{v2,harkonnen,ordos}.py   turrets (the head and
+    its muzzle anchors as the approved model: anchors may name a node), star ports
+    reimagined_{palace,research_centre,high_tech_factory}_v2.py, reimagined_{palace,high_tech_factory}_{harkonnen,ordos}.py
+    (fittings placed by factory_v2_common.auto_dress / extra_dress), reimagined_research_centre_ordos.py
 
 (Until 2026-11-18 this module was windtrap_common.py; that name is still importable - it is this module - and the
 three wind trap files use it.)
@@ -833,12 +844,14 @@ def build(tris=False):
         nd = V3.finish_node(parts, name, origin) if axis == "fixed" else moving_node(parts, name, origin, axis)
         nd.parent = root
         nodes[name] = nd
-    for (name, p, size) in anchors:
+    bpy.context.view_layer.update()
+    for a in anchors:                                  # (name, p, size[, node]): on a node (a turret's muzzle turns with it)
+        name, p, size = a[:3]
         e = bpy.data.objects.new(name, None)
         bpy.context.scene.collection.objects.link(e)
-        e.parent = root
-        e.location = Vector(p) * PX
-        e.scale = (size, size, size)
+        par = nodes.get(a[3], root) if len(a) > 3 else root
+        e.parent = par
+        e.matrix_world = Matrix.Translation(Vector(p) * PX) @ Matrix.Scale(size, 4)
     bpy.context.view_layer.update()
     return root, nodes, anchors
 
@@ -864,8 +877,9 @@ def run(o):
         RF.mat(name)
     tris = V2.tri_count(V2.meshes_under(root))
     log(f"built {KEY}: nodes {sorted(nodes)}, {tris} triangles in {time.time() - t0:.1f} s")
-    for (name, p, size) in anchors:
-        log(f"  anchor {name}: px ({p[0]:.1f}, {p[1]:.1f}, {p[2]:.1f}) size {size:g}")
+    for a in anchors:
+        name, p, size = a[:3]
+        log(f"  anchor {name}: px ({p[0]:.1f}, {p[1]:.1f}, {p[2]:.1f}) size {size:g}" + (f" on {a[3]}" if len(a) > 3 else ""))
     if o.get("preview"):
         import reimagined_build as RB
         if REST:
@@ -890,7 +904,11 @@ def run(o):
     png_dir = o.get("work") or os.path.join(bpy.app.tempdir, "d2k_reimagined_" + KEY)
     pngs = None
     if o.get("bake", True):
-        _, pngs = RK.bake_reimagined(V2.meshes_under(root), o.get("bake_size", 2048), surface, png_dir, dict(DETAIL))
+        # a "glow" node of emissive GLOW_* materials (heavy_factory_kit / barracks_door: the bay and door lights) keeps
+        # its own materials, as in the main pack: it is not baked into the atlas (as reimagined_build.run)
+        bake_objs = [m for m in V2.meshes_under(root)
+                     if not (m.name.startswith("glow") and any(x is not None and x.name.startswith("GLOW_") for x in m.data.materials))]
+        _, pngs = RK.bake_reimagined(bake_objs, o.get("bake_size", 2048), surface, png_dir, dict(DETAIL))
     if REST:                                           # the idle pose (parts shown only in some poses: hidden)
         REST(nodes)
         bpy.context.view_layer.update()

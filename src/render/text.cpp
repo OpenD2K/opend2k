@@ -64,12 +64,41 @@ float TextRenderer::drawRun(const std::string& text, float x, float y, Colour c,
     return x - x0;
 }
 
+namespace {
+// The bytes a bitmap font draws. CP1251 text with a font that has no Cyrillic glyphs (OpenD2K's Russian text without
+// the Fargus fonts, e.g. after switching to Graphics: Original during a battle) is transliterated to Latin letters,
+// never drawn as Latin-1 accents.
+std::string bitmapBytes(const std::string& in) {
+    const int cp = formats::lang::activeCodepage();
+    std::string s = formats::lang::forBitmapFont(in, cp);
+    if (cp == 1251 && !formats::lang::bitmapFontsCyrillic()) s = formats::lang::recode(s, 1251, 1252);
+    return s;
+}
+
+// A glyph the font lacks falls back to a plain look-alike instead of a gap: the Fargus Cyrillic fonts have no "yo"
+// (ё -> е in CP1251; the campaign texts use it), and no typographic dashes / quotes in any of the fonts we know.
+std::string withFallbackGlyphs(std::string s, const formats::Font& font, int cp) {
+    for (char& c : s) {
+        const unsigned char ch = static_cast<unsigned char>(c);
+        if (font.glyphFor(ch)) continue;
+        unsigned char to = 0;
+        if (cp == 1251 && ch == 0xB8) to = 0xE5;       // ё -> е
+        else if (cp == 1251 && ch == 0xA8) to = 0xC5;  // Ё -> Е
+        else if (ch == 0x96 || ch == 0x97) to = '-';
+        else if (ch == 0x91 || ch == 0x92) to = '\'';
+        else if (ch == 0x93 || ch == 0x94 || (cp == 1252 && (ch == 0xAB || ch == 0xBB))) to = '"';
+        if (to && font.glyphFor(to)) c = static_cast<char>(to);
+    }
+    return s;
+}
+}  // namespace
+
 float TextRenderer::width(const std::string& text, float scale) const {
-    return font_.textWidth(formats::lang::forBitmapFont(text, formats::lang::activeCodepage())) * scale;
+    return font_.textWidth(withFallbackGlyphs(bitmapBytes(text), font_, formats::lang::activeCodepage())) * scale;
 }
 
 float TextRenderer::draw(const std::string& in, float x, float y, Colour c, float scale, bool shadow) {
-    const std::string text = formats::lang::forBitmapFont(in, formats::lang::activeCodepage());
+    const std::string text = withFallbackGlyphs(bitmapBytes(in), font_, formats::lang::activeCodepage());
     if (shadow) drawRun(text, x + scale, y + scale, Colour{0, 0, 0, static_cast<unsigned char>(c.a * 3 / 4)}, scale);
     return drawRun(text, x, y, c, scale);
 }

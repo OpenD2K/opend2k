@@ -1,0 +1,240 @@
+# The Hidden Hand, mission 7 "The Pact" - the map (our own; built by tools/mission/map_tool.py).
+# docs/emperor-campaign.md 11.4. The Imperial palace stands on the big plateau that comes in over
+# the south edge: cliffs on its north-west and north-east sides, a ramp in the north (the road
+# north), a gap in the west cliff (towards the Duke's guard base) and the open east side. The
+# Duke holds the west: his guard base over the west edge, fifteen to twenty cells of sand from
+# our west gap (cliff on its east side, a ramp, two turrets on the rim over the road), and his
+# camp in the north-west corner. The Ordos hold the east: a forward base over the east edge and
+# their main base in the north-east corner. A broken wall of sand cliffs crosses the middle; the
+# roads north go round its ends. Spice lies in stepped blocks: two fields of ours (north of the
+# ramp, south-east), one shared with the guard base (south-west), the Ordos lane, the Atreides
+# field and the open centre-north.
+size 80 80
+tileset BLOXTREE TILEATR1
+seed 71
+blooms 11
+stage 7
+
+# the palace plateau: over the south edge; cliffs north-west, north and north-east with the ramp
+# in the north, a cliff on the west side with a gap; the east side is open. The north-eastern
+# cliff runs on east into the desert north of our south-eastern field.
+rock poly 27,61 31,59 35,57 39,57 43,57 46,57 50,59 54,61 55,65 51,69 56,73 53,83 29,83 27,78 22,75 25,70 26,65 cliff=0,1,2,3,4,5,6,7,12,13,14,15,16 rough=1.4 lobes=1.8 bays=2.5 tail=8:59,62;63,59;68,58;72,59
+ramp 41,57 r=2.6
+ramp 25.5,67.5 r=2.2
+# the Duke's guard base: over the west edge; cliff on its east side with a ramp
+rock poly -3,41 3,40 7,39 11,40 15,42 17,46 18,50 16,54 13,58 6,59 -3,60 cliff=2,3,4,5,6,7 rough=1.4 lobes=1.6 bays=2.5 tail=8:16,62;15,66;17,70
+ramp 18,50 r=2.4
+# the Duke's camp: the north-west corner; cliffs south and east, a ramp in the south-east
+rock poly -3,-3 25,-3 26,2 27,7 25,11 22,15 17,17 11,18 5,17 -3,16 cliff=2,3,4,5,6,7,8 rough=1.4 lobes=1.6 bays=2.5 tail=2:29,5;29,11;31,17;33,21;31,26
+ramp 23,14.5 r=2.4
+# Ordos forward base: over the east edge; cliffs on the west side, a ramp west; the cliff runs on
+# north-west and south-west into the desert
+rock poly 83,52 76,54 70,53 67,50 64,47 64,43 65,39 67,37 71,35 75,34 83,36 cliff=2,3,4,5,6,7,8 rough=1.4 lobes=1.6 bays=2.5 tail=2:68,56;64,57
+ramp 64,43 r=2.4
+# Ordos main base: the north-east corner; a cliff along the south-west, a ramp in the south
+rock poly 53,-3 83,-3 83,19 77,21 71,22 66,21 60,18 57,14 54,9 53,4 cliff=4,5,6,7,8,9 rough=1.4 lobes=1.6 bays=2.5 tail=4:74,26;72,30;67,29
+ramp 62,19.5 r=2.4
+# masses that come in over the map border, each behind a cliff; the western one's cliff runs on
+# east into the desert (the western end of the broken wall across the middle), the northern
+# one's south past the centre-north field
+rock poly 31,-3 46,-3 47,2 43,5 37,4 32,2 cliff=2,3,4,5 rough=1.2 lobes=1.4 bays=1.5 tail=2:49,6;50,11;49,16
+rock poly -3,21 4,20 8,23 7,28 3,31 -3,32 cliff=0,1,2,3 rough=1.2 lobes=1.4 tail=4:8,34;14,35;20,34;26,37
+rock poly -3,76 4,75 9,78 10,83 -3,83 cliff=0,1,2 rough=1.2 lobes=1.3
+rock poly 83,23 79,24 76,27 78,31 83,32 cliff=0,1,2,3 rough=1.2 lobes=1.3
+rock poly 83,72 78,73 74,77 73,83 83,83 cliff=0,1,2 rough=1.2 lobes=1.3
+
+# the broken wall across the middle; the roads north go round its ends
+cliff 27,41 31,38 36,35 41,34 48,36 53,41 56,46 58,51 wiggle=1.2
+# single sand cliffs in the open desert
+cliff 36,22 40,25 45,27 50,26 wiggle=1.3
+cliff 20,79 22,74 20,70 open=start wiggle=1.2
+cliff 58,73 62,77 66,80 open=end wiggle=1.2
+
+dunes blob 12,28 3.5,2.2
+dunes blob 66,55 3,2
+spice box 30,45 36,48 35,46 41,50 40,45 46,48
+spice box 61,62 67,66 66,64 73,69 fringe=2
+spice box 4,66 10,69 9,68 15,73 fringe=2
+spice box 31,7 37,11 36,9 43,14
+spice box 54,25 59,29 58,27 63,31
+spice box 20,23 25,27 24,25 29,29
+spice box 44,21 49,25 thick=0
+spice box 10,37 15,39 thick=0
+decor sand=40 rock=10
+worm 48,44
+
+base 3 40,66
+base 0 8,50
+base 4 12,8
+base 1 73,43
+base 2 68,8
+
+# the Emperor: yard, palace, a wind trap; twelve units
+building 3 construction_yard 32,69
+building 3 imperial_palace 41,71
+building 3 wind_trap 36,70
+unit 3 sardaukar 39,61
+unit 3 sardaukar 43,62
+unit 3 sardaukar 44,66
+unit 3 combat_tank 37,60
+unit 3 combat_tank 45,60
+unit 3 siege_tank 41,67
+unit 3 quad 31,66
+unit 3 quad 49,65
+unit 3 trooper 35,63
+unit 3 trooper 47,63
+unit 3 light_inf 36,67
+unit 3 light_inf 30,69
+
+# the Duke's guard base (side 0): ally, then enemy. 11 buildings + 3 turrets; two gun turrets on
+# the east rim over the road to the palace
+building 0 construction_yard 1,42
+building 0 wind_trap 5,42
+building 0 wind_trap 8,42
+building 0 wind_trap 0,50
+building 0 wind_trap 0,53
+building 0 wind_trap 10,52
+building 0 refinery 2,51
+building 0 barracks 11,42
+building 0 light_factory 5,45
+building 0 heavy_factory 9,45
+building 0 outpost 5,49
+building 0 medium_gun_turret 15,46
+building 0 medium_gun_turret 14,52
+building 0 large_gun_turret 14,44
+unit 0 harvester 7,53
+unit 0 combat_tank 13,48
+unit 0 combat_tank 12,50
+unit 0 trike 13,46
+unit 0 trike 8,55
+unit 0 trooper 15,48
+unit 0 trooper 13,51
+unit 0 light_inf 8,51
+unit 0 light_inf 3,48
+# the Duke's "protection" of the palace: a picket at the foot of our north ramp and on the open east
+# side - it fights the Ordos who come for the palace while the alliance holds, and it is at our door
+# when it ends
+unit 0 combat_tank 41,54
+unit 0 combat_tank 47,54
+unit 0 trooper 43,53
+unit 0 trooper 45,55
+unit 0 quad 55,64
+unit 0 trooper 54,67
+
+# the Duke's camp (side 4): ally, then enemy. 19 buildings + 5 turrets
+building 4 construction_yard 1,2
+building 4 wind_trap 5,2
+building 4 wind_trap 8,2
+building 4 wind_trap 11,2
+building 4 wind_trap 0,9
+building 4 wind_trap 21,6
+building 4 wind_trap 11,11
+building 4 wind_trap 14,11
+building 4 wind_trap 19,6
+building 4 refinery 14,2
+building 4 refinery 18,2
+building 4 barracks 0,6
+building 4 light_factory 3,6
+building 4 heavy_factory 7,6
+building 4 research_centre 11,6
+building 4 star_port 15,6
+building 4 outpost 3,10
+building 4 at_high_tech_factory 7,10
+building 4 silo 18,10
+building 4 medium_gun_turret 22,3
+building 4 medium_gun_turret 21,11
+building 4 medium_gun_turret 16,13
+building 4 large_gun_turret 23,9
+building 4 large_gun_turret 13,13
+unit 4 harvester 21,1
+unit 4 harvester 20,12
+unit 4 sonic_tank 20,9
+unit 4 combat_tank 21,5
+unit 4 combat_tank 13,5
+unit 4 missile_tank 6,5
+unit 4 quad 10,5
+unit 4 trooper 18,5
+unit 4 trooper 2,5
+unit 4 light_inf 17,12
+unit 4 light_inf 6,13
+
+# Ordos forward base (side 1): 9 buildings + 3 turrets
+building 1 construction_yard 73,36
+building 1 wind_trap 77,36
+building 1 wind_trap 77,39
+building 1 wind_trap 77,42
+building 1 wind_trap 77,45
+building 1 refinery 69,40
+building 1 barracks 73,40
+building 1 light_factory 73,43
+building 1 outpost 70,46
+building 1 medium_gun_turret 67,42
+building 1 medium_gun_turret 68,48
+building 1 large_gun_turret 70,36
+unit 1 harvester 68,44
+unit 1 raider 70,44
+unit 1 raider 74,49
+unit 1 quad 71,38
+unit 1 trooper 72,49
+unit 1 trooper 76,48
+unit 1 light_inf 78,48
+unit 1 light_inf 68,39
+
+# Ordos main base (side 2): 17 buildings + 5 turrets
+building 2 construction_yard 70,1
+building 2 wind_trap 74,1
+building 2 wind_trap 77,1
+building 2 wind_trap 74,4
+building 2 wind_trap 77,4
+building 2 wind_trap 77,7
+building 2 wind_trap 77,10
+building 2 wind_trap 66,1
+building 2 refinery 58,2
+building 2 refinery 62,1
+building 2 barracks 67,5
+building 2 light_factory 70,5
+building 2 heavy_factory 62,6
+building 2 outpost 58,7
+building 2 research_centre 66,9
+building 2 star_port 70,10
+building 2 silo 74,8
+building 2 medium_gun_turret 61,13
+building 2 medium_gun_turret 65,16
+building 2 medium_gun_turret 74,17
+building 2 large_gun_turret 60,11
+building 2 large_gun_turret 67,15
+# the ramp and the western flank (E7 balance, 2026-11-27: the Duke's camp took this base alone): a second ring of
+# turrets over the road from the ramp, and a guard of tanks
+building 2 large_gun_turret 64,13
+building 2 large_gun_turret 62,11
+building 2 medium_gun_turret 61,9
+building 2 medium_gun_turret 70,16
+building 2 large_gun_turret 72,15
+building 2 medium_gun_turret 56,4
+unit 2 harvester 58,5
+unit 2 harvester 61,10
+unit 2 combat_tank 65,14
+unit 2 combat_tank 69,14
+unit 2 deviator 66,13
+unit 2 quad 72,14
+unit 2 quad 62,14
+unit 2 trooper 64,15
+unit 2 trooper 71,16
+unit 2 light_inf 75,13
+unit 2 light_inf 68,17
+building 2 large_gun_turret 65,17
+building 2 medium_gun_turret 67,18
+building 2 large_gun_turret 76,18
+building 2 medium_gun_turret 58,10
+building 2 large_gun_turret 68,17
+building 2 medium_gun_turret 75,16
+building 2 large_gun_turret 57,2
+building 2 wind_trap 75,12
+building 2 wind_trap 77,13
+building 2 wind_trap 70,13
+building 2 wind_trap 73,14
+unit 2 combat_tank 63,15
+unit 2 combat_tank 64,12
+unit 2 siege_tank 66,12
+unit 2 trooper 62,12
+unit 2 trooper 66,17

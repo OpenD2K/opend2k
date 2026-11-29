@@ -37,9 +37,9 @@ struct PreparedTexture {
     std::size_t bytes() const { return data.size(); }
 };
 
-// The texels per world pixel a model texture needs at most: the game's closest zoom is 4 screen px per
-// world px (8 output px on a Retina display at full render resolution); 16 keeps every texel that can
-// reach a pixel there with a margin for uneven atlas islands.
+// The texels per world pixel a model texture needs at most: the closest 3D zoom is 6 screen px per
+// world px (12 output px on a Retina display at full render resolution; render::kMaxZoom3D); 16 keeps every texel that can
+// reach a pixel there, with a small margin for uneven atlas islands.
 constexpr float kMaxTexelsPerWorldPx = 16.0f;
 
 // rgba: w x h texels, R in the lowest byte. texelsPerPx: the base level's average texels per world pixel

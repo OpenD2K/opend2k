@@ -102,8 +102,12 @@ std::vector<std::string> communityCampaignInfo(const Catalog& cat, const formats
             const MissionInfo& m = cat.custom[std::size_t(mi)];
             ++missions;
             mods += m.modsFolder.empty() ? 0 : 1;
-            extended += m.extendedMis ? 1 : 0;
+            extended += m.extendedMis && m.builtin.empty() ? 1 : 0;
         }
+    }
+    if (!c.builtin.empty()) {  // our own campaign (docs/emperor-campaign.md)
+        out.push_back(T(translated, "An OpenD2K campaign. Its missions run on the original maps of your game data."));
+        if (c.allOpen) out.push_back(T(translated, "Work in progress: every mission is open for play-testing."));
     }
     std::string size = F(translated, "%d missions", formats::communityRequiredSteps(c));
     if (missions > formats::communityRequiredSteps(c)) size += " " + F(translated, "(%d maps)", missions);
@@ -124,11 +128,13 @@ std::string communityBriefingText(const MissionInfo& m, bool translated) {
     auto g = [&](const std::string& s) { return translated ? uiUtf8(s) : s; };  // game text next to ours
     std::string t = m.briefing.empty() ? std::string(T(translated, "(No briefing text.)")) : g(m.briefing);
     for (std::size_t i = 0; i < m.intel.size(); ++i) t += "\n\n" + F(translated, "Intel %d:", int(i) + 1) + "\n" + g(m.intel[i]);
-    if (m.extendedMis)
+    if (m.extendedMis && m.builtin.empty())
         t += "\n\n" + F(translated, "(This mission uses the extended event system of the 1.06p+ patch (%d events).)",
                         m.extendedEvents);
     return t;
 }
+
+std::string missionMapLabel(const MissionInfo& m) { return m.builtin.empty() ? m.map : m.baseMap + ".MAP"; }
 
 std::string communityProgressPath() {
     const std::string settings = Settings::path();

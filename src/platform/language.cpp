@@ -38,7 +38,8 @@ lang::Selection languageSelection(const Settings& s) {
     sel.text = idOr(s.languageText, base);
     sel.voices = idOr(s.languageVoices, base);
     sel.movies = idOr(s.languageMovies, base);
-    sel.ruTextFixes = s.russianTextFixes;
+    sel.ruText = lang::ruTextFromCode(s.russianText).value_or(lang::RuText::Fixes);
+    sel.bitmapFontsOnly = s.graphics == Settings::Graphics::Original;
     return sel;
 }
 
@@ -51,8 +52,11 @@ int aiVoicesGeneration() { return gAiVoicesGeneration.load(); }
 
 std::string languageKey(const Settings& s) {
     const int voicesGen = aiVoicesGeneration();  // (only after a download this run: keeps the preview cache keys)
+    // Graphics: Original matters only for Russian text (no Cyrillic bitmap font -> English; formats resolve()).
+    const auto textId = lang::fromCode(s.languageText.empty() ? s.language : s.languageText);
+    const bool ruOriginal = textId && lang::isRussian(*textId) && s.graphics == Settings::Graphics::Original;
     return s.language + "|" + s.languageText + "|" + s.languageVoices + "|" + s.languageMovies + "|" + s.translationDir + "|" + s.aiVoicesDir + "|" +
-           s.ps1Image + "|" + (s.russianTextFixes ? "fixes" : "fargus") + (voicesGen ? "|voices" + std::to_string(voicesGen) : std::string());
+           s.ps1Image + "|" + s.russianText + (ruOriginal ? "|original" : "") + (voicesGen ? "|voices" + std::to_string(voicesGen) : std::string());
 }
 
 std::string defaultTranslationDir(const std::string& dataDir) {
@@ -79,6 +83,27 @@ std::string defaultAiVoicesDir() {
 }
 
 std::string aiVoicesDir(const Settings& s) { return s.aiVoicesDir.empty() ? defaultAiVoicesDir() : s.aiVoicesDir; }
+
+std::string findOwnRuText(const std::string& aiVoicesRoot) {
+    std::error_code ec;
+    auto file = [&](const fs::path& p) { return fs::is_regular_file(p, ec) && fs::file_size(p, ec) > 0; };
+    // 1. The ru-ai download (voices + text): <ru-ai>/text_ru.tsv.
+    if (!aiVoicesRoot.empty() && file(fs::path(aiVoicesRoot) / "text_ru.tsv")) return (fs::path(aiVoicesRoot) / "text_ru.tsv").string();
+    // 2. The repository's assets/lang/ru (development builds, the app's Resources/assets when bundled):
+    //    next to the executable / up to 5 parents, then the working directory.
+    const fs::path rel = fs::path("assets") / "lang" / "ru" / "text_ru.tsv";
+    if (const char* base = SDL_GetBasePath()) {
+        fs::path p = fs::path(base).lexically_normal();
+        if (p.filename().empty()) p = p.parent_path();
+        for (int up = 0; up < 6 && !p.empty(); ++up) {
+            if (file(p / rel)) return (p / rel).string();
+            if (p == p.parent_path()) break;
+            p = p.parent_path();
+        }
+    }
+    if (const fs::path c = fs::current_path(ec) / rel; file(c)) return c.string();
+    return {};
+}
 
 bool ps1DiscIsRussian(const std::string& image) {
     if (image.empty()) return false;
@@ -126,6 +151,7 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     src.ps1Image = ps1Override.empty() ? s.ps1Image : ps1Override;
     src.aiVoicesRoot = aiVoicesDir(s);
     src.aiVoicesDir = lang::findAiVoices(src.aiVoicesRoot);
+    src.ruOwnText = findOwnRuText(src.aiVoicesRoot);
     src.ps1Russian = ps1DiscIsRussian(src.ps1Image);
     if (!dataDir.empty()) src.movieDirs.push_back((fs::path(dataDir).parent_path() / "movies").string());
     if (!appMoviesDir.empty()) src.movieDirs.push_back(appMoviesDir);
@@ -133,14 +159,17 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     gSources = src;
     gResolved = lang::resolve(languageSelection(s), src);
     lang::setActiveCodepage(gResolved.codepage);
-    SDL_Log("Language: text %s, voices %s, cutscenes %s%s%s%s%s", lang::code(gResolved.sel.text), lang::code(gResolved.sel.voices),
+    lang::setBitmapFontsCyrillic(gResolved.codepage == 1251 && gResolved.bitmapCyrillic);
+    SDL_Log("Language: text %s, voices %s, cutscenes %s%s%s%s%s%s%s", lang::code(gResolved.sel.text), lang::code(gResolved.sel.voices),
             lang::code(gResolved.sel.movies), src.translation.root.empty() ? "" : "; translation folder ",
-            src.translation.root.c_str(), gResolved.textOverlayUib.empty() ? "" : "; text fixes ", gResolved.textOverlayUib.c_str());
+            src.translation.root.c_str(), gResolved.textOverlayUib.empty() ? "" : "; text fixes ", gResolved.textOverlayUib.c_str(),
+            gResolved.ownTextTsv.empty() ? "" : "; OpenD2K text ", gResolved.ownTextTsv.c_str());
     if (gResolved.sel.voices == lang::Id::RussianAi) SDL_Log("Language: AI voices %s", src.aiVoicesDir.c_str());
 }
 
 const lang::Resolved& activeLanguage() { return gResolved; }
 const lang::Sources& languageSources() { return gSources; }
+std::string campaignTextSuffix() { return lang::campaignSuffix(gResolved.sel.text); }
 
 formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath) {
     using formats::findFileNoCase;
@@ -155,9 +184,20 @@ formats::StringTable loadGameText(const std::string& dataDir, const std::string&
     // ones draw right with the language's font ("Grâce" not "Grвce" with the Cyrillic one).
     const int baseCp = basePath.empty() || basePath == textPath ? 1252 : lang::detectCodepage(base);
     lang::recodeValues(base, baseCp, r.codepage);
-    if (r.textUib.empty()) return base;
+    if (r.textUib.empty() && r.ownTextTsv.empty()) return base;
     try {
-        formats::StringTable translated = formats::loadUib(r.textUib);
+        formats::StringTable translated;
+        if (!r.ownTextTsv.empty()) {
+            // OpenD2K's own text: our values over the English Text.UIB (same keys, order and repeats), then merged
+            // like a translation (a mission's own table gets only the keys equal to the English text).
+            formats::StringTable english = textPath.empty() ? formats::StringTable{} : formats::loadUib(textPath);
+            lang::recodeValues(english, 1252, r.codepage);
+            const auto bytes = formats::readFile(r.ownTextTsv);
+            translated = lang::applyOwnText(english, lang::parseOwnText(std::string(bytes.begin(), bytes.end())), r.codepage);
+            if (basePath.empty() || basePath == textPath) return lang::mergeTranslation(base, base, translated);
+            return lang::mergeTranslation(base, english, translated);
+        }
+        translated = formats::loadUib(r.textUib);
         if (!r.textOverlayUib.empty()) {
             try {
                 translated = lang::applyOverlay(translated, formats::loadUib(r.textOverlayUib));
@@ -171,7 +211,7 @@ formats::StringTable loadGameText(const std::string& dataDir, const std::string&
         lang::recodeValues(english, 1252, r.codepage);  // compared with the recoded base values
         return lang::mergeTranslation(base, english, translated);
     } catch (const std::exception& e) {
-        SDL_Log("Language text %s: %s", r.textUib.c_str(), e.what());
+        SDL_Log("Language text %s: %s", r.ownTextTsv.empty() ? r.textUib.c_str() : r.ownTextTsv.c_str(), e.what());
         return base;
     }
 }

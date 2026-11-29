@@ -1,5 +1,7 @@
 #include "render3d/ssao.hpp"
+#include "render/target_log.hpp"
 
+#include "render3d/gpu.hpp"
 #include "render3d/shader_blobs.hpp"
 
 #include <algorithm>
@@ -12,6 +14,7 @@ struct SsaoFU {
     float proj[4];
     float tex[4];
     float k[4];
+    float k2[4];
 };
 }  // namespace
 
@@ -39,8 +42,9 @@ bool Ssao::ensure(int w, int h, SDL_GPUTextureFormat depthFmt) {
     const SDL_GPUTextureUsageFlags colorUse = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const SDL_GPUTextureUsageFlags depthUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     if (!aoPipe_) {
-        aoFmt_ = SDL_GPUTextureSupportsFormat(dev_, SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTURETYPE_2D, colorUse)
-                     ? SDL_GPU_TEXTUREFORMAT_R8_UNORM
+        // Red: the broad occlusion (everything), green: the crease term (the models only).
+        aoFmt_ = SDL_GPUTextureSupportsFormat(dev_, SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, SDL_GPU_TEXTURETYPE_2D, colorUse)
+                     ? SDL_GPU_TEXTUREFORMAT_R8G8_UNORM
                      : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         SDL_GPUShader* vs = createShader(dev_, ShaderId::FxcVs, 0, 0);
         SDL_GPUShader* fa = createShader(dev_, ShaderId::SsaoFs, 1, 1);
@@ -56,9 +60,9 @@ bool Ssao::ensure(int w, int h, SDL_GPUTextureFormat depthFmt) {
             pi.target_info.color_target_descriptions = &ctd;
             pi.target_info.num_color_targets = 1;
             pi.fragment_shader = fa;
-            aoPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            aoPipe_ = createPipeline(dev_, pi, "ssao aoPipe");
             pi.fragment_shader = fb;
-            blurPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            blurPipe_ = createPipeline(dev_, pi, "ssao blurPipe");
         }
         for (SDL_GPUShader* s : {vs, fa, fb})
             if (s) SDL_ReleaseGPUShader(dev_, s);
@@ -87,11 +91,13 @@ bool Ssao::ensure(int w, int h, SDL_GPUTextureFormat depthFmt) {
         ao_[1] = SDL_CreateGPUTexture(dev_, &ci);
     }
     if (!depth_ || !ao_[0] || !ao_[1]) {
+        render::logTarget("ambient occlusion", hw, hh, 12, false);
         SDL_Log("3D: ambient occlusion not available (%s) - drawn without it", SDL_GetError());
         release();
         failed_ = true;
         return false;
     }
+    render::logTarget("ambient occlusion", hw, hh, 12, true);
     depthFmt_ = depthFmt;
     w_ = hw;
     h_ = hh;
@@ -102,7 +108,8 @@ void Ssao::compute(SDL_GPUCommandBuffer* cmd, const Params& p) {
     if (!depth_ || !aoPipe_ || !blurPipe_) return;
     const SsaoFU u{{p.tanX, p.tanY, p.zNear, p.zFar},
                    {1.0f / float(w_), 1.0f / float(h_), p.viewW, p.viewH},
-                   {p.radius, p.strength, p.bias, p.reach}};
+                   {p.radius, p.strength, p.bias, p.reach},
+                   {p.creaseRadius, p.creaseStrength, p.creaseReach, 0.0f}};
     const SDL_GPUViewport vpt{0, 0, p.viewW, p.viewH, 0, 1};
     const SDL_Rect sc{0, 0, int(p.viewW + 0.5f), int(p.viewH + 0.5f)};
     for (int i = 0; i < 2; ++i) {

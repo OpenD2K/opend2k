@@ -160,6 +160,13 @@ The Missions/<stem>.ini is read for every non-skirmish start (also `--map NAME`)
 - Screenshot names: `community`, `community-maps`, `community-campaign`, `community-briefing`,
   `original-community`, `original-community-maps`, `original-community-campaign` (screenshot runs
   use sample progress: the first two steps of each campaign won).
+- **OpenD2K's own missions** use these pages too (not original): a `campaigns/<name>/` folder shipped with the
+  app holds `<stem>.ini` + `<stem>.MIS` per mission and no map - `[Basic] BaseMap=<stem>` names a map of the
+  player's own data, loaded unmodified (`formats::findBuiltinMission`; `MissionInfo::builtin`). They are listed
+  with the community missions and grouped by the same name scheme, but only among themselves, as a campaign with a
+  fixed progress id (`opend2k_<folder>`); `campaign.ini [Campaign] AllMissionsOpen=Yes` unlocks every step; Back
+  from such a campaign's page returns to the house selection, whose Emperor button opens it. No "Play as", no
+  extended-event note in the briefing.
 
 ## 8. Art packs, 3D models and a campaign's own art
 

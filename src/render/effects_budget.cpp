@@ -1,6 +1,7 @@
 // Effects intensity (render/fx_budget.hpp, docs/enhanced-graphics.md "Effects intensity"): units stay readable
 // under smoke, and lasting smoke columns merge / are capped per screen area. Render-only.
 #include "render/effects.hpp"
+#include "render/cloak.hpp"
 
 #include "render/effects_internal.hpp"
 #include "render/map_renderer.hpp"
@@ -29,13 +30,14 @@ void Effects::updateSeeThrough(const game::World& w, float dt) {
     static thread_local std::vector<Pin> pins;
     static thread_local std::vector<int> head, next;
     pins.clear();
-    const int me = w.mySide();
+    const int me = w.viewSide();
     for (int s = 0; s < int(w.sides().size()) && s < game::kMaxSides; ++s) {
         const auto& side = w.sides()[s];
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const auto& u = side.units[i];
             if (!u.alive || u.type < 0 || u.type >= formats::kMaxUnitTypes) continue;
             if (u.flags & 0x200000) continue;  // inside something (carried / in a building)
+            if (cloakedFrom(u, me)) continue;  // no clear patch moving through the smoke
             const auto& tp = t_.bin.units[u.type];
             const bool sel = u.selected && s == me;
             const float r = tp.isInfantry ? 8.0f : 17.0f;

@@ -30,9 +30,10 @@ void Menu::loadCommunityProgress() {
         progress_ = formats::CommunityProgress::load(communityProgressPath());
         return;
     }
-    // Screenshot runs: sample progress (the first two steps of every campaign won).
+    // Screenshot runs: sample progress (the first two steps of every campaign won; our own
+    // campaign as a new player sees it).
     for (const auto& c : catalog_.community)
-        for (std::size_t s = 0; s < c.steps.size() && s < 2; ++s)
+        for (std::size_t s = 0; s < c.steps.size() && s < 2 && c.builtin.empty(); ++s)
             if (!c.steps[s].stems.empty()) progress_.markWon(c.id, c.steps[s].stems[0]);
 }
 
@@ -116,6 +117,7 @@ MenuResult Menu::pageCommunity() {
         ui_.text(tr("No missions found."), x, y, theme::kDim, ts_);
     }
     if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+    difficultyRow(st_.r(150, 366, 300, 22));
     if (ui_.button(st_.r(476, 366, 144, 22), tr("Briefing"), ButtonStyle::Primary, sel >= 0 && sel < int(list.size())) || activated) {
         briefingFromCustom_ = true;
         briefingFromCommunity_ = false;
@@ -160,7 +162,7 @@ MenuResult Menu::pageCommunityCampaign() {
         ui_.wrapped(m.name, nameR, theme::kTitle, ui_.fitScale(m.name, nameR, {ts_ + 1, ts_}));
         y = info.y + 58 * st_.s;
         const std::string state = r->locked ? std::string(tr("Locked - win the previous mission first")) : r->status;
-        ui_.text(ui_.ellipsize(state.empty() ? m.map : state, info.w - 28 * st_.s, ts_), x, y,
+        ui_.text(ui_.ellipsize(state.empty() ? missionMapLabel(m) : state, info.w - 28 * st_.s, ts_), x, y,
                  r->locked ? theme::kBad : theme::kAccent, ts_);
         y = info.y + 76 * st_.s;
         const SDL_FRect textR{x, y, info.w - 28 * st_.s, info.y + info.h - y - 10 * st_.s};
@@ -169,9 +171,12 @@ MenuResult Menu::pageCommunityCampaign() {
     }
     if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) {
         communityTab_ = 0;
-        open(MenuPage::Community);
+        // Our own campaign is entered from the house-selection page (the Emperor button): back there.
+        open(c.builtin.empty() ? MenuPage::Community : MenuPage::Campaign);
+        return res;
     }
     const bool canGo = r && !r->locked;
+    difficultyRow(st_.r(150, 366, 300, 22));
     if (ui_.button(st_.r(476, 366, 144, 22), tr("Briefing"), ButtonStyle::Primary, canGo) || (activated && canGo)) {
         customSel_ = r->mission;
         briefingFromCustom_ = true;

@@ -4,6 +4,7 @@
 // (--simtest, --screenshot/--smoke, --menu-screenshot).
 
 #include "formats/font.hpp"
+#include "game/replay.hpp"
 #include "platform/game_data.hpp"
 #include "platform/music.hpp"
 #include "platform/options.hpp"
@@ -31,6 +32,7 @@ class Ui;
 class Menu;
 class Movies;
 class Session;
+class NetConnect;
 class TouchControls;
 class GraphicsPreviews;
 
@@ -58,11 +60,42 @@ private:
     std::unique_ptr<GraphicsPreviews> previews_;
     std::string previewStage_;  // --render-previews: the temporary art pack folder (removed at exit)
     void persistSettings();
+    // Safe start mode (GitHub issue #7): a "starting.marker" file in the pref folder lives from before the window / GPU device
+    // is created until ~5 s of frames were drawn (or a clean exit). Found at the next start = that start crashed / hung:
+    // start once windowed, Graphics API auto, no 3D, no HDR output, render scale 100 (also Shift held at start, --safe-mode).
+    // The overrides are in memory only: settings.ini is not written until the player changes something.
+    void decideSafeMode();
+    void startMarker(bool on);
+    bool safeMode_ = false, markerActive_ = false;
+    std::string safeReason_;
+    std::string safeDriver_;  // Windows safe mode after a start that did not finish: the other Graphics API (this start only)
+    std::string safeBaseline_;  // settings text after the overrides (persistSettings: unchanged = do not write)
+    Uint64 markerSinceNs_ = 0;
+    // Settings::fullscreenScale: the whole drawing at that share of the output, scaled up (SDL logical presentation).
+    void applyRenderScale();
+    float appliedScale_ = 1.0f;
+    int backbufferW_ = 0, backbufferH_ = 0;  // the GPU renderer's backbuffer size as far as we know (flushAfterResize)
+    void flushAfterResize();
+    int appliedOutW_ = 0, appliedOutH_ = 0;
+    // Fullscreen shortcut (not original; 0.0.4): Alt+Enter everywhere on the desktop, Ctrl+Cmd+F on macOS.
+    // Toggles Settings::fullscreen like Options -> Graphics -> Display "Fullscreen" and saves it. true = the
+    // event was the shortcut (consumed: no game hotkey / menu sees it). macOS: SDL's own Window menu item
+    // "Toggle Full Screen" (Ctrl+Cmd+F) and the green button also follow into the setting (window events).
+    bool handleFullscreenShortcut(const SDL_Event& e);
+    void setFullscreen(bool on);
+    void finishFullscreenShortcut();  // after an event batch: the deferred macOS Ctrl+Cmd+F
+    bool macFsRequest_ = false, macFsEventSeen_ = false;
     void drawCursor();
     bool systemCursorFailed_ = false;  // SDL could not make the game's cursor a system cursor: drawn instead
     // Frame-time overlay (Settings::perfOverlay; iPad: four-finger tap): the last second's fps,
     // frame and CPU (update + render, before present) times, the output size and the device.
     void drawPerfOverlay();
+    // A session's one-time message (Session::takeNotice, e.g. Graphics: 3D fell back to Enhanced): a banner over the
+    // game for a few seconds.
+    void drawGameNotice();
+    // GPU device lost (render3d::gpuDeviceLost, issue #3): nothing draws any more - a message box, Graphics: 3D
+    // switched to Enhanced for the next start when it was on, and the app closes. True when it did (stop the loop).
+    bool handleLostGpu();
     std::vector<float> perfFrameMs_, perfCpuMs_;  // ring buffers (last 120 frames)
     std::size_t perfAt_ = 0;
     Uint64 perfLast_ = 0, perfCpuEnd_ = 0;
@@ -72,6 +105,10 @@ private:
     bool persist_ = true;  // one-frame/screenshot runs never write the settings file
     int recordFrame_ = 0;  // --record: next frame number
     std::string dataDir_;
+    int musicHouse(const GameData& g) const;
+    std::string startError_;   // why the last startGame() failed (shown in a menu notice)
+    std::string gameNotice_;   // drawGameNotice
+    Uint64 gameNoticeSince_ = 0;
     std::string languageKey_;  // platform/language.hpp languageKey() of the loaded front end
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -116,6 +153,14 @@ private:
     game::SoundSystem menuSpeech_;  // QueueAudioToPlay in the front end (campaign pages)
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Session> session_;
+    // Networked multiplayer (docs/multiplayer.md Phase B): --host / --join connection phase.
+    std::unique_ptr<NetConnect> netConnect_;
+    std::shared_ptr<game::Replay> pendingReplay_;  // startGame: the replay viewer for this game
+    bool startReplay(const std::string& path, std::string& error);
+    bool netConnectStart(std::string& error);  // from opt_ (--host / --join)
+    void netConnectFrame();                     // the waiting screen + polling (no session yet)
+    int runMpHeadlessMode();                    // --mp-headless
+    int runReplayVerify();                      // --replay FILE --replay-verify
     // Cutscenes (platform/movies.hpp): while one plays it owns the screen and the input.
     std::unique_ptr<Movies> movies_;
     bool swallowMouseUp_ = false;  // a click skipped a movie: its release is not a UI click

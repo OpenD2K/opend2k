@@ -1,5 +1,6 @@
 #include "platform/catalog.hpp"
 
+#include "platform/data_dir.hpp"
 #include "platform/language.hpp"
 
 #include "formats/io.hpp"
@@ -82,14 +83,14 @@ Catalog Catalog::load(const std::string& dataDir) {
     using formats::findFileNoCase;
     // Text.UIB with the active language's values (platform/language.hpp).
     try { c.text = loadGameText(dataDir); } catch (const std::exception& e) { SDL_Log("Text.UIB: %s", e.what()); }
-    const std::string missions = dataDir + "/Missions", maps = dataDir + "/maps";
+    const std::string missions = formats::missionsDir(dataDir), maps = formats::dataSubdir(dataDir, "maps");
 
     // Index the folders once (case-insensitive lookups).
     std::map<std::string, std::string> missionFiles, mapFiles;
     std::map<std::string, formats::StringTable> uibCache;  // mission TextUib tables
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(missions, ec)) missionFiles[lower(e.path().filename().string())] = e.path().filename().string();
-    for (const auto& e : fs::directory_iterator(maps, ec)) mapFiles[lower(e.path().filename().string())] = e.path().filename().string();
+    formats::forEachDirEntry(missions, [&](const fs::directory_entry& e) { missionFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
+    formats::forEachDirEntry(maps, [&](const fs::directory_entry& e) { mapFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
 
     for (const auto& [lname, fname] : missionFiles) {
         if (lname.size() < 5 || lname.substr(lname.size() - 4) != ".ini") continue;
@@ -190,14 +191,97 @@ Catalog Catalog::load(const std::string& dataDir) {
             c.custom.push_back(std::move(m));
         }
     }
+    // An original install (the 1998 CD, a plain 1.06 patch) has the campaign's .MAP + .MIS but not the
+    // Gruntmods launcher's Missions/<stem>.ini: list those missions as the original game knows them -
+    // the house by the letter, the number by the digit, the briefing <H>M<n>Text2 in Text.UIB
+    // (what the Gruntmods files restate; CUIManager__LoadMission 0x4752c0).
+    for (const auto& [lname, fname] : missionFiles) {
+        if (lname.size() != 8 || lname.substr(4) != ".map") continue;
+        const std::string lstem = lname.substr(0, 4);
+        const int house = formats::originalCampaignHouse(lstem);
+        if (house < 0 || missionFiles.count(lstem + ".ini")) continue;
+        if (!missionFiles.count(lstem + ".mis") && !missionFiles.count("_" + lstem + ".mis") && !mapFiles.count("_" + lstem + ".mis"))
+            continue;
+        std::string ustem = lstem;
+        for (auto& ch : ustem) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        MissionInfo m;
+        m.map = fname;
+        m.stem = fname.substr(0, 4);
+        m.house = m.side = house;
+        m.number = ustem[1] - '0';
+        // "Mission 1a" / "Mission 1b" where the mission has two variants (V1 / V2), else "Mission 4".
+        const char other = ustem[3] == '1' ? '2' : '1';
+        const bool variants = missionFiles.count(lstem.substr(0, 3) + std::string(1, other) + ".map") > 0;
+        m.shortName = "Mission " + std::string(1, ustem[1]) + (variants ? std::string(1, char('a' + (ustem[3] - '1'))) : std::string());
+        m.name = std::string(kHouseNames[house]) + " " + m.shortName;
+        const std::string key = std::string(1, "AHO"[house]) + "M" + ustem[1] + "Text2";
+        if (const std::string* t = c.text.find(key)) m.briefing = formats::lang::sourceToUtf8(cleanText(*t), formats::lang::activeCodepage());
+        c.campaign[house].push_back(std::move(m));
+    }
+    // OpenD2K's own missions (not original; formats::findBuiltinMission, docs/emperor-campaign.md):
+    // campaigns/<folder>/<stem>.ini + <stem>.MIS, listed when the player's data has the map they run
+    // on (BaseMap=). They join the custom list and - by their names, like the community ones - a
+    // campaign. campaign.ini [Campaign] AllMissionsOpen=Yes: no mission is locked (play-testing).
+    std::map<std::string, bool> allOpen;  // built-in folder name -> AllMissionsOpen
+    for (const std::string& dir : builtinMissionDirs()) {
+        const std::string folder = fs::path(dir).filename().string();
+        const std::string open = lower(iniGet(readIni(findFileNoCase(dir, "campaign.ini")), "Campaign", "AllMissionsOpen"));
+        allOpen[folder] = open == "yes" || open == "true" || open == "1";
+        std::vector<std::string> stems;
+        formats::forEachDirEntry(dir, [&](const fs::directory_entry& e) {
+            const std::string name = e.path().filename().string();
+            if (lower(e.path().extension().string()) == ".ini" && lower(name) != "campaign.ini" && !formats::isLocalizedIniName(name))
+                stems.push_back(e.path().stem().string());
+        });
+        std::sort(stems.begin(), stems.end());
+        for (const std::string& stem : stems) {
+            const formats::MissionFiles files = formats::findBuiltinMission(dataDir, {dir}, stem);
+            if (files.mis.empty()) continue;
+            if (files.map.empty()) {
+                SDL_Log("Built-in mission %s/%s: the map %s.MAP it runs on is not in this game data", folder.c_str(), stem.c_str(),
+                        files.baseMap.c_str());
+                continue;
+            }
+            // Built-in stems are reserved (loadGameData asks the built-in folders first).
+            std::erase_if(c.custom, [&](const MissionInfo& o) { return lower(o.stem) == lower(stem); });
+            const formats::MissionIni mi = formats::loadMissionIni(files.ini, campaignTextSuffix());
+            MissionInfo m;
+            m.map = stem + ".MAP";  // a name only (loadGameData finds the file through the built-in folders)
+            m.stem = stem;
+            m.builtin = folder;
+            m.baseMap = files.ownMap ? stem : files.baseMap;
+            m.name = formats::lang::sourceToUtf8(mi.name, mi.codepage);
+            if (m.name.empty()) m.name = stem;
+            m.author = formats::lang::sourceToUtf8(mi.author, mi.codepage);
+            m.side = std::max(mi.sideId, 0) & 7;
+            m.number = mi.missionNumber;
+            m.house = m.side <= 2 ? m.side : -1;
+            if (!mi.briefing.empty())
+                m.briefing = formats::lang::sourceToUtf8(cleanText(formats::missionBriefingText(mi.briefing)), mi.codepage);
+            std::error_code fec;
+            if (const auto size = fs::file_size(files.mis, fec); !fec && size >= 68066 + 4) {
+                m.extendedMis = true;
+                std::ifstream in(files.mis, std::ios::binary);
+                in.seekg(68066);
+                unsigned char b[2] = {0, 0};
+                in.read(reinterpret_cast<char*>(b), 2);
+                m.extendedEvents = b[0] | (b[1] << 8);
+            }
+            const auto dash = m.name.rfind(" - ");
+            m.shortName = dash == std::string::npos ? m.name : m.name.substr(dash + 3);
+            c.custom.push_back(std::move(m));
+        }
+    }
     for (auto& list : c.campaign)
         std::sort(list.begin(), list.end(), [](const MissionInfo& a, const MissionInfo& b) { return lower(a.map) < lower(b.map); });
     std::sort(c.custom.begin(), c.custom.end(), [](const MissionInfo& a, const MissionInfo& b) { return naturalLess(a.name, b.name); });
     {
         std::vector<formats::CommunityMissionRef> refs;
         refs.reserve(c.custom.size());
-        for (const auto& m : c.custom) refs.push_back({m.stem, m.name, m.author, m.side, m.campaignFolder});
+        for (const auto& m : c.custom) refs.push_back({m.stem, m.name, m.author, m.side, m.campaignFolder, m.builtin});
         c.community = formats::buildCommunityCampaigns(refs, dataDir);
+        for (auto& cc : c.community)
+            if (!cc.builtin.empty()) cc.allOpen = allOpen[cc.builtin];
     }
 
     const auto mp = readIni(findFileNoCase(maps, "MultiplayerMaps.ini"));
@@ -219,6 +303,20 @@ Catalog Catalog::load(const std::string& dataDir) {
             if (m.maxPlayers < 2) m.maxPlayers = 8;
             c.skirmish.push_back(std::move(m));
         }
+    } else {
+        // No MultiplayerMaps.ini (the original 1998 CD install, a plain 1.06): every maps/<n>PLAY*.MAP,
+        // named by its file name, sorted by players then number ("2PLAY2" before "2PLAY10").
+        for (const auto& [lname, file] : mapFiles) {
+            if (lname.size() < 10 || !std::isdigit((unsigned char)lname[0]) || lname.compare(1, 4, "play") != 0) continue;
+            SkirmishMap m;
+            m.file = file;
+            m.stem = std::filesystem::path(file).stem().string();
+            m.name = m.stem;
+            m.maxPlayers = std::max(2, lname[0] - '0');
+            c.skirmish.push_back(std::move(m));
+        }
+        auto key = [](const SkirmishMap& m) { return std::pair{m.maxPlayers, std::atoi(m.stem.c_str() + 5)}; };
+        std::sort(c.skirmish.begin(), c.skirmish.end(), [&](const SkirmishMap& a, const SkirmishMap& b) { return key(a) < key(b); });
     }
     SDL_Log("Catalog: %zu/%zu/%zu campaign missions, %zu custom missions, %zu community campaigns, %zu skirmish maps",
             c.campaign[0].size(), c.campaign[1].size(), c.campaign[2].size(), c.custom.size(), c.community.size(),

@@ -34,7 +34,11 @@ TileData parseTileData(std::span<const std::uint8_t> data);
 TileData loadTileData(const std::string& path);
 
 constexpr int kHouseCount = 8;  // Atreides, Harkonnen, Ordos, Emperor, Fremen, Smugglers, Mercenaries, Sandworm
-using HouseColours = std::array<std::array<Rgba, 16>, kHouseCount>;
+// Rows 0..7 are COLOURS.BIN; rows 8..15 are the free player colours (docs/multiplayer.md "Free colours"):
+// row 8 + side holds the generated ramp (formats/colour_ramp.hpp) of that side's custom colour.
+constexpr int kColourRows = 16;
+constexpr int kCustomColourRow = kHouseCount;
+using HouseColours = std::array<std::array<Rgba, 16>, kColourRows>;
 
 HouseColours parseColours(std::span<const std::uint8_t> data);
 HouseColours loadColours(const std::string& path);

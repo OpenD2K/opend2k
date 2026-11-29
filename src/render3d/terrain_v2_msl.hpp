@@ -303,10 +303,11 @@ fragment float4 terrain2_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     const float vis = mix(u.light.w, 1.0, sm);
     const float3 shade = sunAmb(pl, u.light.x, u.light.y * ndl * vis) * u.light.z;
     float3 rgb = satur(pl, albedo) * shade + albedo * pointLights(pl, plg, in.wpos, n, 0.3);
+    rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
     rgb *= dustHaze(pl, in.wpos);  // Reimagined: drifting dust veils (0 strength = off)
     float s = 0.0;
     // fog2.w: 0 no shroud, 1 shroud, 2 baked for the Enhanced 2D view (no shroud, no edge fade).
-    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroud.sample(shroudSamp, p / mapSize).a;
+    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroudLit(pl, shroud.sample(shroudSamp, p / mapSize).a);
     const float2 e = min(p, mapSize - p);
     if (u.fog2.w < 1.5) s = max(s, 1.0 - smoothstep(0.0, 8.0, min(e.x, e.y)));
     const float d = distance(in.wpos, u.fog.xyz);
@@ -403,11 +404,12 @@ fragment float4 rock_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], cons
     const float amb = u.light.x * (0.78 + 0.22 * n.y) *
                       min(mix(0.62, 1.0, smoothstep(0.0, 0.55, in.ao)), ssaoAt(pl, ssaoTex, ssaoSamp, in.pos.xy));
     float3 rgb = satur(pl, albedo) * sunAmb(pl, amb, u.light.y * ndl * vis) * u.light.z + albedo * pointLights(pl, plg, in.wpos, n, 0.25);
+    rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
     const float2 p = in.wpos.xz, mapSize = u.fog2.yz;
     float s = 0.0;
     // fog2.w: 0 no shroud, 1 shroud, 2 baked for the Enhanced 2D view (no shroud, no edge fade), 3 shroud
     // without the edge fade (the world beyond the map).
-    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroud.sample(shroudSamp, p / mapSize).a;
+    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroudLit(pl, shroud.sample(shroudSamp, p / mapSize).a);
     if (u.fog2.w > 2.5) s = shroudAt(pl, shroud, shroudSamp, p, mapSize);  // (beyond the map: the fixed fog level)
     const float2 e = min(p, mapSize - p);
     if (u.fog2.w < 1.5) s = max(s, 1.0 - smoothstep(0.0, 8.0, min(e.x, e.y)));

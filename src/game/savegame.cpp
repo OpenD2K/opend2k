@@ -14,6 +14,8 @@
 
 #include "game/savegame.hpp"
 
+#include "game/lockstep.hpp"
+
 #include "game/world.hpp"
 
 #include <bit>
@@ -71,6 +73,7 @@ template <class T, class A> struct IsStdVector<std::vector<T, A>> : std::true_ty
 // Upper bound for element counts read from a file (cells of a 128x128 map are 16384).
 constexpr std::uint32_t kMaxElements = 1u << 20;
 constexpr std::uint32_t kModernTailMagic = 0x4E444F4D;  // "MODN"
+constexpr std::uint32_t kMpTailMagic = 0x4D4C5550;      // "PULM": several human sides (v11)
 
 
 struct CountAr {
@@ -83,7 +86,10 @@ struct CountAr {
     template <class T> constexpr void optionalTail(std::vector<T>&, bool = false) {}
     template <class T> constexpr void skip(T&) { ++n; }  // a member saved elsewhere (Unit::mm)
     constexpr bool presentTail(bool) { return false; }
+    constexpr bool markedTail(std::uint32_t, bool) { return false; }
+    template <class T> constexpr void local(T&) { ++n; }
     template <class T> constexpr void modernUnits(std::vector<T>&) {}
+    template <class T> constexpr void bornTicks(T&) {}
 };
 
 struct OutAr {
@@ -115,11 +121,29 @@ struct OutAr {
     template <class T> void skip(T&) {}
     // v10: the Modern movement tail (only in Modern games, after the attack-moves which are then
     // always written): a marker, then per side the modern state of every live unit.
-    bool presentTail(bool on) {
-        if (on) w.u32(kModernTailMagic);
+    bool presentTail(bool on) { return markedTail(kModernTailMagic, on); }
+    // A section after the modern tail, present only when `on`: its marker, then its fields.
+    bool markedTail(std::uint32_t magic, bool on) {
+        if (on) w.u32(magic);
         return on;
     }
+    // Per-peer presentation state kept in model structs (selection, flicker, the unit
+    // response, the message queue): saved as usual, but the multiplayer sync hash
+    // (worldSyncHash) writes its default instead, so peers that differ only there agree.
+    bool sync = false;
+    template <class T> void local(T& v) {
+        if (sync) {
+            T z{};
+            one(z);
+        } else {
+            one(v);
+        }
+    }
     void modernUnits(std::vector<Unit>& v);
+    // v12, in the multiplayer tail: Unit::bornTick of every live unit, in the side's unit list order.
+    void bornTicks(Side& s) {
+        for (int i = s.firstUnit; i != -1; i = s.nextObject(i)) one(s.units[std::size_t(i)].bornTick);
+    }
 };
 
 struct InAr {
@@ -143,12 +167,18 @@ struct InAr {
         if (!r.atEnd()) one(v);
     }
     template <class T> void skip(T&) {}
-    bool presentTail(bool) {
-        if (r.atEnd()) return false;
-        if (r.u32() != kModernTailMagic) throw SaveError("save game: bad modern movement section");
+    bool presentTail(bool) { return markedTail(kModernTailMagic, false); }
+    // (Tails are optional and ordered: a different marker is the next tail's, not consumed.)
+    bool markedTail(std::uint32_t magic, bool) {
+        if (r.atEnd() || r.peekU32() != magic) return false;
+        r.u32();
         return true;
     }
+    template <class T> void local(T& v) { one(v); }
     void modernUnits(std::vector<Unit>& v);
+    void bornTicks(Side& s) {
+        for (int i = s.firstUnit; i != -1; i = s.nextObject(i)) one(s.units[std::size_t(i)].bornTick);
+    }
 };
 
 }  // namespace
@@ -158,16 +188,22 @@ struct SaveAccess {
     using MisEvent = World::MisEvent;
     using MisCondition = World::MisCondition;
     using Order = World::Order;
+    using MpState = World::MpState;
 
     template <class Ar> static constexpr void io(Ar& ar, Unit& u) {
-        ar(u.alive, u.index, u.side, u.type, u.speed, u.health, u.flags, u.enemyIndex, u.state, u.oldState, u.selected,
-           u.turnDelay, u.turretTurnDelay, u.reloadDelay, u.flicker, u.animFrame, u.animType, u.lying, u.animDelay,
+        ar(u.alive, u.index, u.side, u.type, u.speed, u.health, u.flags, u.enemyIndex, u.state, u.oldState);
+        ar.local(u.selected);
+        ar(u.turnDelay, u.turretTurnDelay, u.reloadDelay);
+        ar.local(u.flicker);
+        ar(u.animFrame, u.animType, u.lying, u.animDelay,
            u.enemySide, u.smokeTimer, u.groupId, u.byte29, u.lastAttacked, u.lastFired, u.lastMoved, u.deadStateTimer,
            u.attackerSide, u.stealthTimer, u.attackerIndex, u.posX, u.posY, u.posZ, u.stepTargetX, u.stepTargetY,
            u.targetX, u.targetY, u.blockFromX, u.blockFromY, u.blockToX, u.blockToY, u.posStepsMax, u.posSteps,
            u.rememberX, u.rememberY, u.cellspotTo, u.cellspotFrom, u.facing, u.facingTurret, u.facingTurretTarget,
            u.refineryIndex, u.repairPadIndex, u.routeX, u.routeY, u.routeSteps, u.routeMode, u.routeTotalSteps,
-           u.routeRetryDelay, u.routeBlocked, u.byte2E, u.oldSide, u.tag, u.prevSelected);
+           u.routeRetryDelay, u.routeBlocked, u.byte2E, u.oldSide, u.tag);
+        ar.local(u.prevSelected);
+        ar.skip(u.bornTick);  // multiplayer tail (v12): bornTicks
         ar.skip(u.mm);  // Modern movement: the world section's modern tail (v10), only in Modern games
     }
     template <class Ar> static constexpr void io(Ar& ar, ModernMotion& m) {
@@ -176,10 +212,14 @@ struct SaveAccess {
     }
     template <class Ar> static constexpr void io(Ar& ar, Building& b) {
         ar(b.alive, b.index, b.side, b.type, b.posX, b.posY, b.attackTileX, b.attackTileY, b.tileX, b.tileY, b.maxX,
-           b.maxY, b.wallFrame, b.facing, b.health, b.flags, b.enemyIndex, b.state, b.selected, b.turretTurnDelay,
-           b.reloadDelay, b.flicker, b.deadTimer, b.enemySide, b.smokeTimer, b.buildupCounter, b.animCounter,
-           b.lastAttacked, b.buildupTick, b.timeAdded, b.smokeBits, b.attackerSide, b.attackerIndex, b.tag,
-           b.prevSelected, b.specialPurpose);
+           b.maxY, b.wallFrame, b.facing, b.health, b.flags, b.enemyIndex, b.state);
+        ar.local(b.selected);
+        ar(b.turretTurnDelay, b.reloadDelay);
+        ar.local(b.flicker);
+        ar(b.deadTimer, b.enemySide, b.smokeTimer, b.buildupCounter, b.animCounter, b.lastAttacked, b.buildupTick,
+           b.timeAdded, b.smokeBits, b.attackerSide, b.attackerIndex, b.tag);
+        ar.local(b.prevSelected);
+        ar(b.specialPurpose);
     }
     template <class Ar> static constexpr void io(Ar& ar, Bullet& b) {
         ar(b.alive, b.index, b.side, b.moveSteps, b.flags, b.speedX, b.speedY, b.speed, b.firerIndex, b.homingIndex,
@@ -279,10 +319,14 @@ struct SaveAccess {
     template <class Ar> static void io(Ar& ar, World& w) {
         ar(w.width_, w.height_, w.cells_, w.sides_, w.diplomacy_, w.gameTicks_, w.rng_, w.mySide_, w.orders_,
            w.pathFinder_);
-        ar(w.screenShakes_, w.unitResponseType_, w.unitResponseKind_, w.difficulty, w.lowMoneyWarned_, w.radarOnline_,
-           w.lowPowerWarned_, w.silosWarned_);
+        ar(w.screenShakes_);
+        ar.local(w.unitResponseType_);
+        ar.local(w.unitResponseKind_);
+        ar(w.difficulty, w.lowMoneyWarned_, w.radarOnline_, w.lowPowerWarned_, w.silosWarned_);
         ar(w.revealCounter_, w.screenShakeOffset_);
-        ar(w.events_, w.conditions_, w.messages_, w.timerValue_, w.win_, w.lose_, w.gameOver_, w.endHandled_,
+        ar(w.events_, w.conditions_);
+        ar.local(w.messages_);
+        ar(w.timerValue_, w.win_, w.lose_, w.gameOver_, w.endHandled_,
            w.buildingsExist_, w.unitsExist_, w.persideFlags_, w.defeatOrder_, w.defeatCount_, w.skirmish);
         ar(w.ai_, w.spawnLocations_, w.spawnUsed_, w.crates_);
         ar.slots(w.particles_, [](int) { return Particle{}; });
@@ -297,18 +341,35 @@ struct SaveAccess {
         } else {
             w.unlimitedObjects_ = false;  // older saves: the original 1000-slot pools
         }
-        if (ar.version >= 9) ar.optionalTail(w.attackMoves_, w.modernMovement_);  // absent when empty (Original)
+        // (Always written when a later tail follows, so the reader knows where it ends.)
+        if (ar.version >= 9) ar.optionalTail(w.attackMoves_, w.modernMovement_ || w.mp_.active);  // absent when empty (Original)
         else w.attackMoves_.clear();
         // v10: Modern movement (not original): present only in Modern games, so an Original
         // game saves and hashes exactly as before.
         w.modernMovement_ = ar.version >= 10 && ar.presentTail(w.modernMovement_);
         if (w.modernMovement_)
             for (Side& s : w.sides_) ar.modernUnits(s.units);
+        // v11: several human sides (docs/multiplayer.md): present only in multiplayer games.
+        w.mp_.active = ar.version >= 11 && ar.markedTail(kMpTailMagic, w.mp_.active);
+        if (w.mp_.active) {
+            ar(w.mp_);
+            w.mp_.active = true;
+            // v12: the units' birth ticks (the players' own control groups follow units, not slots). Single-player
+            // saves leave them out (nothing there reads them), so their world section is the same as version 11's.
+            if (ar.version >= 12)
+                for (Side& s : w.sides_) ar.bornTicks(s);
+        } else {
+            w.mp_ = World::MpState{};
+        }
+    }
+    template <class Ar> static constexpr void io(Ar& ar, World::MpState& m) {
+        ar(m.active, m.humans, m.shroud, m.lowMoneyWarned, m.radarOnline, m.outcome, m.endHandled, m.rules, m.coopPartner);
     }
 
-    static void save(const World& cw, SaveWriter& out) {
+    static void save(const World& cw, SaveWriter& out, bool sync = false) {
         World& w = const_cast<World&>(cw);  // OutAr only reads
         OutAr ar{out};
+        ar.sync = sync;
         io(ar, w);
     }
     static void load(World& w, SaveReader& in, std::uint32_t version) {
@@ -363,6 +424,7 @@ template <class T, class F> void OutAr::slots(std::vector<T>& v, F makeDefault) 
     for (std::size_t i = 0; i < v.size(); ++i) {
         SaveWriter a, b;
         OutAr oa{a}, ob{b};
+        oa.sync = ob.sync = sync;
         oa.one(v[i]);
         T d = makeDefault(static_cast<int>(i));
         ob.one(d);
@@ -490,6 +552,7 @@ D2K_SAVE_FIELDS(RallyPending);
 D2K_SAVE_FIELDS(AttackMove);
 D2K_SAVE_FIELDS(ExtVariable);
 D2K_SAVE_FIELDS(ExtMission);
+D2K_SAVE_FIELDS(SaveAccess::MpState);
 #undef D2K_SAVE_FIELDS
 
 // Sizes on the development toolchain (libc++, 64-bit). A member that fits into padding keeps
@@ -498,13 +561,13 @@ D2K_SAVE_FIELDS(ExtMission);
 #if defined(_LIBCPP_VERSION) && INTPTR_MAX == INT64_MAX
 #define D2K_SAVE_SIZE(T, n) \
     static_assert(sizeof(T) == (n), "savegame.cpp: " #T " changed - update its io() field list, then this size")
-D2K_SAVE_SIZE(Unit, 280);  // (+68: mm, Modern movement; saved in the modern tail)
+D2K_SAVE_SIZE(Unit, 284);  // (+68: mm, Modern movement; saved in the modern tail; +4: bornTick, v12)
 D2K_SAVE_SIZE(Building, 112);
 D2K_SAVE_SIZE(Bullet, 92);
 D2K_SAVE_SIZE(Explosion, 56);
 D2K_SAVE_SIZE(Side, 5120);  // (links: a vector since v8)
 D2K_SAVE_SIZE(PathFinder, 24068);
-D2K_SAVE_SIZE(World, 131952);  // (Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
+D2K_SAVE_SIZE(World, 132208);  // (+8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
 #undef D2K_SAVE_SIZE
 #endif
 
@@ -623,6 +686,25 @@ void loadWorldState(World& w, std::span<const std::uint8_t> data, std::uint32_t 
 }
 
 std::uint64_t worldStateHash(const World& w) { return fnv1a64(saveWorldState(w)); }
+
+void writeOrder(SaveWriter& w, const World::Order& o) {
+    OutAr ar{w};
+    World::Order c = o;  // OutAr only reads
+    ar.one(c);
+}
+
+World::Order readOrder(SaveReader& r) {
+    InAr ar{r};
+    World::Order o{World::Order::Stop, 0, kNoIndex, 0, 0};
+    ar.one(o);
+    return o;
+}
+
+std::uint64_t worldSyncHash(const World& w) {
+    SaveWriter out;
+    SaveAccess::save(w, out, true);
+    return fnv1a64(out.data());
+}
 
 std::vector<std::uint8_t> writeSaveFile(const SaveMeta& meta, const World& w) {
     SaveMeta m = meta;

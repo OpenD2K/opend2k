@@ -343,7 +343,7 @@ const std::string& GraphicsPreviews::cachedStamp(const std::string& what, bool m
 }
 
 std::string GraphicsPreviews::keyOf(const Settings& s, PreviewShot shot) const {
-    std::string k = "v" + std::to_string(kSceneVersion) + "|" + dataDir_ + "|" + stamp(fs::path(dataDir_) / "maps" / kMap) +
+    std::string k = "v" + std::to_string(kSceneVersion) + "|" + dataDir_ + "|" + stamp(fs::path(formats::dataSubdir(dataDir_, "maps")) / kMap) +
                     "|" + languageKey_ + "|" + std::to_string(int(shot)) + "|" + Settings::graphicsName(s.graphics);
     if (!s.enhanced()) return k;
     auto add = [&](const std::string& v) { k += "|" + v; };
@@ -735,8 +735,9 @@ void GraphicsPreviews::trimMemory() {
 void GraphicsPreviews::trimDisk() {
     std::error_code ec;
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
-    for (const auto& f : fs::directory_iterator(cacheDir_, ec))
+    formats::forEachDirEntry(cacheDir_, [&](const fs::directory_entry& f) {
         if (f.path().filename().string().rfind("preview-", 0) == 0) files.emplace_back(f.last_write_time(ec), f.path());
+    });
     if (files.size() <= kMaxFiles) return;
     std::sort(files.begin(), files.end());
     for (std::size_t i = 0; i + kMaxFiles < files.size(); ++i) fs::remove(files[i].second, ec);
@@ -866,14 +867,15 @@ std::string GraphicsPreviews::packFingerprint(const std::string& packDir) {
     std::vector<std::pair<std::string, std::uintmax_t>> files;
     for (const char* sub : {"DATA", "models", "variants"}) {
         if (!fs::is_directory(root / sub, ec)) continue;
-        for (auto it = fs::recursive_directory_iterator(root / sub, fs::directory_options::follow_directory_symlink, ec);
-             it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (ec) break;
-            if (!it->is_regular_file(ec)) continue;
-            const std::string name = it->path().filename().string();
-            if (name == ".DS_Store") continue;
-            files.emplace_back(it->path().lexically_relative(root).generic_string(), it->file_size(ec));
-        }
+        formats::forEachDirEntryRecursive(
+            root / sub,
+            [&](const fs::directory_entry& it) {
+                if (!it.is_regular_file(ec)) return;
+                const std::string name = it.path().filename().string();
+                if (name == ".DS_Store") return;
+                files.emplace_back(it.path().lexically_relative(root).generic_string(), it.file_size(ec));
+            },
+            fs::directory_options::follow_directory_symlink);
     }
     std::sort(files.begin(), files.end());
     std::string all;
@@ -938,7 +940,7 @@ bool GraphicsPreviews::envReady(bool block) {
             Env e;
             e.generation = gen;
             // The scene's map and its mission file (tileset, houses), found as loadGameData finds them.
-            const std::string maps = dataDir + "/maps", missions = dataDir + "/Missions";
+            const std::string maps = formats::dataSubdir(dataDir, "maps"), missions = formats::dataSubdir(dataDir, "Missions");
             std::string map = formats::findFileNoCase(maps, kMap);
             if (map.empty()) map = formats::findFileNoCase(missions, kMap);
             const std::string mis = formats::findFileNoCase(maps, kMis);
@@ -946,12 +948,12 @@ bool GraphicsPreviews::envReady(bool block) {
             // Every installed pack, from the folder the game uses for that name (the first search dir).
             for (const auto& d : render::ArtPack::searchDirs()) {
                 std::error_code ec;
-                for (const auto& f : fs::directory_iterator(d, ec)) {
+                formats::forEachDirEntry(d, [&](const fs::directory_entry& f) {
                     const std::string name = f.path().filename().string();
-                    if (!f.is_directory(ec) || e.packs.count(name)) continue;
-                    if (!fs::exists(f.path() / "pack.ini", ec) && !fs::is_directory(f.path() / "models", ec)) continue;
+                    if (!f.is_directory(ec) || e.packs.count(name)) return;
+                    if (!fs::exists(f.path() / "pack.ini", ec) && !fs::is_directory(f.path() / "models", ec)) return;
                     e.packs[name] = packFingerprint(f.path().string());
-                }
+                });
             }
             e.terrainAssets = !render3d::DesignedTerrain::assetsDir().empty();
             return e;
@@ -1144,10 +1146,10 @@ int GraphicsPreviews::renderShippedSet(const std::string& outDir, const Settings
     }
     idx << "\n  ]\n}\n";
     // Pictures of an older set that this one does not have.
-    for (const auto& f : fs::directory_iterator(outDir, ec)) {
+    formats::forEachDirEntry(outDir, [&](const fs::directory_entry& f) {
         const std::string n = f.path().filename().string();
         if (n.rfind("preview-", 0) == 0 && f.path().extension() == ".png" && !written.count(n)) fs::remove(f.path(), ec);
-    }
+    });
     std::ofstream(fs::path(outDir) / "index.json", std::ios::binary) << idx.str();
     textLanguage_ = savedLang;
     SDL_Log("--render-previews: %zu pictures (%d with the watermark), %.1f MB, %d failed -> %s", written.size(), marked,

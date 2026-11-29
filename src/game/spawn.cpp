@@ -158,7 +158,8 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
         // Pass 2, skirmish (GameType 1; 0x469d6e..0x46a298). (The original DebugFatals unless
         // the map has exactly 8 spawn locations.)
         const SkirmishSetup& S = *skirmish;
-        const int humans = 1;  // NetPlayerCount = 1 for a local skirmish
+        // NetPlayerCount: 1 for a local skirmish; a multiplayer start's humans take sides 0..n-1.
+        const int humans = S.humans.empty() ? 1 : std::min<int>(static_cast<int>(S.humans.size()), kMaxSides);
         // Every CAI disabled, CAI[0] (the _SPAWN.MIS template) copied to sides 1..7.
         for (auto& a : ai_) a.raw[1] = 0;
         for (int s = 1; s < kMaxSides; ++s) {
@@ -181,7 +182,10 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
         int worms = 0;
         for (int p = 0; p < players && p < kMaxSides; ++p) {
             int loc = 0;
-            if (p == 0) {
+            const int chosen = p < static_cast<int>(S.humans.size()) ? S.humans[static_cast<std::size_t>(p)].spawn : -1;
+            if (chosen >= 0 && chosen < nLoc && !spawnUsed_[static_cast<std::size_t>(chosen)]) {
+                loc = chosen;  // multiplayer lobby: a fixed start position
+            } else if (p == 0) {
                 loc = static_cast<int>(static_cast<std::uint32_t>(rng_.next()) % static_cast<std::uint32_t>(nLoc));
             } else {
                 // The free location whose nearest used location is farthest (first one wins ties;
@@ -334,6 +338,7 @@ int World::addUnit(int side, int type, int x, int y, int tx, int ty, int pxOffX,
     u.index = idx;
     u.side = side;
     u.type = type;
+    u.bornTick = gameTicks_;
     u.health = static_cast<std::int32_t>(t.hitPoints);
     u.flags = t.flags;
     u.state = UnitState::Idle;
@@ -422,7 +427,7 @@ int World::addUnit(int side, int type, int x, int y, int tx, int ty, int pxOffX,
     if ((x == tx && y == ty) || beh == behaviour::kDeathHand || beh == behaviour::kCarryall) {
         if (beh == behaviour::kHarvester) {
             st = UnitState::Harvesting;
-        } else if (side == mySide_ /* || NetworkGame */ || beh == behaviour::kCarryall ||
+        } else if (side == mySide_ || mp_.active /* NetworkGame */ || beh == behaviour::kCarryall ||
                    beh == behaviour::kFrigate || beh == behaviour::kDeathHand) {
             adjust = false;  // stays Idle
         } else {
@@ -474,7 +479,7 @@ void World::addConcrete(int side, int type, int x, int y, std::uint32_t mask) {
         for (int c = 0; c < 4; ++c, bit <<= 1) {
             const int cx = x + c, cy = y + r;
             if (cx >= width_ || cy >= height_ || !(mask & bit)) continue;
-            if (side == mySide_) revealBuildingType(type, cx, cy);  // FUN_0044e330
+            if (isHuman(side)) revealBuildingType(side, type, cx, cy);  // FUN_0044e330
             Cell& cl = cell(cx, cy);
             const std::uint32_t f = cl.flags;
             if ((f & 0x13F8) == 0 && (f & kBuildOn) && !(f & kConcrete) && cy != 0) {
@@ -591,7 +596,7 @@ int World::addBuilding(int side, int type, int x, int y, bool placeConcrete, boo
     }
     if (!placeConcrete && s.primaryBuilding[0] != kNoIndex && !noConyardAnim)
         s.buildings[s.primaryBuilding[0]].flags |= 0x20;  // conyard animates once
-    if (side == mySide_) revealBuildingType(type, x, y);  // FUN_0044e330
+    if (isHuman(side)) revealBuildingType(side, type, x, y);  // FUN_0044e330
     markBuildingTiles(side, type, x, y);
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c)

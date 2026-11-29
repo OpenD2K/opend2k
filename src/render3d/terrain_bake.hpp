@@ -82,6 +82,7 @@ public:
     // lock), re-bakes the chunks whose cells changed. False while nothing can be drawn.
     bool update(const game::World& w, const render::TileAtlas* atlas);
     bool drawTerrain(SDL_Renderer* r, const render::Camera& cam, int viewW, int viewH) override;
+    bool cellSource(int cx, int cy, float zoom, SDL_Texture*& tex, SDL_FRect& src) const override;
 
     int texelsPerCell() const { return ppc_; }
     double lastBuildMs() const { return buildMs_; }   // full bake (CPU build + GPU, waited for)

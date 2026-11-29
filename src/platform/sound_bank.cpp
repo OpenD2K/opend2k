@@ -2,13 +2,17 @@
 
 #include "formats/io.hpp"
 #include "platform/audio.hpp"
+#include "platform/data_dir.hpp"
 #include "platform/language.hpp"
 
 #include <cstdlib>
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 namespace d2k::platform {
@@ -18,7 +22,7 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
     const char* env = std::getenv("D2K_SOUND_LOG");
     logFiles_ = env && *env && *env != '0';
     try {
-        const auto uib = findFileNoCase(dataDir + "/UI_DATA", "samples.uib");
+        const auto uib = findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "samples.uib");
         if (!uib.empty()) samples_ = formats::loadUib(uib);
         // The speech language's folder (platform/language.hpp) first: its AUDs and SOUND.RS.
         voicesDir_ = activeLanguage().voicesDir;
@@ -27,12 +31,60 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
             if (!ps1_->open(img)) SDL_Log("PS1 speech %s: %s", img.c_str(), ps1_->error().c_str());
         }
         auto rs = voicesDir_.empty() ? std::string() : findFileNoCase(voicesDir_, "SOUND.RS");
-        if (rs.empty()) rs = findFileNoCase(dataDir + "/GAMESFX", "SOUND.RS");
+        if (rs.empty()) rs = findFileNoCase(formats::dataSubdir(dataDir, "GAMESFX"), "SOUND.RS");
         if (!rs.empty()) archive_ = formats::SoundArchive::load(rs);
     } catch (const std::exception& e) {
         SDL_Log("Sound data unavailable: %s", e.what());
     }
+    // The Emperor announcer and unit replies E_VSELn / E_VCONFn (crew), E_ISELn / E_ICONFn (infantry)
+    // (campaigns/emperor/voice/*.AUD, tools/voice/emperor_announcer.py + emperor_unit_radio.py; Session::unitVoice).
+    // A Russian speech language (Русский, Русский (AI), Русский (PS1)) takes voice/ru/<EVENT>.AUD first (German de/, French fr/, Spanish es/ likewise); an event
+    // missing there keeps the English file.
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (const std::string camp = builtinCampaignsDir(); !camp.empty()) {
+        const std::string emp = findFileNoCase(camp, "emperor");
+        const std::string dir = emp.empty() ? std::string() : findFileNoCase(emp, "voice");
+        std::map<std::string, std::string> files;  // "E_EVENT" -> "*" + path
+        auto scan = [&](const std::string& folder) {
+            if (folder.empty()) return;
+            formats::forEachDirEntry(folder, [&](const fs::directory_entry& e) {
+                std::string ext = e.path().extension().string(), stem = e.path().stem().string();
+                for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+                for (auto& c : stem) c = char(std::toupper(static_cast<unsigned char>(c)));
+                if (ext == ".aud" && e.is_regular_file(ec)) files[kEmperorPrefix + stem] = "*" + e.path().string();
+            });
+        };
+        scan(dir);
+        if (!dir.empty()) {
+            using L = formats::lang::Id;
+            const L v = activeLanguage().sel.voices;
+            const char* sub = formats::lang::isRussian(v) ? "ru" : v == L::German ? "de" : v == L::French ? "fr"
+                              : v == L::Spanish ? "es" : nullptr;
+            if (sub) scan(findFileNoCase(dir, sub));
+        }
+        houseVoiceFiles_.assign(files.begin(), files.end());
+    }
+    appendHouseVoices(samples_);
+    if (!houseVoiceFiles_.empty()) {
+        const auto ru = std::count_if(houseVoiceFiles_.begin(), houseVoiceFiles_.end(), [](const auto& f) {
+            const std::string parent = std::filesystem::path(f.second.substr(1)).parent_path().filename().string();
+            return parent != "voice" && parent != "VOICE";
+        });
+        SDL_Log("Emperor voice: %zu lines (%d translated)", houseVoiceFiles_.size(), int(ru));
+    }
     baseSamples_ = samples_;
+}
+
+void SoundBank::appendHouseVoices(formats::StringTable& table) const {
+    for (const auto& [name, file] : houseVoiceFiles_) {
+        if (table.index.count(name)) continue;  // a mod's own E_ sample wins
+        std::string low = name;
+        for (auto& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+        table.index.emplace(name, table.entries.size());
+        table.lowerIndex.emplace(low, table.entries.size());
+        table.entries.emplace_back(name, file);
+    }
 }
 
 SoundBank::~SoundBank() { stopPrefetch(); }
@@ -72,7 +124,10 @@ bool SoundBank::setOverlay(const std::string& modsData) {
     using formats::findFileNoCase;
     try {
         if (const auto ui = findFileNoCase(modsData, "UI_DATA"); !ui.empty())
-            if (const auto uib = findFileNoCase(ui, "samples.uib"); !uib.empty()) samples_ = formats::loadUib(uib);
+            if (const auto uib = findFileNoCase(ui, "samples.uib"); !uib.empty()) {
+                samples_ = formats::loadUib(uib);
+                appendHouseVoices(samples_);
+            }
         if (const auto sfx = findFileNoCase(modsData, "GAMESFX"); !sfx.empty())
             if (const auto rs = findFileNoCase(sfx, "SOUND.RS"); !rs.empty()) overlayArchive_ = formats::SoundArchive::load(rs);
     } catch (const std::exception& e) {
@@ -93,7 +148,11 @@ const formats::AudClip* SoundBank::resolveLocked(const std::string& file) {
     std::optional<formats::AudClip> clip;
     std::string source;
     try {
-        if (!overlay_.empty()) {
+        if (!file.empty() && file[0] == '*') {
+            // OpenD2K's own generated speech (the Emperor voice): a file path, not a game sample file.
+            clip = formats::loadAud(file.substr(1));
+            source = file.substr(1);
+        } else if (!overlay_.empty()) {
             if (overlayArchive_ && overlayArchive_->contains(file + ".wav")) {
                 clip = overlayArchive_->clip(file + ".wav");
                 source = "mods SOUND.RS";
@@ -125,8 +184,8 @@ const formats::AudClip* SoundBank::resolveLocked(const std::string& file) {
             };
             std::vector<std::string> candidates;
             if (!voicesDir_.empty()) candidates.push_back(formats::findFileNoCase(voicesDir_, file + ".aud"));
-            for (const char* dir : {"/GAMESFX", "/GAMESFXEng"})
-                candidates.push_back(formats::findFileNoCase(dataDir_ + dir, file + ".aud"));
+            for (const char* dir : {"GAMESFX", "GAMESFXEng"})
+                candidates.push_back(formats::findFileNoCase(formats::dataSubdir(dataDir_, dir), file + ".aud"));
             for (const auto& path : candidates) {
                 if (path.empty()) continue;
                 auto c = formats::loadAud(path);

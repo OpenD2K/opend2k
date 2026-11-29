@@ -427,7 +427,9 @@ void World::updateStealth(Unit& u) {
         u.flags = f & ~kCloaked;
         return;
     }
-    if ((f & kCloaked) && u.side != mySide_) u.selected = false;
+    // (Selection is per viewer: a cloaked unit drops out of the viewer's selection unless it is
+    // the viewer's own. Presentation state - excluded from the multiplayer sync hash.)
+    if ((f & kCloaked) && u.side != viewSide()) u.selected = false;
     if (u.stealthTimer != 0) --u.stealthTimer;
     if (u.stealthTimer != 0) return;
     const auto& t = unitTemplate(u);
@@ -505,11 +507,12 @@ void World::fireAt(Unit& u, int tx, int ty, int targetSide, int targetIndex, int
         uty = uty + static_cast<std::uint32_t>(rng_.next()) % (n * 8) - n * 4;
     }
     playSound(weapon(w).firingSound, static_cast<int>(mx >> 5), static_cast<int>(my >> 5));
-    if (targetSide == mySide_) {
+    if (isHuman(targetSide)) {
         // The shooter is revealed to the player it attacks: its BlockTo cell is cleared and
         // the edges around it rebuilt (UpdateShroudInRegion over BlockTo -2..+1).
-        if (inBounds(u.blockToX, u.blockToY)) cell(u.blockToX, u.blockToY).shroud = 0;
-        updateShroudInRegion(u.blockToX - 2, u.blockToY - 2, u.blockToX + 2, u.blockToY + 2);
+        ShroudRef sh = shroudRef(targetSide);
+        if (sh && inBounds(u.blockToX, u.blockToY)) sh.at(static_cast<std::size_t>(u.blockToY) * width_ + u.blockToX) = 0;
+        updateShroudInRegionOf(targetSide, u.blockToX - 2, u.blockToY - 2, u.blockToX + 2, u.blockToY + 2);
     }
     if (targetKind != 1) {
         targetSide = -1;
@@ -723,10 +726,12 @@ Unit* World::changeUnitOwner(int fromSide, int toSide, int index, bool keepState
     Unit& n = sides_[toSide & 7].units[static_cast<std::size_t>(ni)];
     const bool alive = n.alive;
     const int nidx = n.index, nside = n.side;
+    const std::uint32_t nborn = n.bornTick;
     n = u;  // the first 0x7C bytes
     n.alive = alive;
     n.index = nidx;
     n.side = nside;
+    n.bornTick = nborn;
     n.selected = false;
     n.attackerSide = 0xff;
     n.attackerIndex = kNoIndex;
@@ -818,15 +823,15 @@ void World::updateInfiltrating(Unit& u) {
                 ++sides_[side].buildingsBuilt;  // +0x24784 (a capture counts as built)
                 // (+0x25418 per type and side statistics are not modelled)
                 if (diplomacy(es, side) == 2) breakAlliance(es, side);
-                if (side == mySide_) mentat(side, "CAPTURE", true);
-                else if (es == mySide_) mentat(es, "BUILDINGLOST", true);  // + message "BuildingEngineered"
+                mentat(side, "CAPTURE", true);
+                if (es != side) mentat(es, "BUILDINGLOST", true);  // + message "BuildingEngineered"
             }
         } else {
             ++sides_[es].buildingsLost;
             ++sides_[side].buildingsKilled;
             if (diplomacy(es, side) == 2) breakAlliance(es, side);
             destroyBuilding(*b, false);
-            if (es == mySide_) mentat(es, "BUILDINGLOST", true);
+            mentat(es, "BUILDINGLOST", true);
         }
     }
     u.flags |= kNotDrawn;
@@ -887,7 +892,7 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
                 if (!amount(bt.armorType, px - cx * 32 - 16, py - cy * 32 - 16, dmg)) continue;
                 if (b.side != attacker && !(b.flags & 6)) {
                     b.flags |= building_flags::kWasAttacked;
-                    if (vs == mySide_) mentat(vs, "UNDERATTACK", true, 300);
+                    mentat(vs, "UNDERATTACK", true, 300);
                 }
                 if (dmg < static_cast<std::uint32_t>(b.health) || b.deadTimer != 0) {
                     if (attacker != -1 && w != spiceWeapon && diplomacy(vs, sideByte) == 2) breakAlliance(vs, sideByte);
@@ -903,7 +908,7 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
                         b.smokeBits |= static_cast<std::uint32_t>(rng_.next());
                     }
                 } else {
-                    if (vs == mySide_ && bt.specialBehavior != building_behaviour::kWall) mentat(vs, "BUILDINGLOST", true);
+                    if (bt.specialBehavior != building_behaviour::kWall) mentat(vs, "BUILDINGLOST", true);
                     if (w != spiceWeapon) {
                         if (attacker != -1 && diplomacy(vs, sideByte) == 2) breakAlliance(vs, sideByte);
                         b.attackerIndex = firer;
@@ -938,8 +943,8 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
                 u.health -= dmg;
                 if (attacker != -1 && w != spiceWeapon && diplomacy(vs, sideByte) == 2) breakAlliance(vs, sideByte);
                 if (!(u.flags & 0x2000000)) {
-                    if (ut.specialBehavior == behaviour::kHarvester && vs == mySide_ && firer != kNoIndex)
-                        mentat(mySide_, "HARVATTACK", true, 300);
+                    if (ut.specialBehavior == behaviour::kHarvester && firer != kNoIndex)
+                        mentat(vs, "HARVATTACK", true, 300);
                 } else {
                     u.flags &= ~0x2000000u;
                 }
@@ -972,7 +977,7 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
                 if (ut.isInfantry && rules_.armour && weapon(w).warhead < formats::kOrigWarheads)
                     setInfantryAnim(u, static_cast<int>(rules_.armour->warheads[weapon(w).warhead].infantryDeath) + 9);
                 if (notWorm) {
-                    if (vs == mySide_) mentat(vs, "UNITLOST", true);
+                    mentat(vs, "UNITLOST", true);
                     // (a deviated unit, flag 0x1000, counts as lost for its OldSide)
                     ++S.unitsLost;
                     ++S.unitsLostPerType[u.type];
@@ -1144,7 +1149,7 @@ void World::releaseSurvivors(Building& b) {
     while (type < formats::kMaxUnitTypes && !T.units[type].isInfantry) ++type;
     if (type >= formats::kMaxUnitTypes) return;
     // GetDifficultyCostPercentage: 75/100/125 % for the player, 100 % for everybody else.
-    const int level = b.side == mySide_ ? difficulty : 1;
+    const int level = isHuman(b.side) ? difficulty : 1;  // (MySideID: the human players)
     const std::uint32_t pct = level == 0 ? 75 : (level == 1 ? 100 : 125);
     const std::uint32_t bcost = pct * t.costBuild / 100, ucost = pct * T.units[type].cost / 100;
     if (ucost == 0) return;  // division by zero in the original

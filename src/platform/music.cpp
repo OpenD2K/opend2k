@@ -1,6 +1,7 @@
 #include "platform/music.hpp"
 
 #include "formats/aud.hpp"
+#include "formats/io.hpp"
 #include "platform/audio.hpp"
 
 #include <SDL3/SDL.h>
@@ -22,8 +23,9 @@ std::string lower(std::string s) {
 MusicPlayer::MusicPlayer(const std::string& dataDir) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(dataDir + "/Music", ec))  // MusicResourcePath
+    formats::forEachDirEntry(formats::dataSubdir(dataDir, "Music"), [&](const fs::directory_entry& e) {  // MusicResourcePath
         if (lower(e.path().extension().string()) == ".aud") files_[lower(e.path().filename().string())] = e.path().string();
+    });
     seed_ = static_cast<std::uint32_t>(SDL_GetTicks() ^ 0x9E3779B9u);
 }
 
@@ -56,6 +58,14 @@ void MusicPlayer::stop() {
     restart_ = true;
 }
 
+void MusicPlayer::silenceForMovie(Audio& audio, const char* what) {
+    if (!silenced_) SDL_Log("Music: paused for movie %s (was %s)", what, current_.empty() ? "silent" : current_.c_str());
+    silenced_ = true;
+    stop();
+    audio.stopMusic();  // the stream itself: update() is not reached while the movie plays
+    restart_ = false;
+}
+
 // FUN_00481490: a random file of the house's list whose name does not start with the
 // current track's.
 std::string MusicPlayer::pickRandom() {
@@ -73,6 +83,7 @@ std::string MusicPlayer::pickRandom() {
 }
 
 void MusicPlayer::update(Audio& audio, float volume) {
+    silenced_ = false;
     if (!audio.ok()) return;
     if (volume != volume_) {
         audio.setMusicVolume(volume);

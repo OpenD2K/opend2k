@@ -61,6 +61,13 @@ endif()
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/terrain" DESTINATION assets)
 # The pre-rendered Graphics / welcome page previews (platform/preset_previews.hpp; assets/LICENSES.md).
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/previews" DESTINATION assets)
+# OpenD2K's own missions (our mission scripts and text, no maps; platform/data_dir.hpp builtinCampaignsDir):
+# next to the program. Only what the game reads - the text specs stay in the repository. *.AUD: the Emperor voice
+# (campaigns/emperor/voice[/ru|de|fr|es], our own generated speech; docs/emperor-campaign.md G7).
+if(EXISTS "${CMAKE_SOURCE_DIR}/campaigns")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/campaigns" DESTINATION . FILES_MATCHING PATTERN "*.ini" PATTERN "*.MIS"
+            PATTERN "*.AUD")
+endif()
 install(FILES "${CMAKE_SOURCE_DIR}/third_party/fonts/play/OFL.txt" DESTINATION licenses RENAME Play-Font-OFL.txt)
 install(FILES "${CMAKE_SOURCE_DIR}/third_party/cgltf/LICENSE" DESTINATION licenses RENAME cgltf-LICENSE.txt)
 # Third-party notices for everything compiled in (stb and the LZMA SDK are public domain; listed anyway).

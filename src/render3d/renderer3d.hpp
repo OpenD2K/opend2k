@@ -16,9 +16,15 @@
 // changed (the session applies / restores the motion interpolation around render()).
 
 #include "formats/templates.hpp"
+#include "render/control_groups.hpp"
 #include "render/effect_anchors.hpp"
+#include "render/storm_gusts.hpp"
+#include "render/storm_lightning.hpp"
+#include "render/wildlife.hpp"
 #include "render3d/camera3d.hpp"
+#include "render3d/flyer_ghosts.hpp"
 #include "render3d/cinematic_fx.hpp"
+#include "render3d/shroud_haze3d.hpp"
 #include "render3d/ssao.hpp"
 #include "render3d/ground_clutter.hpp"
 #include "render3d/light_buffer.hpp"
@@ -55,6 +61,7 @@ class Hdr;
 class TtfFont;
 class VehicleMotion;
 class SmoothDrive;
+class Wildlife;
 struct SceneLight;
 struct Sprite;
 }  // namespace d2k::render
@@ -78,6 +85,11 @@ struct ModelFrame {
     SDL_GPUTexture* shroud = nullptr;  // soft shroud mask (alpha = darkness), or a clear 1x1
     SDL_GPUSampler* linearClamp = nullptr;
     bool shroudOn = true;
+    // The same mask on the CPU (nullptr = none): a flyer fades in / out at the edge of the shroud by the
+    // darkness under its ground point (ModelRenderer::collect).
+    const render::SoftShroud* shroudField = nullptr;
+    bool stormBeyond = false;           // the Sandstorm covers the world beyond the map: flyers there fade into it (flyerFadeBeyond)
+    const FlyerGhosts* ghosts = nullptr;  // render-only ghost flyers: the simulation removed them, they fly on
     float mapW = 0, mapH = 0;           // world pixels
     int playerSide = 0;
     SDL_GPUTextureFormat colorFormat = SDL_GPU_TEXTUREFORMAT_INVALID, depthFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -113,12 +125,24 @@ struct ModelFrame {
     float frameDt = 0;
 };
 
+// A World::crates() record drawn as the crate model: the pick-up crates (type 0..6, art images 0..3), not the spice
+// blooms (type 7..10, images 4..7), which stay sprites / Modern effects.
+inline bool crateHasModel(int type, int image) { return type < 7 && image < 4; }
+
 class ModelHook {
 public:
     virtual ~ModelHook() = default;
     virtual bool active() const = 0;                  // models are drawn (Settings: not "Sprites")
+    // The PS1 disc's models (docs/3d-models.md "The PS1 models"): made for one fixed camera, so the yaw stays
+    // at its default (tilt and zoom still work), and the types without a model are billboards of the
+    // ORIGINAL sprites (the player's own data), not the redesigned art pack's frames.
+    virtual bool fixedYaw() const { return false; }
+    virtual bool originalFallback() const { return false; }
     virtual bool hasUnitModel(int unitType) const = 0;
     virtual bool hasBuildingModel(int buildingType) const = 0;
+    // The pick-up crate model (assets/models/prop/CRATE.glb; docs/3d-models.md "Crates"): crates (not blooms:
+    // crateHasModel) are drawn by the model pass instead of the sprite decal.
+    virtual bool hasCrateModel() const { return false; }
     // Height of the model's top above its ground point (world px), < 0 = no model: overlays
     // (health bars) go above it.
     virtual float unitModelHeight(int /*unitType*/) const { return -1; }
@@ -136,6 +160,7 @@ public:
     struct AnchorWorld {
         Vec3 pos;
         float size = 1;
+        Vec3 fwd{};  // the model's forward axis (-z) through the same matrix (world; unit), 0 = unknown
     };
     virtual bool buildingAnchors(const game::World& /*w*/, const Terrain& /*terr*/, int /*side*/, int /*building*/,
                                  std::string_view /*prefix*/, std::vector<AnchorWorld>& /*out*/) const {
@@ -192,6 +217,8 @@ public:
     }
 };
 
+class Wildlife3D;
+
 class Renderer3D final : public render::EffectAnchors {
 public:
     // Quality (Settings::msaa / aniso / hdr; docs/enhanced-graphics.md "Quality"), fixed for the
@@ -218,10 +245,20 @@ public:
 
     struct Options {
         bool showShroud = true;
+        bool shroudFade = false;  // Shroud = Soft: newly revealed cells fade in (render::SoftShroud::setFrame)
         int playerSide = 0;
         int healthBars = 2;  // Settings::healthBars: 0 selected, 1 damaged buildings, 2 always
         int groupNumbers = 0;  // Settings::groupNumbers: 0 off, 1 selected units, 2 always (own units)
         render::TtfFont* groupFont = nullptr;  // the badges' font (UiSkin's Play bold)
+        const render::ControlGroups* groups = nullptr;  // the local player's control groups (nullptr = Unit::groupId)
+        // Settings::infantryScale (ROADMAP 0.0.4 "Infantry size"; render only): infantry billboards, their shadows,
+        // selection rings, health bars and the radius picking this much bigger, about the feet (the infantry
+        // models: ModelRenderer::setInfantryScale).
+        float infantryScale = 1;
+        // Settings::infantry3d = Sprites (GitHub issue #6; render only): infantry are billboards of the ORIGINAL
+        // sprites (setOriginalSprites) whatever the models say, as with the PS1 models (ModelRenderer::
+        // setInfantrySprites keeps the models off them).
+        bool infantrySprites = false;
         bool snapCamera = false;  // jump to the wanted pose (first frame, screenshots, loads)
         // Modern effects (Settings::effects = Modern; nullptr = Classic): particles, lights,
         // tread marks in world space; shake is added to the look-at point.
@@ -252,6 +289,14 @@ public:
         // Settings "Aerial haze" (docs/3d-mode.md "Aerial haze"; Reimagined only): the far part of a tilted view fades
         // towards a warm desert-sky haze (by view distance; capped), and a gentle bloom on the brightest sand.
         bool aerialHaze = true;
+        // Settings "Sand drift" (docs/3d-mode.md "Sand drift"; Reimagined terrain only): soft wind-driven sand
+        // streamers skimming low over the open sand in passing gusts (terrain3_fs sandDrift, PointLightsU::drift).
+        bool sandDrift = true;
+        // Settings "Shroud look: Sandstorm" (docs/3d-mode.md "Sandstorm shroud"; render3d/shroud_haze3d.*): the unexplored
+        // ground under an opaque drifting dust haze instead of black (minimap / radar keep the black shroud).
+        bool sandstormShroud = false;
+        // Settings "Storm lightning" (render/storm_lightning.hpp): rare soft flashes deep inside that storm.
+        bool stormLightning = true;
         // Settings "World beyond the map" (docs/3d-mode.md; Reimagined only): a decorative landscape around the
         // battlefield instead of the black void (render3d/surround.*).
         bool mapSurroundings = true;
@@ -272,6 +317,9 @@ public:
         bool vehicleWrecks = true;
         // Building placement: Drop-in with models (the landing raises its own dust: no placement ring).
         bool dropInPlacement = false;
+        // Wildlife (Settings::wildlife; render/wildlife.hpp; nullptr = none): the animals as lit, shadow-casting
+        // meshes (render3d/wildlife3d.hpp), their burrows, prints and thrown sand (Renderer3D::addWildlife).
+        const render::Wildlife* wildlife = nullptr;
         // Time of day / Modern lighting (render/lighting.hpp; nullptr = the old light): the sun's
         // direction and colour, the sky, the haze; lamps (render/scene_lights.*: spot / point
         // lights + flare billboards); bloom over the picture (render/bloom.*).
@@ -312,9 +360,15 @@ public:
     void fillGroundRect(float x0, float y0, float x1, float y1, SDL_FColor fill, SDL_FColor outline) const;
     const Camera3D& camera() const { return cam_; }
     // Camera limits of the current object mode: sprites = yaw locked to 0 (north up), tilt
-    // kSpriteMinTilt..kSpriteMaxTilt; models = free yaw, the full tilt range. Clamps in place.
+    // kSpriteMinTilt..kSpriteMaxTilt; models = free yaw, the full tilt range; PS1 models
+    // (ModelHook::fixedYaw) = the full tilt range, the yaw back at its default (the nearest whole
+    // turn, so a turned camera eases back the short way). Clamps in place.
     void constrainPose(float& yaw, float& tilt) const;
-    bool yawUnlocked() const { return models_ && models_->active(); }
+    bool yawUnlocked() const { return models_ && models_->active() && !models_->fixedYaw(); }
+    // PS1 models: the original sprite cache (no art pack) for the types without a model
+    // (ModelHook::originalFallback; the session owns it), also the infantry's with Options::infantrySprites.
+    // nullptr = none.
+    void setOriginalSprites(render::SpriteCache* s) { originalSprites_ = s; }
     // render::EffectAnchors: the models' anchors as effect points (ground point + height above the
     // terrain there), from the placement of the last frame's terrain.
     bool buildingAnchors(const game::World& w, int side, int building, std::string_view prefix,
@@ -370,6 +424,7 @@ private:
         SDL_GPUTexture* tex = nullptr;
         Pipe pipe = kAlpha;
         bool billboard = false;  // camera-facing: the whole quad at the depth of `anchor`
+        bool air = false;        // a flyer's card: sprite_fs keeps the lamps below it off its top
         Vec3 c[4];               // corners: top-left, top-right, bottom-left, bottom-right
         Vec3 anchor;             // billboards: depth anchor
         Vec3 s[4];               // per corner: the world point whose sun shadow applies
@@ -383,9 +438,18 @@ private:
     // Shroud / map visibility of a cell (2D rule: fully shrouded cells hide what is on them,
     // nothing outside the map is drawn).
     bool cellHidden(int cx, int cy) const;
+    FlyerGhosts ghosts_;  // render-only flyers the simulation removed beyond the map, flown on until the storm hides them
+    float frameDt_ = 0;
+    bool stormBeyond3d_ = false;  // this frame: the Sandstorm covers the world beyond the map (flyers fade into it)
     bool pointHidden(float wx, float wy) const { return cellHidden(int(std::floor(wx / 32)), int(std::floor(wy / 32))); }
     bool buildingHidden(const game::Building& b) const;
     void addEffects(const render::Effects& fx);
+    // Wildlife (render/wildlife.hpp; render3d/wildlife3d.*): the animals' meshes through the model shaders
+    // (Wildlife3D: lit, receiving and - the ground animals - casting sun shadows, in the ambient occlusion's depth);
+    // addWildlife: the frame's collect, and what lies on or drifts over the ground - burrows, prints, the flyers'
+    // shadow silhouettes, a contact blot, the thrown sand - through the sprite pipeline.
+    void addWildlife(const game::World& w, const render::Wildlife& wl, bool shadowMap);
+    std::unique_ptr<Wildlife3D> wild3d_;
     // Track marks (render3d/track_marks.hpp): the vehicles' trails as relief strips (kRelief decals).
     void addTrackMarks(const render::Effects& fx);
     // The frame's dynamic lights (the Modern effects' light list + the lamps of the time of day) binned into the
@@ -411,7 +475,8 @@ private:
     // An object's billboard frame (a type the model pack has no model for, docs/3d-mode.md "Objects"):
     // the redesigned art pack's frame. Logs each (kind, type) once - "3D fallback: ..." - with whether the
     // pack has the frame; a frame the pack lacks is not drawn (never the original sprite) unless
-    // D2K_3D_ORIGINAL_FALLBACK=1. kind: "unit", "building", "crate", ...
+    // D2K_3D_ORIGINAL_FALLBACK=1. With PS1 models (originalObjects): the ORIGINAL sprite. kind: "unit",
+    // "building", "crate", ...
     const render::Sprite* objectSprite(int frame, int house, const char* kind, int type, const char* name);
     std::unordered_set<long long> fallbackLogged_;
     // Non-object art drawn from the original frames (Classic explosions / projectiles the Modern effects do not
@@ -453,6 +518,9 @@ private:
     SDL_Renderer* r_;
     SDL_GPUDevice* dev_;
     render::SpriteCache& sprites_;
+    render::SpriteCache* originalSprites_ = nullptr;  // setOriginalSprites
+    // PS1 models: object billboards (and crates) from the original sprites (originalSprites_).
+    bool originalObjects() const { return originalSprites_ && models_ && models_->active() && models_->originalFallback(); }
     const formats::Templates& t_;
     render::TileAtlas* atlas_ = nullptr;
     bool atlasDirty_ = true;
@@ -484,6 +552,7 @@ private:
     double shadowMs_ = 0;
     const game::World* world_ = nullptr;
     bool terrainBuilt_ = false, terrainDirty_ = false;
+    int hazeGroundGen_ = 0;  // bumped with every terrain change: the volumetric storm's ground (ShroudHaze3D::View::groundGen)
     std::pair<int, int> terrainRows_{-1, -1};
     int terrainIndexGen_ = -1;  // Terrain::indexGen of the uploaded index buffer  // terrainDirty_ by the spice relief only: the vertex rows to upload
     Vec3 sun_ = Terrain::sunDirection();  // this frame's sun (the faithful terrain: from the south-west)
@@ -491,6 +560,10 @@ private:
     float fogRgb_[3] = {};                    // this frame's haze colour
     const render::SceneLights* lamps_ = nullptr;
     void addLampFlares(const render::SceneLights& l);
+    // Soft headlight beams' light shafts in the dusty air (docs/3d-mode.md "Headlight beams"): per soft cone lamp an
+    // additive ribbon along the beam, turned to face the eye, widening and fading with the distance, dust drifting
+    // through it. strength: 0 by day .. 1 at night (the time of day's lamps); time: effect seconds.
+    void addHeadlightBeams(const render::SceneLights& l, float strength, double time);
     // Weld flashes at the building models' fx_weld anchors while they work (render/weld_fx.hpp).
     void addWeldFlashes(const game::World& w);
     SDL_Texture* weldTex_ = nullptr;
@@ -515,9 +588,14 @@ private:
     SDL_GPUTexture* blob_ = nullptr;         // a soft round blot (Realistic grade: the contact shadow under ground units)
     // Realistic grade (docs/3d-mode.md "Realistic grade"): on this frame (the setting, a Reimagined terrain)?
     bool gradeOn_ = false;
+    double driftClock_ = 0;  // Sand drift: the effect clock (real s, wrapped hourly)
     // Photo terrain / ambient occlusion (docs/3d-mode.md): on this frame?
     bool photoOn_ = false, ssaoWanted_ = false, ssaoOn_ = false;
     std::unique_ptr<Ssao> ssao_;
+    std::unique_ptr<ShroudHaze3D> haze_;  // Sandstorm shroud (render3d/shroud_haze3d.*)
+    double hazeClock_ = -1;               // its clock (real s, wrapped hourly; < 0: not started)
+    render::StormLightning lightning_;    // its lightning
+    render::StormGusts gusts_;            // the small gusts at its end
     // ... its contact shadows under the ground units: half width / half length (world px) of a unit type's blot
     // (from its model's running gear; looked up again every few seconds - models can arrive late).
     std::vector<float> blobSize_;
@@ -568,6 +646,11 @@ private:
     std::unordered_set<SDL_Texture*> seen_;
     bool newTextures_ = false;
     int yawSteps_ = 0;  // camera yaw in 1/32 turns, for the facing frames
+    // Infantry size (Options::infantryScale, set by collect / drawOverlays; pick reads it). addUnit sets cardScale_
+    // for a soldier: billboard() grows the card about the feet (render::MapRenderer::kInfantryFootY under the
+    // anchor), decal() the ground shadow about (cardPivotX_, cardPivotY_).
+    bool infSprites_ = false;  // Options::infantrySprites (collect)
+    float infScale_ = 1, cardScale_ = 1, cardPivotX_ = 0, cardPivotY_ = 0;
     int decalJitterX_[16] = {}, decalJitterY_[16] = {};
     // Modern effects of this frame (collect): destroyed buildings collapse in addBuilding.
     const render::Effects* fx_ = nullptr;

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 28+: draw into the display cutout area along the short edges (landscape: left/right), no letterboxing there.
+         https://developer.android.com/develop/ui/views/layout/display-cutout -->
+    <style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

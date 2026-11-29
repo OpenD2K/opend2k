@@ -107,6 +107,19 @@ public:
     int gridW() const { return gw_; }
     int gridH() const { return gh_; }
     const std::vector<TerrainVertex>& vertices() const { return verts_; }
+    // Checks only (D2K_LEAK_HIDDEN_BUMP, the Sandstorm leak check): raises the vertices `pick` (grid x, y) chooses by dy -
+    // a change to hidden ground that nothing on screen may show. Call right after build().
+    template <class Pick>
+    void debugRaise(Pick pick, float dy) {
+        for (int gy = 0; gy < gh_; ++gy)
+            for (int gx = 0; gx < gw_; ++gx)
+                if (pick(gx, gy)) {
+                    const std::size_t vi = std::size_t(gy) * gw_ + gx;
+                    h_[vi] += dy;
+                    if (vi < hNat_.size()) hNat_[vi] += dy;
+                    verts_[vi].y += dy;
+                }
+    }
     const std::vector<std::uint32_t>& indices() const { return idx_; }
     // The part of indices() to draw (first, count). Reimagined's 4 px grid holds two ranges: near = the
     // adaptive mesh (fine cliff faces), far = plain 8 px quads (zoomed out the 4 px faces are a few screen px:
@@ -147,8 +160,15 @@ public:
     static constexpr float kFoundationTouchStep = 3.0f;   // px: the most two touching footprints differ
     static constexpr float kFoundationRamp = 0.3f;       // px rise per px (TerrainGuide::kReimRamp 0.35: the passable limit)
     static constexpr float kFoundationRampOver = 0.12f;   // on natural slopes: this much steeper (meets the ground)
+    static constexpr float kFoundationEaseOmega = 4.5f;   // 1/s: the easing spring's rate (settled to 1% in ~1.4 s)
+    static constexpr float kFoundationPadTolerance = 1.5f;  // px: sticky pads this close count as one flat level
     static constexpr float kFoundationReach = 160.0f;     // world px (path length) from the footprint
-    bool updateFoundations(const game::World& w);
+    // dt (s): a building that went away leaves its levelled pad and the ground eases back to the natural relief
+    // with a critically damped spring (kFoundationEaseOmega, ~1.5-2 s) instead of snapping in one frame; a building
+    // that appeared (or any footprint whose height moved) levels the ground at once, the model stands on it.
+    // dt < 0 (tools, one-frame renders): everything instant. height() / picking follow the drawn ground.
+    bool updateFoundations(const game::World& w, float dt = -1.0f);
+    bool easingFoundations() const { return easeActive_; }
     // Off: no foundations (the 2D terrain bake keeps the natural relief). Set before build().
     void enableFoundations(bool on) { foundationsOn_ = on; }
     // The foundation height of the building standing on cell (cx, cy), or `fallback` if none.
@@ -164,6 +184,7 @@ private:
     // Reimagined: the faithful relief (world px) sculpted into rock (terrain.cpp).
     float reimaginedRelief(float wx, float wy) const;
     float reimaginedSculpt(float wx, float wy, float g0) const;
+    float reimaginedScree(float wx, float wy) const;
     // Reimagined: the index buffer of the 4 px grid, 8 px quads where they describe the relief (terrain.cpp).
     void buildAdaptiveIndices();
     // The soft heightfield shadow's march: spacing (world px) and steps (Reimagined: coarser, the 4 px grid has 4x the vertices).
@@ -179,11 +200,20 @@ private:
         std::uint16_t mask = 0;      // tilesOccupiedAll (4x4, bit y*4+x)
         float h = 0;                 // levelled height
         std::uint16_t solid = 0;     // tilesOccupiedSolid (the rest of mask: aprons units drive over)
-        bool operator==(const Foundation& o) const { return x == o.x && y == o.y && mask == o.mask; }
+        bool frozen = false;         // levelled earlier (found_ keeps the height it had): never re-levelled while it exists
+        bool ghost = false;          // a levelled pad whose building is gone: permanent, its height is fixed
+        bool operator==(const Foundation& o) const { return x == o.x && y == o.y && mask == o.mask && ghost == o.ghost; }
     };
+    bool stepFoundationEase(float dt);
+    bool foundAdded_ = false;               // setFoundations: a footprint appeared or changed height (not only removals)
+    std::vector<float> ease_, easeV_;       // per vertex: drawn - target height (px) and its rate (px/s); empty / 0 = none
+    bool easeActive_ = false;
+    bool keepEase_ = false;                 // applyFoundations: keep the easing offsets (spice refresh mid-ease)
+    int easeRect_[4] = {0, 0, -1, -1};      // grid box that may hold a non-zero ease
     bool foundationsOn_ = true;
     bool reimagined_ = false;
     std::vector<Foundation> found_;
+    std::vector<Foundation> ghosts_;  // sticky pads (render state, not saved: re-derived from the buildings on load); disjoint
     std::vector<int> foundCell_;      // per cell: index into found_, -1 = none
     std::vector<std::uint8_t> foundNear_;  // per cell: 1 = a footprint within kFoundationReach (+ a cell)
     std::vector<float> hNat_;         // per vertex: the natural height (before the foundations)

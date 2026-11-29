@@ -1,4 +1,5 @@
 #include "render/order_feedback.hpp"
+#include "render/cloak.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -217,6 +218,7 @@ void OrderFeedback::drawModern(SDL_Renderer* r, const game::World& w,
         if (m.kind == Marker::AttackUnit) {
             if (m.index < 0 || m.index >= int(s.units.size()) || !s.units[std::size_t(m.index)].alive) continue;
             const game::Unit& u = s.units[std::size_t(m.index)];
+            if (cloakedFrom(u, w.viewSide())) continue;  // it cloaked: the ring must not keep following it
             cx = float(game::fixToPixel(u.posX));
             cy = float(game::fixToPixel(u.posY));
             rad = w.unitTemplate(u).isInfantry ? 9.0f : 15.0f;

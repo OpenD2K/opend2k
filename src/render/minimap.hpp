@@ -4,7 +4,8 @@
 // cells black, buildings by the cell's owner, units only on fully revealed cells, enemy cloaked
 // units hidden, flyers only when ornithopters, worms in their own colour; COLOURS.BIN shade 8).
 // Like the original it is only on with an outpost and power >= 100 % (World::radarActive);
-// otherwise the session shows the house logo. Drawn crisp (nearest, integer factor when it fits).
+// otherwise the session shows the house logo (or, Minimap without radar: Navigate, a black box with
+// only the camera rectangle, rebuild(blank)). Drawn crisp (nearest, integer factor when it fits).
 
 #include "formats/bintables.hpp"
 #include "formats/r16.hpp"
@@ -27,7 +28,9 @@ public:
     Minimap& operator=(const Minimap&) = delete;
 
     // Rebuild the texture from the world for the player `side` (call when terrain/objects change).
-    void rebuild(const game::World& w, int side = 0);
+    // terrainOnly (Settings::minimapNav with the radar off; not original): the explored terrain
+    // alone - no building or unit dots, so the box gives no radar information.
+    void rebuild(const game::World& w, int side = 0, bool terrainOnly = false);
     // Draws into `area` (screen pixels), preserving aspect ratio, with the camera rectangle.
     // alpha < 1: the phone layout's see-through radar (background, map and view box faded).
     // footprint (Graphics: 3D): the camera's ground footprint, a polygon in world pixels already

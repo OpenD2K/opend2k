@@ -52,6 +52,7 @@ public:
         bool hidden = false, drawerOpen = false;
         int radarMode = 0;        // 0 small, 1 large, 2 off
         bool radarActive = false;
+        bool radarNavigate = false;  // Settings::minimapNav: the box stays (black + view box) with the radar off
         int mapW = 64, mapH = 64; // tiles (the radar box follows the map's aspect)
         float drawerW = 0;        // the sidebar's width (output pixels, UiSkin::px(160))
         std::vector<int> pinned;  // pinned unit types, in pin order

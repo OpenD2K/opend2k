@@ -81,7 +81,7 @@ public:
         None, Repair, Sell, Guard, Retreat, Upgrade, Starport, Options, Up, Down,
         Buildings, Infantry, Vehicles, Special,
         // Phone layout glyphs (docs/ios.md "Phone layout").
-        Menu, Eye, EyeOff, Radar, ChevronLeft, ChevronRight, Stop, Deploy, Close, Pin, Bolt,
+        Menu, Eye, EyeOff, Radar, ChevronLeft, ChevronRight, Stop, Deploy, Close, Pin, Bolt, Pause, Play,
     };
     enum class State { Normal, Hot, Pressed, Disabled, Lit };
     // A volumetric plate with a vector icon (left of the label when there is one) and a label.

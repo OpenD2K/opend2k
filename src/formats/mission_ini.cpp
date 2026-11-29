@@ -91,6 +91,7 @@ MissionIni parseMissionIni(const IniFile& ini) {
     m.textUib = iniGet(ini, "Basic", "TextUib");
     m.textUibBriefingKey = iniGet(ini, "Basic", "TextUibBriefingKey");
     m.briefing = iniGet(ini, "Basic", "Briefing");
+    m.baseMap = iniGet(ini, "Basic", "BaseMap");
     m.campaignFolder = iniGet(ini, "Data", "CampaignFolder");
     m.modsFolder = iniGet(ini, "Data", "ModsFolder");
     m.coloursFile = iniGet(ini, "Data", "ColoursFile");
@@ -122,6 +123,69 @@ MissionIni loadMissionIni(const std::string& path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return {};
     return parseMissionIni(readIni(path));
+}
+
+namespace {
+constexpr const char* kLocalizedSuffixes[] = {"fr", "de", "es", "ru"};
+
+// Every value of the file as UTF-8 (the file's own code page: UTF-8 or Latin / Cyrillic).
+IniFile ini8(const IniFile& in) {
+    std::string all;
+    for (const auto& [name, sec] : in)
+        for (const auto& [k, v] : sec) all += v + ' ';
+    const int cp = lang::detectCodepage(all);
+    IniFile out;
+    for (const auto& [name, sec] : in) {
+        IniSection& o = out[name];
+        for (const auto& [k, v] : sec) o.emplace_back(k, lang::sourceToUtf8(v, cp));
+    }
+    return out;
+}
+}  // namespace
+
+IniFile mergeLocalizedIni(const IniFile& baseIn, const IniFile& overlayIn) {
+    IniFile base = ini8(baseIn);
+    const IniFile overlay = ini8(overlayIn);
+    for (const char* name : {"basic", "text"}) {
+        const auto it = overlay.find(name);
+        if (it == overlay.end()) continue;
+        IniSection& dst = base[name];
+        for (const auto& [k, v] : it->second) {
+            if (v.empty()) continue;
+            bool done = false;
+            for (auto& [bk, bv] : dst)
+                if (lower(bk) == lower(k)) {
+                    bv = v;
+                    done = true;
+                    break;
+                }
+            if (!done) dst.emplace_back(k, v);
+        }
+    }
+    return base;
+}
+
+std::string localizedIniPath(const std::string& path, const std::string& suffix) {
+    if (path.empty() || suffix.empty()) return {};
+    const std::filesystem::path p(path);
+    return findFileNoCase(p.parent_path().string(), p.stem().string() + "." + suffix + ".ini");
+}
+
+bool isLocalizedIniName(const std::string& fileName) {
+    const std::string n = lower(fileName);
+    if (!n.ends_with(".ini")) return false;
+    for (const char* s : kLocalizedSuffixes)
+        if (n.ends_with(std::string(".") + s + ".ini")) return true;
+    return false;
+}
+
+MissionIni loadMissionIni(const std::string& path, const std::string& suffix) {
+    if (path.empty()) return {};
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return {};
+    const std::string loc = localizedIniPath(path, suffix);
+    if (loc.empty()) return parseMissionIni(readIni(path));
+    return parseMissionIni(mergeLocalizedIni(readIni(path), readIni(loc)));
 }
 
 std::string missionBriefingText(const std::string& raw) {
@@ -167,6 +231,55 @@ std::array<std::string, 8> loadPlayersFile(const std::string& path) {
     const int cp = lang::detectCodepage(all);
     for (auto& n : names) n = lang::sourceToUtf8(n, cp);
     return names;
+}
+
+std::string findDataMap(const std::string& dataDir, const std::string& name) {
+    if (dataDir.empty() || name.empty()) return {};
+    std::string p = findFileNoCase(dataSubdir(dataDir, "maps"), name);
+    if (p.empty()) p = findFileNoCase(missionsDir(dataDir), name);
+    return p;
+}
+
+std::string missionsDir(const std::string& dataDir) {
+    std::error_code ec;
+    const std::string in = findFileNoCase(dataDir, "Missions");
+    if (!in.empty() && std::filesystem::is_directory(in, ec)) return in;
+    const std::string parent = std::filesystem::path(dataDir).parent_path().string();
+    const std::string beside = parent.empty() ? std::string() : findFileNoCase(parent, "Missions");
+    if (!beside.empty() && std::filesystem::is_directory(beside, ec)) return beside;
+    return (std::filesystem::path(dataDir) / "Missions").string();
+}
+
+int originalCampaignHouse(const std::string& stem) {
+    if (stem.size() != 4) return -1;
+    const char h = static_cast<char>(std::toupper(static_cast<unsigned char>(stem[0])));
+    const int house = h == 'A' ? 0 : h == 'H' ? 1 : h == 'O' ? 2 : -1;
+    if (house < 0 || !std::isdigit(static_cast<unsigned char>(stem[1])) || std::toupper(static_cast<unsigned char>(stem[2])) != 'V' ||
+        !std::isdigit(static_cast<unsigned char>(stem[3])))
+        return -1;
+    return house;
+}
+
+MissionFiles findBuiltinMission(const std::string& dataDir, const std::vector<std::string>& builtinDirs,
+                                const std::string& stem) {
+    MissionFiles f;
+    if (stem.empty()) return f;
+    for (const std::string& dir : builtinDirs) {
+        const std::string ini = findFileNoCase(dir, stem + ".ini");
+        if (ini.empty()) continue;
+        f.dir = dir;
+        f.ini = ini;
+        f.mis = findFileNoCase(dir, stem + ".MIS");
+        f.baseMap = iniGet(readIni(ini), "Basic", "BaseMap");
+        // "H5V1" or "H5V1.MAP" - never a path: the map always comes from the player's data folder.
+        if (lower(f.baseMap).ends_with(".map")) f.baseMap.resize(f.baseMap.size() - 4);
+        // A map of our own next to the .ini (authored with tools/mission/map_tool.py) wins.
+        f.map = findFileNoCase(dir, stem + ".MAP");
+        f.ownMap = !f.map.empty();
+        if (!f.ownMap && f.baseMap.find_first_of("/\\") == std::string::npos) f.map = findDataMap(dataDir, f.baseMap + ".MAP");
+        return f;
+    }
+    return f;
 }
 
 }  // namespace d2k::formats

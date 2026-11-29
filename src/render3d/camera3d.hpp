@@ -41,6 +41,9 @@ public:
     const Vec3& right() const { return right_; }   // screen right in the world
     const Vec3& up() const { return up_; }         // screen up in the world
     float distance() const { return dist_; }
+    // The (eased) terrain height under the look-at point the camera orbits.
+    float groundY() const { return groundY_; }
+    float eyeAboveGround() const { return eyeAbove_; }  // the eye's height over groundY (exact: not eye.y - groundY)
     // Screen pixels per world pixel at view depth `depth` (distance along forward()).
     float pixelsPerUnit(float depth) const { return depth > 1e-3f ? projScale_ / depth : projScale_; }
     float depthOf(const Vec3& p) const { return dot(p - eye_, fwd_); }
@@ -62,6 +65,7 @@ private:
     int vw_ = 1, vh_ = 1;
     CameraPose cur_;
     float groundY_ = 0;
+    float eyeAbove_ = 0;
     float shakeX_ = 0, shakeY_ = 0;
     bool init_ = false;
     Mat4 view_, proj_, viewProj_;

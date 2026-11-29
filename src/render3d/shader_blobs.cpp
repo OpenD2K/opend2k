@@ -2,6 +2,7 @@
 
 #include "render3d/cinematic_msl.hpp"
 #include "render3d/clutter_msl.hpp"
+#include "render3d/haze_msl.hpp"
 #include "render3d/model_pbr_msl.hpp"
 #include "render3d/models_msl.hpp"
 #include "render3d/shaders_msl.hpp"
@@ -66,6 +67,29 @@ const char* modelPbrMsl() {
     return src.c_str();
 }
 
+// haze2d_fs / haze3d_fs = the shared storm look (uniforms, noise, hazePattern, the edge's hazeFront / hazeOver) + the
+// entry's own part.
+const char* haze2dMsl() {
+    static const std::string src = std::string(msl::kHazeCommon) + msl::kHaze2d;
+    return src.c_str();
+}
+const char* haze3dMsl() {
+    static const std::string src = std::string(msl::kHazeCommon) + msl::kHaze3d;
+    return src.c_str();
+}
+
+// haze3dmap_fs / haze3dvol_fs / haze3dcomp_fs = the same + the 3D pass's helpers + the volumetric storm.
+const char* haze3dVolMsl() {
+    static const std::string src = std::string(msl::kHazeCommon) + msl::kHaze3d + msl::kHaze3dVol;
+    return src.c_str();
+}
+
+// haze3dpuff_vs / _fs / haze3dpuffc_fs = the shared look + the 3D pass's helpers + the sand smoke.
+const char* haze3dPuffMsl() {
+    static const std::string src = std::string(msl::kHazeCommon) + msl::kHaze3d + msl::kHaze3dPuff;
+    return src.c_str();
+}
+
 const Entry& entryFor(ShaderId id) {
     static const Entry kEntries[] = {
         D2K_SHADER(terrain_vs, SDL_GPU_SHADERSTAGE_VERTEX, msl::kTerrain),
@@ -91,6 +115,17 @@ const Entry& entryFor(ShaderId id) {
         D2K_SHADER(clutter_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kClutter),
         D2K_SHADER(ssao_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kSsao),
         D2K_SHADER(ssaoblur_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kSsao),
+        D2K_SHADER(haze2d_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze2dMsl()),
+        D2K_SHADER(haze3d_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dMsl()),
+        D2K_SHADER(haze3dmap_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dVolMsl()),
+        D2K_SHADER(haze3dvol_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dVolMsl()),
+        D2K_SHADER(haze3dcomp_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dVolMsl()),
+        D2K_SHADER(haze3dres_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dVolMsl()),
+        D2K_SHADER(haze3dpuff_vs, SDL_GPU_SHADERSTAGE_VERTEX, haze3dPuffMsl()),
+        D2K_SHADER(haze3dpuff_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
+        D2K_SHADER(haze3dpuffc_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
+        D2K_SHADER(haze3dsm_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
+        D2K_SHADER(haze3dpfz_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
     };
     return kEntries[static_cast<int>(id)];
 }

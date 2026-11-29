@@ -1,4 +1,8 @@
 #include "platform/menu.hpp"
+
+#include "platform/cd_import.hpp"
+#include "net/discovery.hpp"
+#include "platform/net_game.hpp"
 #include "platform/platform_info.hpp"
 #include "platform/pointer.hpp"
 
@@ -58,7 +62,8 @@ std::string trs2(const char* english, const std::string& a0, const std::string& 
 // Messages from the installer import / PS1 check (English, possibly "<fixed text>: <detail>").
 std::string trMessage(const std::string& msg) {
     if (const char* t = tr(msg); t != msg.c_str() && msg != t) return t;
-    for (const char* prefix : {"Not a usable installer: ", "Cannot move the unpacked files into place: "}) {
+    for (const char* prefix : {"Not a usable installer: ", "Not a usable Dune 2000 CD: ", "Cannot move the unpacked files into place: ",
+                               "Cannot unpack the CD: "}) {
         const std::string p(prefix);
         if (msg.rfind(p, 0) == 0) return trs((p.substr(0, p.size() - 1) + " %s").c_str(), msg.substr(p.size()));
     }
@@ -168,6 +173,7 @@ void Menu::open(MenuPage p) {
         ArtPackDownloader::instance().autoCheck(settings_.artPackUpdateCheck);
     if (p == MenuPage::Options || p == MenuPage::Updates) AppUpdateChecker::instance().autoCheck(settings_.artPackUpdateCheck);
     page_ = p;
+    if (p != MenuPage::Missions && p != MenuPage::Briefing) emperorTab_ = false;
     loadFromGlobe_ = false;
     ui_.resetFocus(p == MenuPage::Briefing ? 1 : 0);  // briefing: the Start button
     if (p == MenuPage::Welcome)  // the card of the look in use
@@ -193,6 +199,10 @@ void Menu::open(MenuPage p) {
 
 bool Menu::openByName(const std::string& name) {
     // Original-only pages (any graphics mode), and the original versions of the modern pages.
+    if (name == "difficulty" && settings_.enhanced()) {
+        open(MenuPage::Difficulty);
+        return true;
+    }
     static const char* const kOriginalOnly[] = {"credits", "skirmish-score", "difficulty", "select-mission", "mptype",
                                                 "game-options", "sound", "no-saves", "settings", "language", "custom-missions",
                                                 "original-community", "original-community-maps",
@@ -207,6 +217,7 @@ bool Menu::openByName(const std::string& name) {
         page_ = MenuPage::Original;
         return original_->openByName(name.empty() ? "main" : name);
     }
+    if (name.rfind("multiplayer", 0) == 0 || name.rfind("lobby", 0) == 0 || name == "mp-result") return openMultiplayerPreview(name);
     if (name.empty() || name == "main") open(MenuPage::Main);
     else if (name == "campaign" || name == "house") open(MenuPage::Campaign);
     else if (name == "house-confirm" || name.rfind("campaign-map", 0) == 0 || name.rfind("briefing-original", 0) == 0 ||
@@ -214,9 +225,26 @@ bool Menu::openByName(const std::string& name) {
         page_ = MenuPage::Campaign;
         return campaign_->openByName(name);
     }
-    else if (name == "missions" || name == "missions-a") { house_ = 0; open(MenuPage::Missions); }
-    else if (name == "missions-h") { house_ = 1; open(MenuPage::Missions); }
-    else if (name == "missions-o") { house_ = 2; open(MenuPage::Missions); }
+    else if (name == "missions" || name == "missions-a") { house_ = 0; open(MenuPage::Missions); emperorTab_ = false; }
+    else if (name == "missions-h") { house_ = 1; open(MenuPage::Missions); emperorTab_ = false; }
+    else if (name == "missions-o") { house_ = 2; open(MenuPage::Missions); emperorTab_ = false; }
+    else if (name == "missions-e" || name.rfind("briefing-e", 0) == 0) {
+        // Select mission, Emperor tab (OpenD2K's campaign); "briefing-e[N]": the briefing of its N-th row.
+        const int idx = emperorCampaignIndex();
+        if (idx < 0) return false;
+        communitySel_ = idx;
+        communityRowSel_ = name == "missions-e" ? -1 : std::atoi(name.c_str() + 10);
+        open(MenuPage::Missions);
+        emperorTab_ = true;
+        if (name != "missions-e") {
+            const auto rows = communityRows(catalog_, catalog_.community[std::size_t(idx)], progress_);
+            if (rows.empty()) return false;
+            communityRowSel_ = std::clamp(communityRowSel_, 0, int(rows.size()) - 1);
+            customSel_ = rows[std::size_t(communityRowSel_)].mission;
+            briefingFromCustom_ = briefingFromCommunity_ = true;
+            open(MenuPage::Briefing);
+        }
+    }
     else if (name == "briefing") { briefingFromCustom_ = briefingFromCommunity_ = false; open(MenuPage::Briefing); }
     else if (name.rfind("briefing-a", 0) == 0 && name.size() > 10 && std::isdigit(static_cast<unsigned char>(name[10]))) {
         // briefing-a<index>[-as<n>]: an Atreides campaign mission (list index) with the n-th
@@ -248,6 +276,27 @@ bool Menu::openByName(const std::string& name) {
         briefingFromCommunity_ = true;
         open(MenuPage::Briefing);
     }
+    else if (name == "emperor" || name.rfind("emperor-briefing", 0) == 0) {
+        // Our Emperor campaign as the house-selection page's button opens it; "emperor-briefing[-N]":
+        // the briefing of its N-th mission row (Enhanced: the briefing page; Original: that row
+        // selected, the briefing beside the list).
+        const int idx = emperorCampaignIndex();
+        if (idx < 0) return false;
+        const int n = name.size() > 17 ? std::atoi(name.c_str() + 17) : 0;
+        openEmperorCampaign();
+        if (name == "emperor") return true;
+        const auto rows = communityRows(catalog_, catalog_.community[std::size_t(idx)], progress_);
+        if (rows.empty()) return false;
+        const int row = std::clamp(n, 0, int(rows.size()) - 1);
+        if (page_ == MenuPage::Original) {
+            original_->openCommunityCampaign(idx, row);
+        } else {
+            communityRowSel_ = row;
+            customSel_ = rows[std::size_t(row)].mission;
+            briefingFromCustom_ = briefingFromCommunity_ = true;
+            open(MenuPage::Briefing);
+        }
+    }
     else if (name == "skirmish") open(MenuPage::Skirmish);
     else if (name == "options") open(MenuPage::Options);
     else if (name == "graphics") open(MenuPage::Graphics);
@@ -273,6 +322,14 @@ bool Menu::openByName(const std::string& name) {
         forcedProbe_ = name.substr(16);
     }
     else if (name == "datadir") open(MenuPage::DataDir);
+    else if (name == "datadir-damaged" || name == "datadir-notinstaller") {  // the error state, as the import reports it
+        ImportResult r;
+        r.errorKind = name == "datadir-damaged" ? formats::nsis::ErrorKind::Truncated : formats::nsis::ErrorKind::NotAnInstaller;
+        r.error = "Not a usable installer: NSIS: (preview)";
+        r.installerBytes = 312ull * 1000 * 1000;
+        showImportError(r);
+        open(MenuPage::DataDir);
+    }
     else if (name == "datadir-progress") { previewImport_ = true; open(MenuPage::DataDir); }
     else if (name == "datadir-nocutscenes") { previewCutscenes_ = 0; open(MenuPage::DataDir); }
     else if (name == "load") open(MenuPage::Load);
@@ -288,6 +345,21 @@ void Menu::openCampaignSave(const game::SaveMeta& m) {
 }
 
 void Menu::returnFromGame(const GameStart& start, bool won, const game::ScoreInput* score) {
+    if (start.replay) {  // the replay viewer: back to the replays list
+        mpTab_ = 2;
+        replaysRead_ = false;
+        open(MenuPage::Multiplayer);
+        return;
+    }
+    if (start.mp && !start.mp->players.empty() && start.mp->dataHash != 0) {
+        // A network game: the result page (the outcome, the numbers, the lobby rules), then the multiplayer page.
+        mpResult_.start = start;
+        mpResult_.won = won;
+        mpResult_.ended = score != nullptr;
+        mpResult_.score = score ? *score : game::ScoreInput{};
+        open(MenuPage::MpResult);
+        return;
+    }
     if (start.skirmish) {
         // Original: the result page (score.uil), Continue -> the lobby.
         if (!settings_.enhanced() && score) {
@@ -442,7 +514,7 @@ bool Menu::phoneUi() const {
 
 SDL_FRect Menu::safeArea() const {
     int w = 0, h = 0;
-    SDL_GetCurrentRenderOutputSize(r_, &w, &h);
+    d2k::platform::currentRenderOutputSize(r_, &w, &h);
     if (gForcedPhoneDp > 0) {
         const auto& in = gForcedSafeInsets;
         const float d = gForcedPhoneDp;
@@ -458,7 +530,7 @@ float Menu::dp() const { return gForcedPhoneDp > 0 ? gForcedPhoneDp : pixelsPerP
 
 void Menu::backdrop(const render::Texture& t, float dim) {
     int w = 0, h = 0;
-    SDL_GetCurrentRenderOutputSize(r_, &w, &h);
+    d2k::platform::currentRenderOutputSize(r_, &w, &h);
     st_.s = std::min(w / 640.0f, h / 400.0f);
     st_.x = std::round((w - 640 * st_.s) / 2);
     st_.y = std::round((h - 400 * st_.s) / 2);
@@ -543,6 +615,8 @@ MenuResult Menu::frame() {
     // The modern pages draw their text in the TrueType UI font (Cyrillic, matches the in-game
     // panel); the original .uil pages (campaign flow, Graphics: Original) keep the bitmap font.
     Ui::ModernScope modern(ui_, page_ != MenuPage::Original && page_ != MenuPage::Campaign);
+    const bool modal = !notice_.empty();  // the page below a notice gets no input
+    if (modal) ui_.holdInput();
     switch (page_) {
     case MenuPage::Original: res = pageOriginal(); break;
     case MenuPage::Main: res = pageMain(); break;
@@ -550,6 +624,7 @@ MenuResult Menu::frame() {
     case MenuPage::Missions: res = pageMissions(false); break;
     case MenuPage::Custom: res = pageMissions(true); break;
     case MenuPage::Briefing: res = pageBriefing(); break;
+    case MenuPage::Difficulty: res = pageDifficulty(); break;
     case MenuPage::Skirmish: res = pageSkirmish(); break;
     case MenuPage::Options: res = pageOptions(); break;
     case MenuPage::Graphics: res = pageGraphics(); break;
@@ -561,9 +636,44 @@ MenuResult Menu::frame() {
     case MenuPage::CommunityCampaign: res = pageCommunityCampaign(); break;
     case MenuPage::Movies: res = pageMovies(); break;
     case MenuPage::Welcome: res = pageWelcome(); break;
+    case MenuPage::Multiplayer: res = pageMultiplayer(); break;
+    case MenuPage::Lobby: res = pageLobby(); break;
+    case MenuPage::MpResult: res = pageMpResult(); break;
     }
+    pollNet(res);
+    if (modal) ui_.restoreInput();
+    drawNotice();
     ui_.endFrame();
     return res;
+}
+
+void Menu::showNotice(const std::string& text) {
+    SDL_Log("Notice: %s", text.c_str());
+    notice_ = text;
+    noticeSince_ = SDL_GetTicks();
+}
+
+void Menu::drawNotice() {
+    if (notice_.empty()) return;
+    Ui::ModernScope modern(ui_, true);  // the TrueType font: any text, any language
+    int w = 0, h = 0;
+    d2k::platform::currentRenderOutputSize(r_, &w, &h);
+    const float s = std::max(1.0f, ui_.textScale);
+    const float bw = std::min(float(w) - 32, 560 * s), pad = 14 * s;
+    const float ts = std::max(ui_.bodyScale, ui_.textScale);
+    const float textW = bw - 2 * pad;
+    const float textH = ui_.wrapped(notice_, {0, 0, textW, 10000}, theme::kText, ts, 0, false);
+    const float btnH = 24 * s, bh = pad + textH + pad + btnH + pad;
+    const SDL_FRect box{std::round((w - bw) / 2), std::round((h - bh) / 2), bw, bh};
+    ui_.fill({0, 0, float(w), float(h)}, Colour{0, 0, 0, 120});
+    ui_.panel(box);
+    ui_.outline(box, theme::kBad, 1);
+    ui_.wrapped(notice_, {box.x + pad, box.y + pad, textW, textH + 4}, theme::kText, ts);
+    const SDL_FRect ok{box.x + (bw - 120 * s) / 2, box.y + bh - pad - btnH, 120 * s, btnH};
+    // (a short grace period: the click that caused the message does not close it)
+    const bool armed = SDL_GetTicks() - noticeSince_ > 300;
+    if ((ui_.button(ok, tr("OK"), ButtonStyle::Primary) || (armed && (ui_.takeActivate() || ui_.takeBack()))) && armed)
+        notice_.clear();
 }
 
 MenuResult Menu::pageMain() {
@@ -571,10 +681,10 @@ MenuResult Menu::pageMain() {
     MenuResult res;
     if (phoneUi()) {  // a 2 x 4 grid of large buttons under the title picture's logo
         int w = 0, h = 0;
-        SDL_GetCurrentRenderOutputSize(r_, &w, &h);
+        d2k::platform::currentRenderOutputSize(r_, &w, &h);
         const float d = dp(), bh = std::round(52 * d), gap = std::round(10 * d);
         const float bw = std::round(std::min(w * 0.3f, 300 * d));
-        const float gw = 2 * bw + gap, gh = 4 * bh + 3 * gap;
+        const float gw = 2 * bw + gap, gh = 5 * bh + 4 * gap;
         const float x0 = std::round((w - gw) / 2), y0 = std::round(std::max(h * 0.30f, h - gh - 24 * d));
         ui_.fill({x0 - gap, y0 - gap, gw + 2 * gap, gh + 2 * gap}, Colour{0, 0, 0, 140});
         int i = 0;
@@ -588,6 +698,7 @@ MenuResult Menu::pageMain() {
             if (movies_) movies_->play("mve_intro2");
         }
         if (ui_.button(cell(), tr("Skirmish"))) open(MenuPage::Skirmish);
+        if (ui_.button(cell(), tr("Multiplayer"))) open(MenuPage::Multiplayer);
         if (ui_.button(cell(), tr("Select mission"))) open(MenuPage::Missions);
         if (ui_.button(cell(), tr("Community"), ButtonStyle::Normal, !catalog_.custom.empty())) {
             communityTab_ = 0;
@@ -598,22 +709,30 @@ MenuResult Menu::pageMain() {
         if (ui_.button(cell(), tr("Movies"))) open(MenuPage::Movies);
         if (ui_.button(cell(), tr("Quit"))) res.kind = MenuResult::Quit;
         if (ui_.takeBack()) res.kind = MenuResult::Quit;
+        // The version (ROADMAP 0.0.4), small in the bottom-right corner as on the desktop layout.
+        const float vs = std::max(1.0f, std::round(10 * d / 8)), m = std::round(8 * d);
+        const std::string ver = std::string("OpenD2K v") + appVersion();
+        const SDL_FRect sa = safeArea();
+        const float vx = sa.x + sa.w - m, vy = sa.y + sa.h - m - ui_.textHeight(vs);
+        ui_.text(ver, vx + 1, vy + 1, Colour{0, 0, 0, 150}, vs, Align::Right);
+        ui_.text(ver, vx, vy, Colour{235, 215, 180, 230}, vs, Align::Right);
         return res;
     }
     // Buttons inside the empty frame of the title picture (inner area ~232..406 x 167..317).
-    const float x = 240, w = 158, h = 16, gap = 2;
-    float y = 170;
+    const float x = 240, w = 158, h = 14.5f, gap = 1.75f;
+    float y = 169;
     const SDL_FRect frame = st_.r(232, 167, 175, 151);
     ui_.fill(frame, Colour{0, 0, 0, 120});
     if (ui_.button(st_.r(x, y, w, h), tr("Campaign"), ButtonStyle::Primary)) {
-        open(MenuPage::Campaign);
         // The original's Campaign -> DIFFICULTY -> MVE_INTRO2 (Intro2.uil) -> HOUSESELECTION.
-        if (movies_) movies_->play("mve_intro2");
+        open(hasData() ? MenuPage::Difficulty : MenuPage::Campaign);
     }
     y += h + gap;
     if (ui_.button(st_.r(x, y, w, h), tr("Select mission"))) open(MenuPage::Missions);
     y += h + gap;
     if (ui_.button(st_.r(x, y, w, h), tr("Skirmish"))) open(MenuPage::Skirmish);
+    y += h + gap;
+    if (ui_.button(st_.r(x, y, w, h), tr("Multiplayer"))) open(MenuPage::Multiplayer);
     y += h + gap;
     if (ui_.button(st_.r(x, y, w, h), tr("Community"), ButtonStyle::Normal, !catalog_.custom.empty())) {
         communityTab_ = 0;
@@ -629,7 +748,13 @@ MenuResult Menu::pageMain() {
     if (ui_.button(st_.r(x, y, w, h), tr("Quit"))) res.kind = MenuResult::Quit;
     if (ui_.takeBack()) res.kind = MenuResult::Quit;
     const SDL_FRect foot = st_.r(632, 388, 0, 0);
-    ui_.text(tr("native rebuild"), foot.x, foot.y - ui_.textHeight(ts_), Colour{200, 180, 150, 160}, ts_, Align::Right);
+    // The version (ROADMAP 0.0.4: the owner could not find it; also on Options -> Updates): under the label, a
+    // little larger and with a soft shadow so it reads over the bright sand.
+    const std::string ver = std::string("OpenD2K v") + appVersion();
+    const float vs = ts_ * 2.1f, vh = ui_.textHeight(vs), sh = std::max(1.0f, std::round(st_.s * 0.5f));
+    ui_.text(ver, foot.x + sh, foot.y - vh + sh, Colour{0, 0, 0, 150}, vs, Align::Right);
+    ui_.text(ver, foot.x, foot.y - vh, Colour{235, 215, 180, 230}, vs, Align::Right);
+    ui_.text(tr("native rebuild"), foot.x, foot.y - vh - ui_.textHeight(ts_), Colour{200, 180, 150, 160}, ts_, Align::Right);
     return res;
 }
 
@@ -669,6 +794,11 @@ MenuResult Menu::pageOriginal() {
         res.slot = a.slot;
         break;
     case OriginalMenuAction::DataDir: open(MenuPage::DataDir); break;
+    case OriginalMenuAction::Multiplayer:  // MULTIPLAYERTYPE Network / Internet: our Multiplayer pages (Back returns there)
+        mpTab_ = a.slot == 1 ? 3 : 0;
+        mpFromOriginal_ = true;
+        open(MenuPage::Multiplayer);
+        break;
     case OriginalMenuAction::Enhanced: open(MenuPage::Graphics); break;  // a preset picked on SETTINGS
     case OriginalMenuAction::ArtPack: openArtPackFrom(""); break;       // SETTINGS -> Art Pack (Back: SETTINGS)
     case OriginalMenuAction::CustomMission:
@@ -823,29 +953,123 @@ MenuResult Menu::pageCampaign() {
         communityTab_ = 1;
         open(MenuPage::Community);
         break;
+    case CampaignAction::EmperorCampaign: openEmperorCampaign(); break;
     case CampaignAction::Start:
         res.kind = MenuResult::Start;
         res.start = a.start;
         break;
+    case CampaignAction::Error: showNotice(a.message); break;
+    }
+    return res;
+}
+
+int Menu::emperorCampaignIndex() const {
+    for (int i = 0; i < int(catalog_.community.size()); ++i)
+        if (catalog_.community[std::size_t(i)].builtin == kEmperorCampaignFolder) return i;
+    return -1;
+}
+
+void Menu::openEmperorCampaign() {
+    const int idx = emperorCampaignIndex();
+    if (idx < 0) {
+        SDL_Log("Emperor campaign: no missions (the campaigns/%s folder is not shipped with this build, or the game data "
+                "lacks the original maps they run on)", kEmperorCampaignFolder);
+        communityTab_ = 0;
+        open(MenuPage::Community);
+        return;
+    }
+    communitySel_ = idx;
+    communityRowSel_ = -1;  // the next mission
+    communityScroll_ = 0;
+    open(MenuPage::CommunityCampaign);
+}
+
+void Menu::missionTabs() {
+    // House tabs (the campaign flow itself is the Campaign button's territory map); the Emperor tab
+    // is OpenD2K's own campaign (only when campaigns/emperor is shipped).
+    const bool emperor = emperorCampaignIndex() >= 0;
+    const int n = emperor ? 4 : 3;
+    const float x0 = emperor ? 236 : 300, step = emperor ? 98 : 108, w = emperor ? 92 : 100;
+    for (int t = 0; t < n; ++t) {
+        const bool isE = t == 3;
+        const bool on = isE ? emperorTab_ : (!emperorTab_ && t == house_);
+        if (ui_.button(st_.r(x0 + t * step, 18, w, 20), tr(isE ? "Emperor" : kHouseNames[t]),
+                       on ? ButtonStyle::Primary : ButtonStyle::Normal)) {
+            emperorTab_ = isE;
+            if (isE) {
+                communitySel_ = emperorCampaignIndex();
+                communityRowSel_ = -1;
+            } else {
+                house_ = t;
+            }
+            listScroll_ = 0;
+        }
+    }
+}
+
+// Select mission, Emperor tab: the rows of OpenD2K's campaign in the style of the house tabs. Starting
+// goes through the same briefing and GameStart as the campaign page (community path, our side 3).
+MenuResult Menu::pageMissionsEmperor() {
+    MenuResult res;
+    backdrop(back_, 0.5f);
+    title(tr("Select mission"), 24, 16);
+    missionTabs();
+    const int idx = emperorCampaignIndex();
+    if (!emperorTab_ || idx < 0) return res;  // (a tab click switched away)
+    communitySel_ = idx;
+    const formats::CommunityCampaign& c = catalog_.community[std::size_t(idx)];
+    const std::vector<CommunityRow> crow = communityRows(catalog_, c, progress_, true);
+    if (communityRowSel_ < 0 || communityRowSel_ >= int(crow.size())) communityRowSel_ = communitySuggestedRow(crow, c, progress_);
+    std::vector<ListRow> rows;
+    for (const auto& r : crow) {
+        const std::string& stem = catalog_.custom[std::size_t(r.mission)].stem;
+        rows.push_back({missionLabel(r.text), r.status.empty() ? stem : r.status, !r.locked});
+    }
+    const SDL_FRect listR = st_.r(20, 60, 220, 296);
+    const SDL_FRect info = st_.r(252, 60, 368, 296);
+    const bool activated = ui_.list(listR, rows, communityRowSel_, listScroll_) >= 0;
+    const CommunityRow* r =
+        communityRowSel_ >= 0 && communityRowSel_ < int(crow.size()) ? &crow[std::size_t(communityRowSel_)] : nullptr;
+    ui_.panel(info);
+    if (r) {
+        const MissionInfo& m = catalog_.custom[std::size_t(r->mission)];
+        const float x = info.x + 14 * st_.s;
+        float y = info.y + 12 * st_.s;
+        const std::string name = uiUtf8(m.name);
+        const SDL_FRect nameR{x, y, info.w - 28 * st_.s, 40 * st_.s};
+        ui_.wrapped(name, nameR, theme::kTitle, ui_.fitScale(name, nameR, {ts_ + 1, ts_}));
+        y = info.y + 58 * st_.s;
+        const std::string sub = m.author.empty() ? missionMapLabel(m) : trs2("%s  -  by %s", missionMapLabel(m), m.author);
+        ui_.text(ui_.ellipsize(sub, info.w - 28 * st_.s, ts_), x, y, theme::kDim, ts_);
+        y = info.y + 74 * st_.s;
+        const SDL_FRect textR{x, y, info.w - 28 * st_.s, info.y + info.h - y - 10 * st_.s};
+        const std::string txt = communityBriefingText(m, true);
+        ui_.wrapped(txt, textR, theme::kText, ui_.fitScale(txt, textR, {ui_.textScale, ts_}));
+    }
+    if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) {
+        open(MenuPage::Main);
+        return res;
+    }
+    const bool canGo = r && !r->locked;
+    difficultyRow(st_.r(150, 366, 300, 22));
+    if (ui_.button(st_.r(476, 366, 144, 22), tr("Briefing"), ButtonStyle::Primary, canGo) || (activated && canGo)) {
+        customSel_ = r->mission;
+        briefingFromCustom_ = true;
+        briefingFromCommunity_ = true;
+        open(MenuPage::Briefing);
     }
     return res;
 }
 
 MenuResult Menu::pageMissions(bool custom) {
     MenuResult res;
+    if (!custom && emperorTab_ && emperorCampaignIndex() >= 0) return pageMissionsEmperor();
+    emperorTab_ = false;
     backdrop(custom ? back_ : acct_[house_], custom ? 0.35f : 0.55f);
     const auto& list = custom ? catalog_.custom : catalog_.campaign[house_];
     int& sel = custom ? customSel_ : missionSel_[house_];
     title(tr(custom ? "Custom missions" : "Select mission"), 24, 16);
-    if (!custom) {
-        // House tabs (the campaign flow itself is the Campaign button's territory map).
-        for (int hIdx = 0; hIdx < 3; ++hIdx)
-            if (ui_.button(st_.r(300 + hIdx * 108, 18, 100, 20), tr(kHouseNames[hIdx]),
-                           hIdx == house_ ? ButtonStyle::Primary : ButtonStyle::Normal)) {
-                house_ = hIdx;
-                listScroll_ = 0;
-            }
-    }
+    if (!custom) missionTabs();
     if (custom)
         ui_.text(tr("Gruntmods/community missions (extended event system: docs/extended-events.md)"),
                  st_.r(24, 44, 0, 0).x, st_.r(24, 44, 0, 0).y, theme::kDim, ts_);
@@ -885,10 +1109,53 @@ MenuResult Menu::pageMissions(bool custom) {
         ui_.text(tr("No missions found."), info.x + 14 * st_.s, info.y + 14 * st_.s, theme::kDim, ts_);
     }
     if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) open(custom ? MenuPage::Campaign : MenuPage::Main);
+    difficultyRow(st_.r(150, 366, 300, 22));
     if (ui_.button(st_.r(476, 366, 144, 22), tr("Briefing"), ButtonStyle::Primary, sel >= 0 && sel < int(list.size()))) {
         briefingFromCustom_ = custom;
         briefingFromCommunity_ = false;
         open(MenuPage::Briefing);
+    }
+    return res;
+}
+
+void Menu::difficultyRow(const SDL_FRect& r) {
+    int d = std::clamp(settings_.skirmishDifficulty, 0, 2);
+    if (ui_.choice(r, tr("Difficulty"), d, {tr("Easy"), tr("Normal"), tr("Hard")})) {
+        settings_.skirmishDifficulty = d;
+        wantSave = true;
+    }
+}
+
+// Enhanced front end: the original's DIFFICULTY page (skill.uil) in the modern style, between the
+// main menu's Campaign button and the house selection. Easy / Normal / Hard = gDifficultyLevel 0 / 1 / 2.
+MenuResult Menu::pageDifficulty() {
+    MenuResult res;
+    backdrop(back_, 0.5f);
+    title(tr("Difficulty"), 24, 16);
+    static const char* const kName[3] = {"Easy", "Normal", "Hard"};
+    static const char* const kDesc[3] = {
+        "Your units and buildings cost 25% less and are built 25% faster. Enemy reinforcements arrive halved.",
+        "The original balance.",
+        "Your units and buildings cost 25% more and are built 25% slower."};
+    int& d = settings_.skirmishDifficulty;
+    d = std::clamp(d, 0, 2);
+    for (int i = 0; i < 3; ++i) {
+        const float y = 70 + i * 84;
+        if (ui_.button(st_.r(170, y, 300, 30), tr(kName[i]), d == i ? ButtonStyle::Primary : ButtonStyle::Normal)) {
+            d = i;
+            wantSave = true;
+        }
+        const SDL_FRect t = st_.r(150, y + 36, 340, 36);
+        const std::string txt = tr(kDesc[i]);
+        ui_.wrapped(txt, t, theme::kDim, ui_.fitScale(txt, t, {ts_, ts_ * 0.8f}));
+    }
+    const bool back = ui_.button(st_.r(20, 366, 96, 22), tr("Back"));
+    const bool go = ui_.button(st_.r(476, 366, 144, 22), tr("Continue"), ButtonStyle::Primary);
+    if (back || ui_.takeBack()) open(MenuPage::Main);
+    if (go) {
+        wantSave = true;
+        open(MenuPage::Campaign);
+        if (movies_) movies_->play("mve_intro2");
     }
     return res;
 }
@@ -898,11 +1165,12 @@ MenuResult Menu::pageBriefing() {
     const MissionInfo* m = selectedMission();
     const int house = briefingFromCustom_ ? (m && m->house >= 0 && m->house < 3 ? m->house : 0) : house_;
     backdrop(briefingFromCustom_ ? back_ : acct_[house], 0.6f);
-    const MenuPage backTo = briefingFromCommunity_ ? MenuPage::CommunityCampaign
+    const MenuPage backTo = briefingFromCommunity_ && emperorTab_ ? MenuPage::Missions
+                            : briefingFromCommunity_ ? MenuPage::CommunityCampaign
                             : briefingFromCustom_  ? MenuPage::Community
                                                    : MenuPage::Missions;
     if (!m) { open(backTo); return res; }
-    const SDL_FRect box = st_.r(40, 16, 560, 336);
+    const SDL_FRect box = st_.r(40, 16, 560, 302);  // (the Difficulty / Play as row below it)
     ui_.panel(box, Colour{14, 10, 7, 225});
     const float pad = 16 * st_.s;
     if (m->house >= 0 && m->house < 3 && logo_[m->house])
@@ -913,7 +1181,8 @@ MenuResult Menu::pageBriefing() {
     ui_.text(ui_.ellipsize(briefingFromCustom_ ? m->name : std::string(tr(kHouseNames[house])) + " - " + uiUtf8(missionLabel(m->shortName)),
                            box.x + box.w - tx - pad, hs),
              tx, box.y + pad + ui_.textHeight(ts_) + 4 * ts_, theme::kTitle, hs);
-    const std::string sub = m->author.empty() ? m->map : trs2("%s  -  by %s", m->map, m->author);
+    const std::string mapLabel = missionMapLabel(*m);  // (our own missions: the original map they run on)
+    const std::string sub = m->author.empty() ? mapLabel : trs2("%s  -  by %s", mapLabel, m->author);
     ui_.text(ui_.ellipsize(sub, box.x + box.w - tx - pad, ts_), tx, box.y + pad + ui_.textHeight(ts_) + ui_.textHeight(hs) + 10 * ts_, theme::kDim, ts_);
     const float top = box.y + pad + 70 * st_.s;
     ui_.fill({box.x + pad, top - 8 * st_.s, box.w - 2 * pad, 1}, Colour{theme::kEdge.r, theme::kEdge.g, theme::kEdge.b, 180});
@@ -929,11 +1198,13 @@ MenuResult Menu::pageBriefing() {
     const bool back = ui_.button(st_.r(40, 362, 110, 24), tr("Back"));
     // Play as any side (not original): only when the mission has more than one side to offer.
     refreshPlayAs(*m);
-    if (playAs_.size() > 1) {
+    const bool playAsRow = playAs_.size() > 1;
+    difficultyRow(st_.r(40, 326, 270, 24));
+    if (playAsRow) {
         std::vector<std::string> opts;
         for (std::size_t i = 0; i < playAs_.size(); ++i) opts.push_back(playAsLabel(playAs_, i));
         playAsSel_ = std::clamp(playAsSel_, 0, int(opts.size()) - 1);
-        ui_.choice(st_.r(160, 362, 290, 24), tr("Play as"), playAsSel_, opts);
+        ui_.choice(st_.r(330, 326, 270, 24), tr("Play as"), playAsSel_, opts);
     }
     const bool go = ui_.button(st_.r(460, 362, 140, 24), tr("Start mission"), ButtonStyle::Primary);
     if (back || ui_.takeBack()) open(backTo);
@@ -961,7 +1232,7 @@ void Menu::refreshPreview() {
     if (previewFor_ == mapSel_ || mapSel_ < 0 || mapSel_ >= int(catalog_.skirmish.size())) return;
     previewFor_ = mapSel_;
     try {
-        const auto map = formats::loadMap(formats::findFileNoCase(dataDir_ + "/maps", catalog_.skirmish[mapSel_].file));
+        const auto map = formats::loadMap(formats::findFileNoCase(formats::dataSubdir(dataDir_, "maps"), catalog_.skirmish[mapSel_].file));
         // Preview with the _SPAWN.MIS tileset (BLOXBGBS); good enough for the overview colours.
         std::string tiles = formats::findFileNoCase(dataDir_, "BLOXBGBS.R16");
         preview_.build(map, tiles);
@@ -975,13 +1246,13 @@ MenuResult Menu::pageSkirmish() {
     backdrop(multi_);
     // Rectangles: the 640x400 stage, or (phoneUi) a phone layout in pixels: map list on the left, the
     // preview and two columns of 48 dp choices on the right, Back / Start along the bottom.
-    SDL_FRect listR = st_.r(28, 56, 282, 296), pv = st_.r(326, 56, 286, 104), backR = st_.r(84, 367, 82, 22),
+    SDL_FRect listR = st_.r(28, 56, 282, 296), pv = st_.r(326, 56, 286, 84), backR = st_.r(84, 367, 82, 22),
               goR = st_.r(470, 367, 82, 22);
-    std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 180 + i * 25.0f, 286, 22); };
+    std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 146 + i * 21.5f, 286, 19); };
     const bool phone = phoneUi();
     if (phone) {
         int w = 0, h = 0;
-        SDL_GetCurrentRenderOutputSize(r_, &w, &h);
+        d2k::platform::currentRenderOutputSize(r_, &w, &h);
         const float d = dp(), m = std::round(14 * d), bh = std::round(48 * d), gap = std::round(6 * d);
         const float ts = std::round(ui_.textScale * 1.3f);
         ui_.text(tr("Skirmish"), m, m, theme::kTitle, ts);
@@ -991,7 +1262,7 @@ MenuResult Menu::pageSkirmish() {
         const float lw = std::round(w * 0.36f);
         listR = {m, top, lw, bottom - top};
         const float rx = m + lw + 2 * gap, rw = w - m - rx, cw = (rw - gap) / 2;
-        const float choicesY = bottom - 4 * bh - 3 * gap;
+        const float choicesY = bottom - 5 * bh - 4 * gap;
         pv = {rx, top, rw, std::max(40 * d, choicesY - gap - top)};
         choiceR = [=](int i) { return SDL_FRect{rx + (i % 2) * (cw + gap), choicesY + (i / 2) * (bh + gap), cw, bh}; };
     } else {
@@ -1046,6 +1317,27 @@ MenuResult Menu::pageSkirmish() {
     // Not original: the game's movement rule (game/modern_move.cpp); remembered as the default.
     int movement = settings_.modernMovement ? 1 : 0;
     if (ui_.choice(choiceR(6), tr("Unit movement"), movement, {tr("Original"), tr("Modern")})) settings_.modernMovement = movement == 1;
+    // The original page's Crates / Worms (gNetCrates / gNetWorms, Skirmish.uil): the same Settings values as
+    // original_menus.cpp, so both menu sets share them (defaults: crates off, worms Low = 1).
+    {
+        int crates = settings_.skirmishCrates ? 1 : 0;
+        if (ui_.choice(choiceR(8), tr("Crates"), crates, {tr("Off"), tr("On")})) settings_.skirmishCrates = crates == 1;
+        int worms = std::clamp(settings_.skirmishWorms, 0, 3);
+        if (ui_.choice(choiceR(9), tr("Worms"), worms, {tr("Off"), tr("Low"), tr("Medium"), tr("High")}))
+            settings_.skirmishWorms = worms;
+    }
+    // Your colour: the original Practice page's six boxes (gNetPlayerColour = a COLOURS.BIN row, the same
+    // Settings::skirmishColour as original_menus.cpp kColourChecks; the .uil names them red, green, ... but
+    // the rows are blue, red, green, purple, brown, gold).
+    {
+        static constexpr int kColours[] = {0, 1, 2, 3, 5, 6};
+        int colourIndex = 0;
+        for (int i = 0; i < int(std::size(kColours)); ++i)
+            if (kColours[i] == settings_.skirmishColour) colourIndex = i;
+        if (ui_.choice(choiceR(7), tr("Your colour"), colourIndex,
+                       {tr("Blue"), tr("Red"), tr("Green"), tr("Purple"), tr("Brown"), tr("Gold")}))
+            settings_.skirmishColour = kColours[std::clamp(colourIndex, 0, int(std::size(kColours)) - 1)];
+    }
 
     const bool back = ui_.button(backR, tr("Back"));
     const bool go = ui_.button(goR, tr("Start"), ButtonStyle::Primary, map != nullptr);
@@ -1063,6 +1355,9 @@ MenuResult Menu::pageSkirmish() {
         s.sk.startingCredits = std::uint32_t(settings_.skirmishCredits);
         s.sk.difficulty = settings_.skirmishDifficulty;
         s.sk.unitCount = kUnits[std::clamp(unitsChoice_, 0, int(kUnits.size()) - 1)];
+        s.sk.playerColor = settings_.skirmishColour;
+        s.sk.worms = std::clamp(settings_.skirmishWorms, 0, 3);
+        s.sk.crates = settings_.skirmishCrates;
         s.movement = settings_.modernMovement ? 1 : 0;
     }
     return res;
@@ -1077,7 +1372,7 @@ MenuResult Menu::pageOptions() {
     const bool phone = phoneUi();
     if (phone) {
         int w = 0, h = 0;
-        SDL_GetCurrentRenderOutputSize(r_, &w, &h);
+        d2k::platform::currentRenderOutputSize(r_, &w, &h);
         const float d = dp(), m = std::round(10 * d);
         sx = (w - 2 * m) / 440.0f;
         sy = 48 * d / 21.0f;
@@ -1101,10 +1396,12 @@ MenuResult Menu::pageOptions() {
     const float x = 116, w = 408, h = 20, gap = 1;
     // The rows scroll inside the panel (Back stays below it): wheel, scroll bar, keyboard focus.
     const int optionRows = 6 + kLanguageOptionRows + kGameplayOptionRows;
-    const float contentH = 2 + optionRows * (h + gap) + 4 + 30 + 22 + 4 + (kTouchPlatform ? 0 : 8 + 30 + 22 + 4);
+    const float contentH = std::max(2 + optionRows * (h + gap) + 4 + 30 + 22 + 4 + (kTouchPlatform ? 0 : 8 + 30 + 22 + 4),
+                                    optionsListH_);
     SDL_FRect view = R(104, 59, 426, 312);
     if (phone) view = {box.x + 4 * sx, box.y + 3 * sy, box.w - 14 * sx, box.h - 6 * sy};
     float y = (ui_.beginScroll(view, optionsScroll_, contentH * sy, std::max(4.f, 5 * sy)) - oy) / sy + 2;
+    const float optionsTop = y;
     {
         // Graphics: its own page (presets Original / Enhanced / 3D / 3D Classic + Custom); the button
         // names the active preset.
@@ -1134,6 +1431,12 @@ MenuResult Menu::pageOptions() {
     y += h + gap;
     ui_.slider(R(x, y, w, h), tr("Music volume"), settings_.musicVolume);
     y += h + gap;
+    {
+        int shuffle = settings_.musicShuffle ? 1 : 0;
+        if (ui_.choice(R(x, y, w, h), tr("Skirmish music"), shuffle, {tr("Original (one track)"), tr("Shuffle")}))
+            settings_.musicShuffle = shuffle == 1;
+    }
+    y += h + gap;
     ui_.slider(R(x, y, w, h), tr("Sound volume"), settings_.soundVolume);
     y += h + gap;
     {
@@ -1151,7 +1454,7 @@ MenuResult Menu::pageOptions() {
     if (ui_.button(R(x + 5, y, 150, 22), tr("Change..."))) open(MenuPage::DataDir);  // folder or installer
     if (!dataDirError.empty()) {
         const SDL_FRect e = R(x + 165, y + 5, 0, 0);
-        ui_.text(ui_.ellipsize(dataDirError, R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
+        ui_.text(ui_.ellipsize(tr(dataDirError), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
     }
     if constexpr (!kTouchPlatform) {  // the per-user folder (settings.ini, saves, imported data): user_data.hpp
         y += 22 + 8;
@@ -1164,6 +1467,7 @@ MenuResult Menu::pageOptions() {
                        !prefPath().empty()))
             openUserDataFolder();
     }
+    optionsListH_ = y + 22 + 6 - optionsTop;  // what was really drawn (the next frame scrolls that far)
     ui_.endScroll();
     if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
     std::lock_guard lock(folderMutex_);
@@ -1221,12 +1525,13 @@ MenuResult Menu::pageGraphics() {
     const SDL_FRect view = st_.r(px + 4, 94, custom ? 368 : pw - 14, 277);
     const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)
     const float promptH = tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;  // "download the 3D art pack?"
-    const float contentH = custom ? graphicsOptionListHeight(layout) : pvH + 10 + promptH + layout.headerH + kDisplayOptionRows * (h + gap);
+    // (Custom: the height the rows took when last drawn - the estimate fell behind as rows were added.)
+    const float contentH = custom ? std::max(graphicsOptionListHeight(layout), graphicsListH_) : pvH + 10 + promptH + layout.headerH + kDisplayOptionRows * (h + gap);
     const float y0 = (ui_.beginScroll(view, graphicsScroll_, (contentH + 6) * st_.s, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + 3;
     float y = y0;
     PictureProbe probe;
     if (custom) {
-        graphicsOptionList(ui_, settings_, layout, y, window_, &probe);
+        graphicsListH_ = graphicsOptionList(ui_, settings_, layout, y, window_, &probe);
     } else {
         // Preview: the curated scene rendered from the game data with this preset (preset_previews.hpp).
         const SDL_FRect pv = st_.r(x, y + 2, pvW, pvH);
@@ -1366,6 +1671,30 @@ void Menu::requestInstaller() {
     SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : kFilters, kAndroid ? 0 : 1, nullptr, false);
 }
 
+void Menu::requestCd() {
+    {
+        std::lock_guard lock(folderMutex_);
+        if (folderPending_) return;
+        folderPending_ = true;
+    }
+    auto cb = [](void* user, const char* const* list, int) {
+        Menu* self = static_cast<Menu*>(user);
+        std::lock_guard lock(self->folderMutex_);
+        self->folderPending_ = false;
+        if (list && list[0]) {
+            self->pickedInstaller_ = list[0];
+            self->pickedIsCd_ = true;
+            self->installerPicked_ = true;
+        } else if (!list) {
+            SDL_Log("File dialog failed: %s", SDL_GetError());
+        }
+    };
+    // A CD image, or SETUP.EXE / AUTORUN.EXE on a mounted CD (its folder is the CD).
+    static const SDL_DialogFileFilter kFilters[] = {{"Dune 2000 CD image (*.iso, *.cue, *.bin)", "iso;cue;bin;img"},
+                                                    {"SETUP.EXE on the CD", "exe"}};
+    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : kFilters, kAndroid ? 0 : 2, nullptr, false);
+}
+
 void Menu::requestTranslation() {
     {
         std::lock_guard lock(folderMutex_);
@@ -1420,7 +1749,8 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
                                             "Copy the Gruntmods Edition installer (.exe) or a \"Dune 2000\" game folder",
                                             "into this app's folder: Files app > On My iPad > OpenD2K,",
                                             "or from a Mac: Finder > your iPad > Files > OpenD2K (drag the file onto it).",
-                                            "Cutscenes: the Gruntmods cutscene installer (.exe), .VQA files or a PS1 disc (.cue + .bin)."};
+                                            "Cutscenes: the Gruntmods cutscene installer (.exe), .VQA files or a PS1 disc (.cue + .bin).",
+                                            "Original CD (if you own it): copy its .iso image here."};
     // Android: Android/data/<app> is hidden from most file managers (11+), so the main way in is the
     // system file picker (the installer, e.g. from Downloads); a computer can still copy into the folder.
     static const char* const kAndroidLines[] = {"OpenD2K plays with the data files of your own copy of Dune 2000.",
@@ -1440,6 +1770,8 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
     if constexpr (kAndroid) {
         y += 4 * s;
         if (ui_.button({cx - bw / 2, y, bw, bh}, tr("Choose installer (.exe)..."), ButtonStyle::Primary)) requestInstaller();
+        y += bh + 8 * s;
+        if (ui_.button({cx - bw / 2, y, bw, bh}, tr("Original CD / ISO..."))) requestCd();  // if you own the CD: its .iso
         y += bh + 8 * s;
     }
     y += 6 * s;
@@ -1474,7 +1806,8 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
         ui_.text(trf("%d cutscene files (.VQA) in the OpenD2K folder", int(docScan_.movieFiles)), cx, y, theme::kDim, s, Align::Centre);
         y += ui_.textHeight(s) + 6 * s;
     }
-    const bool none = docScan_.dataDirs.empty() && docScan_.installers.empty() && docScan_.ps1Images.empty() && !docScan_.movieFiles;
+    const bool none = docScan_.dataDirs.empty() && docScan_.installers.empty() && docScan_.ps1Images.empty() &&
+                      docScan_.cdImages.empty() && !docScan_.movieFiles;
     if (none) {
         ui_.text(tr("Nothing found in the OpenD2K folder yet (checked every few seconds)."), cx, y, theme::kAccent, s, Align::Centre);
         y += ui_.textHeight(s) + 8 * s;
@@ -1499,6 +1832,15 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
         }
         y += bh + 6 * s;
     }
+    for (const std::string& f : docScan_.cdImages) {  // the original CD: an .iso, or the CD's files in a folder
+        if (ui_.button({cx - wide / 2, y, wide, bh}, ui_.ellipsize(std::string(tr("Unpack the original CD")) + " " + name(f), wide - 16, s),
+                       ButtonStyle::Primary)) {
+            pickedInstaller_ = f;
+            pickedIsCd_ = true;
+            installerPicked_ = true;
+        }
+        y += bh + 6 * s;
+    }
     for (const std::string& f : docScan_.ps1Images) {
         if (f == settings_.ps1Image) continue;
         if (ui_.button({cx - wide / 2, y, wide, bh}, ui_.ellipsize(std::string(tr("Use PS1 disc image")) + " " + name(f), wide - 16, s))) {
@@ -1514,7 +1856,30 @@ void Menu::startPickedImport() {
     installerPicked_ = false;
     dataDirError.clear();
     importInfo_.clear();
-    import_ = std::make_unique<InstallerImportTask>(pickedInstaller_, dataDir_, gameDataRoot);
+    import_ = std::make_unique<InstallerImportTask>(pickedInstaller_, dataDir_, gameDataRoot, pickedIsCd_);
+    pickedIsCd_ = false;
+}
+
+// The import's failure on the data-folder page: damaged / incomplete / wrong file get a friendly line (+ the file size),
+// the technical text goes to the log.
+void Menu::showImportError(const ImportResult& r) {
+    using nsis_kind = formats::nsis::ErrorKind;
+    dataDirNoteBytes = 0;
+    switch (r.cancelled ? nsis_kind::None : r.errorKind) {
+        case nsis_kind::Corrupt:
+        case nsis_kind::Truncated:
+            SDL_Log("Installer problem (%s): %s", r.errorKind == nsis_kind::Corrupt ? "corrupt" : "truncated", r.error.c_str());
+            dataDirError = "The installer file looks damaged or incomplete. Please download it again.";  // translated when drawn
+            dataDirNoteBytes = r.installerBytes;
+            break;
+        case nsis_kind::NotAnInstaller:
+            SDL_Log("Installer problem (not an NSIS installer): %s", r.error.c_str());
+            dataDirError = "This file is not the Dune 2000 Gruntmods Edition installer.";
+            dataDirNoteBytes = r.installerBytes;
+            break;
+        default: dataDirError = trMessage(r.error); break;
+    }
+    dataDirNoteFor = dataDirError;
 }
 
 void Menu::pollImport(MenuResult& res) {
@@ -1524,7 +1889,7 @@ void Menu::pollImport(MenuResult& res) {
     importCancelled_ = false;
     cutscenesAt_ = 0;  // count again
     if (!r.ok) {
-        dataDirError = trMessage(r.error);
+        showImportError(r);
     } else if (r.moviesOnly) {
         dataDirError.clear();
         importInfo_ = trs(trf("Added %d cutscene files to %%s", int(r.files)).c_str(), r.moviesDir);
@@ -1555,7 +1920,7 @@ std::pair<int, int> Menu::cutsceneCount() {
 MenuResult Menu::pageDataDir() {
     MenuResult res;
     int w = 0, h = 0;
-    SDL_GetCurrentRenderOutputSize(r_, &w, &h);
+    d2k::platform::currentRenderOutputSize(r_, &w, &h);
     backdrop(render::Texture{}, 0);
     // No game data means no FONT.FNT: the Ui falls back to SDL's built-in 8x8 font.
     float s = std::max(1.0f, std::floor(std::min(w / 640.0f, h / 400.0f)));
@@ -1563,7 +1928,7 @@ MenuResult Menu::pageDataDir() {
     ui_.textScale = s;
     const float cx = w / 2.0f;
     const bool phone = phoneUi();
-    float y = h * (hasData() || phone ? 0.06f : 0.16f);
+    float y = h * (hasData() || phone || !kTouchPlatform ? 0.06f : 0.16f);  // desktop: room for the Downloads row
     const float titleS = phone ? 2.5f * s : 4 * s;
     ui_.text("DUNE 2000", cx, y, theme::kTitle, titleS, Align::Centre);
     y += ui_.textHeight(titleS) + (phone ? 6 : 18) * s;
@@ -1609,17 +1974,19 @@ MenuResult Menu::pageDataDir() {
     } else {
         const char* lines[] = {"This native rebuild plays with the data files of your own copy of Dune 2000.",
                                "Choose the game's \"Dune 2000\" folder (or its \"data\" folder),",
-                               "or the Gruntmods Edition installer (.exe): it is unpacked once."};
+                               "or the Gruntmods Edition installer (.exe): it is unpacked once.",
+                               "If you own the original CD: choose Original CD / ISO... (an .iso image or the CD itself)."};
         for (const char* l : lines) {
+            if (hasData() && l == lines[3]) continue;  // (room for the rows below; the button says it)
             ui_.text(ui_.ellipsize(tr(l), w - 40.f, s), cx, y, theme::kText, s, Align::Centre);
             y += ui_.textHeight(s) + 6 * s;
         }
     }
     y += 6 * s;
     if (hasData() && !kTouchPlatform) {  // iPad: a sandbox path; documentsSection says "Game data: found"
-        ui_.text(tr("Current data folder:"), cx, y, theme::kDim, s, Align::Centre);
-        y += ui_.textHeight(s) + 6 * s;
-        ui_.text(ui_.ellipsize(dataDir_, w - 80.f, s), cx, y, theme::kDim, s, Align::Centre);
+        // One line (room for the Downloads row below): "Current data folder: <path>".
+        ui_.text(ui_.ellipsize(std::string(tr("Current data folder:")) + " " + dataDir_, w - 80.f, s), cx, y, theme::kDim, s,
+                 Align::Centre);
         y += ui_.textHeight(s) + 4 * s;
     } else if (!triedDataDirs.empty() && !kTouchPlatform) {  // iPad: the sandbox paths mean nothing to the player
         ui_.text(tr("Looked in:"), cx, y, theme::kDim, s, Align::Centre);
@@ -1634,8 +2001,11 @@ MenuResult Menu::pageDataDir() {
         if (folderPicked_) {
             folderPicked_ = false;
             const std::string d = normalizeDataDir(pickedFolder_);
-            if (d.empty()) dataDirError = trs("No Dune 2000 data found in %s", pickedFolder_);
-            else { dataDirError.clear(); res.kind = MenuResult::DataDirChosen; res.dataDir = d; }
+            if (!d.empty()) { dataDirError.clear(); res.kind = MenuResult::DataDirChosen; res.dataDir = d; }
+            else if (isCdSource(pickedFolder_)) {  // the original CD (mounted, or its files copied): unpack it
+                pickedInstaller_ = pickedFolder_;
+                pickedIsCd_ = installerPicked_ = true;
+            } else dataDirError = trs("No Dune 2000 data found in %s", pickedFolder_);
         }
         startPickedImport();
         if (translationPicked_) {
@@ -1663,17 +2033,57 @@ MenuResult Menu::pageDataDir() {
     }
     y += 14 * s;
     if (!dataDirError.empty()) {
-        ui_.text(ui_.ellipsize(dataDirError, w - 80.f, s), cx, y, theme::kBad, s, Align::Centre);
-        y += ui_.textHeight(s) + 10 * s;
+        const bool note = dataDirNoteBytes && dataDirNoteFor == dataDirError;
+        ui_.text(ui_.ellipsize(tr(dataDirError), w - 80.f, s), cx, y, theme::kBad, s, Align::Centre);
+        y += ui_.textHeight(s) + (note ? 4 : 10) * s;
+        if (note) {
+            ui_.text(ui_.ellipsize(trs("File size: %s", formatBytes(dataDirNoteBytes)), w - 80.f, s), cx, y, theme::kDim, s,
+                     Align::Centre);
+            y += ui_.textHeight(s) + 10 * s;
+        }
     } else if (!importInfo_.empty()) {
         ui_.text(ui_.ellipsize(importInfo_, w - 80.f, s), cx, y, theme::kAccent, s, Align::Centre);
         y += ui_.textHeight(s) + 10 * s;
     }
     if constexpr (!kTouchPlatform) {  // iPad: no file dialogs (documentsSection lists the files)
-        if (ui_.button({cx - bw - 8 * s, y + 10 * s, bw, bh}, tr("Choose folder..."), ButtonStyle::Primary)) requestFolder();
-        if (ui_.button({cx + 8 * s, y + 10 * s, bw, bh}, tr("Choose installer (.exe)..."), ButtonStyle::Primary))
+        // ROADMAP 0.0.4 (within Gruntmods' rules: their page in the browser, the player downloads the installer
+        // himself, nothing is fetched here): "Get the free Gruntmods Edition", then the Downloads folder is watched
+        // for the finished "Dune 2000 Gruntmods Edition*.exe" and one click unpacks it like "Choose installer".
+        if (!hasData()) y += 10 * s;
+        const float b3 = (2 * bw - 16 * s) / 3, x3 = cx - bw - 8 * s;
+        if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Get the free Gruntmods Edition"), b3 - 12 * s, s),
+                       hasData() ? ButtonStyle::Normal : ButtonStyle::Primary)) {
+            SDL_OpenURL(kGruntmodsEditionPage);
+            downloadsWanted_ = true;
+        }
+        if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr("Choose folder..."), b3 - 12 * s, s), ButtonStyle::Primary))
+            requestFolder();
+        if (ui_.button({x3 + 2 * (b3 + 16 * s), y, b3, bh}, ui_.ellipsize(tr("Choose installer (.exe)..."), b3 - 12 * s, s),
+                       ButtonStyle::Primary))
             requestInstaller();
-        y += bh + 20 * s;
+        y += bh + 8 * s;
+        // The original 1998 CD (platform/cd_import.hpp): under "Choose installer", the same width.
+        if (ui_.button({x3 + 2 * (b3 + 16 * s), y, b3, bh}, ui_.ellipsize(tr("Original CD / ISO..."), b3 - 12 * s, s)))
+            requestCd();
+        y += bh + 10 * s;
+        if (!hasData() || downloadsWanted_ || SDL_getenv("D2K_DOWNLOADS_DIR")) {
+            const std::string& found = downloadsWatch_.poll(SDL_GetTicks());
+            if (!found.empty()) {
+                const std::string name = std::filesystem::path(found).filename().string();
+                if (ui_.button({x3, y, 2 * bw + 16 * s, bh}, ui_.ellipsize(trs("Found: %s - Unpack", name), 2 * bw, s),
+                               ButtonStyle::Primary)) {
+                    std::lock_guard lock(folderMutex_);
+                    pickedInstaller_ = found;
+                    installerPicked_ = true;
+                    startPickedImport();
+                }
+                y += bh + 10 * s;
+            } else if (!downloadsWatch_.dir().empty()) {
+                ui_.text(ui_.ellipsize(trs("Watching %s for the downloaded installer...", downloadsWatch_.dir()), w - 80.f, s),
+                         cx, y, theme::kDim, s, Align::Centre);
+                y += ui_.textHeight(s) + 8 * s;
+            }
+        }
     }
     if (hasData()) {
         // Cutscenes: PC VQA files, else the PS1 disc's STR movies (platform/movies.hpp).

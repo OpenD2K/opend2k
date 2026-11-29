@@ -1,0 +1,3 @@
+# Docker build context = server/ (server/deploy/Dockerfile): sources only.
+build*
+**/*.o

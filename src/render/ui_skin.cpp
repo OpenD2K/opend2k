@@ -192,6 +192,12 @@ float iconSd(Icon icon, float u, float v) {
         static const std::vector<P2> s = {{0.6f, 0.04f}, {0.2f, 0.56f}, {0.46f, 0.56f}, {0.38f, 0.96f}, {0.8f, 0.42f}, {0.54f, 0.42f}};
         return sdPoly(s, u, v);
     }
+    case Icon::Pause:  // two bars (the tactical pause button)
+        return std::min(sdRound(u, v, 0.36f, 0.5f, 0.09f, 0.28f, 0.03f), sdRound(u, v, 0.64f, 0.5f, 0.09f, 0.28f, 0.03f));
+    case Icon::Play: {  // a triangle pointing right (resume)
+        static const std::vector<P2> t = {{0.3f, 0.2f}, {0.8f, 0.5f}, {0.3f, 0.8f}};
+        return sdPoly(t, u, v);
+    }
     case Icon::None: break;
     }
     return 1e9f;
@@ -244,7 +250,7 @@ void UiSkin::drop(Tex& t) {
 }
 
 void UiSkin::setHouse(int house) {
-    if (house < 0 || house >= formats::kHouseCount) house = 0;
+    if (house < 0 || house >= formats::kColourRows) house = 0;
     house_ = house;
     // The house ramp sorted by brightness (as the art packs map house colours).
     std::array<std::uint32_t, 16> ramp = colours_[house];
@@ -258,7 +264,7 @@ void UiSkin::setHouse(int house) {
 }
 
 Colour UiSkin::houseColour(int house) const {
-    if (house < 0 || house >= formats::kHouseCount) house = 0;
+    if (house < 0 || house >= formats::kColourRows) house = 0;
     std::array<std::uint32_t, 16> ramp = colours_[house];
     std::sort(ramp.begin(), ramp.end(), [](auto a, auto b) { return lum(a) < lum(b); });
     const std::uint32_t c = ramp[12];

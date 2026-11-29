@@ -1,0 +1,120 @@
+# The Hidden Hand, mission 4 "The Evidence" - the map (our own; built by tools/mission/map_tool.py).
+# Our plateau comes in over the west and south edges (a cliff on its east side that runs on into
+# the desert); the Harkonnen base lies over the north and east edges in the north-east, behind a
+# cliff on its west and south sides. The listening post stands on a plateau of its own in the
+# north-west, ringed by cliff: one way up from the south-east, one from the west. Rock comes in
+# over the other edges behind cliffs; a long cliff line from the mesa in the middle parts the
+# south from the north, and the spice lies in stepped blocks along the lanes.
+size 64 64
+tileset BLOXWAST TILEATR4
+seed 41
+blooms 1
+stage 4
+
+# our plateau: comes in over the west and south edges; a cliff on its north-east side that runs
+# on north and east into the desert
+rock poly -3,43 3,42 6,46 6,49 10,51 15,45 20,49 17,54 21,60 17,67 -3,67 cliff=4,5,6 rough=1.5 lobes=1.8 bays=2 tail=7:25,57;30,59;34,56
+# the Harkonnen base: over the north and east edges, a cliff along its south and west
+rock poly 39,-3 67,-3 67,17 61,20 57,14 51,21 46,18 46,11 41,9 39,4 cliff=3,4,5,6,7,8 rough=1.5 lobes=1.6 bays=2 tail=3:63,23;60,28;61,33;57,36
+ramp 46.5,18 r=2.6
+# the listening post: a plateau ringed by cliff, one way up from the south-east, one from the west
+rock poly 3,8 9,4 17,5 23,9 23,16 18,22 9,22 3,17 cliff=0,1,2,3,4,5,6,7 rough=1.2 lobes=1.0
+ramp 19.5,17.5 r=3.2
+ramp 3,12.5 r=2.2
+# masses that come in over the map border
+rock poly -3,27 4,26 8,30 6,35 -3,36 cliff=0,1,2 rough=1.2 lobes=1.4 tail=3:10,37;15,38;20,38
+rock poly 67,40 61,39 58,43 60,48 67,50 cliff=0,1,2,3 rough=1.2 lobes=1.4
+rock poly 36,67 38,61 43,59 48,61 50,67 cliff=1,2,3 rough=1.2 lobes=1.4 tail=1:36,55;38,51
+rock poly 67,55 61,57 57,62 59,67 cliff=0,1,2 rough=1.2 lobes=1.3
+# a mesa in the middle; its cliff runs on to the south-east and to the north-west
+rock poly 28,30 34,27 40,29 43,35 38,34 34,33 30,35 cliff=3,4,5,6 rough=1.3 tail=3:46,37;50,42;49,46/0:24,33;19,30
+
+cliff 31,0 33,8 32,14 34,20 33,26 open=start wiggle=1.5
+
+dunes blob 40,46 3.4,2.2
+dunes blob 52,33 3,2
+spice box 10,31 15,32 14,33 19,34 18,35 22,36
+spice box 11,44 15,45 14,42 19,43 18,40 23,41
+spice box 25,13 26,18 27,17 28,22 29,21 30,25
+spice box 42,28 47,30 46,26 51,28 50,24 54,26
+spice box 26,42 27,47 28,46 30,50 31,49 34,51
+spice box 49,50 54,52 52,52 56,54 44,52 48,53
+spice box 35,10 36,14 37,13 38,17
+bloom 20,27
+bloom 37,21
+bloom 42,43
+bloom 40,53
+bloom 41,24
+bloom 25,47
+decor sand=30 rock=8
+worm 36,42
+
+base 3 8,56
+base 1 54,9
+base 4 12,13
+
+# our outpost (band 4: one core building, 7-12 units)
+building 3 construction_yard 6,54
+unit 3 combat_tank 12,52
+unit 3 combat_tank 14,56
+unit 3 quad 11,58
+unit 3 quad 15,51
+unit 3 trike 10,61
+unit 3 trooper 9,52
+unit 3 trooper 12,55
+unit 3 light_inf 5,58
+unit 3 light_inf 13,60
+
+# the Harkonnen base (band 4 with the post: 12-16 core buildings, 2-8 turrets, 9-27 units)
+building 1 construction_yard 54,3
+building 1 wind_trap 59,2
+building 1 wind_trap 62,2
+building 1 wind_trap 62,7
+building 1 refinery 47,3
+building 1 barracks 58,8
+building 1 light_factory 52,9
+building 1 heavy_factory 61,12
+building 1 outpost 43,0
+building 1 wind_trap 46,0
+building 1 medium_gun_turret 51,15
+building 1 medium_gun_turret 54,15
+# (2026-11-26, harder after the owner's play-test) a second refinery and two more wind traps instead of the silo (power to
+# spare, so the computer player never sells), a gun turret over the ramp, two rocket turrets
+building 1 refinery 50,0
+building 1 wind_trap 48,10
+building 1 medium_gun_turret 47,17
+building 1 large_gun_turret 49,16
+building 1 large_gun_turret 53,16
+unit 1 combat_tank 53,14
+unit 1 quad 57,14
+unit 1 quad 50,13
+unit 1 trike 48,6
+unit 1 trike 58,13
+unit 1 trooper 51,17
+unit 1 trooper 56,12
+unit 1 trooper 53,17
+unit 1 light_inf 55,13
+unit 1 light_inf 48,8
+unit 1 light_inf 59,14
+unit 1 light_inf 56,6
+unit 1 light_inf 50,7
+unit 1 combat_tank 49,13
+unit 1 combat_tank 52,13
+
+# the listening post
+building 4 outpost 11,11
+building 4 wind_trap 14,10
+building 4 wind_trap 7,12
+building 4 barracks 15,14
+building 4 medium_gun_turret 18,13
+building 4 medium_gun_turret 6,15
+unit 4 quad 14,18
+unit 4 trooper 15,17
+unit 4 trooper 17,12
+unit 4 trooper 9,16
+unit 4 trooper 8,9
+unit 4 light_inf 12,16
+unit 4 light_inf 13,8
+unit 4 light_inf 10,18
+unit 4 light_inf 18,11
+unit 4 light_inf 6,10

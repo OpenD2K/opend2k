@@ -122,13 +122,13 @@ Scenario buildScenario(const formats::MapFile& map, const formats::MisFile& mis,
             switch (td.type) {
             case SpecialType::Unit:
                 o.kind = ObjectKind::Unit;
-                if (o.house >= 0 && td.index < formats::kMaxUnitTypes)
+                if (o.house >= 0 && o.house < 8 && td.index < formats::kMaxUnitTypes)  // (community missions have house ids past 7)
                     o.templateIndex = templates.unitHouseVersion[td.index][o.house];
                 units.push_back(o);
                 break;
             case SpecialType::Building:
                 o.kind = ObjectKind::Building;
-                if (o.house >= 0 && td.index < formats::kMaxBuildingTypes)
+                if (o.house >= 0 && o.house < 8 && td.index < formats::kMaxBuildingTypes)
                     o.templateIndex = templates.buildingHouseVersion[td.index][o.house];
                 buildings.push_back(o);
                 break;

@@ -1,4 +1,6 @@
 #include "render3d/models.hpp"
+#include "formats/io.hpp"
+#include "render/side_colour.hpp"
 #include "formats/utf8_bom.hpp"
 
 #include "render3d/model_assembly.hpp"
@@ -8,11 +10,14 @@
 #include "game/world.hpp"
 #include "render/art_pack.hpp"
 #include "render/buildup_fx.hpp"
+#include "render/death_hand_flight.hpp"
 #include "render/effects.hpp"
 #include "render/mem_stats.hpp"
 #include "render/scene_lights.hpp"
 #include "render/smooth_drive.hpp"
+#include "render/soft_shroud.hpp"
 #include "render/vehicle_motion.hpp"
+#include "render3d/cargo_hang.hpp"
 #include "render3d/flight.hpp"
 #include "render3d/gpu.hpp"
 #include "render3d/model_anim.hpp"
@@ -26,6 +31,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <atomic>
 #include <map>
 #include <set>
@@ -348,6 +354,11 @@ Mat4 scaleXYZ(float x, float y, float z) {
     return m;
 }
 // Squashed by k towards the height y0 (a building's shadow caster during its build-up).
+// D2K_BUILDING_DEATH_FADE=0 (A/B): the old pop at the removal tick.
+bool deathFadeOff() {
+    static const bool off = [] { const char* e = std::getenv("D2K_BUILDING_DEATH_FADE"); return e && *e == '0'; }();
+    return off;
+}
 Mat4 squashAbove(float y0, float k) {
     if (k >= 1) return Mat4{};
     return translate(0, y0, 0) * scaleY(k) * translate(0, -y0, 0);
@@ -457,6 +468,7 @@ void ModelRenderer::releaseGpu() {
         for (SDL_GPUTexture* t : {g.tex, g.pbrTex, g.nrmTex})
             if (t) SDL_ReleaseGPUTexture(dev_, t);
     gpu_.clear();
+    hangPair_.clear();
     for (const Page& pg : pages_)
         for (SDL_GPUBuffer* b : {pg.vb, pg.ib})
             if (b) SDL_ReleaseGPUBuffer(dev_, b);
@@ -479,8 +491,11 @@ int ModelRenderer::buildingModels() const {
     return int(std::count_if(buildingModel_.begin(), buildingModel_.end(), [](int i) { return i >= 0; }));
 }
 // A pending type (in the pack, read when it first appears: loadPending) counts: the model pass draws it.
+bool ModelRenderer::spriteInfantry(int type) const {
+    return infantrySprites_ && type >= 0 && type < formats::kMaxUnitTypes && t_.bin.units[type].isInfantry != 0;
+}
 bool ModelRenderer::hasUnitModel(int type) const {
-    return active() && type >= 0 && type < int(unitModel_.size()) &&
+    return active() && type >= 0 && type < int(unitModel_.size()) && !spriteInfantry(type) &&
            (unitModel_[std::size_t(type)] >= 0 || (std::size_t(type) < unitPending_.size() && unitPending_[std::size_t(type)]));
 }
 bool ModelRenderer::unitTrackContact(int type, TrackContact& out) const {
@@ -522,7 +537,9 @@ static std::string builtInModelsDir() {
 float ModelRenderer::unitModelHeight(int type) const {
     if (!hasUnitModel(type)) return -1;
     const int m = unitModel_[std::size_t(type)];
-    return m >= 0 && m < int(modelTop_.size()) ? modelTop_[std::size_t(m)] : -1;
+    if (m < 0 || m >= int(modelTop_.size())) return -1;
+    // (Infantry size: as drawn - unitPlacement grows the soldier about his feet.)
+    return modelTop_[std::size_t(m)] * (t_.bin.units[type].isInfantry ? infantryScale_ : 1.0f);
 }
 float ModelRenderer::buildingModelHeight(int type) const {
     if (!hasBuildingModel(type)) return -1;
@@ -535,8 +552,9 @@ std::vector<std::string> ModelRenderer::availablePacks() {
     const bool builtIn = !builtInModelsDir().empty();
     for (const auto& d : render::ArtPack::searchDirs()) {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(d, ec))
+        formats::forEachDirEntry(d, [&](const fs::directory_entry& e) {
             if (e.is_directory(ec) && fs::is_directory(e.path() / "models", ec)) names.push_back(e.path().filename().string());
+        });
     }
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
@@ -576,6 +594,7 @@ bool ModelRenderer::load(Source s, const std::string& ps1Image, const std::strin
     wheels_.clear();
     pickBoxes_.clear();
     fitted_.clear();
+    crateModel_ = -1;
     loadedFiles_.clear();
     pre_.clear();
     std::fill(unitModel_.begin(), unitModel_.end(), -1);
@@ -687,6 +706,14 @@ bool ModelRenderer::load(Source s, const std::string& ps1Image, const std::strin
             if (wantedBuilding(i)) resolveBuilding(i);
             else bldPending_[std::size_t(i)] = hasFile("building", underscored(bldName[std::size_t(i)]), bldGroup[std::size_t(i)]);
         }
+        {
+            const std::string cf = fileFor("prop", "CRATE");
+            std::error_code ec;
+            if (fs::exists(cf, ec)) {
+                readAhead({{cf, "CRATE"}});
+                crateModel_ = getModel("prop", "CRATE");
+            }
+        }
         pre_.clear();
     }
     finishModels(0);
@@ -729,7 +756,13 @@ std::string ModelRenderer::fileFor(const char* kind, const std::string& key) con
         const fs::path f = fs::path(overlayRoot_) / kind / (key + ".glb");
         if (fs::exists(f, ec)) return f.string();
     }
-    return (fs::path(root_) / kind / (key + ".glb")).string();
+    const fs::path own = fs::path(root_) / kind / (key + ".glb");
+    // Props (the crate) are our own built-in models: the art pack may override them, else the built-in pack's.
+    if (std::strcmp(kind, "prop") == 0 && !fs::exists(own, ec)) {
+        const std::string b = builtInModelsDir();
+        if (!b.empty()) return (fs::path(b) / kind / (key + ".glb")).string();
+    }
+    return own.string();
 }
 
 bool ModelRenderer::isOverlay(const std::string& file) const {
@@ -1001,7 +1034,7 @@ bool ModelRenderer::loadVariants(int mi, const std::string& packDir, const std::
     }
     std::map<int, fs::path> files;
     bool rowFiles = false;
-    for (const auto& e : fs::directory_iterator(vdir, ec)) {
+    formats::forEachDirEntry(vdir, [&](const fs::directory_entry& e) {
         const std::string n = e.path().filename().string();
         for (const char* tag : {"_pose", "_unload", "_row"}) {
             const std::string pre = key + tag;
@@ -1011,7 +1044,7 @@ bool ModelRenderer::loadVariants(int mi, const std::string& packDir, const std::
                 rowFiles |= std::string_view(tag) == "_row";
             }
         }
-    }
+    });
     if (files.empty()) return false;
     ai.rows = rowFiles || !ai.rowPoses.empty();
     std::vector<std::string> names;
@@ -1081,10 +1114,79 @@ bool ModelRenderer::loadVariants(int mi, const std::string& packDir, const std::
         ai.poseAnim = int(sk.animations.size()) - 1;
     }
     ai.poseCount = count;
+    if (ai.rows && meshVariants > 0) buildWingBeat(mi);
     SDL_Log("3D models: %s: %d pose variants (%d node poses, %d mesh poses)%s%s", key.c_str(), int(files.size()), nodeVariants,
             meshVariants, ai.rows ? ", unit art rows" : "",
             ai.animFrames.empty() && ai.levels.empty() && ai.rowPoses.empty() ? "" : ", pose spec");
     return true;
+}
+
+// Flyer motion's wing beat (docs/3d-models.md "Wing beat"): the ornithopter's three wing rows are body MESH
+// variants of one merged body (wings bent in it, no wing nodes to turn), corner for corner the same triangle
+// list as the main body. Its continuous beat blends them: WingBeat::kPhases poses around one beat, the wing
+// position sin(phase) going through row 1 (level, the main body) to row 0's stroke end at -1 and row 2's at +1
+// (positions and normals lerped piecewise, normals renormalised). The faint blur wings: the triangles that move
+// between the two stroke ends (the wings) at each end, drawn translucent. Only when every row has the body's
+// corner count and UVs (else the 3 original poses stay the only ones).
+void ModelRenderer::buildWingBeat(int mi) {
+    formats::Model3D& m = models_[std::size_t(mi)];
+    AnimInfo& ai = anim_[std::size_t(mi)];
+    m.bodyPoses.reserve(m.bodyPoses.size() + WingBeat::kPhases + 2);  // (the row pointers below stay valid)
+    auto rowBody = [&](int row) -> const formats::MeshPart* {
+        const int k = ai.rowPoses.empty() ? row : (std::size_t(row) < ai.rowPoses.size() ? ai.rowPoses[std::size_t(row)] : -1);
+        if (k >= 0 && std::size_t(k) < m.bodyPoses.size() && !m.bodyPoses[std::size_t(k)].tris.empty())
+            return &m.bodyPoses[std::size_t(k)];
+        return &m.body;
+    };
+    const formats::MeshPart *lo = rowBody(0), *mid = rowBody(1), *hi = rowBody(2);
+    const std::size_t n = m.body.tris.size();
+    if (n == 0 || n % 3 || lo == hi || lo->tris.size() != n || mid->tris.size() != n || hi->tris.size() != n) return;
+    for (std::size_t i = 0; i < n; ++i)
+        for (const formats::MeshPart* q : {lo, hi})
+            if (std::abs(q->tris[i].uv[0] - mid->tris[i].uv[0]) > 1e-4f || std::abs(q->tris[i].uv[1] - mid->tris[i].uv[1]) > 1e-4f)
+                return;  // not the same corners
+    auto blend = [&](float wpos) {
+        formats::MeshPart out;
+        out.tris = mid->tris;
+        const formats::MeshPart* end = wpos < 0 ? lo : hi;
+        const float t = std::abs(wpos);
+        for (std::size_t i = 0; i < n; ++i) {
+            formats::MeshVertex& v = out.tris[i];
+            const formats::MeshVertex &a = mid->tris[i], &b = end->tris[i];
+            float len = 0;
+            for (int c = 0; c < 3; ++c) {
+                v.pos[c] = a.pos[c] + (b.pos[c] - a.pos[c]) * t;
+                v.nrm[c] = a.nrm[c] + (b.nrm[c] - a.nrm[c]) * t;
+                len += v.nrm[c] * v.nrm[c];
+            }
+            if (len > 1e-12f)
+                for (float& c : v.nrm) c /= std::sqrt(len);
+        }
+        return out;
+    };
+    const int first = int(m.bodyPoses.size());
+    for (int k = 0; k < WingBeat::kPhases; ++k) m.bodyPoses.push_back(blend(WingBeat::position(k)));
+    // The wing triangles: a corner moves more than 0.5 px between the stroke ends.
+    std::vector<char> wing(n / 3, 0);
+    std::size_t wingTris = 0;
+    for (std::size_t t = 0; t < n / 3; ++t) {
+        for (std::size_t c = 0; c < 3 && !wing[t]; ++c) {
+            const float* p0 = lo->tris[t * 3 + c].pos;
+            const float* p1 = hi->tris[t * 3 + c].pos;
+            if (std::hypot(p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]) > 0.5f) wing[t] = 1;
+        }
+        wingTris += std::size_t(wing[t]);
+    }
+    for (const formats::MeshPart* end : {lo, hi}) {
+        formats::MeshPart g;
+        g.tris.reserve(wingTris * 3);
+        for (std::size_t t = 0; t < n / 3; ++t)
+            if (wing[t]) g.tris.insert(g.tris.end(), end->tris.begin() + std::ptrdiff_t(t * 3), end->tris.begin() + std::ptrdiff_t(t * 3 + 3));
+        m.bodyPoses.push_back(std::move(g));
+    }
+    ai.beatFirst = first;
+    ai.ghostFirst = first + WingBeat::kPhases;
+    SDL_Log("3D models: wing beat: %d blended poses, %zu of %zu triangles are wings", WingBeat::kPhases, wingTris, n / 3);
 }
 
 // The pose of a unit's model, chosen from the same state as its 2D frame (MapRenderer::drawUnit):
@@ -1159,7 +1261,10 @@ void ModelRenderer::easeInfantryYaw(const ModelFrame& f, const game::Unit& u, in
         if (infantryYaw_.size() > 4096) infantryYaw_.clear();
         InfantryYaw& y = infantryYaw_[key];
         const float target = float(u.facing & 31);
-        const double dt = f.time - y.time;
+        // (Flyer motion: on its render clock, every drawn frame - the game clock f.time only steps per tick, so the
+        // eased turn moved in tick-sized jumps; a banked turn shows them.)
+        const double now = flyerMotion() ? flyClock_ : f.time;
+        const double dt = now - y.time;
         if (y.type != -2 - int(u.type) || dt < 0 || dt > 0.5) {
             y.yaw = target;
         } else if (dt > 0) {
@@ -1170,7 +1275,7 @@ void ModelRenderer::easeInfantryYaw(const ModelFrame& f, const game::Unit& u, in
             if (std::abs(d) < 0.01f) y.yaw = target;
             y.yaw = std::fmod(y.yaw + 32.0f, 32.0f);
         }
-        y.time = f.time;
+        y.time = now;
         y.type = -2 - int(u.type);  // (flyer entries: never equal to an infantry entry's model type)
         return;
     }
@@ -1447,11 +1552,11 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
             pi.depth_stencil_state.front_stencil_state = pi.depth_stencil_state.back_stencil_state = st;
             pi.depth_stencil_state.compare_mask = pi.depth_stencil_state.write_mask = 0xFF;
         }
-        meshPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        meshPipe_ = createPipeline(dev_, pi, "models meshPipe");
         auto withPbr = [&](SDL_GPUGraphicsPipeline*& out) {  // the same state with model_pbr_fs
             if (!fsP) return;
             pi.fragment_shader = fsP;
-            out = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            out = createPipeline(dev_, pi, "models out");
             if (!out) SDL_Log("3D models: PBR pipeline failed: %s", SDL_GetError());
             pi.fragment_shader = fsM;
         };
@@ -1462,7 +1567,7 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
             opaque.blend_state.enable_color_write_mask = true;  // the scene's alpha stays as before (blend: dst alpha kept)
             opaque.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
             pi.target_info.color_target_descriptions = &opaque;
-            meshOpaquePipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            meshOpaquePipe_ = createPipeline(dev_, pi, "models meshOpaquePipe");
             withPbr(pbrOpaquePipe_);
             pi.target_info.color_target_descriptions = &ctd;
         }
@@ -1472,7 +1577,7 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
             st.compare_op = SDL_GPU_COMPAREOP_NOT_EQUAL;
             pi.depth_stencil_state.front_stencil_state = pi.depth_stencil_state.back_stencil_state = st;
             pi.depth_stencil_state.write_mask = 0;
-            walkPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            walkPipe_ = createPipeline(dev_, pi, "models walkPipe");
             if (!walkPipe_) SDL_Log("3D models: walkable-cell pipeline failed: %s", SDL_GetError());
             withPbr(pbrWalkPipe_);
             pi.depth_stencil_state.enable_stencil_test = false;
@@ -1480,13 +1585,13 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
         }
         pi.fragment_shader = fsS;
         pi.depth_stencil_state.enable_depth_write = false;
-        shadowPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        shadowPipe_ = createPipeline(dev_, pi, "models shadowPipe");
         // Projected shadows: depth-written and LESS, so overlapping shadow triangles (same plane)
         // darken the ground once.
         pi.vertex_shader = vsS;
         pi.depth_stencil_state.enable_depth_write = true;
         pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-        projShadowPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+        projShadowPipe_ = createPipeline(dev_, pi, "models projShadowPipe");
         if (!meshPipe_ || !shadowPipe_ || !projShadowPipe_) SDL_Log("3D models: pipeline failed: %s", SDL_GetError());
         SDL_Log("3D models: walkable cells %s", walkPipe_ ? "on (stencil)" : "off");
     }
@@ -1694,8 +1799,14 @@ void ModelRenderer::upload(SDL_GPUDevice* dev) {
         g.houseOnTurret = m.houseOnTurret;
         g.projectShadow = m.shadow.empty();
         g.emissive = m.emissiveInAlpha;
+        bool anyVertex = false;
         for (const formats::MeshPart* part : {&m.body, &m.turret, &m.house})
-            for (const auto& vx : part->tris) g.top = std::max(g.top, vx.pos[1]);
+            for (const auto& vx : part->tris) {
+                g.top = std::max(g.top, vx.pos[1]);
+                g.bottom = anyVertex ? std::min(g.bottom, vx.pos[1]) : vx.pos[1];
+                anyVertex = true;
+            }
+        if (isUnit[mi] && anyVertex) buildProfile(g, {&m.body, &m.turret, &m.house});
         if (!m.colorTex.empty()) g.tex = addPrepared(m.colorTex);
         else if (!m.texture.empty() && m.texW > 0 && m.texH > 0) g.tex = addRaw(m.texture, m.texW, m.texH);
         // Reimagined models: the PBR maps (model_pbr_fs) and the simplified version.
@@ -1781,7 +1892,7 @@ void ModelRenderer::upload(SDL_GPUDevice* dev) {
             SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, tbSize, 0};
             tb = SDL_CreateGPUTransferBuffer(dev_, &ti);
         }
-        SDL_GPUCommandBuffer* ucmd = tb ? SDL_AcquireGPUCommandBuffer(dev_) : nullptr;
+        SDL_GPUCommandBuffer* ucmd = tb ? gpuAcquire(dev_, "3D models upload") : nullptr;
         auto* p = ucmd ? static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(dev_, tb, false)) : nullptr;
         if (p) {
             Uint32 off = 0;
@@ -1814,7 +1925,7 @@ void ModelRenderer::upload(SDL_GPUDevice* dev) {
             for (std::size_t k = i; k < j; ++k)
                 if (const TexUp* t = ups[k].tex; t && t->mips && ups[k].level == 0) SDL_GenerateMipmapsForGPUTexture(ucmd, t->tex);
             // Waited for: the transfer buffer is reused and the CPU copies are freed below.
-            if (SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(ucmd)) {
+            if (SDL_GPUFence* fence = gpuSubmitWithFence(ucmd, "3D models upload")) {
                 SDL_WaitForGPUFences(dev_, true, &fence, 1);
                 SDL_ReleaseGPUFence(dev_, fence);
             }
@@ -1907,7 +2018,7 @@ void ModelRenderer::drawnFacing(const game::Unit& u, int type, float& body, floa
 
 bool ModelRenderer::unitPlacement(const Terrain& terr, const game::World& w, const game::Unit& u, int type, float height,
                                   bool flying, Mat4& body, Mat4& turret, Mat4& tilt, Vec3& at) const {
-    if (type < 0 || type >= int(unitModel_.size())) return false;
+    if (type < 0 || type >= int(unitModel_.size()) || spriteInfantry(type)) return false;
     const int mi = unitModel_[std::size_t(type)];
     if (mi < 0 || mi >= int(models_.size())) return false;
     // Sub-pixel (the tick interpolation's positions, render/motion.hpp): whole pixels made a soldier walking
@@ -1916,9 +2027,23 @@ bool ModelRenderer::unitPlacement(const Terrain& terr, const game::World& w, con
     // On a building's deck (a refinery's dock pad, a repair pad): on top of it, not inside it. A
     // docking harvester backs onto the refinery's inlet (dockOffset); the deck stays its dock cell's.
     const int cellX = int(std::floor(gx / 32)), cellY = int(std::floor(gy / 32));
+    // The Death Hand (render/death_hand_flight.hpp): its 2D path drawn as a climb out of the silo, nose up, and a
+    // dive onto the target, nose down.
+    if (render::DeathHandLeg leg; flying && type == u.type && render::deathHandLeg(w, u, leg)) {
+        float h = 0;
+        render::deathHandPoint(leg, gx, gy, height, gx, gy, h);
+        at = Vec3{gx, flightGround(terr, gx, gy, height) + h, gy};
+        tilt = Mat4{};
+        body = translate(at.x, at.y, at.z) * yawM(facingAngle(leg.climb ? 0 : 16)) * pitchM(render::deathHandPitch(leg));
+        turret = body;
+        return true;
+    }
     if (float ox, oz; !flying && dockOffset(w, u, mi, gx, gy, ox, oz)) gx += ox, gy += oz;
     // Flyers: above the flight ground (render3d/flight.hpp: clear of nearby cliffs, no jumps at their edges).
-    const float ground = flying ? flyerGround(terr, u) : terr.height(gx, gy) + (!active() ? 0.0f : deckAt(w, gx, gy, cellX, cellY));
+    const float ground = !flying                         ? terr.height(gx, gy) + (!active() ? 0.0f : deckAt(w, gx, gy, cellX, cellY))
+                         : (u.flags & 0x40) && type == u.type ? landingGround(terr, w, u, gx, gy)
+                                                              : flyerGround(terr, u);
+    if (flying) height += flyerHang(w, u, type, height);
     at = Vec3{gx, ground + height, gy};
     // Ground vehicles lean with the terrain slope.
     tilt = Mat4{};
@@ -1937,6 +2062,38 @@ bool ModelRenderer::unitPlacement(const Terrain& terr, const game::World& w, con
             bodyF += d, turretF += d;
         }
     body = translate(at.x, at.y, at.z) * tilt * yawM(facingAngle(bodyF));
+    if (flying) {
+        // Carried cargo (a delivery's cargo, drawn with its carrier's slot, or a unit a carryall picked up): hung
+        // rigidly under the carrier's drawn body - the same height difference as before, but through the carrier's
+        // matrix, so it banks / sways with it (flyer motion) and never slides against it (a picked-up unit's own
+        // interpolation slid it across the carryall over the pickup tick). Without flyer motion this is the
+        // carrier's translate * yaw: the cargo stays where it was drawn.
+        const game::Unit* carrier = type != u.type ? &u : ((u.flags & 0x140) == 0x100 ? carrierOf(w, u) : nullptr);
+        Mat4 cb, ct, ctilt;
+        Vec3 cat;
+        if (carrier && unitPlacement(terr, w, *carrier, carrier->type, flyerAltitude(*carrier), true, cb, ct, ctilt, cat)) {
+            // (heights above each one's flight ground, hang included: the same ground for both but at the pickup)
+            float lx = 0, ly = 0;
+            const float d = height - (cat.y - landingGround(terr, w, *carrier, lx, ly));
+            float cbF = 0, ctF = 0;
+            drawnFacing(*carrier, carrier->type, cbF, ctF);
+            if (const auto it = infantryYaw_.find(std::uint32_t(carrier->side) << 16 | std::uint32_t(carrier->index));
+                it != infantryYaw_.end() && it->second.type == -2 - int(carrier->type))
+                cbF = it->second.yaw;
+            body = cb * translate(0, d, 0);
+            turretF += cbF - bodyF;  // (facing as its carrier: dragCargo copies it; the turret keeps its offset)
+            bodyF = cbF;
+            at = Vec3{body.m[12], body.m[13], body.m[14]};
+        } else if (const FlyerMotion* fm = type == u.type ? flyerState(u) : nullptr) {
+            // Flyer motion (render3d/flyer_motion.hpp): bank / pitch about the model's middle, hover bob / drift.
+            const FlyerMotion::Pose p = fm->pose(float(flyClock_));
+            const float yaw = facingAngle(bodyF);
+            const float rx = std::cos(yaw), rz = std::sin(yaw);  // the right of the heading (facing 0 = north, -z)
+            const float pc = std::size_t(mi) < gpu_.size() ? 0.5f * (gpu_[std::size_t(mi)].top + gpu_[std::size_t(mi)].bottom) : 0.0f;
+            body = translate(at.x + rx * p.drift, at.y + p.bob, at.z + rz * p.drift) * yawM(yaw) * translate(0, pc, 0) *
+                   rollM(p.roll) * pitchM(p.pitch) * translate(0, -pc, 0);
+        }
+    }
     // Vehicle animation: Modern (render/vehicle_motion.hpp): the hull's pitch / roll about its
     // ground origin, its bounce and its recoil against the last shot; the turret recoils further.
     float turretKick = 0;
@@ -1961,10 +2118,258 @@ bool ModelRenderer::unitPlacement(const Terrain& terr, const game::World& w, con
             yaw = it->second.yaw;
         body = translate(at.x + p.shiftE, at.y, at.z - p.shiftN) * yawM(radians(yaw)) * s;
     }
+    // Infantry size (setInfantryScale): the soldier grown about his ground origin (the feet stay on the ground).
+    if (infantryScale_ != 1.0f && !flying && type >= 0 && type < formats::kMaxUnitTypes && t_.bin.units[type].isInfantry) {
+        Mat4 g;
+        g.m[0] = g.m[5] = g.m[10] = infantryScale_;
+        body = body * g;
+    }
     const formats::Model3D& m = models_[std::size_t(mi)];
     turret = body * translate(m.turretPivot[0], m.turretPivot[1], m.turretPivot[2]) * yawM(facingAngle(turretF - bodyF)) *
              translate(0, 0, turretKick) * translate(-m.turretPivot[0], -m.turretPivot[1], -m.turretPivot[2]);
     return true;
+}
+
+// Where a flyer comes down (owner 2026-11-27: the delivered harvester jumped at the release). Its flight ground
+// (render3d/flight.hpp), low down blended onto the ground a unit is drawn on there - a building's deck included (a
+// free harvester is dropped onto the refinery's dock pad). A delivery carryall over its drop cell is also drawn
+// moved onto the cell's centre as it comes down (smoothstep from 40 px to 10 px of altitude; back as it climbs):
+// carryallDrop puts the unit there, wherever in the cell the carryall stopped, so its cargo touches down exactly
+// where the ground unit is drawn the next frame. gx / gy: the drawn position, moved.
+float ModelRenderer::landingGround(const Terrain& terr, const game::World& w, const game::Unit& u, float& gx, float& gy) const {
+    gx = float(u.posX) / 65536.0f, gy = float(u.posY) / 65536.0f;
+    const float cr = flightSmoother().cruise(terr, u);  // (smoothed cruising ground, render3d/flight.hpp)
+    const float alt = flyerAltitude(u);
+    const float t = std::clamp((alt - 10.0f) / 30.0f, 0.0f, 1.0f), low = 1 - t * t * (3 - 2 * t);
+    if (low <= 0 || !active()) return flightGround(terr, gx, gy, alt, 0, &cr);
+    const bool carryall = u.type >= 0 && u.type < int(t_.bin.unitCount) && t_.bin.units[u.type].specialBehavior == game::behaviour::kCarryall;
+    if (carryall && (u.flags & 0x800)) {  // a delivery's carryall (kDelivery): over its drop cell
+        gx += (float(u.blockToX & 0xff) * 32 + 16 - gx) * low;
+        gy += (float(u.blockToY & 0xff) * 32 + 16 - gy) * low;
+    }
+    const float deck = deckAt(w, gx, gy, int(std::floor(gx / 32)), int(std::floor(gy / 32)));
+    return flightGround(terr, gx, gy, alt, deck, &cr);
+}
+
+const game::Unit* ModelRenderer::carrierOf(const game::World& w, const game::Unit& u) const {
+    if (!(u.flags & 0x100) || (u.flags & 0x40) || u.side < 0 || u.side >= int(w.sides().size())) return nullptr;
+    const auto& side = w.sides()[std::size_t(u.side)];
+    for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
+        const auto& c = side.units[std::size_t(i)];
+        if (c.alive && (c.flags & 0x40) && (c.flags & 0x100) && c.enemyIndex == u.index && c.type >= 0 &&
+            c.type < int(t_.bin.unitCount) && t_.bin.units[c.type].specialBehavior == game::behaviour::kCarryall)
+            return &c;
+    }
+    return nullptr;
+}
+
+const FlyerMotion* ModelRenderer::flyerState(const game::Unit& u) const {
+    if (!flyerMotion() || !(u.flags & 0x40)) return nullptr;
+    const auto it = flyers_.find(std::uint32_t(u.side) << 16 | std::uint32_t(u.index));
+    return it != flyers_.end() && it->second.type == u.type && it->second.frame == flyFrame_ ? &it->second.m : nullptr;
+}
+
+// Flyer motion (render3d/flyer_motion.hpp): once per drawn frame, before the draws, every flyer with a model
+// (not the Death Hand: its own climb / dive) steps its motion from its drawn position, height and eased facing.
+// The render clock advances by the frame time while the game runs (paused: everything holds).
+void ModelRenderer::updateFlyers(const ModelFrame& f, const game::World& w) {
+    if (!flyerMotion()) {
+        flyers_.clear();
+        return;
+    }
+    const float dt = flyRunning_ ? std::clamp(f.frameDt, 0.0f, 0.1f) : 0.0f;
+    flyClock_ += double(dt);
+    ++flyFrame_;
+    auto stepOne = [&](std::size_t si, int ui, const game::Unit& u) {
+        if (!u.alive || !(u.flags & 0x40) || (u.flags & 0x200000) || !hasUnitModel(u.type)) return;
+        if (render::DeathHandLeg leg; render::deathHandLeg(w, u, leg)) return;
+        const int mi = unitModel_[std::size_t(u.type)];
+        easeInfantryYaw(f, u, u.type, mi);  // (this frame's eased facing; addUnit's call then changes nothing)
+        float bodyF = float(u.facing & 31), turretF = 0;
+        drawnFacing(u, u.type, bodyF, turretF);
+        if (const auto it = infantryYaw_.find(std::uint32_t(si) << 16 | std::uint32_t(ui));
+            it != infantryYaw_.end() && it->second.type == -2 - int(u.type))
+            bodyF = it->second.yaw;
+        FlyerMotion::Input in;
+        in.x = float(u.posX) / 65536.0f;
+        in.y = float(u.posY) / 65536.0f;
+        in.alt = flyerAltitude(u);
+        in.yaw = facingAngle(bodyF);
+        in.frigate = t_.bin.units[u.type].specialBehavior == game::behaviour::kFrigate;
+        FlyerEntry& e = flyers_[std::uint32_t(si) << 16 | std::uint32_t(ui)];
+        if (e.type != u.type || e.frame + 1 != flyFrame_) e.m.reset(in, float(ui % 97) * 0.731f);
+        e.type = u.type;
+        e.frame = flyFrame_;
+        e.m.step(in, dt);
+        if (static const bool log = std::getenv("D2K_FLYER_LOG") != nullptr; log) {  // (checks: one line per flyer per frame)
+            const FlyerMotion::Pose fp = e.m.pose(float(flyClock_));
+            SDL_Log("FLY t=%u #%d type %d spd %.1f acc %.0f yawr %.2f roll %.2f pitch %.2f hover %.2f bob %.2f alt %.0f", w.gameTicks(), ui, int(u.type),
+                    e.m.speed, e.m.accel, e.m.yawRate, fp.roll * 57.3f, fp.pitch * 57.3f, e.m.hover, fp.bob, in.alt);
+        }
+    };
+    // Render-only ghost flyers (FlyerGhosts, index 2000+): first handed the motion state of the craft they were (before a
+    // new unit in that pool slot takes it over), then stepped like any flyer after the real ones.
+    if (f.ghosts) {
+        const auto& gu = f.ghosts->units();
+        for (std::size_t k = 0; k < gu.size(); ++k) {
+            const std::uint32_t nk = std::uint32_t(gu[k].side) << 16 | std::uint32_t(gu[k].index);
+            const std::uint32_t ok = std::uint32_t(gu[k].side) << 16 | std::uint32_t(f.ghosts->origIndex(k));
+            const auto from = flyers_.find(ok);
+            if (flyers_.find(nk) == flyers_.end() && from != flyers_.end() && from->second.type == gu[k].type && from->second.frame + 1 == flyFrame_)
+                flyers_[nk] = from->second;
+        }
+    }
+    for (std::size_t si = 0; si < w.sides().size(); ++si) {
+        const auto& side = w.sides()[si];
+        for (int ui = side.firstUnit; ui >= 0; ui = side.nextObject(ui)) stepOne(si, ui, side.units[std::size_t(ui)]);
+    }
+    if (f.ghosts)
+        for (const game::Unit& g : f.ghosts->units())
+            if (g.side >= 0 && g.side < int(w.sides().size())) stepOne(std::size_t(g.side), g.index, g);
+    std::erase_if(flyers_, [&](const auto& kv) { return kv.second.frame != flyFrame_; });
+}
+
+// Height profile of a unit model (GpuModel::under / over): every triangle rasterized into kProfileRes px columns
+// (column centres inside its plan-view projection, plus its corners), keeping the lowest and the highest point.
+void ModelRenderer::buildProfile(GpuModel& g, std::initializer_list<const formats::MeshPart*> parts) {
+    constexpr float R = GpuModel::kProfileRes;
+    float x0 = 1e9f, z0 = 1e9f, x1 = -1e9f, z1 = -1e9f;
+    for (const formats::MeshPart* part : parts)
+        for (std::size_t k = 0; k < part->corners(); ++k) {
+            const float* p = part->pos(k);
+            x0 = std::min(x0, p[0]), x1 = std::max(x1, p[0]), z0 = std::min(z0, p[2]), z1 = std::max(z1, p[2]);
+        }
+    if (x0 > x1 || z0 > z1) return;
+    g.profX0 = std::floor(x0 / R) * R, g.profZ0 = std::floor(z0 / R) * R;
+    g.profW = int(std::floor((x1 - g.profX0) / R)) + 1, g.profH = int(std::floor((z1 - g.profZ0) / R)) + 1;
+    if (g.profW > 512 || g.profH > 512) {  // (not a unit-sized model)
+        g.profW = g.profH = 0;
+        return;
+    }
+    const std::size_t n = std::size_t(g.profW) * std::size_t(g.profH);
+    g.under.assign(n, std::numeric_limits<float>::infinity());
+    g.over.assign(n, -std::numeric_limits<float>::infinity());
+    auto put = [&](int ix, int iz, float y) {
+        if (ix < 0 || iz < 0 || ix >= g.profW || iz >= g.profH) return;
+        const std::size_t i = std::size_t(iz) * std::size_t(g.profW) + std::size_t(ix);
+        g.under[i] = std::min(g.under[i], y);
+        g.over[i] = std::max(g.over[i], y);
+    };
+    for (const formats::MeshPart* part : parts)
+        for (std::size_t k = 0; k + 2 < part->corners(); k += 3) {
+            const float* a = part->pos(k);
+            const float* b = part->pos(k + 1);
+            const float* c = part->pos(k + 2);
+            for (const float* p : {a, b, c}) put(int(std::floor((p[0] - g.profX0) / R)), int(std::floor((p[2] - g.profZ0) / R)), p[1]);
+            const float den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+            if (std::abs(den) < 1e-6f) continue;  // edge-on from above (its corners are in)
+            const int ix0 = int(std::floor((std::min({a[0], b[0], c[0]}) - g.profX0) / R));
+            const int ix1 = int(std::floor((std::max({a[0], b[0], c[0]}) - g.profX0) / R));
+            const int iz0 = int(std::floor((std::min({a[2], b[2], c[2]}) - g.profZ0) / R));
+            const int iz1 = int(std::floor((std::max({a[2], b[2], c[2]}) - g.profZ0) / R));
+            for (int iz = iz0; iz <= iz1; ++iz)
+                for (int ix = ix0; ix <= ix1; ++ix) {
+                    const float px = g.profX0 + (float(ix) + 0.5f) * R, pz = g.profZ0 + (float(iz) + 0.5f) * R;
+                    const float l0 = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / den;
+                    const float l1 = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / den;
+                    const float l2 = 1 - l0 - l1;
+                    if (l0 < 0 || l1 < 0 || l2 < 0) continue;
+                    put(ix, iz, l0 * a[1] + l1 * b[1] + l2 * c[1]);
+                }
+        }
+}
+
+// Carried cargo (owner 2026-11-25: a carried harvester cut through the PS1 carryall; 2026-11-27: it hung far below
+// the carryall). The simulation keeps the cargo 10 px under its carrier (World::dragCargo, a delivery's cargo at
+// posZ - 10 px), as the sprites do; a model's height is more than that. The separation the pair needs is measured
+// on the two height profiles (both share the facing, so model space lines up): the cargo is raised until, in some
+// column, its top comes within kHangGap of the carrier's underside - snug under the fuselage, not under the lowest
+// point of the whole craft (the Reimagined carryall's gantry legs at its tail hang 4 px below its belly, behind the
+// cargo). Render-only: between 40 px and 10 px of carrier height (smoothstep) the missing separation moves from the
+// cargo (lowered in the air) to the carrier (lifted near the ground), so a delivery still touches down on its cell and
+// a pickup lands the carryall on the cargo's roof.
+float ModelRenderer::hangExtra(int carrierType, int cargoType) const {
+    auto model = [&](int t) -> const GpuModel* {
+        if (t < 0 || t >= int(unitModel_.size())) return nullptr;
+        const int mi = unitModel_[std::size_t(t)];
+        return mi >= 0 && mi < int(gpu_.size()) ? &gpu_[std::size_t(mi)] : nullptr;
+    };
+    const GpuModel* c = model(carrierType);
+    const GpuModel* v = model(cargoType);
+    if (!c || !v) return 0;
+    const std::uint32_t key = std::uint32_t(carrierType) << 16 | std::uint32_t(cargoType & 0xffff);
+    if (const auto it = hangPair_.find(key); it != hangPair_.end()) return it->second;
+    constexpr float kSimHang = 10, kHangGap = 3;  // px: the simulation's hang, the air under the belly
+    float sep = v->top - c->bottom;               // (the bounding boxes: the PS1 models, as before)
+    // The PS1 models keep the bounding-box fit (their carryall's open frame would take the small harvester in).
+    static const bool boxes = std::getenv("D2K_CARGO_HANG_BOX") != nullptr;  // A/B: the old bounding-box fit
+    if (!boxes && source_ == Source::Pack && c->profW > 0 && v->profW > 0) {
+        constexpr float R = GpuModel::kProfileRes;
+        static const bool maxFit = std::getenv("D2K_CARGO_HANG_MAXFIT") != nullptr;  // A/B: the maximum of the columns
+        std::vector<float> cols;
+        float s = -std::numeric_limits<float>::infinity();
+        for (int iz = 0; iz < v->profH; ++iz)
+            for (int ix = 0; ix < v->profW; ++ix) {
+                const float top = v->over[std::size_t(iz) * std::size_t(v->profW) + std::size_t(ix)];
+                if (!(top > -1e30f)) continue;
+                const int cx = int(std::lround((v->profX0 - c->profX0) / R)) + ix, cz = int(std::lround((v->profZ0 - c->profZ0) / R)) + iz;
+                if (cx < 0 || cz < 0 || cx >= c->profW || cz >= c->profH) continue;
+                const float bottom = c->under[std::size_t(cz) * std::size_t(c->profW) + std::size_t(cx)];
+                if (bottom < 1e30f) s = std::max(s, top - bottom), cols.push_back(top - bottom);
+            }
+        if (s > -1e30f) sep = maxFit ? s : hangSeparation(std::move(cols));
+    }
+    const float e = std::max(0.0f, sep + kHangGap - kSimHang);
+    hangPair_[key] = e;
+    return e;
+}
+
+float ModelRenderer::flyerHang(const game::World& w, const game::Unit& u, int type, float height) const {
+    static const bool off = std::getenv("D2K_CARGO_HANG_OFF") != nullptr;  // A/B: the simulation's 10 px only
+    if (off || u.side < 0 || u.side >= int(w.sides().size()) || u.type < 0 || u.type >= int(t_.bin.unitCount)) return 0;
+    auto blend = [](float carrierHeight) {  // 0 at 10 px .. 1 at 40 px
+        const float t = std::clamp((carrierHeight - 10.0f) / 30.0f, 0.0f, 1.0f);
+        return t * t * (3 - 2 * t);
+    };
+    const auto& side = w.sides()[std::size_t(u.side)];
+    constexpr std::uint32_t kFlyer = 0x40, kCarrying = 0x100, kDeliveryCargo = 0x20000000;
+    if (type != u.type)  // a delivery's cargo: u is its carrier, the cargo hangs at height = carrier - 10
+        return -std::min(hangExtra(u.type, type) * blend(height + 10), height);
+    if (!(u.flags & kFlyer)) {  // a carried unit: find its carryall (World::dragCargo)
+        if (!(u.flags & kCarrying)) return 0;
+        for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
+            const auto& c = side.units[std::size_t(i)];
+            if (c.alive && (c.flags & kFlyer) && (c.flags & kCarrying) && c.enemyIndex == u.index && c.type >= 0 &&
+                c.type < int(t_.bin.unitCount) && t_.bin.units[c.type].specialBehavior == game::behaviour::kCarryall)
+                return -std::min(hangExtra(c.type, u.type) * blend(height + 10), height);
+        }
+        return 0;
+    }
+    const int sb = t_.bin.units[u.type].specialBehavior;
+    if (sb != game::behaviour::kCarryall && sb != game::behaviour::kFrigate) return 0;
+    int cargo = -1;
+    if (u.flags & kDeliveryCargo) {
+        const int c = side.deliveries[std::size_t(u.lastMoved % 10)].units[0];
+        if (c < 0xfe) cargo = c;
+    } else if (sb == game::behaviour::kCarryall && u.enemyIndex != game::kNoIndex) {
+        // carrying it, or coming down to pick it up (it waits for the airlift)
+        const auto& v = side.units[std::size_t(u.enemyIndex) % side.units.size()];
+        if (v.alive && (((u.flags & kCarrying) && (v.flags & kCarrying)) || v.state == game::UnitState::AwaitingAirlift)) cargo = v.type;
+    }
+    const std::uint32_t key = std::uint32_t(u.side) << 16 | std::uint32_t(u.index);
+    float e = 0;
+    if (cargo >= 0) {
+        e = hangExtra(u.type, cargo);
+        hangExtra_[key] = e;
+    } else if (const auto it = hangExtra_.find(key); it != hangExtra_.end() && blend(height) < 1) {
+        // Just let go: a delivery carryall waits over its cargo's roof (carryallDrop holds it at 10 px while the
+        // dropped unit is still on the cell), then climbs from there - the lift stays until it is up (owner
+        // 2026-11-27: dropping it at the release sank the carryall 23 px into the harvester in one frame).
+        e = it->second;
+    } else {
+        hangExtra_.erase(key);
+    }
+    return e * (1 - blend(height));
 }
 
 // A model with a simplified version (Reimagined pack, KEY_lod1.glb) uses it while a tile at its place
@@ -1982,7 +2387,7 @@ bool ModelRenderer::smallOnScreen(const ModelFrame& f, const GpuModel& g, const 
 
 void ModelRenderer::addUnit(const ModelFrame& f, const game::World& w, int sideIdx, const game::Unit& u, int type,
                             float height, bool flying) {
-    if (type < 0 || type >= int(unitModel_.size())) return;
+    if (type < 0 || type >= int(unitModel_.size()) || spriteInfantry(type)) return;
     const int mi = unitModel_[std::size_t(type)];
     if (mi < 0 || mi >= int(gpu_.size())) return;
     Draw d;
@@ -1993,6 +2398,10 @@ void ModelRenderer::addUnit(const ModelFrame& f, const game::World& w, int sideI
         d.alpha = 0.5f;
     } else if (u.stealthTimer != 0) {
         d.alpha = 0.5f;
+    }
+    if (flying) {
+        d.air = true;
+        d.alpha *= flyerFade_;  // (collect: the fade at the edge of the shroud; 1 elsewhere)
     }
     d.flash = (u.flicker & 2) ? 0.43f : 0.0f;
     Mat4 tilt;
@@ -2012,6 +2421,20 @@ void ModelRenderer::addUnit(const ModelFrame& f, const game::World& w, int sideI
         if (p.bodyPose >= 0 && std::size_t(p.bodyPose) < g.bodyPoses.size() && g.bodyPoses[std::size_t(p.bodyPose)].count)
             d.bodyPose = p.bodyPose;
         d.alpha *= p.alpha;
+    }
+    // Flyer motion's wing beat (docs/3d-models.md "Wing beat"): the blended pose of this frame's beat phase.
+    const AnimInfo* beat = nullptr;
+    if (flying && type == u.type && (u.flags & 0x40) && flyerMotion() && std::size_t(mi) < anim_.size() &&
+        anim_[std::size_t(mi)].beatFirst >= 0) {
+        beat = &anim_[std::size_t(mi)];
+        const float ph = WingBeat::phase(float(flyClock_), u.index);
+        const int k = beat->beatFirst + int(ph * float(WingBeat::kPhases) + 0.5f) % WingBeat::kPhases;
+        if (std::size_t(beat->ghostFirst + 1) < g.bodyPoses.size() && g.bodyPoses[std::size_t(k)].count) {
+            d.bodyPose = k;
+            d.palette = -1;
+        } else {
+            beat = nullptr;
+        }
     }
     if (const render::SmoothDrive::Out* dr = drive_ && type == u.type ? drive_->out(u.side, u.index) : nullptr) {
         // Smooth driving: the wheels turn and the tracks run as it drives (skeleton wheel nodes: the
@@ -2038,13 +2461,23 @@ void ModelRenderer::addUnit(const ModelFrame& f, const game::World& w, int sideI
         d.plane[3] = n.x * gx + n.y * ground + n.z * gy;
     }
     if (!flying) d.dustBand = std::clamp(0.15f * g.top, 2.5f, 6.0f);  // Realistic grade: sand over the running gear
-    const int house = w.sides()[std::size_t(sideIdx)].house;
-    const formats::Rgba c = colours_[std::size_t(std::clamp(house, 0, formats::kHouseCount - 1))][8];
+    const int house = render::sideColour(w, sideIdx);
+    const formats::Rgba c = colours_[std::size_t(std::clamp(house, 0, formats::kColourRows - 1))][8];
     d.house[0] = float(c & 0xFF) / 255.0f;
     d.house[1] = float((c >> 8) & 0xFF) / 255.0f;
     d.house[2] = float((c >> 16) & 0xFF) / 255.0f;
     d.lod = d.bodyPose < 0 && smallOnScreen(f, g, at);
     draws_.push_back(d);
+    if (beat)  // the faint wings at both stroke ends: the beat reads as a blur at 60 fps instead of strobing
+        for (int e = 0; e < 2; ++e) {
+            Draw gd = d;
+            gd.bodyPose = beat->ghostFirst + e;
+            gd.alpha = d.alpha * WingBeat::kGhostAlpha;
+            gd.ghost = true;
+            gd.turret = false;
+            gd.walkRef = 0;
+            if (g.bodyPoses[std::size_t(gd.bodyPose)].count) draws_.push_back(gd);
+        }
 }
 
 // Drop-in (render/building_dropin.hpp): the build-up / sale progress of a building whose model drops
@@ -2656,8 +3089,10 @@ bool ModelRenderer::unitAnchors(const game::World& w, const Terrain& terr, int s
     const formats::Model3D& m = models_[std::size_t(unitModel_[std::size_t(u.type)])];
     for (const auto& a : m.anchors)
         if (a.name.compare(0, prefix.size(), prefix) == 0) {
-            const Vec4 p = (a.onTurret ? turret : body) * Vec4{a.pos[0], a.pos[1], a.pos[2], 1};
-            out.push_back(AnchorWorld{Vec3{p.x, p.y, p.z}, a.size});
+            const Mat4& M = a.onTurret ? turret : body;
+            const Vec4 p = M * Vec4{a.pos[0], a.pos[1], a.pos[2], 1};
+            const Vec4 f = M * Vec4{0, 0, -1, 0};  // the model faces -z (facing 0 = north)
+            out.push_back(AnchorWorld{Vec3{p.x, p.y, p.z}, a.size, normalize(Vec3{f.x, f.y, f.z})});
         }
     return !out.empty();
 }
@@ -2677,6 +3112,14 @@ void ModelRenderer::collect(const ModelFrame& f) {
     };
     std::vector<WalkBuilding> walkers;
     tickFrac_ = float(f.time * 20.0 - double(w.gameTicks()));  // (buildupProgress clamps it)
+    tickClock_ += std::clamp(double(f.frameDt), 0.0, 0.1);
+    if (w.gameTicks() != tickSeen_) {
+        if (tickSeen_ != 0xFFFFFFFFu && w.gameTicks() == tickSeen_ + 1 && tickClock_ > tickStart_)
+            tickPeriod_ += (std::clamp(tickClock_ - tickStart_, 0.005, 0.2) - tickPeriod_) * 0.2;
+        tickSeen_ = w.gameTicks();
+        tickStart_ = tickClock_;
+    }
+    smoothTickFrac_ = float(std::clamp((tickClock_ - tickStart_) / tickPeriod_, 0.0, 1.0));
     updateSettled(w);
     lifeFrame(f);
     const bool life = f.buildingLife && !lifeOff_;
@@ -2734,6 +3177,31 @@ void ModelRenderer::collect(const ModelFrame& f) {
                 d.build[2] = float(std::fmod(f.time * 6.0, 3.0));
                 d.buildK = std::max(p, 0.02f);
             }
+            // A destroyed building (docs/3d-mode.md "Building death"): the original draws it whole for its 30-tick
+            // death and removes it on the last one - with the explosions gone that is a whole model and its shadow
+            // popping out of the frame. Here it chars, then crumbles and sinks into its footprint over the death
+            // timer (the vehicle hulks' shader), so the last drawn frame is already empty. Render only.
+            // (deadTimer 0 / 1 are also the sold / removed ones: only a building seen dying from >= 2 goes on.)
+            if (dying_.size() < w.sides().size() * 1000) dying_.assign(w.sides().size() * 1000, 0);
+            std::uint8_t& dyingFlag = dying_[si * 1000 + std::size_t(bi)];
+            if (b.state != 17) dyingFlag = 0;
+            else if (b.deadTimer >= 2 && b.deadTimer <= 30) dyingFlag = 1;
+            if (life && dyingFlag && b.state == 17 && !deathFadeOff()) {
+                const float prog = std::clamp(1.0f - (float(b.deadTimer) + 1.0f - smoothTickFrac_) / 31.0f, 0.0f, 1.0f);
+                const auto sstep = [](float a, float c, float x) {
+                    const float k = std::clamp((x - a) / (c - a), 0.0f, 1.0f);
+                    return k * k * (3 - 2 * k);
+                };
+                const float dissolve = sstep(0.4f, 0.95f, prog);
+                if (prog >= 0.95f) continue;  // nothing left of it
+                d.wreck[0] = sstep(0.0f, 0.4f, prog);
+                d.wreck[1] = dissolve > 0.0f ? -dissolve : 0.7f * (1.0f - prog);
+                const Mat4 sink = squashAbove(groundY, 1.0f - 0.9f * sstep(0.35f, 0.95f, prog));  // sinks into its footprint
+                d.bodyM = sink * d.bodyM;
+                d.turretM = sink * d.turretM;
+                if (dissolve > 0.55f) d.alpha = 0.999f;  // (mostly crumbled: out of the shadow casters, like a hulk)
+                d.emit *= 1.0f - sstep(0.0f, 0.5f, prog);
+            }
             // Building life (docs/3d-mode.md "Building life"; models_life.cpp): spinning parts by node name (a dish
             // replaces the original animation's stepped pose), the idle turret's scan.
             const bool lifeDish = life && std::size_t(mi) < life_.size() && life_[std::size_t(mi)].dish;
@@ -2754,7 +3222,7 @@ void ModelRenderer::collect(const ModelFrame& f) {
                                 translate(-m.turretPivot[0], -m.turretPivot[1], -m.turretPivot[2]);
                 }
             }
-            const formats::Rgba c = colours_[std::size_t(std::clamp(side.house, 0, formats::kHouseCount - 1))][8];
+            const formats::Rgba c = colours_[std::size_t(std::clamp(render::sideColour(w, side.id), 0, formats::kColourRows - 1))][8];
             d.house[0] = float(c & 0xFF) / 255.0f;
             d.house[1] = float((c >> 8) & 0xFF) / 255.0f;
             d.house[2] = float((c >> 16) & 0xFF) / 255.0f;
@@ -2793,6 +3261,111 @@ void ModelRenderer::collect(const ModelFrame& f) {
                 }
             }
     };
+    updateFlyers(f, w);  // (flyer motion: before any draw, so a carried unit hangs from this frame's carrier)
+    // One flyer (a world unit or a render-only ghost, FlyerGhosts): drawn faded by the shroud / the storm beyond the map.
+    auto drawFlyer = [&](std::size_t si, const game::Side& side, const game::Unit& u) {
+        const float gx = float(game::fixToPixel(u.posX)), gy = float(game::fixToPixel(u.posY));
+        // Flyers over a shrouded cell (or outside the map: arriving carryalls / frigates) are not drawn -
+        // the ground point under them decides, as in 2D and Renderer3D::addFlyers. (Without this, enemy
+        // carryalls / ornithopters showed as dark silhouettes over the black shroud.)
+        float hx = gx, hy = gy;  // (the Death Hand: where it is drawn, render/death_hand_flight.hpp)
+        if (render::DeathHandLeg leg; render::deathHandLeg(w, u, leg)) {
+            float dh = 0;
+            render::deathHandPoint(leg, gx, gy, 0, hx, hy, dh);
+        }
+        // At the edge of the shroud a flyer fades in / out with the mask's darkness under its ground
+        // point instead of popping on / off at the cell border (SoftShroud::flyerFade: gone where the
+        // cell is shrouded, fully there once the ground under it is a third lit; its lamps fade
+        // with it, Renderer3D::addLampFlares). Its colour: model_fs, Draw::air.
+        // Beyond the map with the storm over the world there (storm-v5): the storm's density at its ground point
+        // fades it (flyerFadeBeyond), over the terrain 3D shows there, instead of culling it at the edge.
+        const bool beyondMap = f.stormBeyond && f.shroudField && !w.inBounds(int(std::floor(hx / 32)), int(std::floor(hy / 32)));
+        // (smoke3: with the soft mask its own fade decides - it is 0 over every fully shrouded cell; the cell test flipped at
+        // cell borders. Without a mask: the cell test.)
+        const bool shrouded = beyondMap ? false : hidden(int(std::floor(hx / 32)), int(std::floor(hy / 32)));
+        float fade = beyondMap                     ? f.shroudField->flyerFadeBeyond(hx, hy, f.mapW, f.mapH)
+                     : f.shroudOn && f.shroudField ? f.shroudField->flyerFade(hx, hy)
+                     : shrouded                    ? 0.0f
+                                                   : 1.0f;
+        // The shader paints a flyer with the mask where the view ray through it meets the ground (model_fs, light.w 2:
+        // the ground it is seen against), not the one straight below it: a craft below the lit ground's edge as seen
+        // from the camera was drawn solid black over the storm, with its shadow on the lit sand. Its fade takes the mask
+        // there too, so craft and shadow are gone together wherever the craft is not seen.
+        if (fade > 0.0f && f.shroudOn && f.shroudField && f.camera) {
+            const float gh = f.terrain->height(hx, hy), wy = flyerGround(*f.terrain, u) + flyerAltitude(u);
+            const float dy = f.eye.y - wy;
+            if (dy > 1.0f && wy > gh) {
+                const float k = (wy - gh) / dy;
+                const float rx = hx + (hx - f.eye.x) * k, ry = hy + (hy - f.eye.z) * k;
+                fade = std::min(fade, f.stormBeyond ? f.shroudField->flyerFadeBeyond(rx, ry, f.mapW, f.mapH) : f.shroudField->flyerFade(rx, ry));
+            }
+        }
+        // A flyer's shadow shows only to the degree the craft itself is visible (owner 2026-11-27: the shadow of a craft
+        // hidden in the storm / over the shroud lay on visible sand, and would give an enemy aircraft away). Gone or
+        // mostly faded (fade < kShadowFade): neither craft nor shadow caster is drawn - ghosts and cargo included, all
+        // of this flyer's draws go. Mostly there: the shadow stays at full strength from a full copy of each draw
+        // (Draw::shadowOnly) while the body is still faded; the shadow map has no per-caster strength, so the
+        // shadow comes in over the last part of the fade. (Beyond the map the fade is the storm's, draws below alpha 1
+        // cast nothing: shadow and craft fade out together.)
+        // (smoke3: a world flyer's fade eases over time - in ~0.35 s, out ~0.25 s - so it sinks into the storm / comes out of
+        // it smoothly instead of popping as its ground point crosses cells; the shadow switches with hysteresis: on above
+        // 0.75, off below 0.45, never on and off again while the craft hovers at the edge)
+        bool shadowOn = fade >= 0.6f;
+        const float rawFade = fade;
+        const game::Unit* base = side.units.data();
+        if (&u >= base && &u < base + side.units.size()) {
+            const std::uint32_t key = std::uint32_t(si) << 16 | std::uint32_t(&u - base);
+            FlyerFadeState& st = flyerFades_[key];
+            const float now = float(f.time);
+            const float dt = std::clamp(now - st.t, 0.0f, 0.25f);
+            const bool fresh = st.t <= 0.0f || now - st.t > 1.0f || now < st.t;
+            st.v = fresh ? fade : fade + (st.v - fade) * std::exp(-dt / (fade > st.v ? 0.35f : 0.25f));
+            if (std::fabs(st.v - fade) < 0.004f) st.v = fade;
+            st.t = now;
+            fade = st.v;
+            st.shadow = fresh ? fade >= 0.6f : st.shadow ? fade > 0.45f : fade >= 0.75f;
+            shadowOn = st.shadow;
+            // (D2K_FLYER_FADE_LOG=file, checks only: per frame and flyer the old rule's fade - the cell test -, the raw mask
+            // fade, the eased fade and the shadow)
+            static FILE* fl = [] {
+                const char* e = std::getenv("D2K_FLYER_FADE_LOG");
+                return e && *e ? std::fopen(e, "w") : nullptr;
+            }();
+            if (fl)
+                std::fprintf(fl, "%.4f,%u,%d,%.4f,%.4f,%d\n", double(now), unsigned(key), shrouded ? 1 : 0, double(rawFade), double(fade),
+                             st.shadow ? 1 : 0);
+        }
+        if (beyondMap && fade <= 0.0f) return;
+        if (!beyondMap && fade <= 0.0f) return;  // (shrouded / dark: not drawn at all, so its shadow does not show it)
+        flyerFade_ = fade > 0 ? fade : 1.0f;
+        const std::size_t firstDraw = draws_.size();
+        struct ShadowOnly {
+            std::vector<Draw>& v;
+            std::size_t n;
+            float fade;
+            bool on;
+            ~ShadowOnly() {
+                if (fade >= 1) return;
+                const std::size_t end = v.size();
+                if (!on) return;  // (the faded body casts nothing: its draws have alpha < 1)
+                for (std::size_t k = n; k < end; ++k) {
+                    if (v[k].ghost) continue;
+                    Draw sd = v[k];
+                    sd.alpha = std::min(1.0f, sd.alpha / fade);
+                    sd.shadowOnly = true;
+                    v.push_back(sd);
+                }
+            }
+        } shadowOnly{draws_, firstDraw, beyondMap ? 1.0f : fade, shadowOn};
+        const float h = flyerAltitude(u);
+        addUnit(f, w, int(si), u, u.type, h, true);
+        if (u.flags & 0x20000000) {
+            const auto& dl = side.deliveries[std::size_t(u.lastMoved % 10)];
+            const int cargo = dl.units[0];
+            if (cargo < 0xfe) addUnit(f, w, int(si), u, cargo, h - 10.0f, true);
+        }
+        flyerFade_ = 1;
+    };
     // Ground units, flyers (+ a delivery carryall's cargo) at their height (Renderer3D's rules).
     for (std::size_t si = 0; si < w.sides().size(); ++si) {
         const auto& side = w.sides()[si];
@@ -2813,21 +3386,46 @@ void ModelRenderer::collect(const ModelFrame& f) {
                 addUnit(f, w, int(si), u, u.type, float(game::fixToPixel(u.posZ)), false);
                 if (draws_.size() > n) walkOn(n, gx, gy);
             } else if ((u.flags & 0x140) && !(u.flags & 0x200000)) {
-                // Flyers over a shrouded cell (or outside the map: arriving carryalls / frigates) are not drawn -
-                // the ground point under them decides, as in 2D and Renderer3D::addFlyers. (Without this, enemy
-                // carryalls / ornithopters showed as dark silhouettes over the black shroud.)
-                if (hidden(int(std::floor(gx / 32)), int(std::floor(gy / 32)))) continue;
-                const float h = float(game::fixToPixel(u.posZ) & 0xff);
-                addUnit(f, w, int(si), u, u.type, h, true);
-                if (u.flags & 0x20000000) {
-                    const auto& dl = side.deliveries[std::size_t(u.lastMoved % 10)];
-                    const int cargo = dl.units[0];
-                    if (cargo < 0xfe) addUnit(f, w, int(si), u, cargo, float(game::fixToPixel(u.posZ - 0xa0000) & 0xff), true);
-                }
+                drawFlyer(si, side, u);
             }
         }
     }
+    if (f.ghosts)
+        for (const game::Unit& g : f.ghosts->units())
+            if (g.side >= 0 && g.side < int(w.sides().size())) drawFlyer(std::size_t(g.side), w.sides()[std::size_t(g.side)], g);
     if (wrecks_ && wrecks_->any()) addWrecks(f);
+    if (hasCrateModel()) addCrates(f);
+}
+
+void ModelRenderer::addCrates(const ModelFrame& f) {
+    const game::World& w = *f.world;
+    // The four crate art images' colours: teal, red, green, purple (the HOUSE parts: lid panel).
+    static const float kTint[4][3] = {{0.20f, 0.66f, 0.70f}, {0.85f, 0.24f, 0.20f}, {0.50f, 0.68f, 0.26f}, {0.68f, 0.30f, 0.74f}};
+    for (const auto& c : w.crates()) {
+        if (!c.active || !crateHasModel(c.type, c.image) || !w.inBounds(c.x, c.y)) continue;
+        if (f.shroudOn && (w.cell(c.x, c.y).shroud & 0xF) == 1) continue;
+        const float x = float(c.x * 32 + 16), z = float(c.y * 32 + 16);
+        float sx, sy;
+        if (!f.camera->project(Vec3{x, 0, z}, sx, sy)) continue;
+        const float margin = 200;
+        if (sx < -margin || sy < -margin || sx > f.camera->viewW() + margin || sy > f.camera->viewH() + margin) continue;
+        const float gy = f.terrain->height(x, z);
+        const std::uint32_t h = std::uint32_t(c.x) * 73856093u ^ std::uint32_t(c.y) * 19349663u;
+        const float yaw = (float(h % 1000) / 1000.0f - 0.5f) * 0.5f;  // +-14 degrees, the same every frame
+        const float phase = float((h >> 10) % 628) / 100.0f;
+        const float bob = 1.6f + 1.1f * std::sin(float(double(SDL_GetTicks()) * 0.001) * 2.2f + phase);  // px above the ground
+        Draw d;
+        d.model = crateModel_;
+        d.bodyM = translate(x, gy + bob, z) * yawM(yaw);
+        d.turretM = d.bodyM;
+        d.shadowM = translate(x, gy + 0.6f, z) * yawM(yaw);
+        d.plane[3] = gy;
+        const float* t = kTint[std::clamp(int(c.image), 0, 3)];
+        d.house[0] = t[0], d.house[1] = t[1], d.house[2] = t[2];
+        d.dustBand = 0;
+        d.lod = false;
+        draws_.push_back(d);
+    }
 }
 
 // Vehicle wrecks (render3d/wrecks.hpp): the pose of a hulk - the dying unit's as it was drawn (Smooth driving's /
@@ -2878,8 +3476,8 @@ void ModelRenderer::poseWreck(const ModelFrame& f, const game::World& w, Wrecks:
     h.pivotY = m.turretPivot[1];
     h.top = std::max(4.0f, gpu_[std::size_t(mi)].top);
     h.turret = !h.crash && gpu_[std::size_t(mi)].turret.count > 0;  // (a crash: no turret pop)
-    const int house = w.sides()[std::size_t(std::clamp(h.side, 0, int(w.sides().size()) - 1))].house;
-    const formats::Rgba c = colours_[std::size_t(std::clamp(house, 0, formats::kHouseCount - 1))][8];
+    const int house = render::sideColour(w, std::clamp(h.side, 0, int(w.sides().size()) - 1));
+    const formats::Rgba c = colours_[std::size_t(std::clamp(house, 0, formats::kColourRows - 1))][8];
     h.house[0] = float(c & 0xFF) / 255.0f;
     h.house[1] = float((c >> 8) & 0xFF) / 255.0f;
     h.house[2] = float((c >> 16) & 0xFF) / 255.0f;
@@ -2969,7 +3567,8 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         static PointLightsU none{};
         SDL_PushGPUFragmentUniformData(cmd, 1, f.lights ? f.lights : &none, sizeof(PointLightsU));
     }
-    if (draws_.empty() || pages_.empty() || !meshPipe_ || !palette_) return 0;
+    // (a pipeline that failed to create: nothing drawn - binding nullptr and drawing crashes SDL)
+    if (draws_.empty() || pages_.empty() || pipelineFailed_ || !meshPipe_ || !shadowPipe_ || !projShadowPipe_ || !palette_) return 0;
     int calls = 0;
     ModelVU vu;
     std::memcpy(vu.viewProj, f.viewProj.m, sizeof vu.viewProj);
@@ -2980,7 +3579,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
     fu.light[0] = f.ambient;
     fu.light[1] = f.diffuse;
     fu.light[2] = 1.0f / (f.ambient + f.diffuse * f.sun.y);
-    fu.light[3] = f.shroudOn ? 1.0f : 0.0f;
+    fu.light[3] = f.shroudOn ? 1.0f : 0.0f;  // (per draw below: 2 for flyers, Draw::air)
     fu.fogColor[0] = f.fogColor[0];
     fu.fogColor[1] = f.fogColor[1];
     fu.fogColor[2] = f.fogColor[2];
@@ -3120,6 +3719,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         fu.walkMode[0] = walkMode;
         std::memcpy(fu.walkMode + 1, d.build, sizeof d.build);
         std::memcpy(fu.gplane, d.plane, sizeof fu.gplane);
+        fu.light[3] = !f.shroudOn ? 0.0f : d.air ? 2.0f : 1.0f;
         fu.dust[0] = d.dustBand > 0 ? 1.0f / d.dustBand : 0.0f;
         fu.dust[1] = d.wreck[0] > 0 ? 0.25f : 1.0f;  // (a hulk: soot, hardly any sand yet)
         fu.dust[2] = d.wreck[0];  // vehicle wrecks: a hulk's char / embers (0, 0 = a live model)
@@ -3128,6 +3728,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         bind(g);
         const bool houseOnTurret = g.houseOnTurret && d.turret;
         if (d.parts & 1) drawRange(bodyOf(g, d), d.bodyM, d.palette, d.unfold, d.drive);
+        if (d.ghost) return;  // (flyer motion's faint wing: the wing triangles only)
         if (d.parts & (houseOnTurret ? 2 : 1))
             drawRange(d.lod ? g.lodHouse : g.house, houseOnTurret ? d.turretM : d.bodyM, houseOnTurret ? -1 : d.palette, d.unfold,
                       houseOnTurret ? nullptr : d.drive);
@@ -3167,6 +3768,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
     bool blendBound = !meshOpaquePipe_;
     for (int pass2 = 0; pass2 < 3; ++pass2)
         for (const Draw& d : draws_) {
+            if (d.shadowOnly) continue;
             const int group = d.alpha < 1 ? 2 : blended(d) || !meshOpaquePipe_ ? 1 : 0;
             if (group != pass2) continue;
             if (group > 0 && !blendBound) {
@@ -3197,7 +3799,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         bindPalette();
         bound = walkPipe_;
         for (const Draw& d : draws_) {
-            if (d.walkRef <= 0 || d.walk[2] <= 0) continue;
+            if (d.walkRef <= 0 || d.walk[2] <= 0 || d.shadowOnly) continue;
             if (anyPbr) use(pbr(gpu_[std::size_t(d.model)]) && pbrWalkPipe_ ? pbrWalkPipe_ : walkPipe_);
             stencilRef(d.walkRef);
             drawMesh(d, 2.0f);
@@ -3238,13 +3840,13 @@ int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer
             pi.target_info.num_color_targets = 0;
             pi.target_info.depth_stencil_format = f.shadowFormat;
             pi.target_info.has_depth_stencil_target = true;
-            depthPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            depthPipe_ = createPipeline(dev_, pi, "models depthPipe");
             if (!depthPipe_) SDL_Log("3D models: shadow pipeline failed: %s", SDL_GetError());
             // The same without the bias, for a depth seen from the camera (ModelFrame::depthBias false).
             pi.rasterizer_state.enable_depth_bias = false;
             pi.rasterizer_state.depth_bias_constant_factor = 0;
             pi.rasterizer_state.depth_bias_slope_factor = 0;
-            viewDepthPipe_ = SDL_CreateGPUGraphicsPipeline(dev_, &pi);
+            viewDepthPipe_ = createPipeline(dev_, pi, "models viewDepthPipe");
         }
         for (SDL_GPUShader* s2 : {vs, fs})
             if (s2) SDL_ReleaseGPUShader(dev_, s2);
@@ -3280,7 +3882,7 @@ int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer
     };
     const bool cull = f.depthCull[0] <= f.depthCull[2];
     for (const Draw& d : draws_) {
-        if (d.alpha < 1) continue;
+        if (d.alpha < 1 || (d.shadowOnly && !f.depthBias)) continue;  // (the camera's depth: no hidden flyers)
         if (cull && (d.bodyM.m[12] < f.depthCull[0] || d.bodyM.m[12] > f.depthCull[2] || d.bodyM.m[14] < f.depthCull[1] ||
                      d.bodyM.m[14] > f.depthCull[3]))
             continue;

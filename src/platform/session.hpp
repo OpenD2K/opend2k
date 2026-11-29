@@ -3,6 +3,7 @@
 // rendering of the map/panel/overlays, positional sound, the pause menu and the game-end
 // banner. Owned by the App while a mission/skirmish is being played.
 
+#include "game/replay.hpp"
 #include "game/campaign.hpp"
 #include "game/world.hpp"
 #include "game/savegame.hpp"
@@ -10,21 +11,27 @@
 #include "platform/game_data.hpp"
 #include "platform/resolution3d.hpp"
 #include "platform/saves.hpp"
+#include "platform/keybindings.hpp"
 #include "platform/settings.hpp"
+#include "render/control_groups.hpp"
 #include "render/cursor.hpp"
 #include "render/lighting.hpp"
 #include "render/map_renderer.hpp"
 #include "render/camera_smooth.hpp"
+#include "render/pan_slide.hpp"
+#include "render/scroll_input.hpp"
 #include "render/motion.hpp"
 #include "render/order_feedback.hpp"
 #include "render/vehicle_motion.hpp"
 #include "render/weld_fx.hpp"
+#include "render/wildlife.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <future>
 #include <unordered_map>
 #include <memory>
@@ -66,8 +73,16 @@ class ChannelOutput;
 class InGamePages;
 class CheatMenu;
 class Ui;
+class Movies;
+}
+namespace d2k::net {
+class NetSession;
+}
+namespace d2k::platform {
 
 // Debug/demo switches from the command line.
+struct NetGame;  // platform/net_game.hpp: a networked game (socket + lockstep)
+
 struct SessionConfig {
     std::optional<std::pair<int, int>> at;  // tile to centre the view on
     float zoom = 1.0f;
@@ -85,6 +100,7 @@ struct SessionConfig {
     std::string sidebarPage;  // "starport" / "upgrade": open that sidebar page (both UIs)
     std::optional<float> cameraTilt, cameraYaw;  // 3D mode: initial camera, degrees
     bool classicPeek = false;  // --classic-peek: the classic view (original 1998 graphics) held on
+    bool tacticalPause = false;  // --tactical-pause: start tactically paused (Settings::tacticalPause forced on)
     // --safe-insets L,T,R,B (points): the phone layout's safe area for screenshots on the Mac.
     std::optional<std::array<float, 4>> safeInsets;
     // Options -> Graphics previews (platform/preset_previews.hpp): the curated scene is laid out
@@ -95,6 +111,13 @@ struct SessionConfig {
     // previews keep its cap (reproducible pictures).
     bool liveTiming = false;
     int outputW = 0, outputH = 0;
+    int mpView = -1;  // multiplayer: the human side this session shows (-1: the first local one)
+    // A networked game (docs/multiplayer.md Phase B): the World ticks only through its lockstep;
+    // the session shows the local player's side. Null: single player / hot-seat.
+    std::shared_ptr<NetGame> net;
+    // A replay to watch (docs/multiplayer.md "Replays"): the World is built from its start and fed its orders;
+    // the session's own orders are dropped. Null: a game.
+    std::shared_ptr<game::Replay> replay;
 };
 
 // LoadGame: the pause menu picked a save slot (loadSlot()); the App replaces the session.
@@ -108,6 +131,10 @@ public:
     Session(SDL_Renderer* r, std::unique_ptr<GameData> data, Settings& settings, Audio* audio, SoundBank* sounds,
             const SessionConfig& cfg);
     ~Session();
+    // The cutscene player (co-op, Cutscenes: Together: the end-of-mission movie). Null: no movies.
+    void setMovies(Movies* m) { movies_ = m; }
+    // The end movie plays or is waited for: the app keeps running the session (the lockstep must go on) under the movie.
+    bool endMovieActive() const { return endMovie_ == EndMovie::Playing; }
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
 
@@ -127,7 +154,20 @@ public:
     const GameStart& start() const { return data_->start; }
     const GameData& data() const { return *data_; }
     bool paused() const { return paused_; }
+    // A one-time message for the player (e.g. Graphics: 3D fell back to Enhanced after a GPU failure); empty when
+    // none. The App shows it over the game.
+    std::string takeNotice() { return std::exchange(notice_, std::string()); }
     void setPaused(bool p);
+    // Tactical pause (not original; Settings::tacticalPause, docs/STATUS.md "Tactical pause"): the
+    // simulation stops (no World::tick, the interpolation phase and the effect clocks hold) while all
+    // the normal input works - the orders go into the world's order queue and run on the first tick
+    // after the resume, exactly as if given at that tick. Separate from the Esc pause menu (paused_):
+    // the menu opens over it and closing the menu returns to it. Space / the Pause key / the touch
+    // Pause button toggle it; it ends by itself when the setting is turned off or the game ends.
+    bool tacticallyPaused() const { return tacticalPaused_; }
+    bool tacticalPauseAvailable() const;
+    float upgradePulse() const;
+    void toggleTacticalPause();
     void showPauseOptions() { pauseOptions_ = true; }  // pause menu on its options page
     // Pause menu on its save (true) / load (false) slot page.
     void showPauseSlots(bool saving) { setPaused(true); openSlots(saving); }
@@ -144,8 +184,9 @@ public:
     void applySave(const game::SaveMeta& meta, std::span<const std::uint8_t> worldSection);
     int loadSlot() const { return loadSlot_; }
     // PlayMentatSound 0x46f900 from the UI (e.g. "GAMESAVED"): H_/O_/S_ + name by the
-    // player's house through the speech queue.
+    // player's house through the speech queue (E_ for the Emperor: OpenD2K's own announcer).
     void mentatSpeech(const char* name, bool queue);
+    const char* mentatPrefix() const;  // S_ / H_ / O_ / E_ by the player's house, nullptr = silent
     // FUN_004762f0: a UI sample by name on any channel (in-game menus: "BUTTON").
     void uiSound(const char* name);
     void runTicks(int n);  // simulate n model ticks now (command line: --load N --ticks M)
@@ -191,10 +232,15 @@ public:
     bool touchTapNothing(float x, float y);
     // Double tap on an own unit: every own unit of that type on screen; false if no own unit.
     bool touchSelectType(float x, float y);
-    enum class TouchCommand { Stop, Deploy, Guard, Menu, Deselect };
+    enum class TouchCommand { Stop, Deploy, Guard, Menu, Deselect, TacticalPause };
     void touchCommand(TouchCommand c);
     void touchGroup(int grp, bool assign) { controlGroup(grp, assign); }
     bool touchGroupUsed(int grp) const;   // any own unit in control group grp
+    bool infantrySprites3d() const;      // Settings::infantry3d = Sprites with the art pack's models (3D)
+    float infantryScaleDrawn() const;    // Settings::infantryScale as drawn (1 in Graphics: Original / the classic view)
+    // 2D (Enhanced): a world point on an infantry unit drawn bigger (Settings::infantryScale) moves onto that unit's
+    // position, so picking follows the drawn size; the units must be at their drawn positions.
+    void snapToDrawnInfantry(float& wx, float& wy) const;
     int groupNumbersMode() const;        // Settings::groupNumbers as drawn (0 off in Graphics: Original)
 
     // Phone layout (Settings::touchLayout; render/phone_hud.hpp, docs/ios.md "Phone layout"):
@@ -269,10 +315,23 @@ private:
     // World beyond the map (3D Reimagined; docs/3d-mode.md): shown? (the camera margin); the red cross.
     static constexpr float kSurroundScroll = 5 * 32.0f;  // world px the 3D view may go past a map edge
     bool surroundWanted() const;
+    bool cameraBeyond() const;
+    bool beyondMap(float sx, float sy) const;
+    bool shroudFadeWanted() const;  // Shroud = Soft (Enhanced / 3D): the reveal dissolve (render/soft_shroud.hpp)
     bool naturalGradeWanted() const;  // Realistic grade (3D Reimagined; docs/3d-mode.md): shown?
     void markOutside(float sx, float sy, bool click);
     // Scrolls the view by (dx, dy) world pixels along the screen axes (3D: turned by the yaw).
-    void panView(float dx, float dy);
+    void panView(float dx, float dy, bool keepSpeed = false);  // keepSpeed: keys / edges / trackpad scroll slide along a 3D map edge at full speed
+    bool mapScreenBox3d(float& minx, float& maxx, float& miny, float& maxy) const;
+    void camera3dCentreRange(render::PanRange& rx, render::PanRange& ry) const;
+    // Trackpad scrolling (issue #9; render/scroll_input.hpp). trackpadWheel: is this wheel event a trackpad's
+    // (per Settings::scrollDevice; Auto classifies and logs changes at debug level). Two-finger scroll then pans
+    // (panByScroll, view pixels of the event's x / y) and, with the right button held, zooms (a right button + scroll
+    // is a gesture: no deselect / order on release). Pinch zooms around the cursor.
+    bool trackpadWheel(const SDL_MouseWheelEvent& w);
+    void panByScroll(const SDL_MouseWheelEvent& w);
+    void pinchZoom(float scale);
+    render::ScrollClassifier scrollClass_;
     void refreshBoxAnchor();
     // 3D: unit (pixel position) is inside the view-pixel box.
     bool unitInScreenBox(const game::Unit& u, float x0, float y0, float x1, float y1) const;
@@ -299,9 +358,23 @@ private:
     bool originalBoxSelect(float x0, float y0, float x1, float y1, bool additive);  // SelectAllUnitsInArea 0x4a5ae0
     void deselectAll();
     bool anyUnitSelected() const;
+    // The battlefield hotkeys (keybindings.hpp, the one key table): the key's action; false = not handled here.
+    KeyContext keyContext() const;
+    bool doHotkey(KeyAction a);
+    void centreOnSelection();  // Home: the selected units (else buildings), CenterViewportOnSelectedUnits 0x4a5c00
+    void centreOnBase();       // H: the primary construction yard, CSide_46CF10_HKEY_BattleFieldPos 0x46cf10
+    void selectNextUnit();     // N: SelectNextUnit 0x4a5de0, then centre on it
+
     std::pair<int, int> placementTile(float sx, float sy) const;
     bool centreFromMinimap(float sx, float sy);
-    bool minimapPoint(float sx, float sy, float& wx, float& wy) const;  // radar active + inside the minimap
+    bool minimapPoint(float sx, float sy, float& wx, float& wy) const;  // minimapLive + inside the minimap
+    // The radar works (World::radarActive): the radar shows objects and takes orders.
+    bool radarOn() const;
+    // The radar box moves the camera: a working radar, or Settings::minimapNav ("Minimap without
+    // radar: Navigate", not original) - then the terrain alone is shown and orders stay radar-only.
+    bool minimapLive() const;
+    // Minimap without radar resolved for the current graphics mode (Settings::minimapNavigates).
+    bool minimapNavigate() const;
     // Graphics: 3D: the ground footprint of the visible battlefield (0..viewW_ x 0..viewH_ seen by
     // the eased 3D camera, on the plane through the look-at point), world pixels, clipped to the
     // map - the minimap's view frame. False when not in 3D (the 2D rectangle applies).
@@ -317,6 +390,11 @@ private:
     void layout();
     void drawPauseMenu(Ui& ui);
     void drawPauseOptions(Ui& ui);
+    // Live adjust mode ("Adjust on the battlefield", 0.0.4; not original): the in-game options hide, the paused
+    // battlefield shows undimmed with a compact bar at the bottom (display adjustments, 3D colour grade, effects
+    // intensity, Reset to the values on opening, Done / Esc back to the options page). Enhanced / 3D only.
+    void openLiveAdjust();
+    void drawLiveAdjust(Ui& ui);
     void drawPauseBriefing(Ui& ui);  // the mission briefing (the original's RECAP page)
     void openBriefing();
     void buildBriefing();
@@ -336,6 +414,7 @@ private:
     SoundBank* sounds_;
     SessionConfig cfg_;
     game::SoundSystem snd_;
+    void requestSpeech(int sample, bool queue, int throttle, int priority, std::uint32_t ticks);
     std::unique_ptr<ChannelOutput> out_;
 
     std::unique_ptr<render::ArtPack> artPack_;  // before the caches that point at it
@@ -384,6 +463,11 @@ private:
     // 3D mode: renderer + the wanted yaw / tilt (radians); the view centre and zoom come from cam_.
     std::unique_ptr<render3d::ModelRenderer> models3d_;  // before r3d_ (which points at it)
     std::string appliedModels_;
+    // The art-pack folders behind the 3D choices (file system scans: looked up when the choice changes, not
+    // every frame - a pack installed during a game is picked up by the next game).
+    std::string modelPackKey_, modelPackPath_, modelOverlayPath_;
+    std::string threeDPackFor_, threeDPackName_;
+    bool threeDPackKnown_ = false;
     std::unique_ptr<render3d::Renderer3D> r3d_;
     // setAsyncModels: the models being read (declared after models3d_ / r3d_: joined first on destruction).
     bool asyncModels_ = false;
@@ -393,6 +477,11 @@ private:
     std::string modelsJobKey_;
     bool modelsAfterWorld_ = false;  // syncModels ran before the world existed: again after createWorld
     bool threeDFailed_ = false, snapCamera_ = true, middleDrag_ = false;
+    // GPU failures (render3d/gpu.hpp, issue #3): render3d::gpuFailures() when the 3D renderer was made; more since
+    // then (a failed submission) or the models' pipelines failing drop Graphics: 3D for this game (Enhanced) with a
+    // one-time message (takeNotice).
+    int gpuFailuresAt3d_ = 0;
+    std::string notice_;
     // Enhanced "Terrain: Designed" (render3d/terrain_bake.*): the baked terrain chunks.
     std::unique_ptr<render3d::TerrainBaker> baker_;
     bool bakerFailed_ = false;
@@ -416,6 +505,9 @@ private:
     void drawClassicPeekLabel();
     std::unique_ptr<render::TileAtlas> peekAtlas_;
     std::unique_ptr<render::SpriteCache> peekSprites_;
+    // Graphics: 3D with the PS1 models: the original sprites (no art pack, the built-in Scale2x like Enhanced's
+    // "upscaled" art) for the types the disc has no model for (docs/3d-models.md); made on first use.
+    std::unique_ptr<render::SpriteCache> originalSprites_;
     std::unique_ptr<render::MapRenderer> peekMap_;
     SDL_Texture* peekTarget_ = nullptr;
     bool peekHeld_ = false, peekToggled_ = false, peekWasOn_ = false;
@@ -443,7 +535,94 @@ private:
     bool attackMoveHeld() const;
     bool attackMoveActive() const;
     bool attackMoveClick(float wx, float wy);
-    int playerSide_ = 0;
+    int playerSide_ = 0;  // the local viewer's side (multiplayer: one of the human sides)
+    // Lobby rules (docs/multiplayer.md): a multiplayer game takes every option that changes the
+    // simulation from its start (GameStart::mp / World::mpRules), never from this machine's
+    // settings; single player reads the settings as before.
+    bool mpGame() const { return world_ && world_->multiplayer(); }
+    // The lobby rule "Sync day/night" of this network game / replay (game::kDayNightOff = each player's own setting).
+    int syncedDayNight() const;
+    // Networked game (Phase B): ticks via NetSession, local side only, chat, waiting / desync banner.
+    bool netGame() const { return net_ != nullptr; }
+public:
+    std::uint32_t gameTicks() const { return world_ ? world_->gameTicks() : 0; }
+    bool isNetGame() const { return net_ != nullptr; }
+    bool isReplay() const { return replay_ != nullptr; }
+private:
+    void stepSimulation(double dt);
+    void netEvents();
+    void updateEndMovie(net::NetSession& ns);  // Cutscenes: Together: the victory / defeat movie, then every human's "done" (session_net.cpp)
+    void drawEndWaiting(Ui& ui);
+    enum class EndMovie : std::uint8_t { None, Playing, Waiting, Done } endMovie_ = EndMovie::None;
+    bool endMovieSent_ = false;
+    Uint64 endMovieSince_ = 0;
+    Movies* movies_ = nullptr;
+    void drawNetOverlay(Ui& ui);
+    bool handleChatEvent(const SDL_Event& e);
+    // Phase C (session_net.cpp): stamped pause / resume (Space / Pause key, the menu), surrender, the
+    // host's "drop player" button, co-op partner markers on the units a partner ordered, map pings
+    // (Alt+click), and the network page of the Esc menu.
+    void netRecordOrders();
+    void drawNetMarkers(Ui& ui, const std::function<bool(float, float, float&, float&)>& toScreen, float zoom);
+    bool handleNetClick(const SDL_Event& e);
+    void netTogglePause();
+    bool netPausedHard() const;  // paused without the tactical-pause rule: no orders
+    void drawNetPauseMenu(Ui& ui);
+    struct NetMarker {
+        int side = 0, unit = -1, player = 0;
+        Uint64 until = 0;
+    };
+    std::vector<NetMarker> netMarkers_;
+    struct NetPing {
+        float x = 0, y = 0;  // map pixels
+        int player = 0;
+        Uint64 since = 0;
+    };
+    std::vector<NetPing> netPings_;
+    struct NetButton {
+        SDL_FRect r{};
+        int action = 0;  // 1 drop player, 2 resume, 3 pause
+        int player = -1;
+    };
+    std::vector<NetButton> netButtons_;
+    Uint64 surrenderArmed_ = 0;  // the menu's Surrender asks again within 3 s
+    void renderFrame(Ui& ui);
+    // D2K_INPUT_CHECK=1 (debug, input_check.cpp): scripted end-to-end check of the enter orders (repair pad / refinery)
+    // through handleEvent and the 3D picking, per camera pose and controls scheme; the result is logged.
+    void inputCheck();
+    std::shared_ptr<NetGame> net_;
+    struct NetNotice {
+        std::string text;
+        Uint64 until = 0;  // SDL_GetTicks ms
+    };
+    std::vector<NetNotice> netNotices_;
+    std::string netBanner_;  // persistent: desync / game over
+    // Mesh / delay / pause rules / saves (session_net.cpp): Tab shows the players with their ping; a stamped save
+    // is written by every peer after the same tick; the replay of the game is written when it ends.
+    bool netBoard_ = false;
+    void drawNetBoard(Ui& ui);
+    void writeNetSave(int asker);
+    void writeNetReplay();
+    std::vector<std::uint8_t> netStartWorld_;  // a resumed save: its world section (the replay's start)
+    std::uint32_t netStartWorldVersion_ = 0;
+    // The replay viewer (session_replay.cpp): speed (index into kReplaySpeeds; 0 = paused), reveal, the end.
+    std::shared_ptr<game::Replay> replay_;
+    std::unique_ptr<game::ReplayPlayer> replayPlayer_;
+    int replaySpeed_ = 3;
+    bool replayReveal_ = false;
+    bool handleReplayEvent(const SDL_Event& e);
+    void drawReplayBar(Ui& ui);
+    double replaySpeedFactor() const;
+    bool chatOpen_ = false;
+    std::string chatText_;
+    bool ruleExtendedQueue() const;
+    bool ruleAttackMove() const;
+    bool ruleCheats() const;
+    bool ruleTacticalPause() const;
+    int ruleTicksPerSecond() const;
+    // The outcome for the local viewer (multiplayer: its own side's).
+    game::GameEnd myEndState() const;
+    void cycleViewSide();  // F9 (multiplayer, all human sides local): show the next human side
     int placingType_ = -1;  // building type being placed (cursor footprint), -1 = none
     struct LogLine { std::string text; std::uint32_t until; };
     std::vector<LogLine> messageLog_;  // mission messages, shown ~400 ticks like the original
@@ -453,6 +632,7 @@ private:
     bool lightPrefetch_ = false;  // touch profiles: art prefetch only for the view (SpriteCache budget)
     double cameraMoveT_ = 0;      // D2K_CAMERA_MOVE: seconds into the move
     std::uint64_t artPrefetchFrame_ = 0;  // render(): every few frames the world's art groups are queued
+    float artPrefetchCamX_ = 0, artPrefetchCamY_ = 0;  // the camera at the last queueing (scroll-ahead prefetch)
     void applyCameraMove(double dt);
     void applyDemoClicks(double dt);  // D2K_DEMO_CLICKS (recordings, debug)
     double demoClickT_ = 0;
@@ -463,6 +643,7 @@ private:
     render::CameraSmoother camSmooth_;
     bool smoothCam() const { return settings_.smoothCamera; }
     bool touchPanning_ = false;
+    render::ControlGroups groups_;  // Ctrl+N / N (multiplayer: this player's own, outside the World)
     int lastGroupKey_ = -1;      // Smooth camera: a control group key pressed twice centres on the group
     Uint64 lastGroupKeyNs_ = 0;
     // Minimap jumps / group centring: a short glide when near (Smooth camera, 2D), else a cut.
@@ -481,6 +662,13 @@ private:
     // game ticks (+ the fraction of the next one) as the effects' (-1 = restart).
     std::unique_ptr<render::VehicleMotion> vehicleMotion_;
     double vmClock_ = -1;
+    // Wildlife (Settings::wildlife; render/wildlife.hpp): render-only animals; updateWildlife advances them for the
+    // frame (view = the map rectangle seen, night = the lamps' strength, frameDt = real seconds since the last
+    // frame) and returns them, nullptr when off. wildClock_: their clock (real seconds the battle has run).
+    std::unique_ptr<render::Wildlife> wildlife_;
+    double wildClock_ = 0;
+    std::uint32_t wildTicks_ = 0;
+    const render::Wildlife* updateWildlife(const game::World& w, const float view[4], float night, float frameDt);
     // Layout of the current frame.
     int outW_ = 0, outH_ = 0, viewW_ = 0, viewH_ = 0;
     float ppp_ = 1;  // output pixels per window point (layout(); >1 at Render resolution: Full on Retina)
@@ -502,9 +690,17 @@ private:
     float leftX_ = 0, leftY_ = 0, mouseX_ = -10000, mouseY_ = -10000;  // map coordinates (below mapTop_)
     float leftWX_ = 0, leftWY_ = 0;  // the selection box start on the ground (world px; refreshBoxAnchor)
     bool paused_ = false;
+    bool tacticalPaused_ = false;  // Settings::tacticalPause: the battle stopped, input live (tacticallyPaused)
+    void drawTacticalPauseMark(float cx, float y, float scale);  // the "PAUSED" mark centred on cx
     bool pauseOpened_ = false;  // reset the menu focus on the next pause frame
     bool pauseOptions_ = false; // pause menu shows the in-game options page
     float pauseOptionsScroll_ = 0;  // its rows scroll when the window is too small
+    bool liveAdjust_ = false;   // the options page is in its live adjust mode (drawLiveAdjust)
+    struct LiveAdjustValues {
+        int brightness = 0, contrast = 0, gamma = 100, saturation = 0;
+        bool naturalGrade = false;
+        Settings::EffectsIntensity effectsIntensity = Settings::EffectsIntensity::Clean;
+    } liveAdjustStart_;         // the values when the mode opened (its Reset)
     int pauseSlots_ = 0;        // pause menu shows the save (1) / load (2) slot page
     bool pauseBriefing_ = false;   // pause menu shows the mission briefing page
     bool briefingBuilt_ = false;

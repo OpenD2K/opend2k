@@ -156,4 +156,48 @@ void scriptedOrders(World& w, int side, std::uint32_t step) {
     }
 }
 
+void mpScriptedOrders(World& w, int side, std::uint32_t step) {
+    Side& me = w.sides()[side];
+    if (step < 400 && step % 20 == 0) {
+        for (int i = me.firstUnit; i != -1; i = me.nextObject(i)) {
+            const Unit& u = me.units[i];
+            if (w.unitTemplate(u).specialBehavior != behaviour::kMcv || u.state != UnitState::Idle) continue;
+            if (w.canDeployMcv(side, i)) {
+                w.orderDeploy(side, i);
+            } else {
+                const int k = static_cast<int>(step / 20);
+                const int tx = std::clamp(u.blockFromX + (k % 3) - 1, 1, w.width() - 2);
+                const int ty = std::clamp(u.blockFromY + ((k / 3) % 3) - 1, 1, w.height() - 2);
+                w.orderMove(side, i, tx, ty);
+            }
+        }
+    }
+    // (scriptedOrders picks buildable[phase % n] on even phases: with two options that is always
+    // the first one, concrete. Start the others here, between its turns.)
+    if (step >= 100 && step % 200 == 150 && !w.buildingQueue(side).active) {
+        const auto blds = w.buildableBuildings(side);
+        if (blds.size() > 1) w.orderBuildBuilding(side, blds[1 + (step / 200) % (blds.size() - 1)].type);
+    }
+    if (step >= 100) scriptedOrders(w, side, step);
+}
+
+void coopPartnerOrders(World& w, int side, std::uint32_t step) {
+    if (step % 75 != 25) return;
+    Side& me = w.sides()[side];
+    const std::uint32_t phase = step / 75;
+    int n = 0;
+    for (int i = me.firstUnit; i != -1; i = me.nextObject(i)) {
+        const Unit& u = me.units[i];
+        if ((u.flags & unit_flags::kExcluded) || w.unitTemplate(u).specialBehavior != behaviour::kNone) continue;
+        if (n++ % 2 != 1) continue;
+        const int dx = static_cast<int>((phase * 5 + i) % 7) - 3, dy = static_cast<int>((phase * 3 + i) % 7) - 3;
+        w.orderMove(side, i, std::clamp(u.blockFromX + dx, 0, w.width() - 1), std::clamp(u.blockFromY + dy, 0, w.height() - 1));
+    }
+    const auto units = w.buildableUnits(side);
+    if (!units.empty()) {
+        const auto& o = units[(phase * 3) % units.size()];
+        if (!w.unitQueueFor(side, o.type).active) w.orderBuildUnit(side, o.type);
+    }
+}
+
 }  // namespace d2k::game

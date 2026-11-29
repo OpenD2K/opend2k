@@ -27,8 +27,14 @@ bool isDataDir(const std::string& dir) {
 std::string normalizeDataDir(const std::string& dir) {
     if (dir.empty()) return {};
     if (isDataDir(dir)) return dir;
-    for (const char* sub : {"data", "Dune 2000/data", "game/Dune 2000/data"}) {
-        const std::string p = (fs::path(dir) / sub).string();
+    // Each path step matched ignoring case: "Data" (the original Westwood installer's Westwood/Dune2000/Data),
+    // "DATA" from a CD copy - on a case-sensitive file system (Linux) "data" would miss them.
+    for (const char* sub : {"data", "Dune 2000/data", "game/Dune 2000/data", "Dune2000/data", "Westwood/Dune2000/data"}) {
+        std::string p = dir;
+        for (const auto& part : fs::path(sub)) {
+            p = formats::findFileNoCase(p, part.string());
+            if (p.empty()) break;
+        }
         if (isDataDir(p)) return p;
     }
     return {};
@@ -47,6 +53,40 @@ std::string appMoviesDir(const std::string& overrideRoot) {
 }
 
 std::string portableMoviesDir() { return portablePath("Movies"); }
+
+std::string builtinCampaignsDir() {
+    std::error_code ec;
+    if (const char* env = std::getenv("D2K_CAMPAIGNS_DIR"); env && *env)  // tests: "-" = none
+        return std::string(env) == "-" || !fs::is_directory(env, ec) ? std::string() : std::string(env);
+    if (const char* base = SDL_GetBasePath()) {
+        fs::path p = fs::path(base).lexically_normal();
+        if (p.filename().empty()) p = p.parent_path();
+        for (int up = 0; up < 6 && !p.empty(); ++up) {
+            if (fs::is_directory(p / "campaigns", ec)) return (p / "campaigns").string();
+            if (p == p.parent_path()) break;
+            p = p.parent_path();
+        }
+    }
+    if (const fs::path c = fs::current_path(ec) / "campaigns"; !ec && fs::is_directory(c, ec)) return c.string();
+    return {};
+}
+
+const std::vector<std::string>& builtinMissionDirs() {
+    static const std::vector<std::string> dirs = [] {
+        std::vector<std::string> out;
+        const std::string root = builtinCampaignsDir();
+        std::error_code ec;
+        if (!root.empty())
+            formats::forEachDirEntry(root, [&](const fs::directory_entry& e) {
+                if (e.is_directory(ec) && e.path().filename().string().rfind('.', 0) != 0) out.push_back(e.path().string());
+            });
+        std::sort(out.begin(), out.end());
+        if (root.empty()) SDL_Log("Built-in campaigns: no 'campaigns' folder next to the program");
+        else SDL_Log("Built-in campaigns: %s (%zu)", root.c_str(), out.size());
+        return out;
+    }();
+    return dirs;
+}
 
 std::string documentsDir() {
     if constexpr (!kTouchPlatform) return {};
@@ -73,24 +113,28 @@ DocumentsScan scanDocuments() {
     std::vector<std::string> bins;
     auto visit = [&](const fs::path& dir, int depth, auto& self) -> void {
         std::size_t vqas = 0;
-        for (const auto& e : fs::directory_iterator(dir, ec)) {
+        formats::forEachDirEntry(dir, [&](const fs::directory_entry& e) {
             const fs::path p = e.path();
-            if (p.filename().string().rfind('.', 0) == 0) continue;  // hidden / .Trash
+            if (p.filename().string().rfind('.', 0) == 0) return;  // hidden / .Trash
             if (e.is_directory(ec)) {
                 if (const std::string d = normalizeDataDir(p.string()); !d.empty()) out.dataDirs.push_back(d);
+                else if (const std::string setup = formats::findFileNoCase(p.string(), "SETUP");
+                         !setup.empty() && !formats::findFileNoCase(setup, "SETUP.Z").empty())
+                    out.cdImages.push_back(p.string());  // the original CD's files copied into a folder
                 else if (depth < 2) self(p, depth + 1, self);
-                continue;
+                return;
             }
             const std::string ext = lowerExt(p);
             if (ext == ".vqa") {
                 if (e.file_size(ec) > 0) ++vqas;  // (0-byte placeholders do not count)
-                continue;
+                return;
             }
-            if (depth > 1) continue;  // deeper: only movies
+            if (depth > 1) return;  // deeper: only movies
             if (ext == ".exe") out.installers.push_back(p.string());
+            else if (ext == ".iso") out.cdImages.push_back(p.string());
             else if (ext == ".cue") out.ps1Images.push_back(p.string());
             else if (ext == ".bin") bins.push_back(p.string());
-        }
+        });
         if (vqas) {
             out.movieDirs.push_back(dir.string());
             out.movieFiles += vqas;
@@ -98,7 +142,7 @@ DocumentsScan scanDocuments() {
     };
     visit(fs::path(docs), 0, visit);
     if (out.ps1Images.empty()) out.ps1Images = bins;  // a lone .bin works without its .cue
-    for (auto* v : {&out.dataDirs, &out.installers, &out.ps1Images, &out.movieDirs}) std::sort(v->begin(), v->end());
+    for (auto* v : {&out.dataDirs, &out.installers, &out.ps1Images, &out.movieDirs, &out.cdImages}) std::sort(v->begin(), v->end());
     return out;
 }
 
@@ -146,6 +190,7 @@ std::vector<std::string> usualInstallDirs() {
         add(wine / "drive_c" / "Program Files (x86)", "Dune 2000");
         add(wine / "drive_c" / "Program Files", "Dune 2000");
         add(wine / "drive_c" / "Games", "Dune 2000");
+        add(wine / "drive_c" / "Westwood", "Dune2000");  // the original 1998 installer's default
     }
 #endif
     (void)env;  // (unused on macOS / iPadOS)
@@ -193,12 +238,12 @@ std::string discoverDataDir(const std::string& cliDir, const std::string& savedD
     const fs::path root = gameDataRoot();
     fs::path best;
     fs::file_time_type bestTime{};
-    for (const auto& e : fs::directory_iterator(root, ec)) {
+    formats::forEachDirEntry(root, [&](const fs::directory_entry& e) {
         const fs::path marker = e.path() / ".d2k-extracted";
-        if (!e.is_directory(ec) || !fs::exists(marker, ec)) continue;
+        if (!e.is_directory(ec) || !fs::exists(marker, ec)) return;
         const auto t = fs::last_write_time(marker, ec);
         if (best.empty() || t > bestTime) { best = e.path(); bestTime = t; }
-    }
+    });
     if (!best.empty()) return attempt((best / "Dune 2000").string());
     return {};
 }

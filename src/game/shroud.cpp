@@ -1,8 +1,11 @@
-// The local player's shroud (re/notes/shroud.md): RevealCircle 0x44e3b0, UpdateShroudInRegion
+// The human players' shroud (re/notes/shroud.md): RevealCircle 0x44e3b0, UpdateShroudInRegion
 // 0x44cd10, RevealMap 0x44c480, FUN_0044e330 (building sight), FUN_0044cff0 (unit sight, one
 // eighth of the units per tick), RevealTilesSeenByBuildingsAndUnits 0x49f4d0. The original's
 // map-visibility cheat check (GetMapVisState / _cheatstates) and the radar refresh done by
 // UpdateShroudInRegion are not modelled (no gameplay effect / renderer side).
+// Several human sides (docs/multiplayer.md): mySide()'s shroud is Cell::shroud as in the
+// original; every other human side of a multiplayer game has its own plane (MpState::shroud),
+// updated by the same functions with a side argument. Single player touches only Cell::shroud.
 
 #include "game/world.hpp"
 
@@ -70,14 +73,59 @@ std::uint8_t World::circleMask(int r, int row, int col) const {
     return builtinMask(r, row, col);
 }
 
+// `side`'s shroud bytes: Cell::shroud for mySide(), its plane for another human side of a
+// multiplayer game, none otherwise.
+World::ShroudRef World::shroudRef(int side) {
+    if ((side & 7) == (mySide_ & 7)) return {cells_.data(), nullptr};
+    if (mp_.active && isHuman(side)) {
+        auto& p = mp_.shroud[static_cast<std::size_t>(side & 7)];
+        if (p.size() == cells_.size() && !p.empty()) return {nullptr, p.data()};
+    }
+    return {};
+}
+
+std::uint8_t World::shroudOf(int side, int x, int y) const {
+    if (!inBounds(x, y)) return 0x11;
+    const std::size_t i = static_cast<std::size_t>(y) * width_ + x;
+    if ((side & 7) == (mySide_ & 7)) return cells_[i].shroud;
+    if (mp_.active && isHuman(side)) {
+        const auto& p = mp_.shroud[static_cast<std::size_t>(side & 7)];
+        if (p.size() == cells_.size()) return p[i];
+    }
+    return 0x11;
+}
+
+void World::swapViewShroud() {
+    const int v = viewSide() & 7;
+    if (v == (mySide_ & 7) || !mp_.active) return;
+    auto& p = mp_.shroud[static_cast<std::size_t>(v)];
+    if (p.size() != cells_.size()) return;
+    for (std::size_t i = 0; i < cells_.size(); ++i) std::swap(cells_[i].shroud, p[i]);
+}
+
 // RevealMap 0x44c480: every cell's shroud byte = 0.
-void World::revealMap() {
-    for (auto& c : cells_) c.shroud = 0;
+void World::revealMap() { revealMap(mySide_); }
+
+void World::revealMap(int side) {
+    ShroudRef sh = shroudRef(side);
+    if (!sh) return;
+    for (std::size_t i = 0; i < cells_.size(); ++i) sh.at(i) = 0;
+}
+
+// Shrouds the whole map again for `side` (the crate that hides the map, the extended Hide Map event).
+void World::shroudMap(int side) {
+    ShroudRef sh = shroudRef(side);
+    if (!sh) return;
+    for (std::size_t i = 0; i < cells_.size(); ++i) sh.at(i) = 1;
 }
 
 // RevealCircle 0x44e3b0: AND the (2r+1)^2 mask centred on (x, y) into the shroud bytes
 // (cells off the map skipped), then UpdateShroudInRegion over the circle plus one cell.
-void World::revealCircle(int x, int y, int radius) {
+void World::revealCircle(int x, int y, int radius) { revealCircleOf(mySide_, x, y, radius); }
+
+void World::revealCircleOf(int side, int x, int y, int radius) {
+    ShroudRef sh = shroudRef(side);
+    if (!sh) return;
     // The original DebugFatals for radius > 7 ("Shroud circles only defined up to 7").
     const int r = std::clamp(radius, 0, 7);
     const int n = 2 * r + 1;
@@ -89,9 +137,9 @@ void World::revealCircle(int x, int y, int radius) {
                                             : builtinMask(r, row, col);
             const unsigned cx = static_cast<unsigned>(x - r + col), cy = static_cast<unsigned>(y - r + row);
             if (cx < static_cast<unsigned>(width_) && cy < static_cast<unsigned>(height_))
-                cells_[static_cast<std::size_t>(cy) * width_ + cx].shroud &= m;
+                sh.at(static_cast<std::size_t>(cy) * width_ + cx) &= m;
         }
-    updateShroudInRegion(std::max(x - r - 1, 0), std::max(y - r - 1, 0), x + 2 + r, y + 2 + r);
+    updateShroudInRegionOf(side, std::max(x - r - 1, 0), std::max(y - r - 1, 0), x + 2 + r, y + 2 + r);
 }
 
 // UpdateShroudInRegion 0x44cd10 over columns x0..x1-1, rows y0..y1-1 (clamped to the map).
@@ -99,17 +147,21 @@ void World::revealCircle(int x, int y, int radius) {
 // neighbours; off-map neighbours count as shrouded. The cells are rewritten in place in
 // row-major order, so a cell cleared here (table value 0) already counts as clear for the
 // cells after it - as in the original.
-void World::updateShroudInRegion(int x0, int y0, int x1, int y1) {
+void World::updateShroudInRegion(int x0, int y0, int x1, int y1) { updateShroudInRegionOf(mySide_, x0, y0, x1, y1); }
+
+void World::updateShroudInRegionOf(int side, int x0, int y0, int x1, int y1) {
+    ShroudRef S = shroudRef(side);
+    if (!S) return;
     const int w = width_ & 0xFF, h = height_ & 0xFF;
     x0 = std::max(x0, 0);
     y0 = std::max(y0, 0);
     x1 = std::min(x1, w);
     y1 = std::min(y1, h);
-    auto sh = [&](int x, int y) { return (cells_[static_cast<std::size_t>(y) * width_ + x].shroud & 0xF) != 0; };
+    auto sh = [&](int x, int y) { return (S.at(static_cast<std::size_t>(y) * width_ + x) & 0xF) != 0; };
     for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
-            Cell& c = cells_[static_cast<std::size_t>(y) * width_ + x];
-            if ((c.shroud & 0xF) == 0) continue;
+            std::uint8_t& c = S.at(static_cast<std::size_t>(y) * width_ + x);
+            if ((c & 0xF) == 0) continue;
             std::uint32_t m = 0;
             if (x < 1) {
                 m = 0x29;
@@ -134,44 +186,61 @@ void World::updateShroudInRegion(int x0, int y0, int x1, int y1) {
                 m |= 0x07;
             else if (sh(x, y - 1))
                 m |= 0x02;
-            c.shroud = static_cast<std::uint8_t>((((y & 1) * 2) + (x & 1)) * 0x10 + kShroudEdgeTiles[m]);
+            c = static_cast<std::uint8_t>((((y & 1) * 2) + (x & 1)) * 0x10 + kShroudEdgeTiles[m]);
         }
 }
 
 // FUN_0044e330: reveal around a building of `type` whose top-left tile is (x, y): circle of
 // the template's sight radius centred at (x + artWidth/64, y + artHeight/64).
-void World::revealBuildingType(int type, int x, int y) {
+void World::revealBuildingType(int side, int type, int x, int y) {
     const auto& t = rules_.templates->bin.buildings[type & 0xFF];
-    revealCircle((t.artWidth >> 6) + (x & 0xFF), (t.artHeight >> 6) + (y & 0xFF), t.sightRadius);
+    revealCircleOf(side, (t.artWidth >> 6) + (x & 0xFF), (t.artHeight >> 6) + (y & 0xFF), t.sightRadius);
 }
 
 // FUN_0044cff0 (main loop after ModelTick): DAT_0054804c++; for every side whose diplomacy
 // towards the local player is 0 (itself and allies), every unit with MyIndex % 8 equal to the
 // counter % 8, a non-zero sight radius and not being carried reveals around its BlockTo.
+// Multiplayer: the same slice for every human side's shroud (mySide() first).
 void World::revealUnitsSlice() {
     ++revealCounter_;
     const int slot = revealCounter_ % 8;  // signed remainder, as the original
+    revealUnitsSliceOf(mySide_, slot);
+    if (mp_.active)
+        for (int h = 0; h < kMaxSides; ++h)
+            if (h != (mySide_ & 7) && isHuman(h)) revealUnitsSliceOf(h, slot);
+}
+
+void World::revealUnitsSliceOf(int viewer, int slot) {
     for (int s = 0; s < kMaxSides; ++s) {
-        if (diplomacy_[s][mySide_ & 7] != 0) continue;
+        if (diplomacy_[s][viewer & 7] != 0) continue;
         Side& side = sides_[s];
         for (int i = side.firstUnit; i != -1; i = side.nextObject(i)) {
             const Unit& u = side.units[i];
             const int sight = unitTemplate(u).sightRadius;
             if ((u.index & 7) == slot && sight != 0 && !(u.flags & unit_flags::kCarried))
-                revealCircle(u.blockToX & 0xFF, u.blockToY & 0xFF, sight);
+                revealCircleOf(viewer, u.blockToX & 0xFF, u.blockToY & 0xFF, sight);
         }
     }
 }
 
 // RevealTilesSeenByBuildingsAndUnits 0x49f4d0 (Game_Init): all units (8 slices), then every
 // building of `side` (tile from its position: PosX / 32, (PosY - artHeight) / 32).
+// (Single player `side` is always mySide(); a multiplayer start reveals for each human side
+// with that side's own slices.)
 void World::revealTilesSeenByBuildingsAndUnits(int side) {
-    for (int i = 0; i < 8; ++i) revealUnitsSlice();
+    for (int i = 0; i < 8; ++i) {
+        if ((side & 7) == (mySide_ & 7) && !mp_.active) {
+            revealUnitsSlice();
+        } else {
+            ++revealCounter_;
+            revealUnitsSliceOf(side, revealCounter_ % 8);
+        }
+    }
     Side& s = sides_[side & 7];
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
         const Building& b = s.buildings[i];
         const int py = (b.posY >> 16) - buildingTemplate(b).artHeight;
-        revealBuildingType(b.type, (b.posX >> 16) / 32, py / 32);
+        revealBuildingType(side, b.type, (b.posX >> 16) / 32, py / 32);
     }
 }
 

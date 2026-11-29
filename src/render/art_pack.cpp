@@ -1,12 +1,16 @@
 #include "render/art_pack.hpp"
+#include "formats/io.hpp"
 #include "formats/utf8_bom.hpp"
 
 #include "platform/user_data.hpp"
+#include "render/art_pack_layout.hpp"
 #include "render/mod_art.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -55,9 +59,13 @@ std::string findChild(const std::string& dir, const std::string& name) {
     std::error_code ec;
     if (fs::is_directory(fs::path(dir) / name, ec)) return (fs::path(dir) / name).string();
     const std::string want = lower(name);
-    for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_directory(ec) && lower(e.path().filename().string()) == want) return e.path().string();
-    return {};
+    std::string found;
+    formats::forEachDirEntry(dir, [&](const fs::directory_entry& e) {
+        if (!e.is_directory(ec) || lower(e.path().filename().string()) != want) return false;
+        found = e.path().string();
+        return true;
+    });
+    return found;
 }
 
 // "<n>.png", "<n>.house.png", "<n>.shadow.png", "<n>.glow.png" -> n and the kind (0 base, 1 house, 2 shadow,
@@ -84,11 +92,15 @@ std::string& exclusiveDir() {
     static std::string d;
     return d;
 }
+std::mutex& redesignMutex() {  // the download thread invalidates while the UI thread reads
+    static std::mutex m;
+    return m;
+}
 std::unordered_map<std::string, bool>& redesignCache() {
     static std::unordered_map<std::string, bool> cache;
     return cache;
 }
-int gGeneration = 0;
+std::atomic<int> gGeneration{0};
 
 }  // namespace
 
@@ -100,7 +112,7 @@ std::string ArtPack::userDir() {
         return w.empty() ? std::string() : (fs::path(w) / "artpacks").string();
     }
     const std::string pref = platform::prefPath();  // (moves a pre-0.0.3 folder first, user_data.hpp)
-    return pref.empty() ? std::string() : (fs::path(pref) / "artpacks").string();
+    return pref.empty() ? std::string() : (fs::path(pref) / "artpacks").string();  // (pref may be an 8.3 ASCII path: user_data.hpp)
 }
 
 void ArtPack::setUserDirOverride(const std::string& dir) { userDirOverride() = dir; }
@@ -110,25 +122,36 @@ void ArtPack::setExclusiveDir(const std::string& dir) {
 }
 
 void ArtPack::invalidate() {
-    redesignCache().clear();
+    {
+        std::lock_guard<std::mutex> l(redesignMutex());
+        redesignCache().clear();
+    }
     ++gGeneration;
 }
 
-int ArtPack::generation() { return gGeneration; }
+int ArtPack::generation() { return gGeneration.load(); }
 
 std::vector<std::string> ArtPack::searchDirs() {
     std::vector<std::string> dirs;
     auto add = [&](const fs::path& p) {
+        if (!platform::safefs::isDir(p)) return;
+        // weakly_canonical can fail on Windows (libstdc++ on Windows 7): the error left an EMPTY path here and the
+        // user's artpacks folder vanished from the search list. Never trust it blindly.
         std::error_code ec;
-        if (!fs::is_directory(p, ec)) return;
-        const std::string s = fs::weakly_canonical(p, ec).string();
+        std::string s = fs::weakly_canonical(p, ec).string();
+        if (ec || s.empty()) s = p.lexically_normal().string();
+        while (s.size() > 1 && (s.back() == '/' || s.back() == '\\') && !(s.size() == 3 && s[1] == ':')) s.pop_back();
         if (std::find(dirs.begin(), dirs.end(), s) == dirs.end()) dirs.push_back(s);
     };
     if (!exclusiveDir().empty()) {
         add(fs::path(exclusiveDir()));
         return dirs;
     }
-    if (const std::string user = userDir(); !user.empty()) add(fs::path(user));
+    if (const std::string user = userDir(); !user.empty()) {
+        add(fs::path(user));
+        // A zip extracted into artpacks/<zipname>/<pack>/ works too (art_pack_layout.hpp).
+        for (const fs::path& c : packlayout::nestedContainers(fs::path(user))) add(c);
+    }
     if (const std::string p = platform::portablePath("artpacks"); !p.empty()) add(fs::path(p));
     if (const char* base = SDL_GetBasePath()) {
         // SDL returns ".../Dune 2000.app/Contents/Resources/" (trailing slash): without the slash every parent_path()
@@ -150,8 +173,11 @@ std::vector<std::string> ArtPack::available() {
     std::vector<std::string> names;
     for (const auto& d : searchDirs()) {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(d, ec))
-            if (e.is_directory(ec) && fs::exists(e.path() / "pack.ini", ec)) names.push_back(e.path().filename().string());
+        formats::forEachDirEntry(d, [&](const fs::directory_entry& e) {
+            const std::string n = e.path().filename().string();
+            if (!n.empty() && n[0] == '.') return;  // the download's .install-* / .old-* staging folders
+            if (e.is_directory(ec) && fs::exists(e.path() / "pack.ini", ec)) names.push_back(n);
+        });
     }
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
@@ -167,10 +193,13 @@ std::string ArtPack::threeDPack(const std::string& preferred) {
         packs.clear();
         for (const auto& d : searchDirs()) {
             std::error_code ec;
-            for (const auto& e : fs::directory_iterator(d, ec))
-                if (e.is_directory(ec) && fs::exists(e.path() / "pack.ini", ec) && fs::is_directory(e.path() / "models", ec) &&
-                    fs::is_directory(e.path() / "DATA", ec))
-                    packs.push_back(e.path().filename().string());
+            formats::forEachDirEntry(d, [&](const fs::directory_entry& e) {
+                const std::string n = e.path().filename().string();
+                if (!n.empty() && n[0] == '.') return;  // the download's staging folders
+                if (e.is_directory(ec) && fs::exists(e.path() / "pack.ini", ec) && !findChild(e.path().string(), "models").empty() &&
+                    !findChild(e.path().string(), "DATA").empty())
+                    packs.push_back(n);
+            });
         }
         std::sort(packs.begin(), packs.end());
         packs.erase(std::unique(packs.begin(), packs.end()), packs.end());
@@ -181,6 +210,7 @@ std::string ArtPack::threeDPack(const std::string& preferred) {
 
 bool ArtPack::isRedesign(const std::string& name) {
     if (name.empty() || name == "original" || name == "upscaled") return false;
+    std::lock_guard<std::mutex> lock(redesignMutex());
     auto& cache = redesignCache();
     if (const auto it = cache.find(name); it != cache.end()) return it->second;
     bool redesign = false;
@@ -235,11 +265,11 @@ std::unique_ptr<ArtPack> ArtPack::open(const std::string& name) {
         }
         const std::string data = findChild(p->root_, "DATA");
         if (!data.empty()) {
-            for (const auto& e : fs::directory_iterator(data, ec)) {
+            formats::forEachDirEntry(data, [&](const fs::directory_entry& e) {
                 int n = 0, kind = 0;
-                if (!e.is_regular_file(ec) || !parseFrameName(e.path().filename().string(), n, kind)) continue;
+                if (!e.is_regular_file(ec) || !parseFrameName(e.path().filename().string(), n, kind)) return;
                 (kind == 0 ? p->frames_ : kind == 1 ? p->houseMasks_ : kind == 2 ? p->shadowMasks_ : p->glowMasks_).insert(n);
-            }
+            });
             // hotspots.txt: "<frame> <x> <y>" per line (texels), '#' / ';' comments.
             std::ifstream hs(fs::path(data) / "hotspots.txt");
             while (std::getline(hs, line)) {
@@ -257,7 +287,21 @@ std::unique_ptr<ArtPack> ArtPack::open(const std::string& name) {
     return nullptr;
 }
 
-int ArtPack::packFrame(int frame) const { return mod_ ? mod_->packFrame(frame) : frame; }
+int ArtPack::packFrame(int frame) const {
+    if (!mod_) return frame;
+    if (frame >= kLifeFrameBase) {  // a life overlay: follows its main frame
+        const int rel = frame - kLifeFrameBase, m = mod_->packFrame(rel / kLifeFramesMax);
+        return m < 0 ? -1 : lifeFrame(m, rel % kLifeFramesMax);
+    }
+    return mod_->packFrame(frame);
+}
+
+int ArtPack::lifeFrames(int mainFrame) const {
+    if (mainFrame < 0 || mainFrame >= kLifeFrameBase / kLifeFramesMax) return 0;
+    int k = 1;
+    while (k < kLifeFramesMax && hasFrame(lifeFrame(mainFrame, k))) ++k;
+    return k > 1 ? k : 0;
+}
 
 bool ArtPack::hasFrame(int frame) const {
     const int f = packFrame(frame);
@@ -301,10 +345,10 @@ const ArtPack::TileDir& ArtPack::tileDir(const std::string& tileset) const {
     d.path = findChild(root_, tileset);
     std::error_code ec;
     if (!d.path.empty())
-        for (const auto& e : fs::directory_iterator(d.path, ec)) {
+        formats::forEachDirEntry(d.path, [&](const fs::directory_entry& e) {
             int n = 0, kind = 0;
             if (e.is_regular_file(ec) && parseFrameName(e.path().filename().string(), n, kind) && kind == 0) d.tiles.insert(n);
-        }
+        });
     return tileDirs_.emplace(key, std::move(d)).first->second;
 }
 

@@ -3,6 +3,9 @@
 // tables, font, strings), for a campaign mission or a skirmish map.
 
 #include "formats/bintables.hpp"
+#include "game/lockstep.hpp"
+
+#include <optional>
 #include "formats/font.hpp"
 #include "formats/map.hpp"
 #include "formats/mission_ini.hpp"
@@ -57,6 +60,16 @@ struct GameStart {
     // the game starts (App::startGame resolves it), 0 Original, 1 Modern. Saved (SaveMeta).
     int movement = -1;
     bool modernMovement() const { return movement == 1; }
+    // Multiplayer (docs/multiplayer.md): the game start every peer builds from - players, sides,
+    // and the host's lobby rules. Set: the skirmish runs with several human sides and every
+    // rule that changes the simulation comes from here, never from this machine's settings.
+    std::optional<game::MpStart> mp;
+    // A multiplayer game resumed from a save (mp->saveHash): this machine's copy of it (saves/mp/*.d2kmp).
+    std::string mpSavePath;
+    // Community files received in a multiplayer lobby (platform/mp_downloads.hpp): the download folder of the start's
+    // fingerprint; when it holds the map / mission, its community files are read from there ("" = none).
+    std::string contentOverlay;
+    bool replay = false;  // the replay viewer (the menu returns to the replays list)
 };
 
 // A side the player can take in a mission ("Play as"): sides that start with units or

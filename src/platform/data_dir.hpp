@@ -26,6 +26,17 @@ std::string appMoviesDir(const std::string& overrideRoot = {});
 // Searched after appMoviesDir().
 std::string portableMoviesDir();
 
+// OpenD2K's own missions (not original; docs/emperor-campaign.md "Mission files"): the "campaigns"
+// folder shipped with the app - next to the program / in the bundle's Resources (SDL_GetBasePath
+// and up to 5 parents, so a development build finds the repository's), else under the working
+// directory. D2K_CAMPAIGNS_DIR overrides it ("-" = none; tests). "" when there is none.
+std::string builtinCampaignsDir();
+// Its campaign folders (campaigns/<name>: <stem>.ini + <stem>.MIS per mission, no maps -
+// formats::findBuiltinMission), sorted; looked up once per run.
+const std::vector<std::string>& builtinMissionDirs();
+// The folder name of the Emperor campaign (the house-selection page's Emperor button).
+constexpr const char* kEmperorCampaignFolder = "emperor";
+
 // iPad (docs/ios.md): the app's Documents folder, which the Files app shows as
 // "On My iPad > OpenD2K" (UIFileSharingEnabled). Empty on other platforms.
 std::string documentsDir();
@@ -35,8 +46,10 @@ std::string documentsDir();
 // PS1 disc images (*.cue, else *.bin). Full paths, sorted.
 // Loose cutscenes count too: movieDirs = Documents and its folders (two levels down) that hold
 // *.VQA files (a "movies" folder, or the files dropped straight in), movieFiles = how many.
+// The original CD (platform/cd_import.hpp): cdImages = *.iso files and folders holding the CD's files
+// (SETUP/SETUP.Z).
 struct DocumentsScan {
-    std::vector<std::string> dataDirs, installers, ps1Images, movieDirs;
+    std::vector<std::string> dataDirs, installers, ps1Images, movieDirs, cdImages;
     std::size_t movieFiles = 0;
 };
 DocumentsScan scanDocuments();

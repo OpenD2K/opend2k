@@ -23,6 +23,10 @@ constexpr float kPi = 3.14159265f;
 
 // Lamp colours (0xRRGGBB).
 constexpr std::uint32_t kHead = 0xFFF0D2;    // warm white headlights
+// Soft beams (setSoftBeams): a cooler white, as modern headlamps seen through dusty air (owner 2026-11-27, the OpenZ
+// night raid reference); the lamps themselves near white-hot.
+constexpr std::uint32_t kHeadSoft = 0xC6D8FF;
+constexpr std::uint32_t kLampSoft = 0xF2F6FF;
 constexpr std::uint32_t kTail = 0xFF2A14;    // red tail lights
 constexpr std::uint32_t kAmber = 0xFFA22A;   // work lamps, beacons
 constexpr std::uint32_t kWarm = 0xFFC878;    // lit doors / windows
@@ -131,7 +135,7 @@ SceneLights::SceneLights(SDL_Renderer* r, const formats::Templates& t) : r_(r), 
 }
 
 SceneLights::~SceneLights() {
-    for (SDL_Texture* t : {poolTex_, coneTex_, flareTex_})
+    for (SDL_Texture* t : {poolTex_, coneTex_, flareTex_, coneSoftTex_, beamTex_})
         if (t) SDL_DestroyTexture(t);
 }
 
@@ -173,6 +177,21 @@ void SceneLights::buildTextures() {
         const float hot = 0.6f + 0.4f * (1 - along);
         return edge * edge * (3 - 2 * edge) * fall * hot;
     });
+    // Soft cone (setSoftBeams): from the lamps (u = 0) out along +u, the quad as wide as the cone's outer edge at its
+    // far end. A smooth bell over the angle (t = (angle / edge)^2, 0 exactly at the edge: no rim) and the light thinning
+    // with the distance from the lamps, 1 / (1 + (d / 0.55)^2), windowed to 0 at the far end - the 3D soft spot's falloff
+    // (lights_msl.hpp pointLights) with a little more reach, as 2D has no grazing angle to dim the far ground; a short ramp at the apex keeps the lamps' point soft.
+    coneSoftTex_ = make([](float u, float v) {
+        const float along = u;
+        const float across = std::abs(v - 0.5f) * 2;
+        if (along <= 0.0f) return 0.0f;
+        const float rel = across / std::max(along + 0.06f, 1e-3f);  // the apex starts as wide as the two lamps
+        const float t = std::min(1.0f, rel * rel);
+        const float ang = std::max(0.0f, std::exp(-3.2f * t) - 0.0408f) * 1.0425f;
+        const float win = std::max(0.0f, 1 - along * along);
+        const float dist = 1.0f / (1.0f + along * along / 0.3f);
+        return ang * win * dist * std::min(1.0f, along / 0.03f);
+    });
     // Flare: a hot core with a soft halo.
     flareTex_ = make([](float u, float v) {
         const float d = std::sqrt((u - 0.5f) * (u - 0.5f) + (v - 0.5f) * (v - 0.5f)) * 2;
@@ -180,16 +199,63 @@ void SceneLights::buildTextures() {
         const float halo = std::max(0.0f, 1 - d) * std::max(0.0f, 1 - d) * 0.45f;
         return core + halo;
     });
+    // The 3D light shaft (beamTexture): straight alpha on white. Across (v): a bell, 0 at both edges. Along (u): dust
+    // streaks - value noise stretched along the beam (a shaft's motes and rays) with a fine grain - periodic with half
+    // the texture's width, so the drift offset wraps without a seam.
+    {
+        constexpr int BW = 256, BH = 64, P = BW / 2;
+        auto hash = [](int x, int y) {
+            std::uint32_t h = std::uint32_t(x) * 0x8DA6B343u ^ std::uint32_t(y) * 0xD8163841u;
+            h ^= h >> 13;
+            h *= 0x2C1B3C6Du;
+            h ^= h >> 15;
+            return float(h & 0xFFFF) / 65535.0f;
+        };
+        // Value noise on a grid of cx x cy cells over (one period along) x (the height), wrapping along.
+        auto noise = [&](float x, float y, int cx, int cy, int seed) {
+            const float gx = x / float(P) * float(cx), gy = y / float(BH) * float(cy);
+            const int ix = int(std::floor(gx)), iy = int(std::floor(gy));
+            const float fx = gx - float(ix), fy = gy - float(iy);
+            const float sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+            auto at = [&](int i, int j) { return hash(((i % cx) + cx) % cx + seed * 131, j + seed * 71); };
+            const float a = at(ix, iy) + (at(ix + 1, iy) - at(ix, iy)) * sx;
+            const float b = at(ix, iy + 1) + (at(ix + 1, iy + 1) - at(ix, iy + 1)) * sx;
+            return a + (b - a) * sy;
+        };
+        std::vector<std::uint32_t> bp(std::size_t(BW) * BH);
+        for (int y = 0; y < BH; ++y)
+            for (int x = 0; x < BW; ++x) {
+                const float v = (float(y) + 0.5f) / BH;
+                const float c = (v - 0.5f) * 2;
+                const float bell = std::exp(-c * c * 4.5f) * std::max(0.0f, 1 - c * c * c * c);
+                const float fx = float(x % P) + 0.5f;
+                const float streak = noise(fx, float(y) + 0.5f, 3, 9, 1);
+                const float grain = noise(fx, float(y) + 0.5f, 16, 22, 2);
+                const float dust = 0.74f + 0.2f * streak + 0.1f * grain;
+                const float a = std::clamp(bell * dust, 0.0f, 1.0f);
+                bp[std::size_t(y) * BW + x] = (std::uint32_t(std::lround(a * 255)) << 24) | 0xFFFFFFu;
+            }
+        beamTex_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, BW, BH);
+        if (beamTex_) {
+            SDL_UpdateTexture(beamTex_, nullptr, bp.data(), BW * 4);
+            SDL_SetTextureScaleMode(beamTex_, SDL_SCALEMODE_LINEAR);
+            SDL_SetTextureBlendMode(beamTex_, SDL_BLENDMODE_ADD);
+        }
+    }
     // The Light blend (dst * (1 + src)) as the Modern effects use it.
     static const SDL_BlendMode kLight =
         SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_DST_COLOR, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
                                    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
-    for (SDL_Texture* t : {poolTex_, coneTex_})
+    for (SDL_Texture* t : {poolTex_, coneTex_, coneSoftTex_})
         if (t && !SDL_SetTextureBlendMode(t, kLight)) {
             lightBlendOk_ = false;
             SDL_SetTextureBlendMode(t, SDL_BLENDMODE_ADD);
         }
     if (flareTex_) SDL_SetTextureBlendMode(flareTex_, SDL_BLENDMODE_ADD);
+}
+
+float SceneLights::workLampLevel(int side, int index, bool harvesting, double time) {
+    return workLamps_[std::uint32_t(side) << 16 | std::uint32_t(index & 0xFFFF)].level(harvesting, time);
 }
 
 bool SceneLights::hidden(const game::World& w, float x, float y) const {
@@ -213,11 +279,12 @@ void SceneLights::pool(float x, float y, float z, float reach, std::uint32_t rgb
     l.a = a;
     l.priority = prio;
     l.id = curId_ | (ord_++ & 0xFFu);
+    l.air = air_;
     lamps_.push_back(l);
 }
 
 void SceneLights::cone(float x, float y, float z, float len, float dx, float dy, float spread, std::uint32_t rgb, float a,
-                       float prio) {
+                       float prio, float width, float dz) {
     if (a < 0.01f) return;
     Lamp l;
     l.kind = Lamp::Cone;
@@ -227,6 +294,7 @@ void SceneLights::cone(float x, float y, float z, float len, float dx, float dy,
     l.reach = len;
     l.dirX = dx;
     l.dirY = dy;
+    l.dirZ = dz;
     l.spread = spread;
     l.r = float((rgb >> 16) & 0xFF) / 255.0f;
     l.g = float((rgb >> 8) & 0xFF) / 255.0f;
@@ -234,6 +302,9 @@ void SceneLights::cone(float x, float y, float z, float len, float dx, float dy,
     l.a = a;
     l.priority = prio;
     l.id = curId_ | (ord_++ & 0xFFu);
+    l.air = air_;
+    l.soft = soft_;
+    l.width = width;
     lamps_.push_back(l);
 }
 
@@ -249,6 +320,7 @@ void SceneLights::flare(float x, float y, float z, float size, std::uint32_t rgb
     f.g = float((rgb >> 8) & 0xFF) / 255.0f;
     f.b = float(rgb & 0xFF) / 255.0f;
     f.a = a;
+    f.air = air_;
     flares_.push_back(f);
 }
 
@@ -265,6 +337,8 @@ void SceneLights::update(const game::World& w, const SceneLight& light, double t
     view_[2] = view[2] + kMargin;
     view_[3] = view[3] + kMargin + 64;
     showShroud_ = showShroud;
+    if (time < workClock_ - 0.5 || time > workClock_ + 5) workLamps_.clear();  // the clock jumped (restart / load)
+    workClock_ = time;
     const float k = light.lamps;
     for (int s = 0; s < int(w.sides().size()); ++s) {
         const auto& side = w.sides()[std::size_t(s)];
@@ -278,6 +352,11 @@ void SceneLights::update(const game::World& w, const SceneLight& light, double t
             const auto& u = side.units[std::size_t(i)];
             if (!u.alive || u.type < 0 || u.type >= formats::kMaxUnitTypes) continue;
             beginObject(0x40000000u | (std::uint32_t(s & 7) << 20) | (std::uint32_t(i & 0xFFF) << 8));
+            air_ = (u.flags & 0x140u) != 0;  // flying / carried: drawn above the sorted list (MapRenderer::drawFlyers)
+            struct AirReset {
+                bool& a;
+                ~AirReset() { a = false; }
+            } airReset{air_};
             const std::uint8_t kind = unitKind_[std::size_t(u.type)];
             if (kind == kUnone) continue;
             if (redesignedUnits && std::size_t(u.type) < redesignedUnits->size() && (*redesignedUnits)[std::size_t(u.type)]) {
@@ -297,6 +376,32 @@ void SceneLights::update(const game::World& w, const SceneLight& light, double t
             addVehicle(w, s, i, facing, k, time);
         }
     }
+    shadeUnderFlyers(w);
+}
+
+// A low flyer covers the lamps under it (owner 2026-11-25: the star port's lights through the landing frigate).
+// 2D draws the flyers again over the ground's pools (MapRenderer); 3D lights by height: the star port's pool
+// (14 px up) stood above the frigate settling at 10 px, so its hull took the pit's green light. A ground pool
+// under a low flyer is moved down to the ground (2 px), under the hull, smoothly with the flyer's distance and
+// height: it still lights the ground around (grazing), not the flyer's top. (2D ignores a pool's height.)
+void SceneLights::shadeUnderFlyers(const game::World& w) {
+    if (lamps_.empty()) return;
+    for (const auto& side : w.sides())
+        for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
+            const auto& u = side.units[std::size_t(i)];
+            if (!u.alive || !(u.flags & 0x40u) || (u.flags & 0x200000u) || u.type < 0 || u.type >= formats::kMaxUnitTypes) continue;
+            const float fx = float(u.posX) / 65536.0f, fy = float(u.posY) / 65536.0f;
+            const float fz = float(game::fixToPixel(u.posZ) & 0xff);
+            const float radius = t_.bin.units[u.type].specialBehavior == game::behaviour::kFrigate ? 64.0f : 24.0f;
+            for (Lamp& l : lamps_) {
+                if (l.air || l.kind != Lamp::Pool || l.z <= 2.0f) continue;
+                const float dx = l.x - fx, dy = l.y - fy, d = std::sqrt(dx * dx + dy * dy);
+                const float near = std::clamp((radius + 24.0f - d) / 24.0f, 0.0f, 1.0f);
+                const float low = std::clamp((l.z + 40.0f - fz) / 20.0f, 0.0f, 1.0f);
+                const float t = near * low;
+                if (t > 0.0f) l.z += (2.0f - l.z) * t;
+            }
+        }
 }
 
 void SceneLights::addVehicle(const game::World& w, int s, int i, float facing, float k, double time) {
@@ -321,9 +426,10 @@ void SceneLights::addVehicle(const game::World& w, int s, int i, float facing, f
     }
     const float fx0 = x + dx * half, fy0 = y + dy * half;
     // Headlights: one beam on the ground ahead, two lamps.
-    cone(fx0, fy0, hz, reach, dx, dy, 0.42f, kHead, 0.85f * k, 3);
-    flare(fx0 + px * wide, fy0 + py * wide, hz, 5.5f, kHead, 0.75f * std::max(k, 0.25f));
-    flare(fx0 - px * wide, fy0 - py * wide, hz, 5.5f, kHead, 0.75f * std::max(k, 0.25f));
+    const std::uint32_t beam = soft_ ? kHeadSoft : kHead, lampC = soft_ ? kLampSoft : kHead;
+    cone(fx0, fy0, hz, reach, dx, dy, 0.42f, beam, 0.85f * k, 3, wide);
+    flare(fx0 + px * wide, fy0 + py * wide, hz, 5.5f, lampC, 0.75f * std::max(k, 0.25f));
+    flare(fx0 - px * wide, fy0 - py * wide, hz, 5.5f, lampC, 0.75f * std::max(k, 0.25f));
     // Tail lights.
     const float bx = x - dx * half, by = y - dy * half;
     flare(bx + px * wide, by + py * wide, hz, 4.5f, kTail, 0.8f * std::max(k, 0.3f));
@@ -334,9 +440,12 @@ void SceneLights::addVehicle(const game::World& w, int s, int i, float facing, f
         const float b = pulse(time, 0.9f, ph);
         flare(x, y, 16, 7.0f, kAmber, (0.35f + 0.65f * b) * std::max(k, 0.3f));
         pool(x, y, 16, 46, kAmber, 0.22f * b * k, 0.8f);
-        if (kind == kUharvester && u.state == game::UnitState::Harvesting) {
-            pool(x + px * 16, y + py * 16, 10, 58, kAmber, 0.55f * k, 1.5f);
-            pool(x - px * 16, y - py * 16, 10, 58, kAmber, 0.55f * k, 1.5f);
+        if (kind == kUharvester) {
+            const float wk = workLampLevel(s, i, u.state == game::UnitState::Harvesting, time);
+            if (wk > 0.001f) {
+                pool(x + px * 16, y + py * 16, 10, 58, kAmber, 0.55f * k * wk, 1.5f);
+                pool(x - px * 16, y - py * 16, 10, 58, kAmber, 0.55f * k * wk, 1.5f);
+            }
         }
     }
 }
@@ -367,13 +476,27 @@ void SceneLights::addModelUnit(const game::World& w, int s, int i, float facing,
     static thread_local std::vector<EffectAnchor> q;
     if (named("fx_light_head", q)) {
         float cx = 0, cy = 0, cz = 0;
+        const std::uint32_t lampC = soft_ ? kLampSoft : kHead;
         for (const auto& p : q) {
-            flare(p.x, p.y, p.z, 4.5f * p.size, kHead, 0.75f * std::max(k, 0.25f), kPull);
+            // Soft beams: a hotter, slightly larger lamp, so the bloom gives it a small halo.
+            if (soft_) flare(p.x, p.y, p.z, 3.0f * p.size, 0xFFFFFF, 0.5f * std::max(k, 0.25f), kPull);
+            flare(p.x, p.y, p.z, (soft_ ? 5.0f : 4.5f) * p.size, lampC, 0.75f * std::max(k, 0.25f), kPull);
             cx += p.x, cy += p.y, cz += p.z;
         }
         const float n = float(q.size());
+        // The beam leaves the lamps along their forward axis (3D: the model's -z through the hull's pose this frame -
+        // facing, terrain tilt, the vehicle motion's pitch / roll; 2D: the facing). Docs/3d-mode.md "Headlight beams".
+        float bx = dx, by = dy, bz = 0;
+        {
+            float sx = 0, sy = 0, sz = 0;
+            for (const auto& p : q) sx += p.fx, sy += p.fy, sz += p.fz;
+            const float h = std::sqrt(sx * sx + sy * sy);
+            if (h > 1e-3f) bx = sx / h, by = sy / h, bz = std::clamp(sz / h, -0.6f, 0.6f);
+        }
+        float wide = 0;  // half the spread of the lamps across the beam
+        for (const auto& p : q) wide = std::max(wide, std::abs((p.x - cx / n) * -by + (p.y - cy / n) * bx));
         const float reach = unitKind_[std::size_t(u.type)] == kUsmall ? 64.0f : unitKind_[std::size_t(u.type)] == kUmedium ? 80.0f : 92.0f;
-        cone(cx / n, cy / n, std::max(2.0f, cz / n), reach, dx, dy, 0.42f, kHead, 0.85f * k, 3);
+        cone(cx / n, cy / n, std::max(2.0f, cz / n), reach, bx, by, 0.42f, soft_ ? kHeadSoft : kHead, 0.85f * k, 3, wide, bz);
     }
     if (named("fx_light_tail", q))  // small red points, no light thrown on the ground (owner 2026-11-14)
         for (const auto& p : q) flare(p.x, p.y, p.z, 3.5f * p.size, kTail, 0.8f * std::max(k, 0.3f), kPull);
@@ -386,11 +509,14 @@ void SceneLights::addModelUnit(const game::World& w, int s, int i, float facing,
             pool(p.x + std::cos(sw) * 10, p.y + std::sin(sw) * 8, p.z, 46, kAmber, 0.22f * b * k, 0.8f);
         }
     }
-    if (u.state == game::UnitState::Harvesting && named("fx_light_work", q)) {
+    const float wk = (t_.bin.units[u.type].specialBehavior == game::behaviour::kHarvester)
+                         ? workLampLevel(s, i, u.state == game::UnitState::Harvesting, time)
+                         : (u.state == game::UnitState::Harvesting ? 1.0f : 0.0f);
+    if (wk > 0.001f && named("fx_light_work", q)) {
         // Work lamps: the lit lamp on the model, its light thrown on the ground ahead where the spice is cut.
         for (const auto& p : q) {
-            flare(p.x, p.y, p.z, 4.0f * p.size, kAmber, 0.8f * std::max(k, 0.3f), kPull);
-            pool(p.x + dx * 18, p.y + dy * 18, std::max(4.0f, p.z), 58, kAmber, 0.55f * k, 1.5f);
+            flare(p.x, p.y, p.z, 4.0f * p.size, kAmber, 0.8f * std::max(k, 0.3f) * wk, kPull);
+            pool(p.x + dx * 18, p.y + dy * 18, std::max(4.0f, p.z), 58, kAmber, 0.55f * k * wk, 1.5f);
         }
     }
     if (flyer) {
@@ -760,12 +886,43 @@ void SceneLights::addBuilding(const game::World& w, int s, int i, float k, doubl
     }
 }
 
-void SceneLights::draw2D(const Camera& cam, int viewW, int viewH) {
+void SceneLights::screenRects2D(const Camera& cam, int viewW, int viewH, bool air, std::vector<SDL_FRect>& out) const {
+    const float zm = cam.zoom, ox = std::round(cam.x * zm), oy = std::round(cam.y * zm);
+    auto add = [&](float x0, float y0, float x1, float y1) {
+        if (x1 <= 0 || y1 <= 0 || x0 >= float(viewW) || y0 >= float(viewH)) return;
+        out.push_back(SDL_FRect{x0, y0, x1 - x0, y1 - y0});
+    };
+    for (const Lamp& l : lamps_) {  // (the geometry of draw2D)
+        if (l.air != air) continue;
+        const float sx = l.x * zm - ox, sy = l.y * zm - oy, R = l.reach * zm;
+        if (l.kind == Lamp::Pool) {
+            const float h = R * 0.5f, hv = h * 0.86f;
+            add(sx - h, sy - hv, sx + h, sy + hv);
+        } else {
+            const bool soft = l.soft && coneSoftTex_;
+            const float w = R * std::tan(soft ? l.spread * 1.5f : l.spread), nx = -l.dirY, ny = l.dirX;
+            const float ay = soft ? sy - l.z * zm * 0.5f : sy;
+            const float px[4] = {sx - nx * w, sx + l.dirX * R - nx * w, sx + l.dirX * R + nx * w, sx + nx * w};
+            const float py[4] = {ay - ny * w, sy + l.dirY * R - ny * w, sy + l.dirY * R + ny * w, ay + ny * w};
+            add(*std::min_element(px, px + 4), *std::min_element(py, py + 4), *std::max_element(px, px + 4),
+                *std::max_element(py, py + 4));
+        }
+    }
+    for (const Flare& f : flares_) {
+        if (f.air != air) continue;
+        const float s = std::max(2.5f, f.size * zm), sx = f.x * zm - ox, sy = (f.y - f.z) * zm - oy;
+        add(sx - s, sy - s, sx + s, sy + s);
+    }
+}
+
+void SceneLights::draw2D(const Camera& cam, int viewW, int viewH, Which which) {
     if (!r_ || (lamps_.empty() && flares_.empty())) return;
     const float zm = cam.zoom, ox = std::round(cam.x * zm), oy = std::round(cam.y * zm);
     vPool_.clear();
     vCone_.clear();
     vConeAdd_.clear();
+    vConeSoft_.clear();
+    vConeSoftAdd_.clear();
     vFlare_.clear();
     // As the Modern effects' light glows (premultiplied x 1.6). The Light blend multiplies what is
     // drawn (dst * (1 + c)), which the time of day already darkened by the grade: a lamp lights the
@@ -778,6 +935,7 @@ void SceneLights::draw2D(const Camera& cam, int viewW, int viewH) {
         for (int k : order) v.push_back(SDL_Vertex{p[k], c, uv[k]});
     };
     for (const Lamp& l : lamps_) {
+        if (which != All && l.air != (which == Air)) continue;
         // Cones: a white beam on orange sand at dusk came out orange (dst x (1 + c) clips red first), so
         // a beam multiplies less and adds a faint veil of its own colour (ADD, not divided by the grade):
         // it reads as warm white light on any ground (owner 2026-11-14).
@@ -794,6 +952,20 @@ void SceneLights::draw2D(const Camera& cam, int viewW, int viewH) {
             const float h = R * 0.5f, hv = h * 0.86f;  // a little flattened: light lying on the ground
             const SDL_FPoint p[4] = {{sx - h, sy - hv}, {sx + h, sy - hv}, {sx + h, sy + hv}, {sx - h, sy + hv}};
             for (int k = 0; k < passes; ++k) quad(vPool_, p, c);
+        } else if (l.soft && coneSoftTex_) {
+            // Soft beam: from the lamps themselves (lifted half their height on screen: the beam leaves the lamps and
+            // reaches the ground further out), as wide as its smooth falloff reaches; the ADD veil is the beam's light
+            // in the dusty air - stronger than the hard cone's, it is most of what shows on dark ground.
+            const float w = R * std::tan(l.spread * 1.5f);
+            const float fx = l.dirX, fy = l.dirY, nx = -fy, ny = fx;
+            const float ay = sy - l.z * zm * 0.5f;
+            const SDL_FPoint p[4] = {{sx - nx * w, ay - ny * w},
+                                     {sx + fx * R - nx * w, sy + fy * R - ny * w},
+                                     {sx + fx * R + nx * w, sy + fy * R + ny * w},
+                                     {sx + nx * w, ay + ny * w}};
+            for (int k = 0; k < passes; ++k) quad(vConeSoft_, p, c);
+            const float va = std::min(1.0f, l.a) * 0.36f;
+            quad(vConeSoftAdd_, p, SDL_FColor{l.r * va, l.g * va, l.b * va, 1});
         } else {
             const float w = R * std::tan(l.spread);
             const float fx = l.dirX, fy = l.dirY, nx = -fy, ny = fx;
@@ -807,6 +979,7 @@ void SceneLights::draw2D(const Camera& cam, int viewW, int viewH) {
         }
     }
     for (const Flare& f : flares_) {
+        if (which != All && f.air != (which == Air)) continue;
         const float s = std::max(2.5f, f.size * zm);
         const float sx = f.x * zm - ox, sy = (f.y - f.z) * zm - oy;
         if (sx < -s || sy < -s || sx > viewW + s || sy > viewH + s) continue;
@@ -824,6 +997,14 @@ void SceneLights::draw2D(const Camera& cam, int viewW, int viewH) {
         SDL_SetTextureBlendMode(coneTex_, SDL_BLENDMODE_ADD);
         SDL_RenderGeometry(r_, coneTex_, vConeAdd_.data(), int(vConeAdd_.size()), nullptr, 0);
         SDL_SetTextureBlendMode(coneTex_, bm);
+    }
+    if (!vConeSoft_.empty()) SDL_RenderGeometry(r_, coneSoftTex_, vConeSoft_.data(), int(vConeSoft_.size()), nullptr, 0);
+    if (!vConeSoftAdd_.empty()) {
+        SDL_BlendMode bm = SDL_BLENDMODE_ADD;
+        SDL_GetTextureBlendMode(coneSoftTex_, &bm);
+        SDL_SetTextureBlendMode(coneSoftTex_, SDL_BLENDMODE_ADD);
+        SDL_RenderGeometry(r_, coneSoftTex_, vConeSoftAdd_.data(), int(vConeSoftAdd_.size()), nullptr, 0);
+        SDL_SetTextureBlendMode(coneSoftTex_, bm);
     }
     if (!vFlare_.empty()) SDL_RenderGeometry(r_, flareTex_, vFlare_.data(), int(vFlare_.size()), nullptr, 0);
 }

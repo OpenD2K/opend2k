@@ -1,4 +1,5 @@
 #include "platform/cheat_menu.hpp"
+#include "platform/pointer.hpp"
 
 #include "platform/ui.hpp"
 #include "render/sprites.hpp"
@@ -722,7 +723,7 @@ void CheatMenu::drawHint(Ui& ui, float x, float y) const {
     // Size from the current target: the window (Enhanced / 3D) or the game-resolution frame
     // (Original, drawn into a 640x400-class texture and scaled up: about 10 px there).
     int ow = 0, oh = 0;
-    SDL_GetCurrentRenderOutputSize(ui.renderer(), &ow, &oh);
+    d2k::platform::currentRenderOutputSize(ui.renderer(), &ow, &oh);
     SDL_Rect vp{0, 0, ow, oh};
     SDL_GetRenderViewport(ui.renderer(), &vp);
     const float s = ow <= 1024 ? 0.8f : Ui::bodyScaleFor(ow, oh), h = ui.textHeight(s);

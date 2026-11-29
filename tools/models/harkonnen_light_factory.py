@@ -62,7 +62,8 @@ def build(damaged=False):
     a3, b3 = (a[0], a[1], 2.0), (b[0], b[1], 2.0)
     main.append(K.house(K.hoop("arch_house", a3, b3, 0.38, 0.62, 11.3, "HOUSE", 14, (72.0, 108.0), 24.0 / 11.0), 0.22))
     for i, t in enumerate((0.07, 0.93)):
-        main.append(K.hoop(f"arch_rim{i}", a3, b3, t - 0.07, t + 0.07, 11.4, "white", 14, (0.0, 180.0), 24.0 / 11.0))
+        # the rim at t = 0 / 1 lies in the vault's own end plane: leave that end open (a cap there z-fights with the vault's)
+        main.append(K.hoop(f"arch_rim{i}", a3, b3, t - 0.07, t + 0.07, 11.4, "white", 14, (0.0, 180.0), 24.0 / 11.0, caps=(i == 1, i == 0)))
     # ball tanks at the north-west, the drum with a house cap at the south, the pale ramp at the south-west
     for i, (p, r) in enumerate((((-35.0, 47.0), 4.6), ((-30.0, 38.0), 4.4), ((-40.0, 31.0), 4.2))):
         main.append(K.cyl(f"ball{i}_foot", p, 2.6, 0.0, 3.0, "stone_dk", 10))

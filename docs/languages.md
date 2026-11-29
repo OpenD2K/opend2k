@@ -18,7 +18,14 @@ disc in `src/formats/ps1_sound.*` (docs/ps1-assets.md "Speech slots → PC sampl
 | Français / Deutsch / Español | `Text{Fre,Ger,Spa}.UIB`, `FONT{..}.FNT`, `FONTCOL{..}.FNT`, `bin/FONT{..}.BIN` | `ui_{FRE,GER,SPA}.r16` | `GAMESFX{Fre,Ger,Spa}/` (AUDs and its `SOUND.RS`) | `*_{F,G,S}.VQA` (else English) |
 | Русский (перевод) | translation folder: `Ui_data/Text.uib` (CP1251), `font.fnt`, `fontcol.fnt`, `Bin/Font.bin` | `UI_RUS.R16` (in the Gruntmods data) | translation `GAMESFX/*.AUD` ("Stream" dub) | translation `MOVIES/*_E.vqa` (Russian dub) |
 | Русский (PS1) | as Русский (перевод) (English without the folder) | `UI_RUS.R16` | the Russian PS1 disc's speech banks | the Russian PS1 disc's STR movies first |
-| Русский (AI) | as Русский (перевод) (+ the text fixes) | `UI_RUS.R16` | OpenD2K's AI voice set `<pref>/Voices/ru-ai/GAMESFX/*.AUD` (optional download), else English | as Русский (перевод) |
+| Русский (AI) | as Русский (перевод) (+ the text fixes), or OpenD2K's own text (`text_ru.tsv`, below) | `UI_RUS.R16` | OpenD2K's AI voice set `<pref>/Voices/ru-ai/GAMESFX/*.AUD` (optional download), else English | as Русский (перевод) |
+
+**The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
+announcer and unit replies in `campaigns/emperor/voice/` (English) and `campaigns/emperor/voice/ru/` (Russian, same
+file names). `SoundBank` takes the Russian file first when the resolved speech language is one of the Russian ones
+(`lang::isRussian(activeLanguage().sel.voices)`: Русский (перевод), Русский (AI), Русский (PS1), also through the
+Advanced voices override), file by file, so a missing Russian line stays English. French / German / Spanish speech
+hears the English Emperor.
 
 This mirrors the community patch (`ref/dune2000-sp-patches/src/multi-language.c`, `InitLanguage`:
 dune2000.ini `[Options] Language=Eng|Fre|Ger|Spa|Rus` picks `text%s.uib`, `font%s.fnt`, `FontCol%s.fnt`,
@@ -54,9 +61,66 @@ position, and only when both files repeat them equally often.
 
 **Text fixes.** `artpacks/lang/ru-fixes/Text.uib` (gitignored; built by `tools/ru_text_fixes.py`) corrects the
 Fargus text and fills in the missing keys. It is applied by key over the Fargus table before the merge.
-Setting: *Russian text: Fargus / Fargus + fixes* (`russianTextFixes`, default on; `--ru-text fargus|fixes`), for every
-Russian entry (перевод, PS1, AI).
-Review and glossary: docs/russian-translation-review.md.
+Setting: *Russian text: Fargus / Fargus + fixes / OpenD2K* (`russianText=fargus|fixes|opend2k`, default `fixes`; the
+old `russianTextFixes=0` reads as `fargus`; `--ru-text fargus|fixes|opend2k`), for every Russian entry (перевод, PS1,
+AI). Without a Fargus text folder the text is always OpenD2K's (when found); OpenD2K chosen but not found falls back
+to Fargus + fixes.
+Review and glossary of the fixes: docs/russian-translation-review.md.
+
+### OpenD2K Russian text (0.0.4, phase 1)
+OpenD2K's own Russian text (ROADMAP "0.0.4: our own Russian text"), so that Русский (AI) works without anyone's
+Fargus files. Draft for the owner's review.
+
+**Files** (in git; keys and Russian values only, never English game text, never Fargus text):
+- `assets/lang/ru/glossary.tsv`: the fixed term list (houses, units, buildings, spice, game terms) with a note per
+  term: `term<TAB>Russian<TAB>note`. Every translation uses these terms.
+- `assets/lang/ru/text_ru.tsv`: the Text.UIB values. UTF-8, `key<TAB>value`, `#` comment lines. A plain `key` replaces
+  every occurrence of the key in the English Text.UIB, `key#n` only the n-th one (1-based: `CreditEntry#12`, the two
+  different `ServerBannedYou` / `NoNameEntered` / `DialModem` lines). `¬` is the game's line break; `%s` / `%d` and
+  leading spaces (suffixes such as `PlayerLeft` that follow a player name) are kept.
+
+**Rules.**
+- Written from the English game text only (our loaders over `UI_DATA/Text.UIB`), never from the Fargus text or the
+  ru-fixes overlay.
+- Short strings (menus, unit / building / house names, status and mission messages, options, ranks, map and music
+  titles, credits roles) are translated. Names in the credits stay as written.
+- Mission briefings and other long prose (the `*Text2` / `IG_*Text2` briefings, the `B_*` unit descriptions, the
+  Gruntmods campaign briefings) are not translated line by line: each becomes OUR OWN short Russian briefing (3-6
+  sentences) that states the situation and the goals. Phase 1 has three samples: `AM1Text2`, `HM3Text2`, `OM5Text2`
+  (+ their `IG_` copies shown in the battle); all other long texts stay English for now. The Westwood Online lobby
+  names (`Lob_14_*`), movie file names (`mve_*`), URLs and mission codes are never translated.
+- `tools/ru_overlap_check.py FARGUS_TEXT_UIB` is the only code that reads Fargus: it lists our lines that equal a
+  Fargus line, are similar to the same key's Fargus value (difflib ratio >= 0.85) or share a run of 4+ words with
+  any Fargus line, printing only our side (`--show-fargus` for the owner's own look). Flagged longer lines are
+  rewritten in our own words; lines of at most 3 words that are simply the standard term ("Отмена", "Боевой танк")
+  are accepted.
+
+**Loading.** `lang::Sources::ruOwnText` = `platform::findOwnRuText`: `<ru-ai voice folder>/text_ru.tsv` (the ru-ai
+download carries it), else `assets/lang/ru/text_ru.tsv` next to the executable / the app's Resources / up to 5
+parents / the working directory (development builds). `resolve()` sets `Resolved::ownTextTsv` (and no `textUib`);
+`loadGameText` builds the table as `lang::applyOwnText(English Text.UIB, parseOwnText(tsv), 1251)` (the English
+table's order, size and repeats kept, values converted to CP1251) and merges it like a translation (a mission's own
+TextUib gets only the keys equal to the English text). Availability: Russian text counts as present with either the
+Fargus text or `text_ru.tsv`.
+
+**Fonts.**
+- Enhanced / 3D: the game text that the modern UI draws with the embedded Play font (Cyrillic glyphs; CP1251 strings
+  are decoded by `TtfFont::decode`) shows in Russian without any Fargus file: menus, briefings, the in-game panel and
+  tooltips.
+- Graphics: Original draws everything with the game's bitmap fonts, and only the Fargus fonts have Cyrillic glyphs.
+  Without them `resolve()` gives English text when the language is applied in Graphics: Original
+  (`Selection::bitmapFontsOnly`; `languageKey` changes with the graphics setting only for a Russian text language, so
+  switching the look in the front end reloads the texts). With the Fargus folder present OpenD2K's text uses the
+  Fargus fonts and shows in Original too. A battle keeps its text when the look is switched in the battle: CP1251 text
+  drawn with a non-Cyrillic bitmap font is then transliterated to Latin letters (`render/text.cpp`,
+  `lang::bitmapFontsCyrillic`), never shown as Latin-1 accents. Our own Cyrillic bitmap font is a later step.
+- Known gap: some Enhanced screens take names from other files, not Text.UIB (the skirmish map list reads
+  MultiplayerMaps.ini), so they stay English.
+
+**Packaging.** `tools/release/package_artpack.sh` puts `assets/lang/ru/text_ru.tsv` into the `ru-ai-voices` extra
+(`text_ru.tsv` next to `GAMESFX/`), so the game finds it in `<pref>/Voices/ru-ai`; `audit_artpack.py --kind voices`
+allows it and rejects a value that looks English (3+ Latin words, no Cyrillic). The extra's description says
+"voices + OpenD2K's own Russian text". No pack is built or uploaded by this step.
 
 ### Русский (PS1)
 The Russian PS1 disc (`Settings::ps1Image`, data-folder page → *PS1 disc image…*, `--ps1`). It is
@@ -75,7 +139,7 @@ apply). The speech is OpenD2K's AI voice set: **Russian voices created with AI, 
 unofficial fan work (the wording used in the pack README, Options and the CHANGELOG).
 
 **Download (0.0.3+, owner decision 2026-11-21).** The set is published as an optional extra of the art pack
-manifest: `ru-ai-voices`, `OpenD2K-ru-ai-voices-pack-<v>.zip` (251 `GAMESFX/*.AUD`, about 4 MB, CC BY-SA 4.0),
+manifest: `ru-ai-voices`, `OpenD2K-ru-ai-voices-pack-<v>.zip` (251 `GAMESFX/*.AUD`, about 4 MB, CC BY-NC-SA 4.0 from 0.0.4; CC BY-SA 4.0 in 0.0.3),
 built by `tools/release/package_artpack.sh` from the owner's generated set (`--voices DIR`, default
 `<pref>/Voices/ru-ai`; only `GAMESFX/*.AUD` is copied) and audited with `audit_artpack.py --kind voices`. Its
 manifest entry has `"install": "ai-voices"`, so the game unpacks it into `defaultAiVoicesDir()` =
@@ -85,7 +149,8 @@ shows its description. A folder there that the download did not write (a set gen
 `installed.ini`) is never replaced (the download refuses, `--artpack-install` skips it). With `aiVoicesDir` set in
 settings.ini the download still goes to the default folder.
 
-**Text: voices only.** The pack carries no text. The Russian text is the translation folder's (Fargus) text, and
+**Text: voices only (0.0.3).** The 0.0.3 pack carries no text; from 0.0.4 it also carries OpenD2K's own Russian
+text (`text_ru.tsv`, "OpenD2K Russian text" above). The Russian text is the translation folder's (Fargus) text, and
 our `artpacks/lang/ru-fixes` overlay is built *on top of* it (`tools/ru_text_fixes.py` reads the Fargus Text.uib:
 `text_ru.tsv` = 368 keys that differ from Fargus, 86 of them automatic edits of Fargus lines; `manual_ru.tsv` =
 285 hand-written lines; the bitmap fonts with Cyrillic glyphs exist only in the Fargus folder). So no complete
@@ -100,7 +165,8 @@ generated locally into the same folder is used the same way.
   `preview/` and `work/` are ignored.
 - **Availability:** offered only when that folder has AUDs. Without it the entry is dimmed on the Original
   Language page and left out of the Enhanced row; its hint says "no AI voices: download them in Options > Art
-  pack". With the voices but no translation folder it plays the voices with English text.
+  pack". With the voices but no translation folder the text is OpenD2K's own `text_ru.tsv` (Enhanced / 3D; English in
+  Graphics: Original), or English when no `text_ru.tsv` is found.
 - **Missing lines** (the Gruntmods `S01..S18` and new-unit voices, anything not generated) play the original
   English files, never the Stream dub or the PS1 disc. Silent files are skipped as for the Stream dub.
   SFX (`SOUND.RS`) stay the game's own.
@@ -138,8 +204,8 @@ The strings we write ourselves go through `lang::toCodepage(utf8, cp)`:
 
 ## Settings and UI
 `settings.ini`: `language=en|fr|de|es|ru-ps1|ru-pc|ru-ai`, the Advanced overrides
-`languageText` / `languageVoices` / `languageMovies` (empty = follow `language`), `translationDir` and
-`aiVoicesDir` (empty = `<pref path>/Voices/ru-ai`).
+`languageText` / `languageVoices` / `languageMovies` (empty = follow `language`), `translationDir`,
+`aiVoicesDir` (empty = `<pref path>/Voices/ru-ai`) and `russianText=fargus|fixes|opend2k`.
 - **Enhanced Options:** a *Language* row offers every language with at least one part available. Below
   it, the Advanced rows *Text | Voices* and *Cutscenes*, plus a hint when the pick lacks something
   ("needs the Russian PS1 disc image"). The row shows "Русский (AI)" (the full name does not fit).
@@ -157,6 +223,8 @@ The strings we write ourselves go through `lang::toCodepage(utf8, cp)`:
 ## Gaps
 - Our own rows on the Original (bitmap-font) pages are English in every language.
 - The 96 Gruntmods-only keys stay English in Russian without the text fixes overlay.
+- OpenD2K's Russian text (phase 1): the unit descriptions and all briefings except three samples stay English; no
+  Cyrillic bitmap font of our own yet (Graphics: Original shows English without the Fargus fonts).
 - The Stream dub's `*_MAP*` and `*_PRMRY` files are silent placeholders, so Russian (PS1) plays silence for
   the campaign-map lines (docs/russian-translation-review.md, open points).
 - French, German and Spanish cutscenes need the Gruntmods cutscene installer for that language (data

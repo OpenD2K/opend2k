@@ -37,4 +37,12 @@ RoundTripReport saveRoundTrip(const WorldFactory& make, int preTicks, int postTi
 // nearest enemy, builds units/buildings and places them, buys from the starport.
 void scriptedOrders(World& w, int side, std::uint32_t step);
 
+// The same for a skirmish / multiplayer start (only an MCV and starting units): the MCV deploys
+// first (moved a little where it cannot), then scriptedOrders builds, produces and attacks.
+void mpScriptedOrders(World& w, int side, std::uint32_t step);
+// A second player commanding the same side (co-op shared command): other orders than
+// scriptedOrders - moves every other ground unit and keeps a unit queued, at other ticks.
+void coopPartnerOrders(World& w, int side, std::uint32_t step);
+// (Co-op own base: player 2 plays its own side with mpScriptedOrders - MCV first.)
+
 }  // namespace d2k::game

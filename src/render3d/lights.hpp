@@ -67,12 +67,25 @@ struct PointLightsU {
     float grade[4];
     float dustColor[4];
     // Screen-space ambient occlusion (render3d/ssao.*, docs/3d-mode.md "Ambient occlusion"): xy = 1 / the scene
-    // target's size (a fragment's pixel position -> the occlusion texture's uv), z = strength (0 = off: not sampled).
+    // target's size (a fragment's pixel position -> the occlusion texture's uv), z = strength (0 = off: not sampled),
+    // w = the 3D models' share of it on the sun's light (their creases darken on sunlit faces too; ssaoModelAt).
     float ssao[4];
     // Reimagined "World beyond the map" (docs/3d-mode.md "Shroud and the map edge"; all 0 = off, the shroud as before):
     // x = 1 on, y = the land beyond the map's fixed fog darkness (it never depends on exploration), z = its vignette
     // (extra darkening far from the map), w = the share of the distance haze it fades into far from the map.
     float edge[4];
+    // Reimagined "Sand drift" (docs/3d-mode.md "Sand drift"; terrain3_fs only; all 0 = off): soft wind-driven sand
+    // skimming low over the open sand in passing gusts. drift: xy = the wind's unit direction (world x, z), z = the
+    // effect clock (real seconds, wrapped), w = strength (0 = off: not computed); driftColor: rgb = the airborne sand's
+    // albedo (the map's sand, paler), a = the gusts' overall activity (0..1, irregular in time).
+    float drift[4];
+    float driftColor[4];
+    // drift2: x = the ribbons' weight, y = the ground's own sand flowing (0 / 1 each; D2K_SAND_DRIFT_MODE), z, w unused.
+    float drift2[4];
+    // "Shroud look: Sandstorm" (docs/3d-mode.md "Sandstorm shroud"): x = 1 while the storm's pass covers the shroud this
+    // frame (render3d/shroud_haze3d.*) - the lit shaders then darken only the innermost part of the shroud's soft band
+    // (shroudLit: black under full shroud as ever) and the storm's edge covers the rest; 0 = the shroud as before.
+    float storm[4];
     PointLightsU() { clear(); }
     // No lights, the old light (colours 1).
     void clear() {
@@ -91,13 +104,13 @@ struct PointLightsU {
         info[1] = specular;
     }
 };
-static_assert(sizeof(PointLightsU) == 176, "PointLightsU layout");
+static_assert(sizeof(PointLightsU) == 240, "PointLightsU layout");
 
 // One light for the grid: what the shaders read + its footprint on the ground (a circle that holds every
 // point the light can reach, in world x / z).
 struct GridLight {
     float posRadius[4] = {};  // x, height, z, radius
-    float color[4] = {};      // rgb * intensity
+    float color[4] = {};      // rgb * intensity, w = 1: a soft headlight beam (the shaders' smooth spot falloff)
     float spot[4] = {0, 0, 0, -2};
     float bx = 0, bz = 0, br = 0;  // ground footprint (circle)
 

@@ -1,4 +1,5 @@
 #include "render/minimap.hpp"
+#include "render/side_colour.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -28,7 +29,7 @@ Minimap::~Minimap() {
     if (tex_) SDL_DestroyTexture(tex_);
 }
 
-void Minimap::rebuild(const game::World& w, int side) {
+void Minimap::rebuild(const game::World& w, int side, bool blank) {
     if (!tex_ || w_ != w.width() || h_ != w.height()) {
         if (tex_) SDL_DestroyTexture(tex_);
         w_ = w.width();
@@ -37,6 +38,11 @@ void Minimap::rebuild(const game::World& w, int side) {
         SDL_SetTextureScaleMode(tex_, SDL_SCALEMODE_NEAREST);
     }
     std::vector<formats::Rgba> px(static_cast<std::size_t>(w_) * h_);
+    if (blank) {  // Minimap without radar: Navigate - nothing revealed (the PS1 radar area without a radar)
+        std::fill(px.begin(), px.end(), 0xFF000000u);
+        SDL_UpdateTexture(tex_, nullptr, px.data(), w_ * 4);
+        return;
+    }
     for (int y = 0; y < h_; ++y)
         for (int x = 0; x < w_; ++x) {
             const int t = w.cell(x, y).tile & 0x0FFF;
@@ -45,8 +51,8 @@ void Minimap::rebuild(const game::World& w, int side) {
                 : t < static_cast<int>(tileColour_.size()) ? tileColour_[t] : 0xFF000000u;
         }
     auto sideColour = [&](int s) {
-        int house = s >= 0 && s < int(w.sides().size()) ? w.sides()[s].house : 0;
-        if (house < 0 || house >= formats::kHouseCount) house = 0;
+        int house = ::d2k::render::sideColour(w, s);
+        if (house < 0 || house >= formats::kColourRows) house = 0;
         return colours_[house][8];  // FUN_00461fb0: COLOURS.BIN shade 8
     };
     // Buildings: every unshrouded cell the building's flags mark (the original's cell owner).
@@ -119,8 +125,11 @@ void Minimap::draw(const SDL_FRect& area, const Camera& cam, int viewW, int view
     }
     SDL_FRect view{std::round(dx_ + cam.x * k), std::round(dy_ + cam.y * k), std::round(viewW / cam.zoom * k),
                    std::round(viewH / cam.zoom * k)};
-    view.w = std::min(view.w, mw);
-    view.h = std::min(view.h, mh);
+    {  // (the view may reach past the map: draw the part over the map)
+        const float x0 = std::clamp(view.x, dx_, dx_ + mw), y0 = std::clamp(view.y, dy_, dy_ + mh);
+        const float x1 = std::clamp(view.x + view.w, dx_, dx_ + mw), y1 = std::clamp(view.y + view.h, dy_, dy_ + mh);
+        view = {x0, y0, std::min(x1 - x0, mw), std::min(y1 - y0, mh)};
+    }
     SDL_RenderRect(r_, &view);
 }
 

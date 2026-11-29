@@ -1,5 +1,7 @@
 #include "render/effects.hpp"
+#include "render/cloak.hpp"
 
+#include "render/death_hand_flight.hpp"
 #include "render/effects_internal.hpp"
 
 #include "render/map_renderer.hpp"
@@ -90,9 +92,12 @@ void Effects::reset() {
     for (auto& side : units_)
         for (UnitVisual& v : side) v.trail = 0, v.pend = false, v.angleSet = false;
     lights_.clear();
+    tails_.clear();
     beams_.clear();
     sonic_.clear();
     wrecks_.clear();
+    hulks_.clear();
+    hulkFlashes_.clear();
     fires_.clear();
     burns_.clear();
     vents_.clear();
@@ -442,19 +447,19 @@ void Effects::setHouseColours(const formats::HouseColours& c) {
         auto ch = [&](float v) { return std::clamp(int((grey + (v - grey) * k) * lift + 0.5f), 0, 255); };
         return rgba(ch(r), ch(g), ch(b), 255);
     };
-    for (int h = 0; h < formats::kHouseCount; ++h) {
+    for (int h = 0; h < formats::kColourRows; ++h) {
         gasBody_[h] = vivid(c[h][9], 1.5f, 1.05f);
         gasGlow_[h] = vivid(c[h][13], 1.4f, 1.08f);
     }
 }
 
 std::uint32_t Effects::gasBody(int house) const {
-    if (house >= 0 && house < formats::kHouseCount && gasBody_[house]) return gasBody_[house];
+    if (house >= 0 && house < formats::kColourRows && gasBody_[house]) return gasBody_[house];
     return rgba(90, 175, 120, 255);  // Ordos green when unknown
 }
 
 std::uint32_t Effects::gasGlow(int house) const {
-    if (house >= 0 && house < formats::kHouseCount && gasGlow_[house]) return gasGlow_[house];
+    if (house >= 0 && house < formats::kColourRows && gasGlow_[house]) return gasGlow_[house];
     return rgba(185, 245, 205, 255);
 }
 
@@ -630,6 +635,10 @@ void Effects::emitContinuous(const game::World& w, const TileAtlas& atlas, float
             v.moving = dist > 0.02f;
             const bool setOff = v.moving && v.still > 0.6f;  // after standing a while
             v.still = v.moving ? 0.0f : v.still + dt;
+            if (cloakedFrom(u, w.viewSide())) {  // invisible to us: no tread marks, no dust (the trail ends)
+                v.trail = 0, v.pend = false, v.angleSet = false;
+                continue;
+            }
             const bool wheels = wheeled_[u.type] != 0;
             // Track marks: a trail node every 4 px driven or ~7 degrees turned (on the spot too: a scuffed
             // ring), near the view; on rock / concrete the trail ends and starts afresh on the next sand.
@@ -997,10 +1006,12 @@ void Effects::updateWrecks(const game::World& w, const TileAtlas& atlas, float d
             continue;
         }
         const float cx = (k.x0 + k.x1) * 0.5f, cy = (k.y0 + k.y1) * 0.5f;
-        if (k.present && !k.lite && e < 1.8f && !shrouded(cx, cy)) {  // the fire inside lights the surroundings
+        // (Not only while the record is still in the world: the original frees it on the last death tick, ~1.5 s in, and
+        // cutting the glow there popped the whole footprint's surroundings in one frame. It fades out on its own.)
+        if (!k.lite && e < 1.8f && !shrouded(cx, cy)) {  // the fire inside lights the surroundings
             const float R = std::max(k.x1 - k.x0, k.y1 - k.y0) * 0.5f;
             const float fl = 0.8f + 0.2f * std::sin(time_ * 27 + float(k.seed & 31));
-            lights_.push_back({cx, cy - k.artH * 0.2f, R * 3 + 50, rgba(255, 130, 50, int(75 * fl * (1 - e / 1.8f)))});
+            lights_.push_back({cx, cy - k.artH * 0.2f, R * 3 + 50, rgba(255, 130, 50, int(75 * fl * (1 - e / 1.8f))), 0, false, true});
         }
         if (e > k.last) runWreck(k, k.last, e, w, atlas, cam, viewW, viewH, inView(cx, cy) && !shrouded(cx, cy));
         k.last = std::max(k.last, e);
@@ -1061,7 +1072,7 @@ void Effects::updateWrecks(const game::World& w, const TileAtlas& atlas, float d
                 if (f.smoke <= 0.3f) note(FxEvent::Smoke, w, q.x, q.y, q.z, 0.6f);  // (a burning wreck: their column)
             }
         }
-        lights_.push_back({f.x, f.y - 4, 50 * sz + 14, rgba(255, 120, 40, int(66 * k * (0.8f + 0.2f * std::sin(time_ * 19 + f.x)))), 4});
+        lights_.push_back({f.x, f.y - 4, 50 * sz + 14, rgba(255, 120, 40, int(66 * k * (0.8f + 0.2f * std::sin(time_ * 19 + f.x)))), 4, false, true});
     }
 }
 
@@ -1456,12 +1467,17 @@ void Effects::drawMarks(const Camera& cam) {
     flush(vAdd_, Blend::Add, atlasTex_);
 }
 
-bool Effects::collapseLook(int side, int index, CollapseLook& out) const {
+bool Effects::collapseLook(int side, int index, CollapseLook& out, float minAge) const {
     const Wreck* k = nullptr;
     for (const auto& o : wrecks_)
         if (o.present && o.side == side && o.index == index) k = &o;
     if (!k) return false;
-    const float e = std::max(0.0f, time_ - k->start);
+    // (minAge: the age by the building's own death timer. The effect clock can fall behind the ticks - a frame hitch longer
+    // than its 0.25 s step cap at 60 ticks/s - and the collapse then was unfinished when the original freed the building.)
+    // D2K_BUILDING_DEATH_FADE=0 (A/B check): the old collapse timeline (pieces stop at 88..97 %, base art stays whole).
+    static const bool off2d = [] { const char* v = std::getenv("D2K_BUILDING_DEATH_FADE"); return v && *v == '0'; }();
+    const float ee = std::max(0.0f, time_ - k->start);
+    const float e = off2d ? ee : std::max(ee, minAge);
     const int n = std::clamp(int(k->artW / 22) + 1, 2, 7);
     out.pieces = n;
     float sum = 0;
@@ -1471,15 +1487,19 @@ bool Effects::collapseLook(int side, int index, CollapseLook& out) const {
         p.u1 = float(i + 1) / float(n);
         const float off = n > 1 ? (float(i) - float(n - 1) * 0.5f) / (float(n - 1) * 0.5f) : 0;  // -1 .. 1
         const float h = hashf(k->seed, 700 + i);
-        const float delay = 0.1f + 0.25f * h + 0.12f * std::abs(off);  // the middle goes first
-        const float local = std::clamp((e - delay) / 1.15f, 0.0f, 1.0f);
-        p.sink = std::min(0.97f, local * local * (0.88f + 0.12f * h));
+        const float delay = off2d ? 0.1f + 0.25f * h + 0.12f * std::abs(off) : 0.08f + 0.18f * h + 0.08f * std::abs(off);  // the middle goes first
+        const float local = std::clamp((e - delay) / (off2d ? 1.15f : 0.9f), 0.0f, 1.0f);
+        // Every piece ends fully sunk, well before the original frees the building on its last death tick (1.5 s):
+        // a sliver left at the base line (it used to stop at 88..100 %) popped out of the frame at the removal.
+        const float sunk = local * local * (0.88f + 0.12f * h);
+        p.sink = off2d ? std::min(0.97f, sunk) : sunk + (1.0f - sunk) * smooth01(0.7f, 1.0f, local);
         const float dir = off != 0 ? off : (h < 0.5f ? -1.0f : 1.0f);
         p.lean = dir * (2 + 6 * k->big) * std::sqrt(local) * (0.6f + 0.4f * hashf(k->seed, 720 + i));
         sum += p.sink;
     }
     out.sink = sum / float(n);
     out.shade = 1 - 0.55f * smooth01(0, 1.3f, e);
+    out.fade = off2d ? 1.0f : 1 - smooth01(0.8f, 1.3f, e);  // what stays under the ruin (the base art, the shadow) is gone by the removal
     const float amp = (e < 0.15f ? 1.8f : 1.1f) * (1 - std::clamp(e / 1.6f, 0.0f, 1.0f)) * (0.7f + 0.8f * k->big);
     out.dx = amp * std::sin(time_ * 71 + float(k->seed & 63));
     out.dy = amp * 0.6f * std::sin(time_ * 53 + float((k->seed >> 6) & 63));
@@ -1679,6 +1699,55 @@ void Effects::smokeSources(std::vector<SmokeSource>& out) const {
         }
 }
 
+// Fades the lingering lights (Light::tail) in over kTailIn and, when one stops, out over kTailOut: an explosion's glow
+// and the lit ground under it used to end in one frame (the owner saw a jump when a building's death ended).
+void Effects::smoothLights(float dt, bool first) {
+    constexpr float kTailIn = 0.15f, kTailOut = 0.45f, kMatch = 6.0f;
+    (void)dt;
+    for (TailLight& t : tails_) t.hit = false;
+    const std::size_t n = lights_.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        Light& L = lights_[i];
+        if (!L.tail) continue;
+        TailLight* best = nullptr;
+        float bd = kMatch * kMatch;
+        for (TailLight& t : tails_) {
+            if (t.hit) continue;
+            const float dx = t.l.x - L.x, dy = t.l.y - L.y, d = dx * dx + dy * dy;
+            if (d <= bd && t.l.size * 1.6f >= L.size && L.size * 1.6f >= t.l.size) bd = d, best = &t;
+        }
+        if (!best) {
+            tails_.push_back({L, first ? time_ - 1 : time_, time_, true});
+            best = &tails_.back();
+        }
+        best->hit = true;
+        best->seen = time_;
+        const float k = std::clamp((time_ - best->born) / kTailIn, 0.0f, 1.0f);
+        const float ks = k * k * (3 - 2 * k);
+        const std::uint32_t a = std::uint32_t(float(L.c >> 24) * ks);
+        L.c = (L.c & 0x00FFFFFFu) | (a << 24);
+        best->l = L;
+    }
+    for (std::size_t i = 0; i < tails_.size();) {
+        TailLight& t = tails_[i];
+        if (t.hit) {
+            ++i;
+            continue;
+        }
+        const float u = (time_ - t.seen) / kTailOut;
+        if (u >= 1) {
+            tails_[i] = tails_.back();
+            tails_.pop_back();
+            continue;
+        }
+        Light g = t.l;
+        const float k = 1 - u;
+        g.c = (g.c & 0x00FFFFFFu) | (std::uint32_t(float(g.c >> 24) * k * k * (3 - 2 * k)) << 24);
+        lights_.push_back(g);
+        ++i;
+    }
+}
+
 void Effects::update(const game::World& w, const TileAtlas& atlas, float dt, const Camera& cam, int viewW, int viewH,
                      bool showShroud) {
     craterAtlas_ = &atlas;
@@ -1775,7 +1844,14 @@ void Effects::update(const game::World& w, const TileAtlas& atlas, float dt, con
             if (fresh) ss.done = false;  // explosions: true = drawn as a spice splash (no fireball glow)
             if (e.type < 0 || e.type >= int(exClass_.size())) continue;
             const ExClass c = exClass_[e.type];
-            const float x = float(e.posX) / 65536.0f, y = float(e.posY) / 65536.0f, z = float(e.posZ) / 65536.0f;
+            float x = float(e.posX) / 65536.0f, y = float(e.posY) / 65536.0f, z = float(e.posZ) / 65536.0f;
+            // 3D: the Death Hand's trail puffs follow its drawn arc (render/death_hand_flight.hpp).
+            if (c == ExClass::DhmTrail && cardTilt_ >= 0) deathHandTrailPoint(w, s, x, y, z, x, y, z);
+            // Vehicle hulks (render/effects_hulks.cpp): every new death flash on the ground, in view or not (a
+            // hulk is there when the view scrolls to it), not under the shroud.
+            if (hulksOn_ && fresh && c == ExClass::Whiten && z < 8 && !(e.flags & game::explosion_flags::kDrift) &&
+                !shrouded(x, y))
+                hulkFlashes_.emplace_back(x, y);
             if (!inView(x, y) || shrouded(x, y)) continue;
             const Wreck* wk = c == ExClass::Huge ? inWreck(x, y) : nullptr;
             const bool wreck = wk != nullptr;
@@ -1867,13 +1943,13 @@ void Effects::update(const game::World& w, const TileAtlas& atlas, float dt, con
                 const float fade = 1 - 0.7f * std::clamp(float(e.frame) / float(frames), 0.0f, 1.0f);
                 const float sc = e.type < int(exScale_.size()) ? exScale_[e.type] : 1.0f;
                 switch (c) {
-                case ExClass::Huge: lights_.push_back({x, y - z, 170 * sc, rgba(255, 130, 45, int(64 * flick * fade)), z, true}); break;
-                case ExClass::Big: lights_.push_back({x, y - z, 115 * sc, rgba(255, 130, 45, int(52 * flick * fade)), z, true}); break;
-                case ExClass::Medium: lights_.push_back({x, y - z, 66 * sc, rgba(255, 150, 60, int(48 * flick * fade)), z, true}); break;
-                case ExClass::Flame: lights_.push_back({x, y - z, 46, rgba(255, 140, 50, int(60 * flick)), z}); break;
+                case ExClass::Huge: lights_.push_back({x, y - z, 170 * sc, rgba(255, 130, 45, int(64 * flick * fade)), z, true, true}); break;
+                case ExClass::Big: lights_.push_back({x, y - z, 115 * sc, rgba(255, 130, 45, int(52 * flick * fade)), z, true, true}); break;
+                case ExClass::Medium: lights_.push_back({x, y - z, 66 * sc, rgba(255, 150, 60, int(48 * flick * fade)), z, true, true}); break;
+                case ExClass::Flame: lights_.push_back({x, y - z, 46, rgba(255, 140, 50, int(60 * flick)), z, false, true}); break;
                 case ExClass::Spark: lights_.push_back({x, y - z, 30, rgba(120, 255, 150, 90), z}); break;
-                case ExClass::Gas: lights_.push_back({x, y - z, 60, withAlpha(gasBody(side.house), int(40 * flick)), z}); break;
-                case ExClass::Plasma: lights_.push_back({x, y - z, 96, rgba(220, 100, 255, int(110 * flick)), z}); break;
+                case ExClass::Gas: lights_.push_back({x, y - z, 60, withAlpha(gasBody(side.house), int(40 * flick)), z, false, true}); break;
+                case ExClass::Plasma: lights_.push_back({x, y - z, 96, rgba(220, 100, 255, int(110 * flick)), z, false, true}); break;
                 default: break;
                 }
             }
@@ -2271,6 +2347,7 @@ void Effects::update(const game::World& w, const TileAtlas& atlas, float dt, con
             ss.lz = z;
         }
     }
+    updateHulks(w, dt);  // (render/effects_hulks.cpp)
     primed_ = true;
     // Sonic ribbons: age, fade out the ended ones, rebuild the strips.
     for (std::size_t i = 0; i < sonic_.size();) {
@@ -2324,6 +2401,7 @@ void Effects::update(const game::World& w, const TileAtlas& atlas, float dt, con
         ++i;
     }
     buildMarks();
+    smoothLights(dt, first);
 
     // Screen shake (decays; smooth pseudo-noise so it rumbles instead of jittering).
     if (dt > 0) trauma_ = std::max(0.0f, trauma_ - dt * 1.3f);

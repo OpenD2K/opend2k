@@ -40,8 +40,11 @@ struct MenuSound {
 struct CampaignAction {
     // LoadPage: the modern load page (Enhanced; Back returns to the territory map).
     // LoadSlot: Load.uil over the territory map picked `slot` (a battle or a campaign-map save).
-    enum Kind { None, MainMenu, LoadPage, LoadSlot, CustomMissions, Start, Credits } kind = None;
+    // EmperorCampaign: our Emperor button on the house-selection page (not original; pageFor).
+    // Error: a mission could not start; `message` says why (shown over the page, never silent).
+    enum Kind { None, MainMenu, LoadPage, LoadSlot, CustomMissions, Start, Credits, EmperorCampaign, Error } kind = None;
     GameStart start;
+    std::string message{};
     int slot = -1;
 };
 
@@ -106,6 +109,11 @@ private:
     CampaignAction run(const std::vector<std::string>& cmds);
     CampaignAction special(const std::string& menu, bool& handled);
     std::string pageFile(const std::string& menu) const;
+    // The page of a menu. HOUSESELECTION is a copy of HouseSel.uil with our "Emperor" button added
+    // (not original; no game file is touched - like the buttons OriginalMenus::page adds): cloned
+    // from Gruntmods' Mercenaries button and mirrored to the top left when the data has it, else
+    // built from the Cancel button with the stock but1 art. Command: JumpToMenu D2K_EMPEROR.
+    const formats::UilPage* pageFor(const std::string& menu);
     CampaignAction startPending();
 
     CampaignAction drawGlobe(const formats::UilPage& page);
@@ -133,6 +141,8 @@ private:
     std::string dataDir_;
 
     std::vector<std::string> stack_;
+    formats::UilPage houseSelPage_;  // HouseSel.uil + the Emperor button (pageFor)
+    bool houseSelBuilt_ = false;
     Movies* movies_ = nullptr;
     // The end commands of the MOVIE page now playing (run when the movie is over).
     std::vector<std::string> movieCommands_;

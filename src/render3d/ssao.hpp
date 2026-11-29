@@ -6,8 +6,10 @@
 // Per frame, before the scene pass: the renderer draws a half-size depth of the scene (terrain, rocks, models
 // through their depth-only pipelines from the camera) into depth(); compute() turns it into the share of the sky
 // each pixel sees (ssao_fs) and blurs that depth-aware (ssaoblur_fs) into result(). The lit shaders (terrain3_fs,
-// rock_fs, model_fs, model_pbr_fs) sample result() at their own pixel and scale their AMBIENT term by it - the
-// sun's light is untouched (lights_msl.hpp ssaoAt, PointLightsU::ssao).
+// rock_fs, model_fs, model_pbr_fs) sample result() at their own pixel and scale their AMBIENT term by it - on the
+// ground and rocks the sun's light is untouched (lights_msl.hpp ssaoAt, PointLightsU::ssao). The 3D models (0.0.4)
+// also take a small-scale crease term (the texture's green) and a share of both on the sun's light (ssaoModelAt,
+// PointLightsU::ssao[3]), so their shapes read on sunlit faces too.
 
 #include <SDL3/SDL.h>
 
@@ -37,6 +39,11 @@ public:
         float reach = 48;              // world px: how far (in space) an occluder still counts
         float strength = 4.5f;
         float bias = 0.16f;
+        // The crease term (green channel; read by the model shaders only): the same taps at a small scale - the
+        // creases between a model's parts, under a turret, between hull and tracks. creaseRadius 0 = none.
+        float creaseRadius = 5;
+        float creaseStrength = 3.0f;
+        float creaseReach = 10;
     };
     // After the depth pre-pass: the occlusion + its blur (two full-screen passes).
     void compute(SDL_GPUCommandBuffer* cmd, const Params& p);
@@ -51,7 +58,7 @@ private:
     SDL_GPUSampler* nearest_ = nullptr;
     SDL_GPUSampler* linear_ = nullptr;
     SDL_GPUTextureFormat depthFmt_ = SDL_GPU_TEXTUREFORMAT_INVALID;
-    SDL_GPUTextureFormat aoFmt_ = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+    SDL_GPUTextureFormat aoFmt_ = SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
     int w_ = 0, h_ = 0;
     bool failed_ = false;
 };

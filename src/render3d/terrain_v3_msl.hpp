@@ -608,6 +608,71 @@ float spiceRelH(float2 p, float2 wind) {
     const float m = vnoise(p / 3.6 + 13.0);
     return r * (0.35 + 0.65 * vnoise(p / 29.0 + 5.0)) + 1.1 * m * m;
 }
+)MSL" R"MSL(
+// Reimagined "Sand drift" (docs/3d-mode.md "Sand drift"; HLSL twin driftLayer / sandDrift): soft wind-driven sand
+// skimming low over the open sand. driftLayer = one layer of streamers: long thin ribbons along the wind -
+// streamlines `gap` px apart (n = the across-wind coordinate b / gap + a bend; bend = the shared slow bend + this
+// layer's own, both changing far more along the wind than across it, so the lines snake but never fold, loop or
+// cross) - each broken into its own long wisps that flow downwind at `speed` px/s (as = the along-wind coordinate
+// minus the travel) and change shape as the bend and the wisps slide past each other. width = a ribbon's half width
+// (px; never under ~1 screen px: px = world px per screen px). 0..1.
+float driftLayer(float as, float b, float bend, float t, float speed, float width, float gap, float px) {
+    const float n = b / gap + bend + hzNoise(float2((as + 0.5 * speed * t) / 47.0, b / 130.0) + 3.0) * 0.5;
+    const float id = floor(n);
+    const float c = abs(fract(n) - 0.5) * gap;                                   // px to the ribbon's centre line
+    const float h = hzHash(float2(id, 7.0));
+    const float w = max(width * (0.6 + 0.8 * h), px * 1.1);
+    const float lc = 1.0 - smoothstep(0.0, w, c);
+    const float seg = smoothstep(0.48, 0.82, hzNoise(float2(as / 130.0 + h * 37.0, id * 1.7)));
+    return lc * lc * seg * (0.55 + 0.45 * h);                                    // (a soft ribbon, no hard core)
+}
+// Ground mode: the point whose sand is seen at wpos while it flows - 2 px above the ground (parallax towards the eye),
+// carried downwind at 62 px/s.
+float2 driftFlowAt(constant PointLights& L, float3 wpos, float3 eye) {
+    const float3 v = normalize(eye - wpos);
+    return wpos.xz + v.xz / max(v.y, 0.25) * 2.0 - L.drift.xy * (62.0 * L.drift.z);
+}
+// The sand drift at the ground point wpos (gn = the mesh normal; eye = the camera; mask = the share of open sand
+// there, 0..1; px = world px per screen px). Gusts: patches of activity travelling with the wind faster than the
+// veils, rare (~11 % of the sand under one at a middling activity; driftColor.a = the overall activity, with long
+// lulls). In a gust, by mode (drift2):
+//   x ribbons - two layers of streamers, 1.5 and 4 px above the ground (seen with parallax), the low one thin and
+//     quick, the high one broader, softer and slower; faces into the wind feed the low ribbons, lee faces (behind a
+//     crest) the high ones (sand spilling over);
+//   y the ground's own sand - a thin broken veil (sheets, not lines) in which the ground's grain flows downwind
+//     (the caller re-samples the ground at driftFlowAt), strongest on windward faces / crests, weak in the lee. (A
+//     sprinkle of bright hopping grains was tried: at 1.5 px cells it twinkled like noise, and lined up; left out.)
+// Returns x = the ribbons' cover (alpha), y = the veil's opacity (z, w unused). 0 = none.
+float4 sandDrift(constant PointLights& L, float3 wpos, float3 gn, float3 eye, float mask, float px) {
+    if (L.drift.w <= 0.0 || mask <= 0.002 || px > 4.5) return float4(0.0);
+    const float2 wd = L.drift.xy, wp = float2(-wd.y, wd.x);
+    const float t = L.drift.z;
+    const float a0 = dot(wpos.xz, wd), b0 = dot(wpos.xz, wp);
+    const float gv = hzNoise(float2((a0 - 38.0 * t) / 560.0, (b0 + 3.0 * t) / 330.0) + 21.0);
+    const float act = L.driftColor.a;
+    const float gust = smoothstep(0.84 - 0.14 * act, 0.97 - 0.08 * act, gv) * mask * L.drift.w * (1.0 - smoothstep(2.0, 4.5, px));
+    if (gust <= 0.004) return float4(0.0);
+    const float3 v = normalize(eye - wpos);
+    const float2 pv = v.xz / max(v.y, 0.25);                                     // (parallax per px of height)
+    const float ww = saturate(dot(gn.xz, -wd) * 3.0), lee = saturate(dot(gn.xz, wd) * 3.0);
+    float rib = 0.0, veil = 0.0;
+    if (L.drift2.x > 0.0) {
+        const float bend = hzNoise(float2(a0 / 260.0, b0 / 160.0 + t * 0.05)) * 2.2 + hzNoise(float2((a0 - 60.0 * t) / 95.0, b0 / 140.0) + 9.0) * 1.1;
+        const float2 q1 = float2(a0 + dot(pv, wd) * 1.5, b0 + dot(pv, wp) * 1.5);
+        const float2 q2 = float2(a0 + dot(pv, wd) * 4.0, b0 + dot(pv, wp) * 4.0 + 37.0);
+        const float k1 = driftLayer(q1.x - 74.0 * t, q1.y, bend, t, 74.0, 2.8, 12.0, px) * (0.75 + 0.6 * ww);
+        const float k2 = driftLayer(q2.x - 52.0 * t, q2.y, bend * 0.8, t, 52.0, 8.0, 26.0, px) * (0.6 + 0.9 * lee);
+        rib = min(gust * (k1 * 1.25 + k2 * 0.75), 0.65) * L.drift2.x;
+    }
+    if (L.drift2.y > 0.0) {
+        const float2 qg = float2(a0 + dot(pv, wd) * 2.0, b0 + dot(pv, wp) * 2.0);
+        const float sh = smoothstep(0.38, 0.74, hzNoise(float2((qg.x - 46.0 * t) / 85.0, qg.y / 24.0) + 13.0)) *
+                         smoothstep(0.26, 0.68, hzNoise(float2((qg.x - 30.0 * t) / 40.0, qg.y / 52.0) + 4.0));
+        veil = min(gust * sh * (0.85 + 0.6 * ww) * (1.0 - 0.65 * lee), 0.9) * L.drift2.y;
+    }
+    return float4(rib, veil, 0.0, 0.0);
+}
+)MSL" R"MSL(
 
 fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], constant PointLights& pl [[buffer(1)]],
                             constant F3U& u3 [[buffer(2)]], const device uint4* plg [[buffer(3)]],
@@ -643,7 +708,7 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     // shroud, no edge fade). Black under full shroud: a whole SIMD group of such pixels leaves here
     // (the result is the same: the end multiplies by 1 - s; the others' derivatives stay intact).
     float s = 0.0;
-    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroud.sample(shroudSamp, p / mapSize).a;
+    if (u.fog2.w > 0.5 && u.fog2.w < 1.5) s = shroudLit(pl, shroud.sample(shroudSamp, p / mapSize).a);
     if (u.fog2.w > 2.5) s = shroudAt(pl, shroud, shroudSamp, p, mapSize);  // (beyond the map: the fixed fog level)
     if (u.fog2.w < 1.5) {
         const float2 ed = min(p, mapSize - p);
@@ -888,7 +953,7 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     // How much of this pixel is broken rock (its own light) rather than level ground.
     float reliefW = brokenSum / max(sum, 1e-4);
     // The rim: a pale line on whatever rock lies at the top edge of a face.
-    albedo = mix(albedo, u3.level[4].rgb * (0.92 + 0.16 * vnoise(p / 1.7 + 5.0)), rim * u3.shade.z * rockW * cliffM);
+    albedo = mix(albedo, u3.level[4].rgb * (0.92 + 0.16 * vnoise(p / 1.7 + 5.0)), rim * u3.shade.z * rockW * cliffM * (1.0 - u3.reim[0].x * u3.reim[3].z));  // (Reimagined sandstone: no pale line from the unsculpted guide - it floated off the carved rim as a dotted seam)
     // A soft contact shadow on the ground around the foot of raised rock.
     albedo *= 1.0 - u3.face.w * saturate((gb.g - g.g) * 5.0) * (1.0 - rockW);
     // Large-scale variation of the open ground (not of the broken rock, whose tones are the
@@ -997,6 +1062,29 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
             const float3 hv = normalize(u.sunDir.xyz + normalize(u.fog.xyz - in.wpos));
             rgb += pl.sunColor.rgb * (pow(max(dot(n, hv), 0.0), 18.0) * gloss * gloss * u3.photo[0].w * sm * visAll);
         }
+    }
+    rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
+    if (pl.drift.w > 0.0) {  // Reimagined: sand drift (docs/3d-mode.md "Sand drift"; 0 strength = off)
+        const float4 dr = sandDrift(pl, in.wpos, gn, u.fog.xyz, (1.0 - rockW) * (1.0 - cw) * (1.0 - spice), pxWorld);
+        // Lit as grains in the air: the sun from above (not the slope's), the sky, the ground's shadow.
+        const float3 lit = sunAmb(pl, u.light.x, u.light.y * max(u3.detailSun.y, 0.0) * visAll) * u3.detailSun.w;
+        if (dr.y > 0.0) {
+            // The ground's own sand flowing: its grain re-sampled where the flow comes from (two taps along the wind: a
+            // little motion smear), over the static ground, a touch lighter (grains in the air).
+            const float2 fq = driftFlowAt(pl, in.wpos, u.fog.xyz), fq2 = fq - pl.drift.xy * 3.0;
+            float dA;
+            if (reim && u3.photo[0].x > 0.5) {
+                const uint li = dunes > 0.5 ? 1u : 0u;
+                const float sc = 1.0 / u3.photo[2 + li].a;
+                const float3 c = (phAlb.sample(phSamp, fq * sc, li, gradient2d(dpx.xz * sc, dpy.xz * sc)).rgb +
+                                  phAlb.sample(phSamp, fq2 * sc, li, gradient2d(dpx.xz * sc, dpy.xz * sc)).rgb) * u3.photo[2 + li].rgb;
+                dA = 1.0 + (dot(c, float3(0.1495, 0.2935, 0.057)) - 1.0) * 2.6;
+            } else {
+                dA = 0.78 + 0.44 * (hzNoise(fq / 1.3) * 0.5 + hzNoise(fq2 / 1.3 + 5.0) * 0.5);
+            }
+            rgb *= mix(1.0, dA * 1.1, dr.y * mix(0.4, 1.0, sm));
+        }
+        if (dr.x > 0.0) rgb = mix(rgb, satur(pl, pl.driftColor.rgb) * lit, dr.x * mix(0.3, 1.0, sm));  // (faint in the shade)
     }
     rgb *= dustHaze(pl, in.wpos);  // Reimagined: drifting dust veils (0 strength = off)
     if (sk.y > 0.5) {

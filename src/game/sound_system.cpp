@@ -1,5 +1,6 @@
 #include "game/sound_system.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace d2k::game {
@@ -96,27 +97,79 @@ bool SoundSystem::pop(int& sample) {
     return false;
 }
 
-bool SoundSystem::queue(const SoundOutput& out, int sample, bool always, int throttle, int priority,
-                        std::uint32_t ticks) {
-    if (sample < 0) return false;
+const char* SoundSystem::resultName(Result r) {
+    switch (r) {
+        case Queued: return "queued";
+        case QueuedReplaced: return "queued: replaced the newest waiting warning";
+        case QueuedPending: return "queued: waits for a free slot";
+        case DroppedThrottle: return "dropped: repeat guard (throttle)";
+        case DroppedQueuesBusy: return "dropped: flag 0 and a queue is not empty";
+        case DroppedMoneyTick: return "dropped: money tick rule";
+        case DroppedPlaying: return "dropped: this line is playing";
+        case DroppedDuplicate: return "dropped: already waiting";
+        case DroppedFull: return "dropped: queue full (4 waiting)";
+        case DroppedInvalid: return "dropped: unknown sample";
+    }
+    return "?";
+}
+
+SoundSystem::Result SoundSystem::queueEx(const SoundOutput& out, int sample, bool always, int throttle, int priority,
+                                         std::uint32_t ticks) {
+    if (sample < 0) return DroppedInvalid;
     if (priority < 0 || priority > 1) priority = 0;  // DebugFatal "Error with SFX priority"
     if (throttle != 0) {
         std::uint32_t& last = lastPlayed_[sample];
-        if (last != 0 && ticks < static_cast<std::uint32_t>(throttle) + last) return false;
+        if (last != 0 && ticks < static_cast<std::uint32_t>(throttle) + last) return DroppedThrottle;
         last = ticks;
     }
     const bool talking = out.busy(0);
     if (!always) {
-        if (!queuesEmpty()) return false;
-        if (talking && (sample == moneyTick_ || out.sample(0) == moneyTick_)) return false;
-        return push(priority, sample);
+        if (!queuesEmpty()) return DroppedQueuesBusy;
+        if (talking && (sample == moneyTick_ || out.sample(0) == moneyTick_)) return DroppedMoneyTick;
+        return push(priority, sample) ? Queued : DroppedFull;
     }
-    if (talking && out.sample(0) == sample) return false;
-    if (contains(priority, sample)) return false;
-    return push(priority, sample);
+    if (talking && out.sample(0) == sample) return DroppedPlaying;
+    if (modern_) {
+        if (contains(0, sample) || contains(1, sample) || std::any_of(pending_.begin(), pending_.end(), [&](const Pending& p) { return p.sample == sample; }))
+            return DroppedDuplicate;
+        if (push(priority, sample)) return Queued;
+        if (classOf(sample) != LineClass::Essential) return DroppedFull;
+        if (replaceNewestWarning(priority)) {
+            push(priority, sample);
+            return QueuedReplaced;
+        }
+        if (static_cast<int>(pending_.size()) < kPendingMax) {
+            pending_.push_back({priority, sample});
+            return QueuedPending;
+        }
+        return DroppedFull;
+    }
+    if (contains(priority, sample)) return DroppedDuplicate;
+    return push(priority, sample) ? Queued : DroppedFull;
+}
+
+bool SoundSystem::replaceNewestWarning(int priority) {
+    Ring& r = q_[priority & 1];
+    // Walk from the newest waiting entry back to the oldest.
+    for (unsigned n = static_cast<unsigned>(queued(priority)); n > 0; --n) {
+        const unsigned idx = (r.tail + n - 1) % kQueueSize;
+        if (classOf(r.items[idx]) != LineClass::Warning) continue;
+        for (unsigned i = idx; (i + 1) % kQueueSize != r.head; i = (i + 1) % kQueueSize) r.items[i] = r.items[(i + 1) % kQueueSize];
+        r.head = (r.head + kQueueSize - 1) % kQueueSize;
+        return true;
+    }
+    return false;
+}
+
+void SoundSystem::flushPending() {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        if (push(it->priority, it->sample)) it = pending_.erase(it);
+        else ++it;
+    }
 }
 
 void SoundSystem::update(SoundOutput& out, int volume) {
+    if (!pending_.empty()) flushPending();
     if (!queuesEmpty() && !active_) {
         int sample = -1;
         pop(sample);
@@ -129,6 +182,7 @@ void SoundSystem::update(SoundOutput& out, int volume) {
 void SoundSystem::reset() {
     q_[0] = Ring{};
     q_[1] = Ring{};
+    pending_.clear();
     active_ = false;
 }
 

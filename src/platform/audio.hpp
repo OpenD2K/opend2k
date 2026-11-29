@@ -4,6 +4,7 @@
 // streamed music track. Each channel is an SDL_AudioStream bound to the default device.
 
 #include "formats/aud.hpp"
+#include "game/audio_watchdog.hpp"
 
 #include <array>
 #include <cstddef>
@@ -34,6 +35,11 @@ public:
     void setDevicePaused(bool paused);
     // Releases finished channel streams; call once per frame.
     void update();
+    // Device loss / return (SDL_EVENT_AUDIO_DEVICE_REMOVED / ADDED, back to the foreground): reopens the device when it is
+    // gone or stalled, dropping every stream (the channels are free again, the music restarts by itself).
+    void deviceEvent(bool removed);
+    void foreground();
+    bool devicePaused() const { return paused_; }
 
     // Background music: one stream at a time; volume 0..1.
     void playMusic(const formats::AudClip& clip, float volume);
@@ -55,7 +61,13 @@ private:
         int sample = -1;
         int volume = 0;
     };
+    void reopen(const char* why);
+    bool deviceHealthy() const;
+    void dropStreams();
     unsigned device_ = 0;
+    bool paused_ = false;
+    bool recheck_ = false;
+    game::AudioStallWatch stall_;
     std::array<Channel, kChannels> ch_{};
     SDL_AudioStream* music_ = nullptr;
     SDL_AudioStream* movie_ = nullptr;

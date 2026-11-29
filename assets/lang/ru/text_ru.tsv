@@ -1,0 +1,844 @@
+# OpenD2K's own Russian text for Text.UIB (docs/languages.md "OpenD2K Russian text"). Written by OpenD2K from the
+# English game text; terms from glossary.tsv. Unofficial fan work, CC BY-NC-SA 4.0 (from 0.0.4).
+# Format: UTF-8, one "key<TAB>value" per line; "#" starts a comment line. "key" replaces the value of every
+# occurrence of the key in the English Text.UIB, "key#n" only its n-th occurrence (1-based; repeated keys such as
+# CreditEntry). Keys not listed keep the English text. "¬" is the game's line break; keep %s / %d and leading spaces.
+# Long prose (unit descriptions B_*, mission briefings *Text2) is not translated line by line: only our own short
+# briefings are listed (phase 1: AM1, HM3, OM5).
+# --- in-game messages ---
+H6V1IxianWeapons	ВНИМАНИЕ: замечены иксианские транспорты.
+PlayerRetired	 выходит из игры.
+SecondsRemaining	сек. осталось
+AirStrikeReady	Авиаудар готов.
+UnableToAlly	Союз невозможен.
+DownloadingGameResults	Результаты матча отправляются на сервер
+NeutralBecomeHostile0	Атрейдесы теперь враждебны!
+NeutralBecomeHostile1	Харконнены теперь враждебны!
+NeutralBecomeHostile2	Ордосы теперь враждебны!
+NeutralBecomeHostile3	Император теперь враждебен!
+NeutralBecomeHostile4	Фримены теперь враждебны!
+NeutralBecomeHostile5	Контрабандисты теперь враждебны!
+NeutralBecomeHostile6	Наёмники теперь враждебны!
+LostServerConnection	Связь с сервером Westwood Online потеряна
+PasswordInUse	Ошибка подключения: этот ник уже занят.
+AttemptingFirewallConnect	Соединяем игроков...
+ConnectingToWWChat	Подключение к Westwood Online
+CantBanYourself	Нельзя забанить в канале самого себя
+CantKickYourself	Нельзя выгнать из канала самого себя
+TitlePracticeScore	Итоги тренировочной игры
+NSFremen	Фримены
+OverwritePhone	Заменить этот номер телефона?
+CantSquelchBots	Ботов канала заглушить нельзя
+CantSquelchYourself	Нельзя заглушить самого себя
+CallerID	Определитель номера модема
+ConnectingPlayers	Соединяем игроков: %d
+FoundPlayers	Найдено игроков: %d
+ConnectError	Сбой сети
+FailedToConnect	Соединение между игроками не установлено. Игра закрывается
+InChannel	Вы в канале...
+# --- skirmish maps ---
+map_2PLAY1	Хребет Хаббанья (малая, 2 игрока)
+map_2PLAY2	Котловина Туоно (малая, 2 игрока)
+map_2PLAY3	Скала Чин (малая, 2 игрока)
+map_2PLAY4	Гара Кулон (малая, 2 игрока)
+map_2PLAY5	Пещера сокровищ (малая, 2 игрока)
+map_2PLAY6	Гора Айдахо (малая, 2 игрока)
+map_2PLAY7	Плато Пасти (малая, 2 игрока)
+map_2PLAY8	Изломанный край (малая, 2 игрока)
+map_2PLAY9	Ущелье ОХ (малая, 2 игрока)
+map_2PLAY10	Гора Обсерватории (малая, 2 игрока)
+map_3PLAY1	Хребет Сихайя (малая, 2-3 игрока)
+map_4PLAY1	Малый эрг (средняя, 2-4 игрока)
+map_4PLAY2	Цимпо (средняя, 2-4 игрока)
+map_4PLAY3	Сиетч Табр (средняя, 2-4 игрока)
+map_4PLAY4	Сиетч Тука (средняя, 2-4 игрока)
+map_4PLAY5	Красная расселина (средняя, 2-4 игрока)
+map_4PLAY6	Котловина Хагга (средняя, 2-4 игрока)
+map_4PLAY7	Перевал Харг (средняя, 2-4 игрока)
+map_6PLAY1	Арракин (большая, 4-6 игроков)
+map_6PLAY2	Картаг (большая, 4-5 игроков)
+map_8PLAY1	Погребальная равнина (огромная, 6 игроков)
+map_8PLAY6	Птичья пещера (огромная, 6 игроков)
+map_8PLAY2	Великая равнина (огромная, 6 игроков)
+map_8PLAY3	Эрг Хаббанья (огромная, 6 игроков)
+map_8PLAY4	Защитный Вал (огромная, 6 игроков)
+map_8PLAY5	Имперская котловина (огромная, 6 игроков)
+MPCountdown	Старт через %d сек.
+HaveToEnterNumber	Чтобы позвонить, введите номер телефона
+ReachedUnitLimit	Сейчас больше нельзя строить ни войска, ни здания.
+ConfirmAbort	Прервать миссию?
+ConfirmRestart	Начать миссию заново?
+AM1Text2	Дом Атрейдес высаживается в Имперской котловине, и первым делом нам нужен собственный доход от пряности. Поставьте завод пряности и прикройте его: по котловине бродят разрозненные отряды Харконненов, а боевых машин у вас немного. Без хранилищ лишняя пряность пропадает, так что стройте их заранее. Здания без бетонного основания пустыня быстро разрушает, поэтому сначала кладите плиты. ¬¬Задача: добыть пряности на 2500 солярисов. ¬¬Описание новых войск и построек - ниже.
+SelectNextTerritory	Куда наступаем? Выберите территорию..
+CDRequired	Это копия игры без диска: доступны только сетевые игры по локальной сети. Чтобы продолжить, перезапустите игру с диском.
+H9V2SmugglersFound	Поблизости обнаружен завод контрабандистов.
+FremenReady	Фримены готовы
+SaboteurReady	Диверсант готов
+TitleWWChatLobby	ЛОББИ WESTWOOD ONLINE
+TitleWWChatSession	СЕАНС WESTWOOD ONLINE
+NoISPFound	Не удаётся подключиться к Westwood Online. Проверьте подключение к интернету
+ServerConnectionLost	Связь с Westwood Online пропала. Проверьте подключение к интернету.
+ServerConnectionFailed	Не удалось подключиться к Westwood Online. Проверьте подключение к интернету
+OutOfSync	Сбой связи: игра рассинхронизирована
+DirectPlayError	Возникла сетевая ошибка. Попробуйте ещё раз
+NotRanked	Без рейтинга
+Ranked	С рейтингом
+GamesWon	Побед
+GamesLost	Поражений
+Points	Очки
+CannotSquelch	Глушить пользователей можно только в канале
+CannotReAccept	Подтвердить пока нельзя
+CannotKickUser	Выгонять пользователей можно только из созданного вами канала
+CannotBanUser	Банить пользователей можно только в созданном вами канале
+CannotLeaveChannel	Покинуть можно только канал, в котором вы находитесь
+CannotCreateChannel	Чтобы создать канал чата, перейдите в пользовательские каналы
+Dune2000Lobbies	Лобби Dune 2000
+WantToLeaveOnline	Выйти из Westwood Online?
+ConfirmBrowseHelp	Открыть в браузере справку Westwood Online?
+ConfirmBrowseGame	Открыть в браузере Westwood Game Universe?
+ConfirmBrowseLadd	Открыть в браузере рейтинговую таблицу Dune 2000?
+MicOffState	Микрофон выключен
+MicOnState	Микрофон включён
+LangOffState	Фильтр брани выключен
+LangOnState	Фильтр брани включён
+ShowOnState	Показаны все игры
+ShowOffState	Показаны игры лобби
+tooltip_WOLkick	Выгнать пользователя из канала вашей игры.
+FindOnState	Поиск разрешён
+FindOffState	Поиск запрещён
+PageOnState	Вызовы разрешены
+PageOffState	Вызовы запрещены
+tooltip_game	Создать новый канал чата или игры
+SS_HighScore	Рекорды
+SS_Name	Имя
+SS_Rating	Звание
+SS_House	Дом
+SS_Mission	Миссия
+SS_Score	Очки
+PracticeLoad	Загрузить
+InPageOnState	Входящие вызовы разрешены
+InPageOffState	Входящие вызовы запрещены
+HCHandicap	Ведущий изменил ваш гандикап
+BuildingEngineered	Противник захватил одно из наших зданий!
+ConfirmQuitCampaign	Покинуть карту кампании?
+CantFindHostGame	Игра ведущего не найдена. Переход в главное меню.
+CantFindPlayers	Не получилось связаться с остальными игроками. Переход в лобби.
+LostGameLink	Связь с идущей игрой потеряна. Возврат в лобби.
+YouBannedUser	Вы забанили пользователя %s в своём канале
+TournamentGame	Турнирная игра
+FriendlyGame	Дружеская игра
+NoChannelSelected	Чтобы войти в канал, сначала выберите его
+CantChangeHandicap	В турнирной игре гандикап менять нельзя
+CantChangeAI	В турнирной игре компьютерные игроки запрещены
+KickMessage	Чтобы выгнать пользователя из канала, выберите его
+BanMessage	Чтобы забанить пользователя в канале, выберите его
+PlayerDefeated	 терпит поражение.
+LostConnectionWith	 теряет связь с этой игрой.
+WillLoseConnection	Соединение с соперником прервётся. Продолжить?
+HaveToBeInLobby	Чтобы начать игру, войдите в лобби Dune 2000.
+LostHostInWOL	Связь с ведущим канала игры потеряна. Вы покинули канал.
+ModelOutOfSync	Игра рассинхронизирована
+AnotherGameLobby	Пользователь в лобби другой игры
+UserInLobby	Пользователь в лобби Dune 2000
+CantFindAllPlayers	Найдены не все игроки. Игра начнётся без них.
+LostSomePlayers	Потеряна связь с частью игроков
+CratesOn	Ящики: да
+CratesOff	Ящики: нет
+WormsOff	Черви: нет
+WormsLow	Черви: мало
+WormsMedium	Черви: средне
+WormsHigh	Черви: много
+UserNotChannel	Пользователь вне каналов
+UserInChannel	Находится в канале
+NullModem	Нуль-модем
+Network	Локальная сеть
+LostOnePlayer	Пропала связь с одним игроком
+CantFindCD	Диск не тот. Переход в главное меню.
+CantFindRegister	Программа онлайн-регистрации не найдена.
+ExitOnline	..\Выйти из Westwood Online
+CantFindBrowser	Браузер не найден. Не удалось открыть ссылку.
+NoUsersFound	Имена пользователей не найдены. Зарегистрировать новое имя в Westwood?
+Register	Регистрация
+ComPort	COM-порт
+CannotBrowseLadder	С экранов настройки игры рейтинговая таблица недоступна.
+CannotBrowseHelp	С экранов настройки игры справка Westwood Online недоступна.
+NoHostInGame	В канале игры нет ведущего. Вы снова в лобби.
+DisconnectInGame	Вы отключены от чат-сервера Westwood Online
+WrongChannelPassword	Пароль к игре не подошёл
+ChannelNotExist	Канала, в который вы пытались войти, больше нет.
+BannedFromChannel	В этом канале вы забанены, войти нельзя.
+ToAll	Всем:
+Game	Игра
+IntTimeout	Пытаемся снова соединить игроков. Придётся немного подождать, мышь пока может не реагировать. ¬Ждите.
+NoOneToPage	Ответить можно только тому, кто вызвал вас в игре
+QueryRemoveUserName	Удалить выбранное имя пользователя из реестра?
+PlayerCalled	К вашей игре присоединился игрок...
+CantFindInternet	Нет доступа к интернету. Он нужен для регистрации имени.
+WaitingForHostReply	Ждём ответа ведущего
+EmptySlot	Свободное место
+Dune2000Lobby	Лобби Dune 2000
+UserWasKicked	%s выгнан из канала %s пользователем %s
+YouWereKicked	Вас выгнали из канала %s, это сделал %s
+StoreLogin	Запомнить вход
+TitleSerialProblem	Сбой связи через порт
+TitleModemProblem	Модем не дозвонился
+ProblemWithModem	Не удаётся дозвониться. Проверьте, включён ли модем, ждёт ли ведущий вашего звонка и верно ли набран номер.
+ProblemWithSerial	Сбой связи через последовательный порт. Проверьте, в тот ли COM-порт вставлен кабель и создал ли соперник игру.
+ServerBannedYou#1	Вас забанили на чат-сервере
+NoNameEntered#1	Чтобы войти в игру или создать её, введите своё имя
+NoGameSelected	Выберите игру, к которой хотите присоединиться
+Spice	Пряность
+Harvested	Собрано
+WantToBeAtreides	Играть за Дом Атрейдес?
+WantToBeHarkonnen	Играть за Дом Харконнен?
+WantToBeOrdos	Играть за Дом Ордос?
+JoinChannelFailed	Не удалось войти в канал: его больше нет или вас в нём забанили.
+ServerBannedYou#2	Бан на сервере действует до 
+YouBeenBanned	Вас забанили в этом канале.
+YouBeenUnBanned	Бан снят
+NoNameEntered#2	Игрок не ввёл имя. Начать игру пока нельзя.
+ChangeName	Кто-то из игроков должен сменить имя. Старт пока невозможен.
+WaitForCall	Ждём второго игрока...
+MPTimeout	Связь потеряна..
+MPRetry	Повтор через %d сек.
+Continue2	Дальше..
+A5V1HostageReleased	Заложники освобождены!
+A3V1UpgradeMessage	Улучшение казарм и завода лёгкой техники откроет более мощные войска.
+H5V1EnemyApproaching	Замечена высадка с вражеского транспортника!
+H7V1HiTechRebuilt	Авиазавод восстановлен! Ждите новых имперских подкреплений!
+AttemptingSerialConnect	Соединение через порт... Отмена - прервать
+AttemptingModemDial	Модем набирает номер... Отмена - прервать
+WaitingForResponse	Ждём ответа... Отключиться - выйти из Westwood Online
+PlayerEliminated	 выбывает из игры.
+PlayerLeft	 покидает игру.
+NeutralUnit	Нейтральный отряд
+NeutralStructure	Нейтральное здание
+NoChangeOptions	Настройки меняет только ведущий
+CannotStartGame	Перед стартом дождитесь, пока игроки войдут и подтвердят настройки
+SquelchMessage	Выберите пользователей, которых нужно заглушить
+LanguageFilterOff	Фильтр брани выключен
+LanguageFilterOn	Фильтр брани включён
+HaveToEnterSaveDesc	Введите название сохранения
+YouJoinedChannel	Вы вошли в канал %s
+UpgradeNeeded	Нужно обновление. Загрузить?
+TitleDelete	Удалить миссию
+ReplaceCD	Для этого режима нужен диск Dune 2000
+InsertCD	Нет диска Dune 2000. Поместите его обратно в привод
+AT_High_Tech_Factory	Авиазавод Атрейдес
+Continue	Начать
+Outpost	Радарный пост
+H7V1HiTechDestroyed	Авиазавод уничтожен! Атрейдесы на время отрезаны от имперских подкреплений!
+B_OrnithopterTitle	Орнитоптер
+HM3Text2	Атрейдесы закрепились у Сиетча Табр, и барон ждёт, что их база исчезнет с карты. Бейте всеми силами и не оставляйте врагу ни одного уцелевшего укрепления. Для этого удара вам выделили квадроциклы: сначала улучшите завод лёгкой техники, иначе их не построить. ¬¬Задача: разгромить войска Атрейдесов. ¬¬Описание новых войск и построек - ниже.
+OM5Text2	Нам нужна пряность, а она в руках Атрейдесов. Захватите их космопорт: через него прибудет МСМ, и вы развернёте базу для добычи. Бой - это расходы, поэтому вступайте в него, только если Атрейдесы мешают добыче, и тратьте на оборону как можно меньше. Добытое пойдёт на уплату долга иксианцам, и когда нужная сумма будет собрана, силы Ордосов уйдут. ¬¬Задача: добыть и сохранить пряности на 15000 солярисов. ¬¬Описание новых войск и построек - ниже.
+IG_AM1Text2	¬Дом Атрейдес высаживается в Имперской котловине, и первым делом нам нужен собственный доход от пряности. Поставьте завод пряности и прикройте его: по котловине бродят разрозненные отряды Харконненов, а боевых машин у вас немного. Без хранилищ лишняя пряность пропадает, так что стройте их заранее. Здания без бетонного основания пустыня быстро разрушает, поэтому сначала кладите плиты. ¬¬Задача: добыть пряности на 2500 солярисов.
+IG_HM3Text2	¬Атрейдесы закрепились у Сиетча Табр, и барон ждёт, что их база исчезнет с карты. Бейте всеми силами и не оставляйте врагу ни одного уцелевшего укрепления. Для этого удара вам выделили квадроциклы: сначала улучшите завод лёгкой техники, иначе их не построить. ¬¬Задача: разгромить войска Атрейдесов.
+IG_OM5Text2	¬Нам нужна пряность, а она в руках Атрейдесов. Захватите их космопорт: через него прибудет МСМ, и вы развернёте базу для добычи. Бой - это расходы, поэтому вступайте в него, только если Атрейдесы мешают добыче, и тратьте на оборону как можно меньше. Добытое пойдёт на уплату долга иксианцам, и когда нужная сумма будет собрана, силы Ордосов уйдут. ¬¬Задача: добыть и сохранить пряности на 15000 солярисов.
+O5V1Intro	Возьмите космопорт Атрейдесов - так вы получите МСМ.
+ReplayIntro	Вступление и анонс
+MainMenu	Меню
+LoadMission	Загрузить миссию
+LoadGameFile	Загрузить миссию
+SaveGameFile	Сохранить миссию
+DeleteGameFile	Удалить миссию
+GameTypes	Игры Westwood
+Shouted	<кричит>
+NameIsUsed	Это имя уже занято другим игроком
+GameIsFull	В этой игре нет мест
+UserLeftChannel	%s покидает канал
+UserJoinedChannel	%s входит в канал
+PlayerLeftGame	Игрок %s покидает игру
+PlayerJoinedGame	Игрок %s входит в игру
+YouLeftChannel	Вы вышли из канала %s
+CreatedChannel	Создан канал %s
+Ally	заключает союз с
+BreakAlly	объявляет войну
+NoName	БЕЗ ИМЕНИ
+SuperChannels	Суперканалы
+BackALevel	..\Выйти из канала
+OfficialChatChannels	Официальные каналы чата
+UserChatChannels	Пользовательские каналы чата
+H7V1Intro	Уничтожьте авиазавод Атрейдесов, чтобы отрезать их от имперских подкреплений.
+H8V1MercAllied	Вожак захвачен: наёмники согласились воевать за Дом Харконнен.
+H8V1ATPullOut	Командир Атрейдесов: Харконненов нам не сдержать. Мы объявляем нейтралитет.
+Retry	Повторить
+Scenery1	Объект
+Scenery2	Объект
+Scenery3	Объект
+Scenery4	Объект
+Scenery5	Объект
+Scenery6	Объект
+Scenery7	Объект
+Scenery8	Объект
+Scenery9	Объект
+Scenery10	Объект
+Scenery11	Объект
+Scenery12	Объект
+Scenery13	Объект
+Scenery14	Объект
+Scenery15	Объект
+Scenery16	Объект
+Scenery17	Объект
+Scenery18	Объект
+Scenery19	Объект
+Scenery20	Объект
+Scenery21	Объект
+Scenery22	Объект
+Scenery23	Объект
+Scenery24	Объект
+Sietch	Сиетч
+Conc2	Бетонная плита
+DownloadFinished	Загрузка завершена
+UpgradeAvailable	Есть обновление. Загрузить?
+DownloadTitle	Загрузка обновления
+Downloadingfile	Загружается файл
+Of	из
+Bytes	байт
+TimeLeft	Осталось
+DuneLadder	Рейтинг
+tooltip_ladder	Открыть рейтинговую таблицу Dune 2000
+tooltip_ban	Закрыть пользователям доступ в ваш канал
+tooltip_language	Включить или выключить фильтр брани
+tooltip_help	Справка Westwood Online
+tooltip_listInfo	Число людей или задержка канала
+UI_Name	Имя
+UI_Score	Очки
+UI_Computer	Компьютер
+UI_PhoneNumber	Номер телефона
+UI_UserName	Имя пользователя
+# --- music titles ---
+music_arakatak	Атака на Арракис
+music_atregain	Успех Атрейдесов
+music_entordos	Явление Ордосов
+music_fightpwr	Борьба за власть
+music_fremen	Фримены
+music_hark_bat	Битва Харконненов
+music_landsand	Край песков
+music_risehark	Robotix
+music_robotix	Возвышение Харконненов
+music_spicesct	Поиски пряности
+music_undercon	Идёт стройка
+music_waitgame	Выжидание
+music_soldappr	Солдаты на подходе
+music_plotting	Козни
+music_ambush	Засада
+tooltip_back	На уровень выше.
+tooltip_home	В домашний канал.
+tooltip_action	Сообщение-действие.
+tooltip_disconnect	Выйти из Westwood Online.
+tooltip_new	Создать новый канал чата.
+tooltip_join	Войти в канал чата или игры.
+tooltip_refresh	Обновить список каналов.
+tooltip_squelch	Включить или заглушить сообщения пользователей.
+tooltip_find	Найти или вызвать пользователей.
+tooltip_leave	Покинуть текущий канал.
+tooltip_kick	Выгнать пользователя из вашего канала.
+tooltip_startGame	Запустить игру через интернет.
+tooltip_acceptGame	Сообщить ведущему, что настройки игры устраивают.
+tooltip_chat_options	Настройки Westwood Online
+AllowFind	Поиск
+AllowPage	Вызов
+ActionMessage	Действие
+OverwriteGame	Записать поверх этого сохранения?
+# --- score screen ---
+UnitScore	Уничтожено войск
+BuildingScore	Уничтожено зданий
+SpiceScore	Собрано пряности
+YourScore	Ваш счёт
+EnemyScore	Счёт противника
+Total	Итого
+Yours	Ваши
+Enemies	Враг
+Music	Музыка
+SerialSettings	Настройки порта
+ModemSettings	Настройки модема
+NoSavedGames	Сохранённых игр нет.
+StartGame	Начать
+AcceptGame	Принять
+TitleMultiScore	ИТОГИ СЕТЕВОЙ ИГРЫ
+PlayerNames	Игроки
+Casualties	Потери
+Inflicted	Нанесено
+Received	Получено
+Buildings	Здания
+Lost	Потеряно
+Destroyed	Уничтожено
+Rank	Звание
+TotalScore	Общий счёт
+EnterDifficulty	Выберите сложность
+Easy	Легко
+Normal	Нормально
+Hard	Трудно
+OK	ОК
+NoFreeSpace	Внимание: на диске нет места для сохранения
+ConnectionTimeout	Ошибка подключения: время ожидания истекло.
+InvalidPassword	Ошибка подключения: неверное имя или пароль.
+WelcomeMsg	Добро пожаловать на тестовый чат-сервер Westwood.
+Private	закрытый
+Channels	Каналы
+ChatChannels	Каналы чата
+GameChannels	Каналы игр
+FindError	Поиск не удался
+PageError	Вызов не удался
+UserNotFound	Пользователь не найден
+UserFindHide	Пользователь скрыт от поиска
+UserPageHide	Пользователь просит не беспокоить
+PageSuccess	Вызов доставлен
+Paged	вызывает
+EnterUser	Введите имя пользователя
+EnterMessage	Введите сообщение
+FindUser	Найти пользователя
+PageUser	Вызвать пользователя
+FindPageUserTitle	Найти или вызвать пользователя
+# --- commands ---
+Guard	Охрана
+Retreat	Отход
+Power	Энергия
+MapToggle	Карта
+SellBuilding	Продать здание
+Repair	Ремонт
+Surrender	Сдаться
+ReplayMission	Переиграть миссию?
+# --- ranks ---
+Rank1	Песчаная блоха
+Rank2	Песчаная змея
+Rank3	Пустынный мангуст
+Rank4	Воин песков
+Rank5	Солдат Дюны
+Rank6	Командир отделения
+Rank7	Командир поста
+Rank8	Командир базы
+Rank9	Полководец
+Rank10	Верховный полководец
+Rank11	Властелин Арракиса
+Rank12	Император
+TopicName	Введите тему чата
+Create	Создать
+PublicOrPrivateGame	Открытая или закрытая игра
+PublicGame	Открытая игра
+PrivateGame	Закрытая игра
+EnterPassword	Введите пароль игры
+JoinPrivateGame	Войти в закрытую игру
+HostingGame	Вы ведущий
+NoMapSelected	Карта не выбрана
+DuneGameChannels	Каналы Dune 2000
+Send	Отправить
+More	Ещё
+Back	Назад
+NewUnits	Новые войска
+Wind_Trap	Ветровая ловушка
+TitleGameOptions	НАСТРОЙКИ ИГРЫ
+GameOptions	Настройки игры
+8Bit	8-битная графика
+16Bit	16-битная графика
+SerialModem	Модем/порт
+Practice	Тренировка
+TitleConnectionType	МОДЕМ/ПОРТ
+Settings	Настройки
+Options	Параметры
+Briefing	Брифинг
+Abort	Прервать
+Restart	Заново
+Concrete	Бетонная плита
+M1Intro1	Прежде чем ставить здания, выложите бетонное основание.
+M1Intro2	Постройте ветровую ловушку для энергии.
+M1Intro3	Постройте завод пряности, чтобы собирать пряность.
+M1Intro4	Постройте хранилище для лишней пряности.
+HKDestroyed	Харконнены уничтожены!
+ORDestroyed	Ордосы уничтожены!
+ATDestroyed	Атрейдесы уничтожены!
+SMDestroyed	Контрабандисты уничтожены!
+MEDestroyed	Наёмники уничтожены!
+FRDestroyed	Фримены уничтожены!
+EMDestroyed	Император уничтожен!
+A4V1FremenAttacked	Вождь фрименов: к нам идут отряды Харконненов!
+A4V1RevealFremen	На юго-востоке обнаружена база фрименов.
+A5V1Warning	Главарь контрабандистов: к нашему космопорту не приближаться.
+A5V1Beserk	Главарь контрабандистов: за это вы поплатитесь!
+A5V1Hostile	Главарь контрабандистов: мы предупреждали. Теперь получайте.
+A5V1Initial	Отнимите космопорт у контрабандистов и заберите их груз.
+A5V1NoConfiscate	Груз контрабандистов уже доставлен. Изымать поздно.
+A5V1Confiscate	Груз контрабандистов прибыл и изъят.
+A5V1Revenge	Замечен приближающийся отряд наёмников.
+A5V1CaptureBarracks	Заложники будут свободны, когда вы захватите казармы Харконненов.
+A7V1Warning	ВНИМАНИЕ: отступления Харконненов нет - нас заманивают в ловушку!
+H4V1FremenSpotted	ВНИМАНИЕ: фримены собираются к северу и к юго-западу от нас.
+H5V1ProtectOutpost	Защитите радарный пост от нападения.
+H5V1ImperialTroops	ВНИМАНИЕ: имперские корабли прорывают оборону!
+O4V1Attack	ВНИМАНИЕ: приближается крупный отряд!
+O6V1Reinforce	Поставки начали прибывать. Ожидаются большие подкрепления!
+O6V1AttackWarning	К врагу прибыли подкрепления.
+O7V1Warning	Командир наёмников: потери слишком велики!
+O7V1Neutral	Командир наёмников: с такими потерями мы воевать не будем. Мы уходим!
+# --- Westwood Online / modem ---
+TitleWWChat	WESTWOOD ONLINE
+ServerList	Доступные серверы
+ChannelList	Каналы
+UserList	Пользователи
+JoinServer	На сервер
+Disconnect	Отключиться
+Leave	Покинуть
+TitleWWGameLobby	ИГРОВОЕ ЛОББИ WESTWOOD
+TopicChannelList	Тематические каналы
+GameChannelList	Доступные каналы игр
+CurrentTopic	Тема:
+LeaveChat	Выйти из чата
+JoinGameChannel	Войти в игру
+HostGameChannel	Создать игру
+TitleEnterPassword	Вход: имя и пароль
+Identity	Имя пользователя
+Password	Пароль
+Connect	Подключиться
+ScorePreview	Предварительный счёт
+Hold	ПАУЗА
+Ready	ГОТОВО
+Previous	Пред.
+Next	След.
+AtreidesTestMission	Тестовая миссия Атрейдес
+HarkonnenTestMission	Тестовая миссия Харконнен
+OrdosTestMission	Тестовая миссия Ордос
+# --- main menu ---
+StartNewGame	Новая игра
+StartCampaignGame	Начать новую игру
+SetColourDepth8	8-битный цвет
+SetColourDepth16	16-битный цвет
+MultiplayerGame	Сетевая игра
+Credits	Авторы
+Exit	Выход
+Cancel	Отмена
+LoadingInfo	ВНИМАНИЕ: это не окончательная версия игры.
+Load	Загрузить
+Save	Сохранить
+TitleLoad	ЗАГРУЗКА МИССИИ
+TitleSave	СОХРАНЕНИЕ МИССИИ
+TitleSelectHouse	ВЫБЕРИТЕ ДОМ
+Atreides	Атрейдес
+Ordos	Ордос
+Harkonnen	Харконнен
+TitleSerialType	ВЫБЕРИТЕ ТИП СОЕДИНЕНИЯ
+TitleGameType	ВЫБЕРИТЕ ТИП ИГРЫ
+DialModem#1	Набрать
+AnswerModem	Ответить
+TitleJoinModem	Подключение к игре по модему
+TitleHostModem	Игра по модему: вы ведущий
+TitleSerialGame	Игра через порт
+HostWaiting	Ждём другого игрока
+SelectComPort	Выберите COM-порт
+EnterPhoneNumber	Введите номер телефона
+DialModem#2	Набрать номер
+SetupComPort	Настроить COM-порт
+SerialGame	Игра через порт
+ModemGame	Игра по модему
+Skirmish	Схватка
+Internet	Интернет
+TitleMultiplayerGame	ВЫБЕРИТЕ СЕТЕВУЮ ИГРУ
+HeadToHead	Один на один
+CoOp	Совместная
+TitleLanguageType	Выберите язык
+English	Английский
+French	Французский
+German	Немецкий
+TeamPlay	Командная игра
+TitleOptions	НАСТРОЙКИ
+LoadGame	Загрузить миссию
+SaveGame	Сохранить миссию
+DeleteGame	Удалить миссию
+GameControls	Управление
+AbortMission	Прервать миссию
+AreYouSure	Вы уверены?
+ConfirmYes	Да
+ConfirmNo	Нет
+ResumeMission	Вернуться в игру
+RestateMission	Брифинг
+Quit	Выход
+Repeat	Повтор
+Proceed	Продолжить
+TitleSkirmish	СХВАТКА
+YourName	ВАШЕ ИМЯ
+YourSide	ВАШ ДОМ
+YourColour	ВАШ ЦВЕТ
+MapAndName	Карта: %s
+Maps	Карты
+Map	КАРТА
+UnitCount	Число войск
+TechLevel	Уровень технологий
+AIPlayers	Компьютерные игроки
+Crates	Ящики
+Worms	Черви
+Accept	Принять
+TitleTeamPlay	КОМАНДНАЯ ИГРА
+Players	Игроки
+Team	Команда
+Side	Сторона
+Reject	Отклонить
+NameAndSide	%s за %s
+Games	Игры
+PlayersInGame	Игроки в игре
+Choose	Выбрать
+Type	Тип
+Join	Войти
+Host	Создать
+New	Новая
+TitleHeadToHead	ОДИН НА ОДИН
+TitleCoOp	СОВМЕСТНАЯ ИГРА
+Delete	Удалить
+Key1	ESC - внутриигровое меню: клавиши, загрузка/сохранение, рестарт и выход
+Key2	F1 - частота кадров
+Key3	F2 - туман войны вкл/выкл
+Key4	F3 - сведения о клетке и сетка
+Key5	F4 - быстрый или медленный туман войны
+Key6	F6 - дальность выбранного отряда (замедляет игру)
+Key7	S - невидимость выбранного отряда
+Help	Справка и клавиши
+TitleHelp	Справка и клавиши
+ReturnToMainMenu	Возврат в меню игры
+SetGridOff	Сетка выкл.
+SetGridOn	Сетка вкл.
+AutoRotateOff	Вращение выкл.
+AutoRotateOn	Вращение вкл.
+SoundSettings	Звук
+GameSettings	Настройки игры
+Done	Готово
+TitleGameSettings	НАСТРОЙКИ ИГРЫ
+GameSpeed	Скорость игры
+ScrollSpeed	Скорость прокрутки
+TitleSoundSettings	ВЫБОР МУЗЫКИ
+MusicVolume	Громкость музыки
+SFXVolume	Громкость эффектов
+PlayTrack	Играть
+StopTrack	Стоп
+RepeatTrack	Повтор
+Maximum	Максимум
+Minimum	Минимум
+Fastest	Быстрее всего
+Slowest	Медленнее всего
+Play	Играть
+WinMessage	Миссия выполнена
+LoseMessage	Миссия провалена
+NotYetDesigned	Миссия не готова
+TitleAtreides	Атрейдес
+AM1Text1	Миссия 1
+AM2Text1	Миссия 2
+AM3Text1	Миссия 3
+AM4Text1	Миссия 4
+AM5Text1	Миссия 5
+AM6Text1	Миссия 6
+AM7Text1	Миссия 7
+AM8Text1	Миссия 8
+AM9Text1	Миссия 9
+TitleHarkonnen	Харконнен
+HM1Text1	Миссия 1
+HM2Text1	Миссия 2
+HM3Text1	Миссия 3
+HM4Text1	Миссия 4
+HM5Text1	Миссия 5
+HM6Text1	Миссия 6
+HM7Text1	Миссия 7
+HM8Text1	Миссия 8
+HM9Text1	Миссия 9
+TitleOrdos	Ордос
+OM1Text1	Миссия 1
+OM2Text1	Миссия 2
+OM3Text1	Миссия 3
+OM4Text1	Миссия 4
+OM5Text1	Миссия 5
+OM6Text1	Миссия 6
+OM7Text1	Миссия 7
+OM8Text1	Миссия 8
+OM9Text1	Миссия 9
+MissionTestMessage1	Щёлкните по области на карте, чтобы сыграть настоящую миссию,
+MissionTestMessage2	или нажмите «Играть» для тестовой миссии
+SetRepeatTrackOn	По кругу
+SetRepeatTrackOff	Один раз
+SelectGameToPlay	ВЫБЕРИТЕ МИССИЮ
+# --- units ---
+MCV	МСМ
+Light_Inf	Лёгкая пехота
+Trooper	Ракетчик
+Fremen	Фримены
+Sardaukar	Сардаукар
+Engineer	Инженер
+Harvester	Комбайн
+Trike	Трайк
+Quad	Квадроцикл
+Combat_Tank	Боевой танк
+Missile_Tank	Ракетный танк
+Siege_Tank	Осадный танк
+Carryall	Транспортник
+Ornithopter	Авиаудар
+Sonic_Tank	Звуковой танк
+Death_Hand	Ракета «Рука Смерти»
+Devastator	Опустошитель
+Saboteur	Диверсант
+Thumper	Пехотинец с колотушкой
+Raider	Рейдер
+Deviator	Девиатор
+Sandworm	Песчаный червь
+Frigate	Фрегат
+Unrevealed	Неразведанная местность
+EnemyUnit	Вражеский отряд
+EnemyStructure	Вражеское здание
+# --- buildings ---
+Construction_Yard	Стройплощадка
+Small_Gun_Turret	Не используется
+Barracks	Казармы
+Wall	Стена
+Refinery	Завод пряности
+Medium_Gun_Turret	Пушечная башня
+WOR	Не используется
+Large_Gun_Turret	Ракетная башня
+High_Tech_Factory	Авиазавод
+Star_Port	Космопорт
+Light_Factory	Завод лёгкой техники
+Silo	Хранилище
+Heavy_Factory	Завод тяжёлой техники
+Repair_Pad	Ремонтная площадка
+Research_Centre	Исследовательский центр Икс
+Atreides_Palace	Дворец Атрейдес
+Harkonnen_Palace	Дворец Харконнен
+Ordos_Palace	Дворец Ордос
+Imperial_Palace	Дворец Императора
+SP_Outpost	Модифицированный пост
+WrongNetworkVersion	У вас другая версия игры, чем у ведущего. Войти в эту игру нельзя.
+OfferingADraw	Вы предложили сопернику ничью. D - отозвать предложение.
+OfferedADraw	Соперник предлагает ничью. D - согласиться.
+DrawAccepted	Ничья принята
+tooltip_unitCountBar	Число войск в начале игры
+tooltip_techLevelBar	Уровень технологий
+tooltip_creditBar	Солярисы в начале игры
+tooltip_aiBar	Число компьютерных игроков
+tooltip_crateCheck	Ящики на карте
+tooltip_wormsCheck	Как часто появляются черви
+tooltip_atreidesCheck	Выбрать Дом Атрейдес
+tooltip_harkonnenCheck	Выбрать Дом Харконнен
+tooltip_ordosCheck	Выбрать Дом Ордос
+tooltip_colourRedCheck	Выбрать цвет
+tooltip_colourGreenCheck	Выбрать цвет
+tooltip_colourBlueCheck	Выбрать цвет
+tooltip_colourGreyCheck	Выбрать цвет
+tooltip_colourPurpleCheck	Выбрать цвет
+tooltip_colourBlackCheck	Выбрать цвет
+tooltip_mapList	Выбрать карту
+tooltip_new_game	Создать игру
+tooltip_join_game	Войти в игру
+tooltip_cancel	На предыдущий экран
+tooltip_start	Начать игру
+tooltip_accept	Принять настройки ведущего
+tooltip_reject	Убрать игрока из вашей игры
+tooltip_loadMission	Загрузить сохранённую тренировку
+tooltip_nameEdit	Введите своё имя
+tooltip_easyCheck	Лёгкая сложность
+tooltip_normalCheck	Нормальная сложность
+tooltip_hardCheck	Трудная сложность
+DownloadingGameResultsX	Отправка результатов на сервер. Данные не сходятся.
+PrivateTournament	Закрытая турнирная игра
+PrivateFriendly	Закрытая дружеская игра
+PublicTournament	Открытая турнирная игра
+PublicFriendly	Открытая дружеская игра
+NeedResponseFromBot	Перед созданием игры дождитесь приветствия MentatBot в этом канале.
+HostTankRush	Чтобы не попасть под ранний натиск, начните с максимумом войск или выберите карту побольше
+ClientTankRush	Чтобы не попасть под ранний натиск, попросите ведущего дать максимум войск или выбрать карту побольше
+FailedCreateGame	Не удалось создать канал игры. Возможно, придётся переподключиться к Westwood Online.
+UserAccepted	Пользователь принял настройки
+UserIsHost	Пользователь - ведущий
+EasyHandicapLevel	Лёгкий гандикап
+HardHandicapLevel	Тяжёлый гандикап
+NormalHandicapLevel	Обычный гандикап
+FailedToCreateGame	Не удалось создать канал игры. Попробуйте ещё раз.
+MP_Sardaukar	Сардаукар
+Stealth_Raider	Рейдер-невидимка
+Grenadier	Гренадер
+map_2PLAY11	Джакуруту (малая, 2 игрока)
+map_2PLAY12	Фондак (малая, 2 игрока)
+map_2PLAY13	Сиетч Шулох (малая, 2 игрока)
+map_2PLAY14	Гора Ирулан (малая, 2 игрока)
+map_4PLAY8	Хребет Халлека (средняя, 2-4 игрока)
+map_4PLAY9	Двор барона (средняя, 2-4 игрока)
+map_6PLAY5	Эрг Лето (средняя, 2-4 игрока)
+map_6PLAY3	Пещера Муад'Диба (большая, 4-6 игроков)
+map_6PLAY4	Мыс Туфира (большая, 4-6 игроков)
+map_4PLAY10	Тенайя (огромная, 6 игроков)
+# --- credits: role lines only (names stay as written) ---
+CreditEntry#6	Dune 2000 создали вместе
+CreditEntry#7	Westwood Studios и
+CreditEntry#12	ИСПОЛНИТЕЛЬНЫЙ ПРОДЮСЕР
+CreditEntry#18	ПРОДЮСЕРЫ
+CreditEntry#25	ПОМОЩНИКИ ПРОДЮСЕРА
+CreditEntry#32	РУКОВОДИТЕЛИ РАЗРАБОТКИ
+CreditEntry#39	ТЕХНИЧЕСКИЙ ДИРЕКТОР
+CreditEntry#45	ПРОГРАММИРОВАНИЕ
+CreditEntry#53	ДОПОЛНИТЕЛЬНОЕ ПРОГРАММИРОВАНИЕ
+CreditEntry#63	ГРАФИКА
+CreditEntry#79	ДИЗАЙН КАРТ
+CreditEntry#85	РУКОВОДИТЕЛЬ ЗВУКА
+CreditEntry#91	МУЗЫКА
+CreditEntry#97	ЗВУКОВЫЕ ЭФФЕКТЫ
+CreditEntry#103	ГОЛОСА В ИГРЕ
+CreditEntry#119	РУКОВОДИТЕЛИ ТЕСТИРОВАНИЯ
+CreditEntry#126	ТЕСТИРОВАНИЕ
+CreditEntry#153	В РОЛЯХ
+CreditEntry#157	НОРИ МОНЕО, МЕНТАТ АТРЕЙДЕСОВ
+CreditEntry#163	ЛЕДИ ЭЛАРА, БЕНЕ ГЕССЕРИТ
+CreditEntry#169	ЭДРИК О, МЕНТАТ ОРДОСОВ
+CreditEntry#175	ХАЙТ ДЕ ВРИС, МЕНТАТ ХАРКОННЕНОВ
+CreditEntry#181	КАРИ, ФРИМЕНКА
+CreditEntry#187	ПАДИШАХ-ИМПЕРАТОР ФРЕДЕРИК IV
+CreditEntry#193	ИМПЕРСКИЙ ГЕНЕРАЛ
+CreditEntry#199	ШПИОН ОРДОСОВ
+CreditEntry#205	МЕДИК ХАРКОННЕНОВ
+CreditEntry#211	БАРОН ХАРКОННЕН
+CreditEntry#217	ДИВЕРСАНТ ОРДОСОВ
+CreditEntry#223	ФРИМЕНСКИЕ ВОИНЫ
+CreditEntry#231	ВИДЕОРОЛИКИ
+CreditEntry#235	ПРОДЮСЕР ВИДЕО
+CreditEntry#241	РЕЖИССЁР ВИДЕО
+CreditEntry#247	СЦЕНАРИЙ
+CreditEntry#253	ПОМОЩЬ НА СЪЁМКАХ
+CreditEntry#261	КОМПОЗИТИНГ
+CreditEntry#265	МОНТАЖ ЗАХВАТА ДВИЖЕНИЙ
+CreditEntry#271	ОТДЕЛЬНЫЕ КАДРЫ ПРЕДОСТАВЛЕНЫ UNIVERSAL STUDIOS
+CreditEntry#275	ДИЗАЙН КОРОБКИ И РУКОВОДСТВА
+CreditEntry#282	ОСОБАЯ БЛАГОДАРНОСТЬ:
+CreditEntry#296	Elliot Lederman и Universal Studios
+CreditEntry#298	Blur Studios - за вступительный и победные ролики:
+CreditEntry#306	Creative Dynamics - за логотипы
+CreditEntry#308	За отличную работу над съёмками:
+CreditEntry#325	и прежде всего
+CreditEntry#326	огромное спасибо
+CreditEntry#327	команде первой Dune 2: The Battle for Arrakis
+CreditEntry#328	и всем Аспидам Пустыни
+CreditEntry#331	Авторские права
+CreditEntry#335	Все права защищены.
+CreditEntry#346	ШАИ-ХУЛУД!
+# --- Gruntmods additions ---
+StartSelectedGame	Выбрать миссию
+DebugHouse	Сменить дом
+SmugglerDebug	Контрабандист
+DebugMenu	Отладка
+TitleSelectMission	Выберите миссию для начала игры
+TitleMerc	Наёмники
+m1v1menub	Миссия 1
+m2v1menub	Миссия 2
+m3v1menub	Скоро
+Survival	Выживание
+Difficulty	Выберите сложность
+TitleMercenary	Наёмники
+SurvivalMap1	Карта 1
+SurvivalWaveMsg	Готовьтесь! Следующая волна уже идёт!
+SurvivalStartMsg	Продержитесь. До первой волны врагов 30 минут на подготовку.
+SmugglerStrikeTeam	Ударный отряд контрабандистов на подходе!
+StealthField	Обнаружено поле невидимости!
+music_MekanikzTweek	Mekanikz Tweek
+music_HouseCorrino	Дом Коррино
+music_BennGess2	Новое начало
+music_Misuse	Злоупотребление силой
+OrdosMerc	Ордосы разгадали наш замысел. Их нужно уничтожить.
+m2v1camp	На юго-западе обнаружен вражеский лагерь.
+m2v1factory	Завод тяжёлой техники потерян! Враг застал нас врасплох!
+m2v1ordos	Ордосы перегруппировались и подходят к нашим границам.
+m2v1hark	Харконнены наступают с севера.
+m2v1emperor	Наш вероломный Император готовит удар.
+m2v1deathhand	Резкий скачок радиации. Возможен запуск ракеты «Рука Смерти».
+m2v1atredies	Вождь Атрейдесов: теперь вы узнаете силу Дома Атрейдес.
+m2v1devastator	На подходе вражеские Опустошители.
+m2v1_41min	Скоро массированная атака врага.

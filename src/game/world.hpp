@@ -28,6 +28,7 @@
 #include "formats/tileatr.hpp"
 #include "formats/vars.hpp"
 #include "game/ai.hpp"
+#include "game/coop.hpp"
 #include "game/pathfind.hpp"
 #include "game/random.hpp"
 
@@ -281,6 +282,10 @@ struct Unit {
     // (padding bytes in vanilla; always 0 for vanilla missions).
     std::uint8_t tag = 0;
     bool prevSelected = false;
+    // Not original: gameTicks() when addUnit filled this slot. With the slot index it identifies the unit across slot
+    // reuse (the players' own control groups in multiplayer, render/control_groups.hpp). Saved only in the multiplayer
+    // tail (v12); 0 after loading a single-player save or an older one (nothing in single player reads it).
+    std::uint32_t bornTick = 0;
     ModernMotion mm;  // not original: Modern movement only (see ModernMotion)
 
     int tileX() const { return fixToTile(posX); }
@@ -649,6 +654,10 @@ struct SoundEvent {
     bool onScreen = false;       // the caller only plays it when (spotX, spotY) is inside the battlefield view
     bool unique = false;         // ... and not while the sample is already playing (FUN_0046f4f0)
     int spotX = -1, spotY = -1;  // onScreen: the map pixel that must be in view
+    // Who hears it (not original; docs/multiplayer.md): -1 = whoever watches (world sounds),
+    // else only the viewer playing that side (speech, "your unit" sounds). The model records an
+    // event for every human side it concerns; the session plays those of its local side.
+    int side = -1;
 };
 
 // A shot (render-only output, not part of the model state): every bullet ModelAddBullet
@@ -700,6 +709,19 @@ struct ExtUiRequests {
     std::string music;                 // Play Music: file name, "*" = random track
 };
 
+// Lobby rules of a multiplayer game (World::setMpRules, game/lockstep.hpp MpStart::rules): every
+// option that changes what the simulation does, set once by the host, the same for every peer.
+namespace mp_rules {
+inline constexpr std::uint32_t kModernMovement = 1u << 0;   // "Unit movement: Modern"
+inline constexpr std::uint32_t kUnlimitedUnits = 1u << 1;   // "Unit limit" (Rules::unlimitedObjects, at construction)
+inline constexpr std::uint32_t kRallyPoints = 1u << 2;      // factory rally points (SetRallyPoint orders)
+inline constexpr std::uint32_t kExtendedQueue = 1u << 3;    // extended unit queue (AutoAdd / AutoInfinite / AutoRemove)
+inline constexpr std::uint32_t kAttackMove = 1u << 4;       // attack-move orders
+inline constexpr std::uint32_t kUnlimitedOrders = 1u << 5;  // "Order limit": all selected units (else 64 as the original)
+inline constexpr std::uint32_t kTacticalPause = 1u << 6;    // pause requests (frontend / network layer)
+// (Cheats have no bit: always off in multiplayer - cheat orders are dropped.)
+}  // namespace mp_rules
+
 // Skirmish (GameType 1) parameters normally set by the lobby. The local player is side 0;
 // computer players take sides 1..aiPlayers (Setup_SpawnMapObjects 0x469790 skirmish pass).
 struct SkirmishSetup {
@@ -716,6 +738,24 @@ struct SkirmishSetup {
     std::uint32_t seed = 1;
     int playerColor = 0;
     bool crates = false;              // gNetCrates: NumberOfCrates (VARS) random crates on the map
+    // Several human players (docs/multiplayer.md). Empty = the original local skirmish: one human
+    // on side 0 with playerHouse / playerColor. Otherwise the humans take sides 0..n-1 (as the
+    // original's network game: NetPlayerCount humans first), the computer players the sides after
+    // them, and the world runs as a multiplayer game (World::multiplayer(): every human side gets
+    // gNetStartingCredits, its own shroud plane and speech, and no computer player).
+    struct Human {
+        int house = 0;   // 0 Atreides, 1 Harkonnen, 2 Ordos
+        int color = 0;   // 0..7 (bin/COLOURS); unique per player
+        int team = 0;    // 0 = no team; equal non-zero teams are allied (diplomacy 0)
+        int spawn = -1;  // start location index (map order), -1 = the original's choice
+        std::uint32_t customRgb = 0;  // free colour 0x00RRGGBB (docs/multiplayer.md "Free colours"); 0 = the preset `color`;
+                                      // `color` is then the nearest preset (what the 0..7 consumers see)
+    };
+    std::vector<Human> humans;
+    std::vector<int> aiTeams;  // team of each computer player (missing = 0, no team)
+    // Multiplayer lobby rules (mp_rules bits; only with `humans`): they replace the frontend's
+    // own settings (Rules::unlimitedObjects, Modern movement, rally points, order limit...).
+    std::uint32_t mpRules = 0;
 };
 
 // --- Cheats (cheats.cpp; not original). Per-side build availability override of one
@@ -772,9 +812,12 @@ struct AttackMove {
 // What a smart order (World::smartOrder) did.
 //   Friendly: the target is an own/allied object and no Ctrl - the original selects it instead
 //             (the frontend decides; Modern controls move there).
+//   Enter: an own refinery with only harvesters selected, or an own repair pad with a vehicle selected: the dock /
+//          repair-pad order was issued (World::orderEnterBuilding). Only without Ctrl and Alt; Modern controls' right click.
 //   TurretAttackUnit / TurretAttackBuilding: no units selected, the selected own barrel
 //             building(s) were ordered to fire (GenerateBuildingAttack{Unit,Building}Order).
-enum class SmartOrder { None, Move, AttackUnit, AttackBuilding, AttackTile, Friendly, TurretAttackUnit, TurretAttackBuilding };
+enum class SmartOrder { None, Move, AttackUnit, AttackBuilding, AttackTile, Friendly, TurretAttackUnit, TurretAttackBuilding,
+                        Enter };
 
 class World {
 public:
@@ -784,8 +827,11 @@ public:
     // written for (Missions/<map>.ini SideId) when the human plays another side `mySide`; -1 or
     // == mySide = a normal start. The chosen side loses its computer player, the mission's side
     // gets one (its .MIS AI block), and the outcome follows the play-as rules (mission.cpp).
+    // `difficultyLevel` = gDifficultyLevel, set before Game_Init as the DIFFICULTY page does: ActivateAI
+    // reads it (Hard: UnitBuildRate x1.5), so it must be known before the computer players start.
     World(const formats::MapFile& map, const formats::MisFile& mission, const formats::TileAtr& tileAtr,
-          const formats::TileData& tileData, Rules rules, int mySide = 0, int scriptSide = -1);
+          const formats::TileData& tileData, Rules rules, int mySide = 0, int scriptSide = -1,
+          int difficultyLevel = 1);
     // Skirmish start on a multiplayer map with _SPAWN.MIS: AI sides, random AI houses, an MCV
     // and TECHPOS starting units per player at the map's spawn locations; default win/lose rules.
     World(const formats::MapFile& map, const formats::MisFile& mission, const formats::TileAtr& tileAtr,
@@ -816,7 +862,10 @@ public:
     // "Order limit" (not original; a UI setting, not saved): how many selected units one group
     // order reaches - kOrderUnitsOriginal like the original's Generate*Order, 0 = all of them.
     int orderUnitLimit() const { return orderUnitLimit_; }
-    void setOrderUnitLimit(int n) { orderUnitLimit_ = n < 0 ? 0 : n; }
+    // (Multiplayer: fixed by the lobby rule kRuleUnlimitedOrders; the call is ignored.)
+    void setOrderUnitLimit(int n) {
+        if (!mp_.active) orderUnitLimit_ = n < 0 ? 0 : n;
+    }
     // The units a group order of `side` reaches (Generate*Order 0x459450..0x459c40): the selected
     // units that are not dead (state 0x11), in the side's list order, passing `filter`, at most
     // orderUnitLimit() of them. The original stops collecting at 0x40 - the rest get no order.
@@ -834,7 +883,70 @@ public:
     std::vector<int> orderGroup(int side) const {
         return orderGroup(side, [](const Unit&) { return true; });
     }
+    // MySideID: the PRIMARY human side - single player: the player; multiplayer: the lowest human
+    // side. Its shroud lives in Cell::shroud and the original's single-player rules that name
+    // "the player" use it. It is model state (saved, the same on every peer), never "the local
+    // viewer": a session keeps its own local side (setViewSide / Session::playerSide_).
     int mySide() const { return mySide_; }
+
+    // ===================================================================================
+    // Several human sides (not original in this form; docs/multiplayer.md).
+    // ===================================================================================
+    // A side played by a person: no computer player, its own shroud plane, its own speech
+    // (SoundEvent::side). Single player: exactly mySide(). Multiplayer: the start's human set.
+    bool isHuman(int side) const {
+        return mp_.active ? ((mp_.humans >> (side & 7)) & 1) != 0 : side == mySide_;
+    }
+    std::uint8_t humanMask() const { return mp_.active ? mp_.humans : static_cast<std::uint8_t>(1u << (mySide_ & 7)); }
+    bool multiplayer() const { return mp_.active; }
+    // Makes this a multiplayer world with these human sides (bit per side): their computer
+    // players are switched off, each side but mySide() gets a shroud plane. mySide() stays when
+    // it is in `mask` (else the lowest human side). The multiplayer skirmish constructor calls
+    // it before the spawn; co-op "take an ally" calls it on a constructed campaign world with
+    // `revealNow` (the new plane is revealed around that side's objects) - the mission's
+    // scripts still treat scriptSide() as the player, and win / lose is shared by every human.
+    void setHumanSides(std::uint8_t mask, bool revealNow = false);
+    // The lobby rules of a multiplayer game (mp_rules bits; docs/multiplayer.md "Lobby rules"):
+    // stored in the world (saved, hashed), so no peer's own settings can reach the simulation.
+    // They set Modern movement, rally points and the order limit, and processOrder drops orders
+    // the rules do not allow (cheats always; extended queue / attack-move / rally points when off).
+    // Every tick re-applies them (a frontend writing rallyPointsEnabled cannot change them).
+    void setMpRules(std::uint32_t rules);
+    std::uint32_t mpRules() const { return mp_.rules; }
+    // Phase C stamped events (net/net_session.hpp control records; every peer calls them at the same
+    // point of the same tick, before that tick's orders). Not saved as such: what they change is.
+    // surrender: skirmish - the side's units and buildings are destroyed and it counts as lost; a co-op
+    // mission - the shared mission is lost. aiTakeover: a human side nobody plays any more gets a
+    // computer player (skirmish sides are activated then; a campaign ally keeps its mission AI block).
+    void surrender(int side);
+    void aiTakeover(int side);
+    // Co-op "own base" (game/coop.hpp; docs/multiplayer.md "Co-op modes"), on a constructed campaign world
+    // before setHumanSides: player 2's free side gets the house, colour, diplomacy (allied with the player and
+    // the player's allies, enemy of the player's enemies), tech level and credits of the player's side, an MCV
+    // and a small TECHPOS escort at the spawn, and becomes the co-op partner: the mission's Base Destroyed /
+    // Units Destroyed conditions on the player's side count the partner's buildings and units too (shared win
+    // and lose: neither loses the mission alone while the other stands).
+    void coopAddPartner(const CoopPartnerSetup& p);
+    // Two bases against the mission's computer players: every computer side hostile to a human side gets
+    // credits x1.5, its unit build rate and emergency build rate intervals x2/3 and its attack strength x1.25
+    // (capped at 100 %). Deterministic; called once at the start.
+    void coopScaleEnemies();
+    int coopPartner() const { return mp_.active ? static_cast<int>(static_cast<std::int8_t>(mp_.coopPartner)) : -1; }
+    // The outcome for one side: single player = gameEndState() for mySide(); multiplayer = that
+    // side's own result (defeated / last one standing with its allies).
+    GameEnd gameEndState(int side) const;
+    // `side`'s shroud byte of a cell (as Cell::shroud): mySide() reads Cell::shroud, other human
+    // sides their plane; a side without a plane sees everything shrouded (0x11).
+    std::uint8_t shroudOf(int side, int x, int y) const;
+    // The viewer (presentation only, not saved, never read by rules that change the model):
+    // the renderers' "us" (cloaked units, soft shroud). -1 = mySide().
+    void setViewSide(int side) { viewSide_ = side; }
+    int viewSide() const { return viewSide_ >= 0 ? viewSide_ : mySide_; }
+    // Swaps viewSide()'s shroud plane into Cell::shroud so the renderers (which read
+    // Cell::shroud) draw that side's view; call again to swap back (render-time only, like
+    // render/motion.cpp: a tick must never run while swapped). No-op for mySide().
+    void swapViewShroud();
+
     std::uint8_t diplomacy(int observer, int other) const { return diplomacy_[observer & 7][other & 7]; }
     void setDiplomacy(int observer, int other, std::uint8_t v) { diplomacy_[observer & 7][other & 7] = v; }
 
@@ -870,6 +982,7 @@ public:
     // GetSelectedBuildingWithBarrel 0x4a5860: the first selected own building with a barrel.
     const Building* selectedBarrelBuilding(int side) const;
     std::size_t pendingOrders() const { return orders_.size(); }  // queued for the next tick
+    void discardPendingOrders() { orders_.clear(); }              // debug / input checks only (never in a real game)
 
     // ===================================================================================
     // Cheats (cheats.cpp, not original). Queued like every other order and executed at the
@@ -887,7 +1000,7 @@ public:
     // starport (no stock/price/6-unit limits, several trips when needed), otherwise by carryall
     // to a free tile near the base. Credits are not touched.
     bool orderCheatDeliver(int side, int type, int count);
-    bool orderCheatRevealMap();                                   // RevealMap for the local player
+    bool orderCheatRevealMap(int side = -1);                      // RevealMap for `side` (-1: mySide())
     bool orderCheatInstantBuild(int side, bool on);
     // Spawn objects for ANY side through ModelAddUnit / ModelAddBuilding. Units: each on the
     // nearest free tile around (tileX, tileY). Buildings: footprint top-left at (tileX, tileY);
@@ -945,7 +1058,7 @@ public:
     // (false) is bit-exact with the original game.
     // ===================================================================================
     bool modernMovement() const { return modernMovement_; }
-    void setModernMovement(bool on) { modernMovement_ = on; }
+    void setModernMovement(bool on) { modernMovement_ = mp_.active ? (mp_.rules & mp_rules::kModernMovement) != 0 : on; }
     bool isModernVehicle(const Unit& u) const;  // a unit the modern mover drives (Modern only)
     // The body heading in 65536ths of a turn (0 = north, clockwise): the modern heading, else
     // the 32-step facing. The modern heading only follows the facing while the modern mover
@@ -1060,6 +1173,7 @@ public:
     // `tileOk` (optional, 16 entries, row-major 4x4) gets the per-tile marker state.
     bool canPlaceBuilding(int side, int type, int tileX, int tileY, std::array<bool, 16>* tileOk = nullptr) const;
     bool orderSetPrimary(int side, int buildingIndex);     // 0x20
+    bool orderPrimaryClick(int side, int tileX, int tileY);  // click on an already selected own building -> SetPrimary
     bool orderRepairBuilding(int side, int buildingIndex); // 0x22 toggles repairing
     bool orderSellBuilding(int side, int buildingIndex);   // 0x23
     bool orderDeploy(int side, int unitIndex);             // 0x2f (MCV deploy, also other deployers)
@@ -1071,6 +1185,15 @@ public:
     // Send a vehicle to a repair pad (order 0x21; kNoIndex = the nearest pad when it gets there).
     // Infantry and dead units are rejected (GenerateRepairSelectedUnitsOrder filter).
     bool orderRepairUnit(int side, int unitIndex, int repairPadIndex = kNoIndex);
+    // The own-building branch of the click handler 0x4433a0 (mode 0, no Ctrl): all selected units are harvesters and the
+    // building is a refinery -> GenerateDockWithRefineryOrder 0x459540; else a repair pad with any selected vehicle ->
+    // GenerateRepairSelectedUnitsOrder 0x4595e0 (vehicles only, the pad's index). Both flicker the building and record
+    // PlayUnitResponse(1). False (nothing queued) when neither applies.
+    bool orderEnterBuilding(int side, int buildingIndex);
+    // The repair-mode (click mode 2) click on a unit at a world pixel: an own non-infantry unit below full health while a
+    // repair pad exists -> GenerateRepairSingleUnitOrder (order 0x21 with pad 0xffff = the nearest pad; a far unit then
+    // asks a carryall for a lift), the unit flickers. Returns the unit's type (for its order voice) or -1.
+    int orderRepairModeUnit(int side, int pixelX, int pixelY);
     // Launch a ready palace weapon (order 0x30): behaviour::kDeathHand at (tileX, tileY),
     // kSaboteur / kFremen (units at the palace), kOrnithopter: the air strike on (tileX, tileY)
     // (Ornithopter_LaunchStrike 0x49e770). False when no finished item of that behaviour is queued.
@@ -1091,6 +1214,8 @@ public:
     // `side` (at most 64, in list order). False when nothing was queued.
     bool orderGuardSelected(int side);    // GenerateUnitGuardOrder 0x459980 (0x18): alive, armed
     bool orderRetreatSelected(int side);  // GenerateUnitRetreatOrder 0x459ab0 (0x1a -> ProcessOrder case 7)
+    bool orderScatterSelected(int side);  // X key: GenerateUnitScatterOrder 0x459a20 (0x19), the selected live units (max 64)
+    bool orderSetPrimarySelected(int side);  // P key: GenerateBuildingSetPrimaryOrder 0x459ea0 for the selected buildings (silent)
     // CSide__FindBestBasePosition 0x46e3f0: centre of the buildings within 10 tiles of the
     // construction yard (primary) / first building. False (and a fallback position) when the
     // side has no building.
@@ -1112,15 +1237,19 @@ public:
     }
 
     // ===================================================================================
-    // Shroud (shroud.cpp). One shroud, for the local player (mySide()). Cell::shroud low nibble:
+    // Shroud (shroud.cpp). Cell::shroud = mySide()'s shroud (multiplayer: the other human sides
+    // have their own planes, shroudOf / swapViewShroud). Cell::shroud low nibble:
     // 0 clear, 1 fully shrouded, 2..15 edge piece; high nibble: 2x2 checker variant
     // ((y&1)*2 + (x&1)). The renderer draws DATA.R16 frame kShroudFirstFrame + Cell::shroud
     // (re/notes/shroud.md).
     // ===================================================================================
     static constexpr int kShroudFirstFrame = 38;
     bool shrouded(int x, int y) const { return (cell(x, y).shroud & 0xF) == 1; }
-    void revealMap();                         // RevealMap 0x44c480
-    void revealCircle(int x, int y, int radius);  // RevealCircle 0x44e3b0 (radius 0..7)
+    void revealMap();                         // RevealMap 0x44c480 (mySide())
+    void revealMap(int side);                 // ... of `side`'s shroud
+    void shroudMap(int side);                 // every cell of `side`'s shroud back to 1
+    void revealCircle(int x, int y, int radius);  // RevealCircle 0x44e3b0 (radius 0..7; mySide())
+    void revealCircleOf(int side, int x, int y, int radius);
     // ===================================================================================
     // Mission events / outcome (mission.cpp).
     // ===================================================================================
@@ -1158,15 +1287,27 @@ public:
     int particleCount() const { return particleCount_; }
     // Skirmish player colours (NetPlayersColor, 6 slots; colour index 0..7, never 4 or 7 for
     // computer players). -1 outside skirmish.
-    int playerColor(int side) const { return side >= 0 && side < 8 ? playerColors_[side] : -1; }
+    // A free colour is packed into the int (kCustomColourFlag | nearest preset << 24 | 0x00RRGGBB): playerColor()
+    // then reports the nearest preset (so every 0..7 consumer keeps working) and customColour() the colour (-1: none).
+    static constexpr int kCustomColourFlag = 1 << 28;
+    static int packPlayerColour(int preset, std::uint32_t rgb) { return rgb ? kCustomColourFlag | (preset & 7) << 24 | int(rgb & 0xFFFFFF) : preset & 7; }
+    int playerColor(int side) const {
+        if (side < 0 || side >= 8) return -1;
+        const int v = playerColors_[side];
+        return v >= 0 && (v & kCustomColourFlag) ? (v >> 24) & 7 : v;
+    }
+    int customColour(int side) const {
+        if (side < 0 || side >= 8) return -1;
+        const int v = playerColors_[side];
+        return v >= 0 && (v & kCustomColourFlag) ? v & 0xFFFFFF : -1;
+    }
     // Public for tests/tools: PlaceCrate 0x44e8e0 and SpiceMound 0x44ef10.
     void placeCrate(int x, int y, std::uint32_t timer, int type, int image, int respawns);
     void spiceMound(int x, int y, int size);
 
-private:
-    friend struct WorldTestAccess;
-    friend struct SaveAccess;  // savegame.cpp: every mutable member must be listed there
-
+    // One queued player order (ProcessOrder's input). Public for the multiplayer order stream
+    // (game/lockstep.hpp): a peer takes the orders its UI queued (takeOrders), sends them, and
+    // every peer injects the tick's orders of all players in the canonical order (injectOrders).
     struct Order {
         // Original order codes (ProcessOrder 0x457810, switch on code - 0x13) in comments.
         enum Kind {
@@ -1225,6 +1366,21 @@ private:
         int targetSide = 0, targetIndex = kNoIndex;
         std::vector<std::uint8_t> payload{};  // variable-size argument (CheatReinforce: unit types)
     };
+    // The orders queued since the last tick (by the UI / scripts), removed from the world.
+    std::vector<Order> takeOrders() {
+        std::vector<Order> out = std::move(orders_);
+        orders_.clear();
+        return out;
+    }
+    // Queues orders for the next tick, after any already queued (in this order).
+    void injectOrders(std::vector<Order> orders) {
+        for (auto& o : orders) orders_.push_back(std::move(o));
+    }
+    std::size_t pendingOrderCount() const { return orders_.size(); }
+
+private:
+    friend struct WorldTestAccess;
+    friend struct SaveAccess;  // savegame.cpp: every mutable member must be listed there
 
     void initSides(const formats::MisFile* mission);
     void initEconomy(bool mission);  // Game_Init: icons, InitCash, queues, starport lists
@@ -1274,6 +1430,20 @@ private:
     void playNamed(const char* name, int variant, int tileX, int tileY) {
         sounds_.push_back({-1, name, variant, tileX, tileY});
     }
+    // The same sounds for one side's viewer only (the original's `side == MySideID` guards around
+    // PlaySoundAt): recorded for every human side, tagged SoundEvent::side.
+    void playNamedFor(int side, const char* name, int variant, int tileX, int tileY) {
+        if (!isHuman(side)) return;
+        SoundEvent e{-1, name, variant, tileX, tileY};
+        e.side = side;
+        sounds_.push_back(e);
+    }
+    void playSoundFor(int side, int id, int tileX, int tileY) {
+        if (!isHuman(side)) return;
+        SoundEvent e{id, nullptr, 0, tileX, tileY};
+        e.side = side;
+        sounds_.push_back(e);
+    }
     // QueueAudioToPlay 0x46f820 of a named sample (S_POWERUP, S_CHATMSG, ...): always the
     // local player's (callers check the side).
     void speech(const char* name, bool queue, int throttle = 0, int priority = 0) {
@@ -1282,6 +1452,12 @@ private:
         e.throttle = throttle;
         e.priority = priority;
         sounds_.push_back(e);
+    }
+    // ... for `side`'s viewer (the callers' MySideID checks): recorded for every human side.
+    void speechFor(int side, const char* name, bool queue, int throttle = 0, int priority = 0) {
+        if (!isHuman(side)) return;
+        speech(name, queue, throttle, priority);
+        sounds_.back().side = side;
     }
 
     // combat.cpp
@@ -1344,6 +1520,8 @@ private:
     // modern_move.cpp (Modern movement)
     bool moveUnitModern(Unit& u);
     bool modernStaticPass(int x, int y, const Unit& u) const;
+    int modernUnitCellCost(int x, int y, const Unit& u) const;  // not original: A* cost of a unit's cell
+    bool modernAttackApproach(const Unit& u, int ex, int ey, int& ax, int& ay) const;  // not original: group attack fan
     bool modernLineClear(const Unit& u, std::int32_t ax, std::int32_t ay, std::int32_t bx, std::int32_t by) const;
     bool modernPlan(Unit& u);
     bool modernWantsStop(const Unit& u) const;
@@ -1352,6 +1530,7 @@ private:
     bool modernPullOver(Unit& u, const Unit& v);
     bool modernMovingVehicleNear(const Unit& u) const;
     void modernEnterCell(Unit& u, int nx, int ny);
+    bool modernNearCellCentre(const Unit& u) const;  // not original: may ask for a carryall here
     const Unit* modernVehicleAt(int x, int y) const;
     void modernIndexVehicles();
     void applyModernFormations();
@@ -1370,7 +1549,10 @@ private:
     void updateCrates();                            // FUN_0044ea70
     void spawnRandomCrate();                        // FUN_0044e7c0 / FUN_0044e800
     void makeUnitsStealthInRange(int x, int y, int side);  // MakeUnitsStealthInRange
-    void assignSkirmishColours(int playerColor);    // Game__MainLoopFrame 0x44a54e colour loop
+    // Game__MainLoopFrame 0x44a54e colour loop: slots 0..nFixed-1 take `fixed` (the human
+    // players; the original: one, gNetPlayerColor), the rest random unused colours.
+    void assignSkirmishColours(const std::array<int, kMaxSides>& fixed, int nFixed);
+    void applyTeams(const SkirmishSetup& setup, int humans);  // lobby teams -> diplomacy (multiplayer)
     bool rotateBody(Unit& u, int want);  // true while still turning
     void rotateTurret(Unit& u, int want);
     bool rotateFlyerBody(Unit& u, int want);
@@ -1395,6 +1577,7 @@ private:
     void updateCashDrip(Side& s);                                                 // 0x46c7d0
     void updateStorage();                                                         // 0x44abe0
     void updatePower();                                                           // 0x44aae0 / 0x46ca00
+    void powerSpeech(int side);                                                   // its MySideID speech block
     void updateBuildingRepair();                                                  // 0x44a9f0
     int getRefineryIndex(int side);                                               // 0x4a5e80
     Building* nearestBuildingWithBehaviour(int x, int y, int side, int beh, int& ox, int& oy);  // 0x4a5f80
@@ -1411,6 +1594,8 @@ private:
     void updateLeavingRefinery(Unit& u);                                          // case 14
     void updateAwaitingAirlift(Unit& u);                                          // case 16
     void harvesterAirliftCheck(Unit& u);                                          // LAB_004999dd
+    bool airliftRequestPoint(const Unit& u) const;  // posSteps == 0 && !BlockToMarked (+ Modern: near a centre)
+    void airliftRequested(Unit& u);                 // not original: a Modern vehicle stops where it asked
     int pickupQueuePos(const Side& s, const Unit& u) const;                       // CSide__GetQueuePos 0x46cca0
     bool addToPickupQueue(Side& s, const Unit& u, int pos, int priority);         // CSide__AddToQueue 0x46cd00
     int pickupEntryFor(const Side& s, const Unit& carryall) const;                // FUN_0046ce00
@@ -1482,11 +1667,15 @@ private:
     void sellBuilding(int side, int index);                                       // FUN_00456ee0
     void autoPickSpecialWeapons();                                                // FUN_004466e0
     void updateProduction();                                                      // FUN_004467e0
+    void productionAdvisories(int side);                                          // its MySideID advisory block
     bool productionStep(int side, ProductionSlot& q, std::uint32_t step, std::int32_t cost, bool paidMask16);
     void updateDeploying(Unit& u);                                                // UpdateUnit case 0x1c
-    // PlayMentatSound 0x46f900 for `side` == the local player (the callers' MySideID checks).
+    // PlayMentatSound 0x46f900 for `side` == the local player (the callers' MySideID checks):
+    // recorded for every human side (single player: mySide only), tagged SoundEvent::side.
     void mentat(int side, const char* name, bool queue, int throttle = 0, int priority = 0) {
-        if (side == mySide_) sounds_.push_back(mentatEvent(name, queue, throttle, priority));
+        if (!isHuman(side)) return;
+        sounds_.push_back(mentatEvent(name, queue, throttle, priority));
+        sounds_.back().side = side;
     }
     static SoundEvent mentatEvent(const char* name, bool queue, int throttle = 0, int priority = 0) {
         SoundEvent e{-1, name};
@@ -1498,13 +1687,28 @@ private:
     }
     // Speech of a UI action (between ticks): reported with the next tick's sound events.
     void uiMentat(int side, const char* name, bool queue) {
-        if (side == mySide_) uiSounds_.push_back(mentatEvent(name, queue));
+        if (!isHuman(side)) return;
+        uiSounds_.push_back(mentatEvent(name, queue));
+        uiSounds_.back().side = side;
     }
 
     // shroud.cpp
     void updateShroudInRegion(int x0, int y0, int x1, int y1);  // UpdateShroudInRegion 0x44cd10 (x1/y1 exclusive)
-    void revealBuildingType(int type, int x, int y);            // FUN_0044e330
+    void updateShroudInRegionOf(int side, int x0, int y0, int x1, int y1);
+    void revealBuildingType(int side, int type, int x, int y);  // FUN_0044e330 (for `side`'s shroud)
     void revealUnitsSlice();                                   // FUN_0044cff0 (1/8 of units per call)
+    void revealUnitsSliceOf(int viewer, int slot);
+    // One side's shroud bytes (shroud.cpp): Cell::shroud (mySide) or an MpState plane; empty
+    // (false) for a side without a shroud.
+    struct ShroudRef {
+        Cell* cells = nullptr;
+        std::uint8_t* plane = nullptr;
+        explicit operator bool() const { return cells || plane; }
+        std::uint8_t& at(std::size_t i) { return plane ? plane[i] : cells[i].shroud; }
+    };
+    ShroudRef shroudRef(int side);
+    // Shared by the outcome rules (mission.cpp) and the computer-player hookup.
+    bool hostileToHuman(int side) const;
     void revealTilesSeenByBuildingsAndUnits(int side);          // 0x49f4d0
     std::uint8_t circleMask(int r, int row, int col) const;     // CIRCLES.BIN mask entry
     void updateScreenShake();                                  // FUN_00446690
@@ -1524,6 +1728,7 @@ private:
         int side = 0, type = 0, arg1 = 0, arg2 = 0;   // +0x18..+0x1b
     };
     void loadMissionEvents(const formats::MisFile& mission);  // Mission__LoadObjectives (events part)
+    void coopHarvesterReplacement();                          // coop.cpp: the player's harvester replacement for the other humans
     void checkEvents();                                       // Mission__CheckEvents 0x453b90
     void executeEvent(const MisEvent& e);                     // FUN_00454120
     bool evaluateExists(int side, bool units);                // EvaluateIfBuildingsOrUnitsExistForSide 0x455290
@@ -1593,6 +1798,29 @@ private:
     // sides seen hostile with objects since the start (bit per side; the elimination win needs one).
     int scriptSide_ = -1;
     std::uint8_t playAsHostiles_ = 0;
+    // Several human sides (docs/multiplayer.md). Saved in the v11 multiplayer tail, present only
+    // when `active` (single-player saves and hashes are unchanged). The single-player copies of
+    // the per-side fields (Cell::shroud, lowMoneyWarned_, radarOnline_, win_/lose_) stay
+    // mySide()'s; these hold the other human sides'.
+    struct MpState {
+        bool active = false;
+        std::uint8_t humans = 0;                                  // bit per human side
+        std::array<std::vector<std::uint8_t>, kMaxSides> shroud{};  // human sides except mySide
+        std::array<bool, kMaxSides> lowMoneyWarned{}, radarOnline{};
+        std::array<std::uint8_t, kMaxSides> outcome{};            // 0 playing, 1 won, 2 lost
+        std::array<std::uint8_t, kMaxSides> endHandled{};
+        std::uint32_t rules = 0;                                  // mp_rules bits (lobby rules)
+        std::uint8_t coopPartner = 0xFF;                          // co-op own base: player 2's side (0xFF none)
+    };
+    // The mission's existence conditions with the co-op partner merged into the script side.
+    bool buildingsExistFor(int side) const;
+    bool unitsExistFor(int side) const;
+    void applyMpRules();
+    bool orderAllowed(const Order& o) const;  // multiplayer: the lobby rules allow this order
+    MpState mp_;
+    int viewSide_ = -1;  // presentation only (setViewSide), not saved
+    bool& lowMoneyWarnedOf(int side) { return (side & 7) == (mySide_ & 7) ? lowMoneyWarned_ : mp_.lowMoneyWarned[side & 7]; }
+    bool& radarOnlineOf(int side) { return (side & 7) == (mySide_ & 7) ? radarOnline_ : mp_.radarOnline[side & 7]; }
     // Computer players.
     std::array<AiState, kMaxSides> ai_{};
     // Multiplayer start locations (_SpawnLocations 0x6d7ba8, _FreeSpawnLocations 0x782aa0).
@@ -1605,6 +1833,7 @@ private:
     void addParticle(float x, float y, float vx, float vy, std::uint32_t life, std::uint16_t tile, int tpx, int tpy);  // 0x45d460
     void updateParticles();  // FUN_0045d4f0
     int numCratesAllowed_ = 0;
+    bool netWorms_ = true;  // gNetWorms (skirmish/MP setup, not saved: a load rebuilds the world from the same setup); the Thumper needs it
     std::array<int, kMaxSides> playerColors_{-1, -1, -1, -1, -1, -1, -1, -1};
     CheatState cheats_;
     std::vector<RallyPoint> rallyPoints_;    // not original (rally.cpp)

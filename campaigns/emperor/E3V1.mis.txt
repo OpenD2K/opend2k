@@ -1,0 +1,113 @@
+# The Hidden Hand, mission 3 "A Friend Unseen"  (docs/emperor-campaign.md, sheet E3)
+# Runs on our own map E3V1.MAP (64x64, built from E3V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# The third mission in the original manner: our yard on the south-eastern plateau, the Ordos base
+# (11 buildings) on the north-western one; build up, harvest, destroy it. The Atreides foothold in
+# the north-east is a bystander: neutral to us, at war with the Ordos, without a computer player.
+# The Emperor's touch: two squads of Sardaukar by carryall.
+# Balance band: original mission 3 (docs/emperor-campaign.md 5.1); references A3V1, O3V2.
+
+format extended
+tileset BLOXBASE TILEATR2
+timer -1
+
+side 0 house=Atreides    tech=2 credits=0        # the foothold: yard, wind trap, barracks, 5 units
+side 1 house=Harkonnen   tech=0 credits=0
+side 2 house=Ordos       tech=2 credits=4000     # the enemy base
+side 3 house=Emperor     tech=2 credits=5000     # the player: yard, 2 quads, a trike, a trooper, 2 light infantry
+side 4 house=Fremen      tech=0 credits=0
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E N E E E E    # the Atreides do not know us
+diplomacy 1 = E A E E E E E E
+diplomacy 2 = E E A E E E E E
+diplomacy 3 = N E E A E E E E
+diplomacy 4 = E E E E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Ordos computer player. Band 3: first attack 2000-12000, between attacks 1500-5000, unit build
+# rate 500-2500, attack strength 35-70 %, credits 3000-7000.
+ai 2
+    Enabled = 1
+    SquishInfantry = 1
+    FirstAttackBuildingDelay = 5500
+    TimeBetweenBuildingAttacks = 2500
+    AttackBuildingStrength = 65
+    GuardBuildings = 1
+    UnitBuildRate = 1500
+    RebuildBuildings = 1
+    RepairUnits = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[39] = 8       # silo
+    UnitBuildPriority[2] = 0             # no engineers
+    UnitBuildPriority[3] = 0
+end
+
+condition t100      Timer op== ticks=100
+condition t6000     Timer op== ticks=6000
+condition t12000    Timer op== ticks=12000
+condition d1        Timer op== ticks=4250
+condition d2        Timer op== ticks=7500
+condition d3        Timer op== ticks=10500
+condition d4        Timer op== ticks=13500
+condition d5        Timer op== ticks=16000
+condition o_base    BaseDestroyed side=2
+condition o_units   UnitsDestroyed side=2
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition a_yard    BuildingExists side=0 building=yard_a
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+condition won       Flag
+
+event ShowMessage if t100 duration=500 text=9301
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=47,55 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# The Emperor's hand: Sardaukar by unmarked carryall (counted as 1800 with the quad; band 3
+# gives the player 700-2800 in 1-3 deliveries).
+event Reinforcement if t6000 !my_base side=3 at=51,54 units=sardaukar*4,quad
+event ShowMessage   if t6000 !my_base duration=500 text=9302
+event Reinforcement if t12000 !my_base side=3 at=51,54 units=sardaukar*3
+event ShowMessage   if t12000 !my_base duration=500 text=9302
+
+# Ordos hunting parties in the open desert (3750 in five; band 3: 1570-5350 in 2-8, the first
+# at 3000-4500).
+event Reinforcement if d1 side=2 at=41,39 deploy=attack units=raider,light_infantry*2
+event ShowMessage   if d1 duration=500 text=9303
+event Reinforcement if d2 side=2 at=36,29 deploy=attack units=quad,trooper*3
+event Reinforcement if d3 side=2 at=41,39 deploy=attack units=raider,quad
+event ShowMessage   if d3 duration=500 text=9303
+event Reinforcement if d4 side=2 at=36,29 deploy=attack units=quad*2,trooper*2
+event Reinforcement if d5 side=2 at=41,39 deploy=attack units=quad,raider,light_infantry*3
+event ShowMessage   if d5 duration=500 text=9303
+
+# The Atreides fall or stand without us; the court only takes note.
+event ShowMessage if !a_yard duration=500 text=9304 once
+
+# With their base gone the last Ordos come out to die (the original's device).
+event Berserk if o_base side=2 once
+# ... and with our base gone they hunt down what is left of us.
+event Berserk if my_base side=2 once
+
+# Win: the Ordos base and its forces are destroyed. Lose: everything of ours is.
+event ShowMessage if o_base o_units !won duration=500 text=9305
+event Win         if o_base o_units !won
+event SetFlag     if o_base o_units !won flag=won value=1
+event Lose        if my_base my_units

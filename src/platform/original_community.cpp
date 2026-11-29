@@ -127,7 +127,12 @@ void OriginalMenus::openCommunityCampaign(int campaign, int row) {
     communitySel_ = communityCampaign_;
     communityTab_ = 0;
     communityRow_ = row;
-    setStack({"MAINMENU", "LOADMISSION", "D2K_COMMUNITY", "D2K_COMMUNITYCAMPAIGN"});
+    // Our own campaign is entered from the house-selection page (its Emperor button): Cancel goes
+    // back there (enter() hands HOUSESELECTION to the campaign screens), not to the community list.
+    const bool ours = catalog_ && communityCampaign_ < int(catalog_->community.size()) &&
+                      !catalog_->community[std::size_t(communityCampaign_)].builtin.empty();
+    if (ours) setStack({"MAINMENU", "HOUSESELECTION", "D2K_COMMUNITYCAMPAIGN"});
+    else setStack({"MAINMENU", "LOADMISSION", "D2K_COMMUNITY", "D2K_COMMUNITYCAMPAIGN"});
 }
 
 void OriginalMenus::enterCommunity(const std::string& menu, UilState& s) {
@@ -207,7 +212,7 @@ void OriginalMenus::fillCommunityInfo(const std::string& menu, UilState& s, bool
         state = rows[std::size_t(sel)].locked ? "Locked - win the previous mission first" : rows[std::size_t(sel)].status;
     }
     add(m->name.empty() ? m->map : m->name, false);
-    add(m->author.empty() ? m->map : "by " + m->author + "  (" + m->map + ")", true);
+    add(m->author.empty() ? missionMapLabel(*m) : "by " + m->author + "  (" + missionMapLabel(*m) + ")", true);
     if (!state.empty()) add(state, true);
     b.rows.push_back("");
     b.dim.push_back(false);

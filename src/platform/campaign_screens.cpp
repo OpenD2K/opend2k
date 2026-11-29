@@ -1,11 +1,14 @@
 #include "platform/campaign_screens.hpp"
 
 #include "formats/io.hpp"
+#include "formats/language.hpp"
+#include "formats/mission_ini.hpp"
 #include "platform/ingame_pages.hpp"
 #include "platform/movies.hpp"
 #include "platform/saves.hpp"
 #include "platform/settings.hpp"
 #include "platform/ui.hpp"
+#include "render/ui_text.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -61,6 +64,7 @@ void CampaignScreens::setData(const std::string& dataDir, const Catalog* catalog
     res_.setData(dataDir, catalog ? &catalog->text : nullptr);
     dialog_.reset();  // rebuilt with the new data on the next Save / Load
     dialogOpen_ = false;
+    houseSelBuilt_ = false;
     table_ = {};
     if (dataDir.empty()) return;
     const std::string ui = formats::findFileNoCase(dataDir, "UI_DATA");
@@ -231,8 +235,44 @@ CampaignAction CampaignScreens::special(const std::string& menu, bool& handled) 
     else if (m == "LOAD" && settings_.enhanced()) a.kind = CampaignAction::LoadPage;
     else if (m == "LOAD" || m == "SAVE") openDialog(m);
     else if (m == "RISEOFMERCS") a.kind = CampaignAction::CustomMissions;
+    else if (m == "D2K_EMPEROR") a.kind = CampaignAction::EmperorCampaign;  // our button (pageFor)
     else handled = false;
     return a;
+}
+
+const formats::UilPage* CampaignScreens::pageFor(const std::string& menu) {
+    const formats::UilPage* base = res_.page(pageFile(menu));
+    if (!base || upper(menu) != "HOUSESELECTION") return base;
+    if (houseSelBuilt_) return &houseSelPage_;
+    houseSelBuilt_ = true;
+    houseSelPage_ = *base;
+    const std::size_t fixed = formats::UilWidget::fixedFields("BUTTON");
+    formats::UilWidget b;
+    if (const formats::UilWidget* merc = base->find("RiseOfMercenaries"); merc && merc->fields.size() >= fixed) {
+        b = *merc;  // the same art and colours, mirrored to the left half of the page
+        const render::Texture* art = res_.image(merc->field(7));
+        b.x = 640 - merc->x - (art ? art->width() : merc->w);
+    } else if (const formats::UilWidget* cancel = base->find("cancel"); cancel && cancel->fields.size() >= fixed) {
+        // Data without the Mercenaries button (plain 1.06): a text button with the stock but1 art in
+        // the same place, the colours of the other text buttons.
+        b = *cancel;
+        static const char* const kLook[8] = {"LightRed", "VDarkRed", "Red", "DarkRed", "ButtonUpColour", "ButtonDownColour",
+                                             "but1_up", "but1_dn"};
+        for (std::size_t i = 0; i < 8; ++i) b.fields[i + 1] = kLook[i];
+        const render::Texture* art = res_.image("but1_up");
+        b.w = art ? art->width() : 139;
+        b.h = art ? art->height() : 19;
+        b.x = 61;
+        b.y = 37;
+    } else {
+        return &houseSelPage_;
+    }
+    b.name = "emperor";
+    b.fields.resize(fixed);
+    b.fields[0] = "NoText";  // (the label comes from frame(): our text, in the UI language)
+    b.fields.push_back("JumpToMenu D2K_EMPEROR");
+    houseSelPage_.widgets.push_back(std::move(b));
+    return &houseSelPage_;
 }
 
 void CampaignScreens::enter() {
@@ -312,6 +352,10 @@ CampaignAction CampaignScreens::startPending() {
         return a;
     }
     SDL_Log("Campaign mission %s not found in Missions/", pendingMap_.c_str());
+    a.kind = CampaignAction::Error;
+    a.message = render::trf("Mission %s cannot start: %s.MAP and its _%s.MIS were not found in the Missions folder of the game data "
+                            "(%s).",
+                            want.c_str(), want.c_str(), want.c_str(), formats::missionsDir(dataDir_).c_str());
     return a;
 }
 
@@ -381,7 +425,7 @@ CampaignAction CampaignScreens::frame() {
     }
     if (stack_.empty()) return CampaignAction{CampaignAction::MainMenu, {}};
     const std::string cur = current();
-    const formats::UilPage* page = res_.page(pageFile(cur));
+    const formats::UilPage* page = pageFor(cur);
     if (!page) {
         UilView::text(ui_, st_, "Missing page " + pageFile(cur) + ".uil (Esc: back)", 20, 20, {220, 200, 160, 255});
         if (ui_.takeBack() || ui_.clicked()) return back();
@@ -394,7 +438,10 @@ CampaignAction CampaignScreens::frame() {
     if (cur == "GLOBE") return drawGlobe(*page);
     if (cur == "SCORE_SINGLE") return drawScore(*page);
 
-    const std::string hit = view_.draw(res_, ui_, *page, st_);
+    UilOverrides ov;
+    if (page == &houseSelPage_)  // our Emperor button: our word, in the UI language and the page font's code page
+        ov.text["emperor"] = formats::lang::toCodepage(render::tr("Emperor"), formats::lang::activeCodepage());
+    const std::string hit = view_.draw(res_, ui_, *page, st_, ov);
     const formats::UilWidget* pressed = hit.empty() ? nullptr : page->find(hit);
     // Keyboard: Enter = the button marked EnterActions (else Yes); Esc = Cancel / No / back.
     if (!pressed && ui_.takeActivate()) {

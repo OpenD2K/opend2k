@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 30+: "always" = also in landscape on every edge, whatever the cutout position (same mode SDLActivity
+         requests at run time, but set here from the first frame, before the window exists). -->
+    <style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    </style>
+</resources>

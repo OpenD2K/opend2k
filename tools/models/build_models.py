@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 
 import d2klib as L  # noqa: E402
 
-MODULES = ["combat_tank", "trike", "harvester", "wind_trap", "refinery"]
+MODULES = ["combat_tank", "trike", "harvester", "wind_trap", "refinery", "crate"]
 
 
 def main():

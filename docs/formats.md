@@ -145,6 +145,55 @@ the end, incl. a trailing CRC32 unless flags&4).
   $OUTDIR 22, $PLUGINSDIR 26, $_OUTDIR 31. Paths are resolved by a linear pass (StrCpy/SetOutPath),
   only files under $INSTDIR are extracted; `..`, drive letters and absolute paths are refused.
 
+## ISO 9660 CD images (the original PC CD) — confirmed (US CD, volume DUNE2000)
+Reader: `src/formats/iso9660.*` (own code from ECMA-119 and the Joliet specification), used by the CD
+import (`platform/cd_import.*`). 2048-byte logical sectors; volume descriptors from sector 16
+(type 1 primary: volume id @40, root directory record @156; type 2 supplementary = Joliet when bytes
+88-90 are `%/@`, `%/C` or `%/E`; 255 ends the list). Directory record: u8 length, u32 extent LBA @2 and
+data length @10 (both-endian: the little-endian half is read), flags @25 (bit 1 directory, bit 7
+multi-extent), u8 name length @32, name @33; records never cross a sector (a 0 length byte = padding to
+the next sector); "." / ".." are the names 0x00 / 0x01. ISO names lose the `;1` version and a trailing
+`.`; Joliet names are UCS-2 big endian (preferred when present; the US Dune 2000 CD has none: plain
+uppercase 8.3 names). Raw tracks (`.bin`, 2352-byte sectors, sync `00 FF×10 00`) are read through the
+user data at byte 16 (MODE1) or 24 (MODE2 form 1); a `.cue` names its `.bin`. Depth and entry limits
+guard against loops in a broken image.
+
+US CD layout: `AUTORUN.*`, `SETUP.EXE`, `README.*`, `LICENSE.*`, `DXSETUP/`, `INTERNET/`, `MISSIONS/`
+(the 88 campaign `.MAP` + `_*.MIS`, plain), `MOVIES/` (43 `*_E.VQA`, 494 MB, plain), `MUSIC/` (17 `.AUD`,
+plain), `SETUP/` (`SETUP.EXE`, `SETUP.INS` the compiled InstallShield script, `SETUP.PKG` the package list,
+`SETUP.Z` the game, `_INST32I.EX_`, `_SETUP.LIB`, `SETUP.INI` "[Version] Dune=1.00").
+
+## InstallShield 3 `.Z` archives (SETUP/SETUP.Z) — confirmed (all 1165 files of the US CD unpack)
+Reader: `src/formats/is3.*`; layout worked out from the archive itself, little endian:
+- Header (data starts at 0xFF): u32 `0x8C655D13`, u16 file count @0x0C, u32 archive size @0x12, u32
+  directory table offset @0x29 and size @0x2D, u16 directory count @0x31, u32 file table offset @0x33
+  and size @0x37. Both tables sit at the end of the archive. A size above the file length means a
+  multi-disk archive (not supported; the Dune 2000 CD has a single `SETUP.Z`).
+- Directory entry: u16 file count, u16 entry size, u16 name length, the name (`DUNE\Data\bin`,
+  backslashes), zero padding up to the entry size.
+- File entry: u8 0, u16 directory index @0x01, u32 size @0x03, u32 compressed size @0x07, u32 data
+  offset @0x0B, u16 DOS date @0x0F, u16 DOS time @0x11, u32 attributes @0x13 (0x20 / 0x80), u16 entry size
+  @0x17, u32 0, u8 name length @0x1D, the name @0x1E, padding.
+- Data: one PKWARE Data Compression Library ("implode", the DCL format, not ZIP's implode) stream
+  per file, decoded with Mark Adler's `blast` (`third_party/blast`, zlib licence).
+- US CD: 9 directories - `API` (9 files: Westwood online API, WOLAPI; left out by the import), `DUNE`
+  (13: `DUNE2000.EXE` launcher, `DUNE2000.DAT` 975872 bytes = the 1.0 game, MSS32, README...),
+  `DUNE\Data` (25: `DATA.R16/R8`, `BLOX*`, `UIBB`, `UI_ENG`, fonts, `MOUSE`, `PALETTE.RES`),
+  `DUNE\Data\GAMESFX` (252), `UI_DATA` (307), `maps` (27: 26 multiplayer maps + `_PRAC.MIS`), `bin` (17),
+  `UI_GFX` (432), `UI_GFX\Regions` (83). 59.4 MB unpacked from 26.8 MB.
+
+Compared with the Gruntmods 1.6.7 install (`game/Dune 2000`, byte for byte, 1304 files of the CD
+import): 1214 identical - all of `GAMESFX`, `maps` (26 maps, `_PRAC.MIS`), `UI_GFX`, `Music`, the 88
+`Missions` `.MAP`/`.MIS`, 272 of 307 `UI_DATA`, 14 of 17 `bin`, the R8/R16 tilesets, fonts, MSS32. The
+differences are the v1.06 patch / Gruntmods changes: `DATA.R16`, `DATA.R8`, `bin/Templates.bin`,
+`TILEDATA.BIN`, `TECHPOS.BIN`, 35 `UI_DATA` files (`text.uib`, `menus.uib`, `mainmenu.uil`, skirmish /
+multiplayer / options pages, some briefing pages), 2 `UI_GFX` images, `DUNE2000.DAT` (1.0 vs 1.06) and
+`FAILURE.TXT`; the Gruntmods `movies/` are 0-byte placeholders (the CD's VQAs are the real cutscenes).
+Not on the CD (Gruntmods / community-patch files): `maps/_SPAWN.MIS` (= `_PRAC.MIS` + a leftover timer
+and events; without it skirmish uses `_PRAC.MIS`, as the original exe does), `maps/MultiplayerMaps.ini`
+(without it the skirmish list is every `maps/<n>PLAY*.MAP` by file name), `Missions/*.ini`, the
+`GAMESFX<Lang>` / `FONT<Lang>` language sets.
+
 ## .VQA movies (PC cutscenes) — confirmed (all 43 Gruntmods English movies decode)
 Decoder: `src/formats/vqa.*` (own code from the public VQA descriptions: Gordan Ugarkovic's
 VQA_INFO, MultimediaWiki). Checked frame by frame against ffmpeg used as a black box: identical

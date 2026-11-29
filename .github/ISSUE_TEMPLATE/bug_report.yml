@@ -36,5 +36,13 @@ body:
       description: Steps, what you expected, what happened instead. Attach screenshots / a save game if you can.
     validations: {required: true}
   - type: textarea
+    id: log
+    attributes:
+      label: Log file (0.0.4 or newer)
+      description: >-
+        Drag `opend2k.log` here (Options → Open data folder; after a crash it is the newest log, the run before it is
+        `opend2k.prev.log`). It lists your OpenD2K version, system, graphics driver and what happened before the
+        problem. It contains folder paths, which may include your user name.
+  - type: textarea
     id: original
     attributes: {label: How does the original 1998 game behave here? (if known)}

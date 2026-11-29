@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace d2k::platform {
 
@@ -21,12 +22,41 @@ namespace d2k::platform {
 // pixels. pixelsPerPoint: output pixels per UI point (layout sizes). The same everywhere except Android,
 // where SDL's window coordinates ARE pixels and the screen density (pixels per dp) is only the display
 // scale: there windowToPixels = 1 and pixelsPerPoint = the density, so the UI keeps its physical size.
-inline float windowToPixels(SDL_Window* win) {
+// Settings "Resolution (fullscreen)" (issue #7): the app draws at this share of the output's pixels per axis (an SDL logical
+// presentation scaled up to the window). Mouse positions then map to the smaller drawing (windowToPixels), while the UI
+// keeps the display's pixels per point (pixelsPerPoint): its layout is simply chosen for the smaller screen.
+inline float& renderScaleFactor() {
+    static float f = 1.0f;
+    return f;
+}
+inline float nativePixelsPerPoint(SDL_Window* win) {
     if (!win) return 1.0f;
     int ww = 0, wh = 0, pw = 0, ph = 0;
     SDL_GetWindowSize(win, &ww, &wh);
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
     return ww > 0 && pw > 0 ? float(pw) / float(ww) : 1.0f;
+}
+inline float windowToPixels(SDL_Window* win) { return nativePixelsPerPoint(win) * renderScaleFactor(); }
+// The drawing's size in pixels: the renderer's output scaled by renderScaleFactor (= the logical presentation's size).
+inline void scaledOutputSize(SDL_Renderer* r, int& w, int& h) {
+    w = h = 0;
+    SDL_GetRenderOutputSize(r, &w, &h);
+    const float k = renderScaleFactor();
+    if (k != 1.0f) {
+        w = std::max(1, int(std::lround(float(w) * k)));
+        h = std::max(1, int(std::lround(float(h) * k)));
+    }
+}
+// SDL_GetCurrentRenderOutputSize that follows the fullscreen render scale (SDL's GPU renderer reports the full output even
+// with a logical presentation set): a render target's own size, else the drawing's size.
+inline bool currentRenderOutputSize(SDL_Renderer* r, int* w, int* h) {
+    if (!r) return false;
+    if (renderScaleFactor() == 1.0f || SDL_GetRenderTarget(r)) return SDL_GetCurrentRenderOutputSize(r, w, h);
+    int ww = 0, hh = 0;
+    scaledOutputSize(r, ww, hh);
+    if (w) *w = ww;
+    if (h) *h = hh;
+    return true;
 }
 inline float windowToPixels(SDL_Renderer* r) { return r ? windowToPixels(SDL_GetRenderWindow(r)) : 1.0f; }
 inline float pixelsPerPoint(SDL_Window* win) {
@@ -34,7 +64,7 @@ inline float pixelsPerPoint(SDL_Window* win) {
         const float s = win ? SDL_GetWindowDisplayScale(win) : 0.0f;
         return s > 0.0f ? s : 1.0f;
     }
-    return windowToPixels(win);
+    return nativePixelsPerPoint(win);
 }
 inline float pixelsPerPoint(SDL_Renderer* r) { return r ? pixelsPerPoint(SDL_GetRenderWindow(r)) : 1.0f; }
 
@@ -67,8 +97,24 @@ inline void eventToPixels(SDL_Event& e, float k) {
 struct ScreenEdges {
     bool left = false, right = false, up = false, down = false;
 };
-inline bool screenEdges(SDL_Window* win, ScreenEdges& e) {
+// Windowed (not fullscreen): the pointer must be inside the window (it has the mouse) and within a few
+// points of its inner edge; leaving the window stops the scroll (issue #7).
+inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true) {
     e = {};
+    if (!fullscreen) {
+        if (kTouchPlatform || !win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
+        float mx = 0, my = 0;
+        SDL_GetMouseState(&mx, &my);
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(win, &ww, &wh);
+        if (mx < 0 || my < 0 || mx >= float(ww) || my >= float(wh)) return true;  // outside: no scroll
+        constexpr float kBand = 3.0f;  // points
+        e.left = mx < kBand;
+        e.right = mx >= float(ww) - kBand;
+        e.up = my < kBand;
+        e.down = my >= float(wh) - kBand;
+        return true;
+    }
     // iPad: the "pointer" is mostly the last touch (a finger on the sidebar is at the right
     // edge); touch scrolls with gestures instead (platform/touch_controls.hpp).
     if (kTouchPlatform) return false;
@@ -95,7 +141,10 @@ inline bool screenEdges(SDL_Window* win, ScreenEdges& e) {
 // the global position clamped to the content. False when there is nothing to draw.
 inline bool cursorPosition(SDL_Window* win, bool fullscreen, float& x, float& y) {
     if (!win) return false;
-    if (SDL_GetMouseFocus() == win) {
+    // Touch platforms (Android, iPad): a connected mouse does not always give the window the "mouse focus"
+    // (Android sends no enter event), so the cursor was never drawn although the mouse worked. The App only
+    // calls this while realMouse_ (a real, non-touch mouse event was seen), so SDL's last mouse position is right.
+    if (SDL_GetMouseFocus() == win || kTouchPlatform) {
         SDL_GetMouseState(&x, &y);
         return true;
     }

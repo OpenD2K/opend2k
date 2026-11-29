@@ -1,8 +1,12 @@
 // Placement, frame selection and draw order follow the original game's battlefield
 // renderer (DUNE2000.DAT 0x427d50 / 0x428e30 / 0x42aa90; see re/notes/rendering.md).
 
+#include "render/side_colour.hpp"
+#include "platform/pointer.hpp"
 #include "render/map_renderer.hpp"
+#include "render/target_log.hpp"
 
+#include "render/art_pack.hpp"
 #include "render/group_badge.hpp"
 #include "render/order_feedback.hpp"
 #include "render/frame_probe.hpp"
@@ -16,7 +20,11 @@
 #include "render/muzzle_tips.hpp"
 #include "render/scene_lights.hpp"
 #include "render/vehicle_motion.hpp"
+#include "render/shroud_haze.hpp"
+#include "render/storm_clear.hpp"
 #include "render/soft_shroud.hpp"
+#include "render/wildlife.hpp"
+#include "render/wind_layer.hpp"
 #include "render/weld_fx.hpp"
 
 #include <SDL3/SDL.h>
@@ -79,6 +87,8 @@ void MapRenderer::updateEffects(const game::World& w, const Camera& viewCam, int
     // Effect time: game ticks / 20 (real seconds at the default speed); frozen while paused.
     const double clock = effectClock_ >= 0 ? effectClock_ : double(w.gameTicks());
     float dt = lastClock_ < 0 ? 0.0f : float(std::clamp((clock - lastClock_) / 20.0, 0.0, 0.25));
+    static const float dtScale = [] { const char* v = std::getenv("D2K_FX_DT_SCALE"); return v ? std::strtof(v, nullptr) : 1.0f; }();
+    dt *= dtScale;  // (check: 0.5 = an effect clock that fell behind the ticks, as after frame hitches at 60 ticks/s)
     if (clock < lastClock_) {  // a load or restart: start over
         effects_->reset();
         dt = 0;
@@ -89,7 +99,7 @@ void MapRenderer::updateEffects(const game::World& w, const Camera& viewCam, int
 
 void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Camera& viewCam, int viewW, int viewH) {
     Camera cam = viewCam;
-    shadowWarp_ = lighting && !classicSelection ? spriteShadowWarp(*lighting) : SpriteShadowWarp{};
+    shadowWarp_ = lighting && !classicSelection ? spriteShadowWarp(*lighting, shadowBaseBearing) : SpriteShadowWarp{};
     static const bool noWarp = std::getenv("D2K_NO_SHADOW_WARP") != nullptr;  // check: the drawn shadows as before
     if (noWarp) shadowWarp_.active = false;
     if (effects_) {
@@ -116,7 +126,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
                 sceneTex_ = wantHdr ? Hdr::createTarget(r_, bloomVp.w, bloomVp.h) : nullptr;
                 sceneHdr_ = sceneTex_ != nullptr;
                 if (!sceneTex_)
-                    sceneTex_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, bloomVp.w, bloomVp.h);
+                    sceneTex_ = createTargetTexture(r_, bloomVp.w, bloomVp.h, "bloomScene");
                 if (sceneTex_) SDL_SetTextureBlendMode(sceneTex_, SDL_BLENDMODE_NONE);
             }
             if (sceneTex_) {
@@ -147,7 +157,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             if (hazeTex_) SDL_GetTextureSize(hazeTex_, &tw, &th);
             if (!hazeTex_ || int(tw) != hazeVp.w || int(th) != hazeVp.h) {
                 if (hazeTex_) SDL_DestroyTexture(hazeTex_);
-                hazeTex_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, hazeVp.w, hazeVp.h);
+                hazeTex_ = createTargetTexture(r_, hazeVp.w, hazeVp.h, "hazeTex");
                 if (hazeTex_) SDL_SetTextureBlendMode(hazeTex_, SDL_BLENDMODE_NONE);
             }
             if (hazeTex_) {
@@ -171,6 +181,17 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     if (effects_) {
         FrameProbe::Scope ps("fxGround");
         effects_->drawGround(cam);
+    }
+    // Enhanced 2D wind (render/wind_layer.hpp): its clock is the effect clock (frozen while paused).
+    if (dustHaze2d || sandDrift2d) {
+        if (!wind_) wind_ = std::make_unique<WindLayer>(r_);
+        const double clock = effectClock_ >= 0 ? effectClock_ : double(w.gameTicks());
+        const float night = lighting && !lighting->identity ? std::clamp(lighting->lamps * 1.5f, 0.0f, 1.0f) : 0.0f;
+        wind_->update(clock / 20.0, night);
+        if (sandDrift2d) {
+            FrameProbe::Scope ps("sandDrift");
+            wind_->drawDrift(w, cam, viewW, viewH);  // part of the ground: under every object
+        }
     }
     FrameProbe::Scope objScope("objects");
 
@@ -197,6 +218,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         for (int i = side.firstBuilding; i >= 0; i = side.nextObject(i))
             if (side.buildings[i].alive) drawBuildingBase(w, side.buildings[i], cam);
     if (effects_) effects_->drawMarks(cam);  // shockwaves, scorch and rubble of destroyed buildings
+    if (effects_ && !effects_->vehicleHulks().empty()) drawHulks(w, cam);  // charred vehicle hulks, under the units
 
     drawParticles(w, cam, viewW, viewH);  // 0x45d550 (sandworm sand spray)
 
@@ -208,6 +230,14 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         if (effects_ && Effects::replacesCrate(c.type)) continue;  // Modern draws the bloom mound
         if (const Sprite* sp = sprites_.get(kCrateFirstFrame + c.image, -1))
             blit(*sp, float(c.x * 32), float(c.y * 32), cam);
+    }
+
+    // Wildlife on the ground (render/wildlife.hpp): burrows and prints, the flyers' shadows, mice and scorpions with
+    // their own shadows, the sand they throw (this pass rasterises the frame's sprites, the flyers' too).
+    if (wildlife) {
+        FrameProbe::Scope ps("wildlife");
+        if (!wild2d_) wild2d_ = std::make_unique<WildlifeSprites>(r_);
+        wild2d_->draw(*wildlife, w, cam, viewW, viewH, 0, wildlifeSun, lighting && !lighting->identity ? lighting->spec : 1.0f);
     }
 
     // Pass B (AddToDisplayList 0x42aa90): buildings and ground units sorted by anchor Y.
@@ -228,13 +258,131 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         for (int ui = side.firstUnit; ui >= 0; ui = side.nextObject(ui)) {
             const auto& u = side.units[ui];
             // Ground units only: not flying/carried (0x140), not hidden (0x200000/0x1000000).
-            if (u.alive && !(u.flags & 0x1000000) && !(u.flags & 0x200140) && !fxHideUnits())
+            // (A dying vehicle with a hulk is drawn as the hulk: drawHulks.)
+            if (u.alive && !(u.flags & 0x1000000) && !(u.flags & 0x200140) && !fxHideUnits() &&
+                !(effects_ && u.state == game::UnitState::Dead && effects_->hulkOwns(u.side, u.index)))
                 list.push_back({game::fixToPixel(u.posY - u.posZ), order++, nullptr, &u});
         }
     }
     FrameProbe::Scope sortedScope("sorted");
     std::sort(list.begin(), list.end(),
               [](const Entry& a, const Entry& b) { return a.key != b.key ? a.key < b.key : a.order > b.order; });
+    // Away from Day everything of the sorted list that is drawn from 3D-rendered frames casts its silhouette -
+    // buildings, vehicles and infantry by one rule (the sun's direction, height x SpriteShadowWarp::cast, one
+    // darkness): collected into one mask first (sweepSilhouette, sweepBuildingSilhouette, projectSilhouette),
+    // which is blurred and darkens the view once, under the whole sorted list.
+    struct SilModeReset {
+        SilMode& m;
+        ~SilModeReset() { m = SilMode::Direct; }
+    } silReset{silMode_};
+    if (shadowWarp_.active && shadowWarp_.silhouette > 0 && shadowWarp_.dark * shadowWarp_.silhouette >= 0.004f) {
+        float scX = 1, scY = 1;
+        SDL_GetRenderScale(r_, &scX, &scY);
+        SDL_Rect vp{};
+        SDL_GetRenderViewport(r_, &vp);
+        if (scX == 1 && scY == 1 && vp.w > 0 && vp.h > 0) {
+            float tw = 0, th = 0;
+            if (silMask_) SDL_GetTextureSize(silMask_, &tw, &th);
+            if (!silMask_ || int(tw) != vp.w || int(th) != vp.h) {
+                if (silMask_) SDL_DestroyTexture(silMask_);
+                silMask_ = createTargetTexture(r_, vp.w, vp.h, "silhouetteMask");
+            }
+        }
+        if (silMask_ && scX == 1 && scY == 1 && vp.w > 0 && vp.h > 0) {
+            SDL_Texture* prev = SDL_GetRenderTarget(r_);
+            const bool vpSet = SDL_RenderViewportSet(r_), clipOn = SDL_RenderClipEnabled(r_);
+            SDL_Rect clip{};
+            if (clipOn) SDL_GetRenderClipRect(r_, &clip);
+            SDL_SetRenderTarget(r_, silMask_);
+            SDL_SetRenderViewport(r_, nullptr);
+            SDL_SetRenderClipRect(r_, clipOn ? &clip : nullptr);
+            SDL_SetRenderDrawColor(r_, 0, 0, 0, 0);
+            SDL_RenderClear(r_);
+            silMode_ = SilMode::Collect;
+            {
+                FrameProbe::Scope ps("unitShadows");
+                // (Only what can reach the view: a unit within 3 cells of it, a building within 7.)
+                auto near = [&](float wx, float wy, float margin) {
+                    const float x = (wx - cam.x) * cam.zoom, y = (wy - cam.y) * cam.zoom, m = margin * cam.zoom;
+                    return x > -m && y > -m && x < float(vp.w) + m && y < float(vp.h) + m;
+                };
+                for (const auto& e : list) {
+                    if (e.b) {
+                        if (near(float(e.b->tileX * 32 + 48), float(e.b->tileY * 32 + 48), 224)) drawBuilding(w, *e.b, cam);
+                    } else if (near(float(game::fixToPixel(e.u->posX)), float(game::fixToPixel(e.u->posY)), 96)) {
+                        drawUnit(w, *e.u, cam);
+                    }
+                }
+            }
+            // dst x (1 - coverage x a): the darkness of the old per-unit draw, once per pixel.
+            static const SDL_BlendMode kDarken = SDL_ComposeCustomBlendMode(
+                SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
+                SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
+            const float a = std::min(1.0f, shadowWarp_.dark * shadowWarp_.silhouette);
+            // The penumbra (wider under a low sun and the moon, SpriteShadowWarp::soft): the mask's darkening
+            // taken 13 times around each point into a half-size copy, each tap its share of the darkness
+            // (the factors multiply: (1 - a)^share each, 1 - a where all taps are covered), and that copy
+            // multiplies the view. The factor is kept in the copy's alpha (starting at 1), not in its colour:
+            // no colour-space conversion ever touches it (the HDR scene target is linear).
+            static const SDL_BlendMode kAlphaMul = SDL_ComposeCustomBlendMode(
+                SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
+                SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD);  // dstA x (1 - srcA)
+            static const SDL_BlendMode kMulByAlpha = SDL_ComposeCustomBlendMode(
+                SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
+                SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);  // dst x srcA
+            const float rad = shadowWarp_.soft * cam.zoom;  // screen px
+            const int bw = (vp.w + 1) / 2, bh = (vp.h + 1) / 2;
+            bool blurred = false;
+            static const bool noBlur = std::getenv("D2K_SHADOW_NOBLUR") != nullptr;  // check: the mask as it is
+            if (rad >= 0.75f && !noBlur) {
+                float tw = 0, th = 0;
+                if (silBlur_) SDL_GetTextureSize(silBlur_, &tw, &th);
+                if (!silBlur_ || int(tw) != bw || int(th) != bh) {
+                    if (silBlur_) SDL_DestroyTexture(silBlur_);
+                    silBlur_ = createTargetTexture(r_, bw, bh, "silhouetteBlur");
+                }
+                if (silBlur_ && SDL_SetTextureBlendMode(silBlur_, kMulByAlpha) && SDL_SetTextureBlendMode(silMask_, kAlphaMul)) {
+                    SDL_SetRenderTarget(r_, silBlur_);
+                    SDL_SetRenderViewport(r_, nullptr);
+                    SDL_SetRenderClipRect(r_, nullptr);
+                    SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+                    SDL_RenderClear(r_);
+                    SDL_SetTextureScaleMode(silMask_, SDL_SCALEMODE_LINEAR);
+                    auto tap = [&](float ox, float oy, float share) {
+                        SDL_SetTextureAlphaModFloat(silMask_, 1.0f - std::pow(1.0f - a, share));
+                        const SDL_FRect d{ox * 0.5f, oy * 0.5f, float(vp.w) * 0.5f, float(vp.h) * 0.5f};
+                        SDL_RenderTexture(r_, silMask_, nullptr, &d);
+                    };
+                    tap(0, 0, 0.16f);
+                    for (int i = 0; i < 4; ++i) {
+                        const float an = float(i) * 1.5707963f + 0.39f;
+                        tap(std::cos(an) * rad * 0.45f, std::sin(an) * rad * 0.45f, 0.11f);
+                    }
+                    for (int i = 0; i < 8; ++i) {
+                        const float an = float(i) * 0.78539816f;
+                        tap(std::cos(an) * rad, std::sin(an) * rad, 0.05f);
+                    }
+                    SDL_SetTextureAlphaModFloat(silMask_, 1.0f);
+                    blurred = true;
+                }
+            }
+            SDL_SetRenderTarget(r_, prev);
+            SDL_SetRenderViewport(r_, vpSet ? &vp : nullptr);
+            SDL_SetRenderClipRect(r_, clipOn ? &clip : nullptr);
+            const SDL_FRect all{0, 0, float(vp.w), float(vp.h)};
+            if (blurred) {
+                const SDL_FRect half{0, 0, float(vp.w) * 0.5f, float(vp.h) * 0.5f};
+                SDL_SetTextureScaleMode(silBlur_, SDL_SCALEMODE_LINEAR);  // (blend: kMulByAlpha, set above)
+                SDL_RenderTexture(r_, silBlur_, &half, &all);
+            } else {
+                SDL_SetTextureBlendMode(silMask_, kDarken);
+                SDL_SetTextureScaleMode(silMask_, SDL_SCALEMODE_NEAREST);
+                SDL_SetTextureAlphaModFloat(silMask_, a);
+                SDL_RenderTexture(r_, silMask_, nullptr, &all);
+            }
+            silMode_ = SilMode::Skip;
+        }
+    }
     for (const auto& e : list) {
         if (e.b) {
             const Sprite* main = drawBuilding(w, *e.b, cam);
@@ -247,13 +395,21 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             }
         }
     }
+    if (dustHaze2d && wind_) {  // the dust haze's shadows over the ground and the objects, under the blasts and lights
+        FrameProbe::Scope ps("dustHaze");
+        wind_->drawHaze(cam, viewW, viewH);
+    }
     FrameProbe::Scope aboveScope("above");
     // Layers above the sorted list (rendering.md §4): low explosions, flyers, high explosions, projectiles.
     drawExplosions(w, cam, false);
+    flyerDrawn_ = false;
+    airGlow_ = true;        // (their own glow layers: after the ground's lights, see below)
     drawFlyers(w, cam, 0);  // shadows, carried units and cargo, low flyers
     drawExplosions(w, cam, true);
     drawFlyers(w, cam, 1);  // high flyers
+    airGlow_ = false;
     drawBullets(w, cam);
+    if (wildlife && wild2d_) wild2d_->draw(*wildlife, w, cam, viewW, viewH, 1, wildlifeSun);  // hawks, bats
     if (haze) {  // back to the real target: the copy, then the copy bent along the beams
         SDL_SetRenderTarget(r_, hazeTarget);
         SDL_SetRenderViewport(r_, hazeVpSet ? &hazeVp : nullptr);
@@ -292,22 +448,51 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     if (effects_) effects_->setGrade(graded ? lightingGrade : nullptr);
     // The buildings' emission layers (lit windows, lamps, cyan cores), over the graded picture.
     FrameProbe::Scope glowScope("glowsLamps");
-    for (const GlowDraw& g : glows_) {
-        // up to x2 in two passes (colour mods stop at 255)
-        const float k = std::min(2.0f, g.k);
-        for (float left = k; left > 0.01f; left -= 1.0f) {
-            const Uint8 m = Uint8(std::lround(std::min(1.0f, left) * 255.0f));
-            SDL_SetTextureColorMod(g.tex, m, m, m);
-            const SDL_FRect d{g.x, g.y, g.w, g.h};
-            SDL_RenderTexture(r_, g.tex, nullptr, &d);
+    auto drawGlows = [&](std::vector<GlowDraw>& q) {
+        for (const GlowDraw& g : q) {
+            // up to x2 in two passes (colour mods stop at 255)
+            const float k = std::min(2.0f, g.k);
+            for (float left = k; left > 0.01f; left -= 1.0f) {
+                const Uint8 m = Uint8(std::lround(std::min(1.0f, left) * 255.0f));
+                SDL_SetTextureColorMod(g.tex, m, m, m);
+                const SDL_FRect d{g.x, g.y, g.w, g.h};
+                SDL_RenderTexture(r_, g.tex, nullptr, &d);
+            }
+            SDL_SetTextureColorMod(g.tex, 255, 255, 255);
         }
-        SDL_SetTextureColorMod(g.tex, 255, 255, 255);
+        q.clear();
+    };
+    static const float kOne[3] = {1, 1, 1};
+    if (sceneLights) sceneLights->setGrade(graded ? lightingGrade : kOne);
+    // Flyers cover the ground's lights (docs/enhanced-graphics.md "Flyers cover the lights below"): the glows
+    // and lamps are added over the finished picture, flyers included - the star port's lamps and pools shone
+    // through the frigate landing on it. Where a ground light lies under a flyer, the flyer's body is drawn
+    // again over them (graded as the fill graded it), then the flyers' own glows and lamps. Without a flyer
+    // over a light the order is the one before.
+    coverRects_.clear();
+    static const bool coverOff = std::getenv("D2K_FLYER_COVER_OFF") != nullptr;  // A/B: lights over flyers again
+    if (flyerDrawn_ && !coverOff) {
+        for (const GlowDraw& g : glows_) coverRects_.push_back({g.x, g.y, g.w, g.h});
+        if (sceneLights) sceneLights->screenRects2D(cam, viewW, viewH, false, coverRects_);
     }
-    glows_.clear();
-    if (sceneLights) {
-        static const float kOne[3] = {1, 1, 1};
-        sceneLights->setGrade(graded ? lightingGrade : kOne);
-        sceneLights->draw2D(cam, viewW, viewH);
+    if (coverRects_.empty()) {
+        drawGlows(glows_);
+        drawGlows(airGlows_);
+        if (sceneLights) sceneLights->draw2D(cam, viewW, viewH);
+    } else {
+        drawGlows(glows_);
+        if (sceneLights) sceneLights->draw2D(cam, viewW, viewH, SceneLights::Ground);
+        FrameProbe::Scope ps("flyerCover");
+        for (int c = 0; c < 3; ++c) redrawTint_[c] = graded ? std::clamp(lightingGrade[c], 0.0f, 1.0f) : 1.0f;
+        redrawCover_ = &coverRects_;
+        flyerRedraw_ = true;
+        drawFlyers(w, cam, 0);
+        drawFlyers(w, cam, 1);
+        flyerRedraw_ = false;
+        redrawCover_ = nullptr;
+        for (float& t : redrawTint_) t = 1.0f;
+        drawGlows(airGlows_);
+        if (sceneLights) sceneLights->draw2D(cam, viewW, viewH, SceneLights::Air);
     }
     if (effects_) {
         FrameProbe::Scope ps("fxAir");
@@ -332,16 +517,56 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         FrameProbe::Scope ps("hpBars");
         drawHealthBars(w, cam);
     }
+    bool stormBeyond = false;  // the Sandstorm shroud filled the view beyond the map's edges too
     if (showShroud) {
         FrameProbe::Scope ps("shroud");
         if (softShroud) {
-            if (!soft_) soft_ = std::make_unique<SoftShroud>(r_, sprites_);
-            soft_->draw(w, cam, viewW, viewH);
+            if (!soft_) soft_ = std::make_unique<SoftShroud>(r_);
+            soft_->setFrame(shroudFadeDt, shroudFade);
+            if (sandstormShroud && !std::getenv("D2K_SANDSTORM_OFF")) {
+                // Sandstorm: the same mask as an opaque storm of drifting dust that goes on beyond the map's edges
+                // (falls back to black without the shader and the texture twin).
+                if (!haze2d_) haze2d_ = std::make_unique<ShroudHaze2D>(r_);
+                if (hazeClock_ < 0) hazeClock_ = hazeClockStart();
+                hazeClock_ = std::fmod(hazeClock_ + double(shroudFadeDt), 3600.0);
+                HazeLook look = hazeLook(lighting, hazeClock_, float(w.width() * 32), float(w.height() * 32));
+                look.wind[3] = float(1.0 / std::max(0.05, double(cam.zoom)));  // world px per screen px
+                static const bool inMapOnly = std::getenv("D2K_STORM_MAP_ONLY") != nullptr;  // (A/B: black beyond the map)
+                // Beyond the map: the same storm at full density, no ground under it (never mirrored terrain).
+                look.map[2] = inMapOnly ? 0.0f : 1.0f;
+                const float x0 = cam.x, y0 = cam.y, x1 = cam.x + float(viewW) / cam.zoom, y1 = cam.y + float(viewH) / cam.zoom;
+                const float quad[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};  // the ground the view shows
+                const auto shrouded = [&w](int x, int y) { return w.shrouded(x, y); };
+                if (stormLightning) {
+                    lightning_.update(hazeClock_, quad, w.width(), w.height(), shrouded);
+                    lightning_.apply(look);
+                }
+                gusts_.update(hazeClock_, quad, look.wind[0], look.wind[1], w.width(), w.height(), shrouded);
+                gusts_.apply(look);
+                stormClearDiscs(w, templates_, playerSide, quad, look.map[2] > 0.5f, look);  // (own units stay readable at the edge)
+                stormBeyond = soft_->draw(w, cam, viewW, viewH, haze2d_.get(), &look) && look.map[2] > 0.5f;
+            } else {
+                soft_->draw(w, cam, viewW, viewH);
+            }
         } else {
             drawShroud(w, cam, viewW, viewH);
         }
     }
-    if (effects_) effects_->drawPost(viewW, viewH);
+    // (storm-v5, owner: aircraft and projectiles beyond the map's edge go INTO the storm: they are drawn under it with
+    // everything else - the storm's soft edge band dims them over the last ~2 cells and beyond the edge it is opaque -,
+    // shadows included. The old pass that redrew them above the storm outside the map is gone.)
+    if (effects_) {
+        // The grade and the vignette: over the storm beyond the map as well (the caller's clip is the map's rect).
+        const bool clipOn = stormBeyond && SDL_RenderClipEnabled(r_);
+        SDL_Rect clip{};
+        if (clipOn) {
+            SDL_GetRenderClipRect(r_, &clip);
+            const SDL_Rect view{0, 0, viewW, viewH};
+            SDL_SetRenderClipRect(r_, &view);
+        }
+        effects_->drawPost(viewW, viewH);
+        if (clipOn) SDL_SetRenderClipRect(r_, &clip);
+    }
     if (showMarkers)
         for (const auto& o : s.objects)
             if (o.kind != game::ObjectKind::Building && o.kind != game::ObjectKind::Unit) drawMarker(o, cam);
@@ -368,7 +593,7 @@ void MapRenderer::prefetchArt(const game::World& w, const float* view) {
         return x > view[0] - 96 && y > view[1] - 96 && x < view[2] + 96 && y < view[3] + 96;
     };
     for (const auto& side : w.sides()) {
-        const int house = side.house;
+        const int house = sideColour(w, side.id);
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const auto& unit = side.units[i];
             if (!unit.alive || unit.type < 0 || unit.type >= formats::kMaxUnitTypes || !inView(unit.posX, unit.posY)) continue;
@@ -394,6 +619,14 @@ void MapRenderer::prefetchArt(const game::World& w, const float* view) {
                 sprites_.prefetch(templates_.buildingArtFirstFrame[std::size_t(t.barrelArt)] + 1 + t.directionFrames[b.facing & 31], house,
                                   kRadius);
         }
+        // Explosions: the next frames of each running animation (a Death Hand's cluster of big blasts waited
+        // for every new frame's upscale on the render thread).
+        for (int i = side.firstExplosion; i >= 0; i = side.nextObject(i)) {
+            const auto& e = side.explosions[i];
+            if (!e.alive || e.type < 0 || e.type >= formats::kMaxExplosions || !inView(e.posX, e.posY)) continue;
+            if (std::size_t(e.type) >= templates_.animationArtFirstFrame.size()) continue;
+            sprites_.prefetch(templates_.animationArtFirstFrame[std::size_t(e.type)] + e.frame + 2, (e.flags & 0x8) ? house : -1, 2);
+        }
     }
 }
 
@@ -404,6 +637,8 @@ MapRenderer::~MapRenderer() {
     if (puffTex_) SDL_DestroyTexture(puffTex_);
     if (hazeTex_) SDL_DestroyTexture(hazeTex_);
     if (sceneTex_) SDL_DestroyTexture(sceneTex_);
+    if (silMask_) SDL_DestroyTexture(silMask_);
+    if (silBlur_) SDL_DestroyTexture(silBlur_);
     for (auto* t : shroudTex_)
         if (t) SDL_DestroyTexture(t);
 }
@@ -468,7 +703,7 @@ void MapRenderer::drawExplosions(const game::World& w, const Camera& cam, bool h
             if (e.type < 0 || e.type >= formats::kMaxExplosions) continue;
             // Modern effects draw their own explosions, muzzle flashes and smoke (Effects::replacesExplosion).
             if (effects_ && effects_->replacesExplosion(e.type)) continue;
-            const int house = (e.flags & 0x8) ? side.house : -1;
+            const int house = (e.flags & 0x8) ? sideColour(w, side.id) : -1;
             const int frame = templates_.animationArtFirstFrame[e.type] + e.frame;
             // Blit selection in Blitexplosions order: 2 subtract, 4 brighten, 0x10 50 %, 0x40 red
             // tint, 0x80 green tint, 0x200 additive, else normal. The arithmetic ones (2/4/0x40/0x80)
@@ -603,7 +838,7 @@ bool MapRenderer::buildLens(const formats::R16Frame& f, float sx, float sy, int 
     SDL_Rect vp{};
     SDL_GetRenderViewport(r_, &vp);
     int outW = 0, outH = 0;
-    SDL_GetCurrentRenderOutputSize(r_, &outW, &outH);
+    d2k::platform::currentRenderOutputSize(r_, &outW, &outH);
     const SDL_Rect abs{vp.x + int(sx), vp.y + int(sy), size, size};
     const bool inside = abs.x >= 0 && abs.y >= 0 && abs.x + size <= outW && abs.y + size <= outH;
     SDL_Surface* got = nullptr;
@@ -676,9 +911,10 @@ void MapRenderer::drawFlyers(const game::World& w, const Camera& cam, int pass) 
             for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
                 const auto& u = side.units[i];
                 if (!u.alive || !(u.flags & 0x140) || (u.flags & 0x200000)) continue;
-                const Sprite* sp = bodySprite(u.type, u.animFrame, u.facing, side.house);
+                const Sprite* sp = bodySprite(u.type, u.animFrame, u.facing, sideColour(w, side.id));
                 if (!sp) continue;
                 const float x = unitPx(u.posX), gy = unitPx(u.posY);
+                flyerDrawn_ = true;
                 if (!(u.flags & 0x40) || (u.flags & 0x20000)) blitUnit(*sp, x, gy - float(height(u.posZ)), cam);
                 else blitUnit(*sp, x, gy, cam, Blend::Silhouette);
                 if (u.flags & 0x20000000) {
@@ -686,7 +922,7 @@ void MapRenderer::drawFlyers(const game::World& w, const Camera& cam, int pass) 
                     const int cargo = d.units[0];
                     // After the drop the slot holds 0xFE (the original then has no image).
                     if (cargo >= 0xfe) continue;
-                    if (const Sprite* cs = bodySprite(cargo, u.animFrame, u.facing, side.house))
+                    if (const Sprite* cs = bodySprite(cargo, u.animFrame, u.facing, sideColour(w, side.id)))
                         blitUnit(*cs, unitPx(u.posX), unitPx(u.posY) - float(height(u.posZ - 0xa0000)), cam);
                 }
             }
@@ -695,10 +931,13 @@ void MapRenderer::drawFlyers(const game::World& w, const Camera& cam, int pass) 
             const auto& u = side.units[i];
             if (!u.alive || !(u.flags & 0x40) || (u.flags & 0x200000)) continue;
             if ((pass == 0) != (u.posZ < 0x140000)) continue;
-            const Sprite* sp = bodySprite(u.type, u.animFrame, u.facing, side.house);
+            const Sprite* sp = bodySprite(u.type, u.animFrame, u.facing, sideColour(w, side.id));
             if (!sp) continue;
+            redrawHit_ = false;
             blitUnit(*sp, unitPx(u.posX), unitPx(u.posY) - float(height(u.posZ)), cam);
-            if (u.selected && !classicSelection) drawSelection(w, u, cam);  // 0x42a5d0 draws no box
+            flyerDrawn_ = true;
+            // 0x42a5d0 draws no box; drawn again over a body drawn again (flyerRedraw_).
+            if (u.selected && !classicSelection && (!flyerRedraw_ || redrawHit_)) drawSelection(w, u, cam);
         }
 }
 
@@ -819,6 +1058,16 @@ void MapRenderer::blit(const Sprite& sp, float worldX, float worldY, const Camer
 // (the Original graphics mode).
 void MapRenderer::blitUnit(const Sprite& sp, float anchorX, float anchorY, const Camera& cam, Blend mode,
                            float degrees) {
+    if (unitScale_ != 1.0f) {
+        // Infantry size (infantryScale): the frame grown about the feet (kInfantryFootY under the anchor), so the
+        // soldier stands where he stood; still rotated about the anchor.
+        const float zs = cam.zoom * unitScale_, foot = kInfantryFootY;
+        const float ox = std::round(float(sp.frame->x) * zs), oy = std::round((float(sp.frame->y) + foot) * zs);
+        const float sx = std::round(anchorX * cam.zoom - std::round(cam.x * cam.zoom)) - ox;
+        const float sy = std::round((anchorY + foot) * cam.zoom - std::round(cam.y * cam.zoom)) - oy;
+        blitScreen(sp, sx, sy, zs, mode, degrees, {ox, std::round(float(sp.frame->y) * zs)});
+        return;
+    }
     const float ox = std::round(float(sp.frame->x) * cam.zoom), oy = std::round(float(sp.frame->y) * cam.zoom);
     const float sx = std::round(anchorX * cam.zoom - std::round(cam.x * cam.zoom)) - ox;
     const float sy = std::round(anchorY * cam.zoom - std::round(cam.y * cam.zoom)) - oy;
@@ -830,6 +1079,31 @@ void MapRenderer::blitScreen(const Sprite& sp, float sx, float sy, float zoom, B
     SDL_FRect dst{sx, sy, std::round(sp.drawW * zoom), std::round(sp.drawH * zoom)};
     const Sprite::Level& lv = sp.levels.empty() ? Sprite::Level{sp.texture, sp.shadow, 1} : sp.level(zoom);
     SDL_Texture* tex = lv.texture;
+    // A flyer drawn again over the ground's lights (drawFlyers, flyerRedraw_): only its body and only where a
+    // light lies under it; in the time of day's grade the first draw got from the fill.
+    struct Tint {
+        SDL_Texture* t = nullptr;
+        float c[3] = {1, 1, 1};
+        ~Tint() {
+            if (t) SDL_SetTextureColorModFloat(t, c[0], c[1], c[2]);
+        }
+    } tint;
+    if (flyerRedraw_) {
+        if (mode == Blend::Silhouette || !tex || !redrawCover_) return;
+        bool hit = false;
+        for (const SDL_FRect& c : *redrawCover_)
+            if (c.x < dst.x + dst.w && dst.x < c.x + c.w && c.y < dst.y + dst.h && dst.y < c.y + c.h) {
+                hit = true;
+                break;
+            }
+        if (!hit) return;
+        redrawHit_ = true;
+        tint.t = tex;
+        SDL_GetTextureColorModFloat(tex, &tint.c[0], &tint.c[1], &tint.c[2]);
+        SDL_SetTextureColorModFloat(tex, tint.c[0] * redrawTint_[0], tint.c[1] * redrawTint_[1], tint.c[2] * redrawTint_[2]);
+    }
+    std::vector<GlowDraw>& glowQ = airGlow_ ? airGlows_ : glows_;
+    const bool glowOn = glowK_ > 0.01f && !flyerRedraw_;
     // Vehicle animation (warp_): the sprite as a quad moved per corner (smooth sub-pixel motion with
     // the linearly filtered Enhanced art); pixel art sampled nearest keeps whole-pixel offsets only.
     bool warpQuad = false;
@@ -878,15 +1152,16 @@ void MapRenderer::blitScreen(const Sprite& sp, float sx, float sy, float zoom, B
     switch (mode) {
     case Blend::Normal:
     case Blend::Flash:
-        if (lv.shadow) {
+        if (lv.shadow && !flyerRedraw_) {
             if (shadowPivot_.on && shadowWarp_.active) drawShadowWarped(lv.shadow, dst.x, dst.y, dst.w, dst.h, 0, degrees, centre.x, centre.y, sp.rendered3d);
             else draw(lv.shadow);
         }
         draw(tex);
-        if (lv.glow && glowK_ > 0.01f && degrees == 0) glows_.push_back({lv.glow, dst.x, dst.y, dst.w, dst.h, glowK_});
+        if (lv.glow && glowOn && degrees == 0) glowQ.push_back({lv.glow, dst.x, dst.y, dst.w, dst.h, glowK_});
         if (mode == Blend::Flash) {  // Enhanced attack-order flash (Original draws the grey 0x4326b0 frames instead): brighten
             SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_ADD);
-            SDL_SetTextureColorMod(tex, 220, 220, 220);
+            SDL_SetTextureColorModFloat(tex, 220.0f / 255.0f * redrawTint_[0], 220.0f / 255.0f * redrawTint_[1],
+                                        220.0f / 255.0f * redrawTint_[2]);
             draw(tex);
             SDL_SetTextureColorMod(tex, 255, 255, 255);
             SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
@@ -896,7 +1171,7 @@ void MapRenderer::blitScreen(const Sprite& sp, float sx, float sy, float zoom, B
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_ADD);
         draw(tex);
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        if (lv.glow && glowK_ > 0.01f && degrees == 0) glows_.push_back({lv.glow, dst.x, dst.y, dst.w, dst.h, glowK_});
+        if (lv.glow && glowOn && degrees == 0) glowQ.push_back({lv.glow, dst.x, dst.y, dst.w, dst.h, glowK_});
         break;
     case Blend::Half:
         SDL_SetTextureAlphaMod(tex, 128);
@@ -928,6 +1203,31 @@ void MapRenderer::blitScreen(const Sprite& sp, float sx, float sy, float zoom, B
         pass(sub, kSub);
         SDL_SetTextureColorMod(tex, 255, 255, 255);
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        break;
+    }
+    case Blend::Char: {  // a vehicle hulk: the shadow and the sprite darkened, faded; embers glowing in it
+        const auto a8 = Uint8(std::clamp(char_.alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+        if (lv.shadow) {
+            SDL_SetTextureAlphaMod(lv.shadow, a8);
+            if (shadowPivot_.on && shadowWarp_.active) drawShadowWarped(lv.shadow, dst.x, dst.y, dst.w, dst.h, 0, degrees, centre.x, centre.y, sp.rendered3d);
+            else draw(lv.shadow);
+            SDL_SetTextureAlphaMod(lv.shadow, 255);
+        }
+        // Charred: dark, a little warm (soot over burnt paint), so the house colour no longer reads.
+        const float sh = std::clamp(char_.shade, 0.0f, 1.0f);
+        SDL_SetTextureColorMod(tex, Uint8(255 * sh), Uint8(232 * sh), Uint8(214 * sh));
+        SDL_SetTextureAlphaMod(tex, a8);
+        draw(tex);
+        if (char_.ember > 0.02f) {  // the glow of the fire inside, dying down
+            const float e = std::clamp(char_.ember, 0.0f, 1.0f) * std::clamp(char_.alpha, 0.0f, 1.0f);
+            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_ADD);
+            SDL_SetTextureColorMod(tex, Uint8(125 * e), Uint8(42 * e), Uint8(8 * e));
+            SDL_SetTextureAlphaMod(tex, 255);
+            draw(tex);
+            SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        }
+        SDL_SetTextureColorMod(tex, 255, 255, 255);
+        SDL_SetTextureAlphaMod(tex, 255);
         break;
     }
     case Blend::Silhouette:  // ground shadow of flyers / arcing projectiles: halve destination
@@ -1018,18 +1318,20 @@ void MapRenderer::drawSilhouetteShadow(const Sprite& sp, float anchorX, float an
     const float a = 0.5f * sw.strength * sw.silhouette;
     if (a < 0.004f) return;
     const float z = cam.zoom;
-    const float ox = std::round(float(sp.frame->x) * z), oy = std::round(float(sp.frame->y) * z);
+    // (Infantry size: placed as blitUnit places the grown frame - about the feet, turned about the anchor.)
+    const float zs = z * unitScale_, foot = unitScale_ != 1.0f ? kInfantryFootY : 0.0f;
+    const float ox = std::round(float(sp.frame->x) * zs), oy = std::round((float(sp.frame->y) + foot) * zs);
     const float x = std::round(anchorX * z - std::round(cam.x * z)) - ox;
-    const float y = std::round(anchorY * z - std::round(cam.y * z)) - oy;
-    const float w = std::round(sp.drawW * z), h = std::round(sp.drawH * z);
-    const Sprite::Level& lv = sp.levels.empty() ? Sprite::Level{sp.texture, sp.shadow, 1} : sp.level(z);
+    const float y = std::round((anchorY + foot) * z - std::round(cam.y * z)) - oy;
+    const float w = std::round(sp.drawW * zs), h = std::round(sp.drawH * zs);
+    const Sprite::Level& lv = sp.levels.empty() ? Sprite::Level{sp.texture, sp.shadow, 1} : sp.level(zs);
     SDL_Texture* t = lv.texture;
     if (!t || w <= 0 || h <= 0) return;
     static const SDL_BlendMode kDarken = SDL_ComposeCustomBlendMode(
         SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO,
         SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
     const float rad = degrees * 3.14159265f / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
-    const float px = x + ox, py = y + oy;  // rotated about the anchor (blitUnit)
+    const float px = x + ox, py = y + oy - std::round(foot * zs);  // rotated about the anchor (blitUnit)
     const SDL_FColor col{0, 0, 0, a};
     constexpr int N = 8;
     shadowV_.clear();
@@ -1058,6 +1360,199 @@ void MapRenderer::drawSilhouetteShadow(const Sprite& sp, float anchorX, float an
     SDL_BlendMode old = SDL_BLENDMODE_BLEND;
     SDL_GetTextureBlendMode(t, &old);
     SDL_SetTextureBlendMode(t, kDarken);
+    SDL_RenderGeometry(r_, t, shadowV_.data(), int(shadowV_.size()), shadowI_.data(), int(shadowI_.size()));
+    SDL_SetTextureBlendMode(t, old);
+}
+
+// How dark a cast shadow is s of the way (0 the caster's base .. 1 the shadow of its top): the far end is
+// lighter - further from what casts it, the wider the penumbra. One curve for every caster.
+static float castFade(float s) { return 1.0f - 0.3f * s * s; }
+
+// A sweep's geometry: the mesh (nv points with their texture coordinates, ni indices) at steps + 1 places
+// from where it stands to moved by (vx, vy), each copy as dark as castFade of its way.
+static void emitSweep(std::vector<SDL_Vertex>& V, std::vector<int>& I, const SDL_FPoint* pos, const SDL_FPoint* uv, int nv,
+                      const int* idx, int ni, float vx, float vy, int steps) {
+    V.resize(std::size_t(nv) * std::size_t(steps + 1));
+    I.resize(std::size_t(ni) * std::size_t(steps + 1));
+    SDL_Vertex* v = V.data();
+    int* ix = I.data();
+    for (int k = 0; k <= steps; ++k) {
+        const float s = float(k) / float(steps), dx = s * vx, dy = s * vy;
+        const SDL_FColor col{0, 0, 0, castFade(s)};
+        for (int n = 0; n < nv; ++n, ++v) {
+            v->position = {pos[n].x + dx, pos[n].y + dy};
+            v->color = col;
+            v->tex_coord = uv[n];
+        }
+        for (int m = 0; m < ni; ++m) *ix++ = idx[m] + k * nv;
+    }
+}
+
+// The silhouette as the sweep of its footprint (into silMask_, the target while drawUnit runs in
+// SilMode::Collect): the frame placed and turned as blitUnit draws it, the rows above the ground line yB
+// squeezed by rho (the footprint), then drawn at every step t v, t = 0..1 - the shadow of the footprint
+// raised to the unit's height, i.e. the union of its horizontal slices' shadows. Unlike the stretch of
+// drawSilhouetteShadow (the far side moved by v, the sun side kept) it keeps the footprint itself dark, so the
+// shadow starts at the tracks / wheels whatever the shape (a stretch moves the harvester's wheels or the
+// corner of a turned hull off their shadow: the unit hovered). Coverage = max over the copies (alpha only;
+// each copy castFade of its way, so the far end is lighter); the darkness is applied once, by the composite.
+void MapRenderer::sweepSilhouette(const Sprite& sp, float anchorX, float anchorY, const Camera& cam, float degrees) {
+    const float z = cam.zoom;
+    const float zs = z * unitScale_, foot = unitScale_ != 1.0f ? kInfantryFootY : 0.0f;
+    const float ox = std::round(float(sp.frame->x) * zs), oy = std::round((float(sp.frame->y) + foot) * zs);
+    const float x = std::round(anchorX * z - std::round(cam.x * z)) - ox;
+    const float y = std::round((anchorY + foot) * z - std::round(cam.y * z)) - oy;
+    const float w = std::round(sp.drawW * zs), h = std::round(sp.drawH * zs);
+    const Sprite::Level& lv = sp.levels.empty() ? Sprite::Level{sp.texture, sp.shadow, 1} : sp.level(zs);
+    SDL_Texture* t = lv.texture;
+    if (!t || w <= 0 || h <= 0) return;
+    // alpha: max(dst, src) where the backend has it; else the normal blend (the copies saturate the same).
+    static const SDL_BlendMode kMax = SDL_ComposeCustomBlendMode(
+        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE,
+        SDL_BLENDOPERATION_MAXIMUM);
+    const float rad = degrees * 3.14159265f / 180.0f, cs = std::cos(rad), sn = std::sin(rad);
+    const float px = x + ox, py = y + oy - std::round(foot * zs);  // rotated about the anchor (blitUnit)
+    const SilhouetteShadow& ss = silhouette_;
+    constexpr int N = 4;
+    SDL_FPoint base[(N + 1) * (N + 1)];
+    for (int j = 0; j <= N; ++j)
+        for (int i = 0; i <= N; ++i) {
+            float qx = x + float(i) / N * w, qy = y + float(j) / N * h;
+            if (degrees != 0) {
+                const float rx = qx - px, ry = qy - py;
+                qx = px + rx * cs - ry * sn;
+                qy = py + rx * sn + ry * cs;
+            }
+            if (qy < ss.yB) qy = ss.yB - (ss.yB - qy) * ss.rho;
+            base[j * (N + 1) + i] = {qx, qy};
+        }
+    // Steps of at most ~1.5 screen px, so thin parts (wheels, barrels) leave no gaps.
+    const float len = std::sqrt(ss.vx * ss.vx + ss.vy * ss.vy);
+    const int steps = std::clamp(int(std::ceil(len / 1.5f)), 1, 64);
+    SDL_FPoint uv[(N + 1) * (N + 1)];
+    int idx[N * N * 6];
+    for (int j = 0; j <= N; ++j)
+        for (int i = 0; i <= N; ++i) uv[j * (N + 1) + i] = {float(i) / N, float(j) / N};
+    for (int j = 0, m = 0; j < N; ++j)
+        for (int i = 0; i < N; ++i) {
+            const int b = j * (N + 1) + i;
+            for (int q : {b, b + 1, b + N + 2, b, b + N + 2, b + N + 1}) idx[m++] = q;
+        }
+    emitSweep(shadowV_, shadowI_, base, uv, (N + 1) * (N + 1), idx, N * N * 6, ss.vx, ss.vy, steps);
+    SDL_BlendMode old = SDL_BLENDMODE_BLEND;
+    SDL_GetTextureBlendMode(t, &old);
+    if (!SDL_SetTextureBlendMode(t, kMax)) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r_, t, shadowV_.data(), int(shadowV_.size()), shadowI_.data(), int(shadowI_.size()));
+    SDL_SetTextureBlendMode(t, old);
+}
+
+// A building's silhouette swept like a vehicle's, with its base followed column by column: the art
+// stands turned in its cells, so its lower outline is a V - squeezing every row towards one bottom line
+// (sweepSilhouette) would push the footprint out in front of the walls. Each of the kBaseLineN strips is
+// squeezed towards its own base (Sprite::baseLine) by rho = the footprint's share of the rise (the cells'
+// depth, foreshortened like the art: x 0.6, against the frame's rise); the rest of the rise is height,
+// which x SpriteShadowWarp::cast is the sweep. Into silMask_ (alpha max, the far end fading).
+void MapRenderer::sweepBuildingSilhouette(const Sprite& sp, float worldX, float worldY, const Camera& cam, float footDepth,
+                                          float grow) {
+    const float z = cam.zoom;
+    const float sx = std::round(worldX * z - std::round(cam.x * z)), sy = std::round(worldY * z - std::round(cam.y * z));
+    const float w = std::round(sp.drawW * z), h = std::round(sp.drawH * z);
+    const Sprite::Level& lv = sp.levels.empty() ? Sprite::Level{sp.texture, sp.shadow, 1} : sp.level(z);
+    SDL_Texture* t = lv.texture;
+    if (!t || w <= 0 || h <= 0 || sp.drawH <= 0) return;
+    const float rise = std::max(1.0f, sp.opaqueBottom - sp.opaqueTop);
+    const float beta = std::clamp(1.0f - 0.6f * footDepth / rise, 0.25f, 0.7f), rho = 1 - beta;
+    const float len = beta * rise * z * shadowWarp_.cast * std::clamp(grow, 0.0f, 1.0f);
+    const float vx = len * shadowWarp_.sx, vy = len * shadowWarp_.sy;
+    SDL_Rect vp{};
+    SDL_GetRenderViewport(r_, &vp);
+    if (sx + w + std::fabs(vx) < 0 || sy + h + std::fabs(vy) < 0 || sx - std::fabs(vx) > float(vp.w) ||
+        sy - std::fabs(vy) > float(vp.h))
+        return;
+    static const SDL_BlendMode kMax = SDL_ComposeCustomBlendMode(
+        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE,
+        SDL_BLENDOPERATION_MAXIMUM);
+    // Per column three points: the top of the frame and the column's base (squeezed in between), the bottom.
+    constexpr int N = Sprite::kBaseLineN;
+    SDL_FPoint base[(N + 1) * 3], uv[(N + 1) * 3];
+    int idx[N * 2 * 6];
+    for (int i = 0; i <= N; ++i) {
+        const float qx = sx + float(i) / N * w, u = float(i) / N;
+        const float bl = std::clamp(sp.hasBaseLine ? sp.baseLine[std::size_t(i)] : sp.opaqueBottom, 0.0f, sp.drawH);
+        const float yb = sy + bl / sp.drawH * h;
+        base[i * 3 + 0] = {qx, yb - (yb - sy) * rho};
+        uv[i * 3 + 0] = {u, 0};
+        base[i * 3 + 1] = {qx, yb};
+        uv[i * 3 + 1] = {u, bl / sp.drawH};
+        base[i * 3 + 2] = {qx, sy + h};
+        uv[i * 3 + 2] = {u, 1};
+    }
+    for (int i = 0, m = 0; i < N; ++i)
+        for (int j = 0; j < 2; ++j) {
+            const int b = i * 3 + j;
+            for (int q : {b, b + 3, b + 4, b, b + 4, b + 1}) idx[m++] = q;
+        }
+    // Steps of about the blur's radius (2 - 4 screen px: a building has no parts as thin as a wheel).
+    const float stepPx = std::clamp(shadowWarp_.soft * z, 2.0f, 4.0f);
+    const int steps = std::clamp(int(std::ceil(len / stepPx)), 1, 40);
+    emitSweep(shadowV_, shadowI_, base, uv, (N + 1) * 3, idx, N * 2 * 6, vx, vy, steps);
+    SDL_BlendMode old = SDL_BLENDMODE_BLEND;
+    SDL_GetTextureBlendMode(t, &old);
+    if (!SDL_SetTextureBlendMode(t, kMax)) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r_, t, shadowV_.data(), int(shadowV_.size()), shadowI_.data(), int(shadowI_.size()));
+    SDL_SetTextureBlendMode(t, old);
+}
+
+// A standing soldier's shadow: his figure laid on the ground from his feet along the cast direction - a
+// frame point `hgt` above the feet goes to feet + hgt x beta x cast x d (beta: the height's share of the
+// rise), the frame's width turned across d (the sun sees a man about as wide as the camera does). At the
+// feet the width is still the frame's own, turning over the lowest third: both feet stand on their shadow.
+// The stretched footprint before it (drawSilhouetteShadow) was a column's: a thin band as wide as the arms
+// and gun, pulled away from the feet - a streak under a low sun (owner 2026-11-26). Into silMask_.
+void MapRenderer::projectSilhouette(const Sprite& sp, float anchorX, float anchorY, const Camera& cam, float beta) {
+    const float z = cam.zoom;
+    const float zs = z * unitScale_, foot = unitScale_ != 1.0f ? kInfantryFootY : 0.0f;
+    const float ox = std::round(float(sp.frame->x) * zs), oy = std::round((float(sp.frame->y) + foot) * zs);
+    const float x = std::round(anchorX * z - std::round(cam.x * z)) - ox;
+    const float y = std::round((anchorY + foot) * z - std::round(cam.y * z)) - oy;
+    const float w = std::round(sp.drawW * zs), h = std::round(sp.drawH * zs);
+    const Sprite::Level& lv = sp.levels.empty() ? Sprite::Level{sp.texture, sp.shadow, 1} : sp.level(zs);
+    SDL_Texture* t = lv.texture;
+    if (!t || w <= 0 || h <= 0) return;
+    static const SDL_BlendMode kMax = SDL_ComposeCustomBlendMode(
+        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE,
+        SDL_BLENDOPERATION_MAXIMUM);
+    const float dx = shadowWarp_.sx, dy = shadowWarp_.sy, k = beta * shadowWarp_.cast;
+    // The feet: under the anchor, just above the lowest opaque row; the figure's top.
+    const float fx = x + ox, fy = y + (sp.opaqueBottom - 1.0f) * zs, top = y + sp.opaqueTop * zs;
+    const float rise = std::max(1.0f, fy - top);
+    constexpr float kWide = 0.9f;
+    // Across the cast, on the side of the frame's own right (the smaller turn; the cast never crosses due east).
+    const float px = std::fabs(dy) * kWide, py = (dy < 0 ? dx : -dx) * kWide;
+    constexpr int NX = 6, NY = 12;
+    shadowV_.clear();
+    shadowI_.clear();
+    for (int j = 0; j <= NY; ++j) {
+        const float v = float(j) / NY, qy = y + v * h, hgt = fy - qy;
+        for (int i = 0; i <= NX; ++i) {
+            const float u = float(i) / NX, qx = x + u * w;
+            if (hgt <= 0) {  // the soles: where they are
+                shadowV_.push_back({{qx, qy}, SDL_FColor{0, 0, 0, 1}, {u, v}});
+                continue;
+            }
+            const float s = std::min(1.0f, hgt / rise), tq = std::clamp(s / 0.3f, 0.0f, 1.0f), tw = tq * tq * (3 - 2 * tq);
+            const float ex = 1 + (px - 1) * tw, ey = py * tw, off = qx - fx;
+            shadowV_.push_back({{fx + off * ex + dx * hgt * k, fy + off * ey + dy * hgt * k}, SDL_FColor{0, 0, 0, castFade(s)}, {u, v}});
+        }
+    }
+    for (int j = 0; j < NY; ++j)
+        for (int i = 0; i < NX; ++i) {
+            const int b = j * (NX + 1) + i;
+            shadowI_.insert(shadowI_.end(), {b, b + 1, b + NX + 2, b, b + NX + 2, b + NX + 1});
+        }
+    SDL_BlendMode old = SDL_BLENDMODE_BLEND;
+    SDL_GetTextureBlendMode(t, &old);
+    if (!SDL_SetTextureBlendMode(t, kMax)) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(r_, t, shadowV_.data(), int(shadowV_.size()), shadowI_.data(), int(shadowI_.size()));
     SDL_SetTextureBlendMode(t, old);
 }
@@ -1102,7 +1597,7 @@ void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& b
     // (Modern build-up) raises its base with the main art from the start.
     const bool modern = packBuildup(w, bld);
     if (!modern && (bld.flags & 0x6) && bld.buildupCounter / 3 < t.buildupFramesToShow) return;
-    const int house = w.sides()[bld.side].house;
+    const int house = sideColour(w, bld.side);
     const int first = templates_.buildingArtFirstFrame[t.buildingArt];
     const int n = templates_.bin.buildingArtDirections[t.buildingArt];
     int frame = first;
@@ -1119,6 +1614,19 @@ void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& b
             if (baseOnly) drawBuildupRubble(bld, bx0, bx1, cut, cam, p, 0);
             blitBuildup(*sp, wx, wy, cam, cut);
             if (baseOnly) drawBuildupRubble(bld, bx0, bx1, cut, cam, p, 1);
+        } else if (effects_ && bld.state == 17) {
+            // A destroyed building (Modern effects): its base art chars and fades with the collapse, so the removal
+            // on the last death tick takes nothing but the ruin's own marks with it.
+            Effects::CollapseLook cl;
+            if (effects_->collapseLook(bld.side, bld.index, cl, deathAge(w, bld))) {
+                if (cl.fade <= 0.0f) return;
+                const CharMod keep = char_;
+                char_ = {cl.shade, 0.0f, cl.fade};
+                blit(*sp, wx, wy, cam, Blend::Char);
+                char_ = keep;
+            } else {
+                blit(*sp, wx, wy, cam);
+            }
         } else {
             blit(*sp, wx, wy, cam);
         }
@@ -1131,7 +1639,7 @@ bool MapRenderer::packBuildup(const game::World& w, const game::Building& bld) {
     if (!(bld.flags & 0x6) || classicSelection) return false;
     const auto& t = templates_.bin.buildings[bld.type];
     if (t.buildingArt < 0 || t.buildingArt >= formats::kMaxBuildingArt) return false;
-    const int house = w.sides()[bld.side].house;
+    const int house = sideColour(w, bld.side);
     const int first = templates_.buildingArtFirstFrame[t.buildingArt];
     const Sprite* main = sprites_.get(first + 1, house);
     if (!main) main = sprites_.get(first, house);  // base-only arts
@@ -1139,6 +1647,11 @@ bool MapRenderer::packBuildup(const game::World& w, const game::Building& bld) {
     if (t.buildupArt >= formats::kMaxBuildingTypes) return true;
     const Sprite* bsp = sprites_.get(templates_.buildupArtFirstFrame[t.buildupArt] + bld.buildupCounter / 3, house);
     return !(bsp && bsp->fromPack);
+}
+
+// Seconds since the death tick by the building's own timer (DeadTimer 30 on the death tick, one less per tick).
+float MapRenderer::deathAge(const game::World& w, const game::Building& bld) const {
+    return (float(30 - std::min<int>(30, bld.deadTimer)) + buildupTickFrac(w)) / 20.0f;
 }
 
 float MapRenderer::buildupTickFrac(const game::World& w) const {
@@ -1394,7 +1907,7 @@ float MapRenderer::buildingGlowK(const game::World& w, const game::Building& b) 
 const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Building& bld, const Camera& cam) {
     const auto& b = templates_.bin.buildings[bld.type];
     if (b.buildingArt < 0 || b.buildingArt >= formats::kMaxBuildingArt) return nullptr;
-    const int house = w.sides()[bld.side].house;
+    const int house = sideColour(w, bld.side);
 
     auto linksWithWall = [&](int x, int y) {
         if (!w.inBounds(x, y)) return false;
@@ -1485,7 +1998,28 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
 
     // Modern effects: a destroyed building collapses during its 30 death ticks (render only).
     Effects::CollapseLook cl;
-    if (effects_ && bld.state == 17 && effects_->collapseLook(bld.side, bld.index, cl)) {
+    const bool collapsing = effects_ && bld.state == 17 && effects_->collapseLook(bld.side, bld.index, cl, deathAge(w, bld));
+    // Away from Day a building of 3D-rendered frames casts its silhouette like the units (the mask pre-pass,
+    // sweepBuildingSilhouette): the pack's .shadow.png holds only the rim of the 58-degree sun's shadow beside
+    // the model, which turned and stretched stayed a sliver - the buildings seemed to cast no shadow while the
+    // units did (owner 2026-11-26). The pack's layer fades out by the silhouette's share, as the units' does.
+    const bool casts = silMode_ != SilMode::Direct && mainSp && mainSp->rendered3d && mainSp->hasBaseLine &&
+                       !(bld.flags & 0x100000);
+    if (silMode_ == SilMode::Collect) {
+        if (casts) {
+            // (Rising / sold / collapsing: the caster as tall as what stands.)
+            const float grow = buildP >= 0 ? buildupReveal(buildP) : collapsing ? 1 - cl.sink : 1.0f;
+            sweepBuildingSilhouette(*mainSp, float(anchorX + shiftX - mainSp->frame->x),
+                                    float(anchorY + shiftY - mainSp->frame->y), cam, 2 * (fhh + 4), grow);
+        }
+        return mainSp;
+    }
+    struct PackShadowK {
+        float& k;
+        ~PackShadowK() { k = 1; }
+    } packK{packShadowK_};
+    if (casts) packShadowK_ = 1 - shadowWarp_.silhouette;
+    if (collapsing) {
         if (mainSp)
             drawCollapsed(*mainSp, float(anchorX + shiftX - mainSp->frame->x), float(anchorY + shiftY - mainSp->frame->y),
                           cam, cl, false);
@@ -1511,6 +2045,20 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     if (mainSp) blit(*mainSp, float(anchorX + shiftX - mainSp->frame->x), float(anchorY + shiftY - mainSp->frame->y), cam, flash);
     glowK_ = 0;
     if (barrelSp) blit(*barrelSp, float(anchorX + shiftX - barrelSp->frame->x), float(anchorY + shiftY - barrelSp->frame->y), cam, flash);
+    // Building life of a redesign pack (ArtPack::lifeFrame, docs/enhanced-graphics.md "Building life"): its fans /
+    // turbines turn in a loop of overlay frames over the intact main frame while the base has power (a power plant
+    // always); render only - the clock is the effect clock (game ticks), 2 ticks per frame.
+    if (mainSp && mainFrame == first + 1 + f && !(bld.flags & kBuildupOrSelling) && sprites_.artPack()) {
+        const int n = sprites_.artPack()->lifeFrames(mainFrame);
+        const auto& sd = w.sides()[bld.side];
+        const bool powered = b.powerConsumption < 0 || sd.powerDemand <= 0 || sd.powerPercent >= 100;
+        if (n > 1 && powered) {
+            const double clock = effectClock_ >= 0 ? effectClock_ : double(w.gameTicks());
+            const int k = int((static_cast<long long>(clock / 2.0) + bld.index * 3) % n);
+            if (const Sprite* lsp = k > 0 ? sprites_.get(ArtPack::lifeFrame(mainFrame, k), house, greyFlash) : nullptr)
+                blit(*lsp, float(anchorX + shiftX - lsp->frame->x), float(anchorY + shiftY - lsp->frame->y), cam, flash);
+        }
+    }
     // A redesigned building with fx_weld anchors (rendered pack): weld flashes in its new works
     // instead of the original overlay, which was painted for the original art.
     // (models.ini overlay = keep: the pack's own overlay frames stay, the flashes are drawn over them.)
@@ -1657,7 +2205,7 @@ void MapRenderer::drawUnit(const game::World& w, const game::Unit& unit, const C
     // spawn. The original shows them only through the sand spray particles (drawParticles),
     // the wormsign explosions groupIds[73..78] and the swallow explosions deathExplosion/+1.
     if (u.specialBehavior == kSpecialBehaviorSandworm) return;
-    const int house = w.sides()[unit.side].house;
+    const int house = sideColour(w, unit.side);
     const float ax = unitPx(unit.posX), ay = unitPx(unit.posY - unit.posZ);
     // Modern effects: eased body / turret facing (the closest of the 32 frames, rotated by the
     // residual angle). Render only. (No driving bob: a sub-pixel bob can only be drawn as whole
@@ -1686,8 +2234,14 @@ void MapRenderer::drawUnit(const game::World& w, const game::Unit& unit, const C
     }
     if (greyFlash) flash = Blend::Normal;
 
+    // Infantry size (infantryScale): blitUnit grows this soldier's frames about his feet.
+    struct UnitScale {
+        float& s;
+        ~UnitScale() { s = 1.0f; }
+    } unitScale{unitScale_};
+    if (u.isInfantry) unitScale_ = infantryScale;
     // The shadows' ground contact: the unit position; the body's half size (infantry / vehicles).
-    const float bodyHalf = u.isInfantry ? 2.5f : 7.0f;
+    const float bodyHalf = u.isInfantry ? 2.5f * unitScale_ : 7.0f;
     const ShadowPivotScope pivot(shadowPivot_, cam, ax, ay, bodyHalf, bodyHalf);
     // Vehicle animation: Modern (render/vehicle_motion.hpp): the hull's pitch / roll / lift as a
     // vertical displacement linear over the sprite (a sprite pixel d screen px from the anchor is
@@ -1759,19 +2313,18 @@ void MapRenderer::drawUnit(const game::World& w, const game::Unit& unit, const C
     } packK{packShadowK_};
     if (shadowWarp_.active && shadowWarp_.silhouette > 0 && bodySp && bodySp->rendered3d &&
         (flash == Blend::Normal || flash == Blend::Flash)) {
-        const float z = cam.zoom;
+        const float z0 = cam.zoom, z = z0 * unitScale_, foot = unitScale_ != 1.0f ? kInfantryFootY : 0.0f;
         // The body frame on screen (as blitUnit places it); beta = the share of its rise that is height.
-        const float bx = std::round(ax * z - std::round(cam.x * z)) - std::round(float(bodySp->frame->x) * z);
-        const float by = std::round(ay * z - std::round(cam.y * z)) - std::round(float(bodySp->frame->y) * z);
+        const float bx = std::round(ax * z0 - std::round(cam.x * z0)) - std::round(float(bodySp->frame->x) * z);
+        const float by = std::round((ay + foot) * z0 - std::round(cam.y * z0)) - std::round((float(bodySp->frame->y) + foot) * z);
         SilhouetteShadow& ss = silhouette_;
         const float beta = u.isInfantry ? 0.8f : 0.42f;
         ss.yB = by + bodySp->opaqueBottom * z;
         const float rise = std::max(1.0f, (bodySp->opaqueBottom - bodySp->opaqueTop) * z);
         ss.rho = 1 - beta;
-        constexpr float kCot58 = 0.6249f;  // the pack renderer's sun
-        const float len = beta * rise * kCot58 * shadowWarp_.kPack;
-        ss.ux = shadowWarp_.dx;
-        ss.uy = shadowWarp_.dy;
+        const float len = beta * rise * shadowWarp_.cast;
+        ss.ux = shadowWarp_.sx;
+        ss.uy = shadowWarp_.sy;
         ss.vx = len * ss.ux;
         ss.vy = len * ss.uy;
         // The footprint's box: the opaque columns x the squeezed rows; its extent along the cast.
@@ -1779,16 +2332,71 @@ void MapRenderer::drawUnit(const game::World& w, const game::Unit& unit, const C
         const float y0 = ss.yB - rise * ss.rho, y1 = ss.yB;
         ss.mn = std::min({x0 * ss.ux + y0 * ss.uy, x1 * ss.ux + y0 * ss.uy, x0 * ss.ux + y1 * ss.uy, x1 * ss.ux + y1 * ss.uy});
         ss.mx = std::max({x0 * ss.ux + y0 * ss.uy, x1 * ss.ux + y0 * ss.uy, x0 * ss.ux + y1 * ss.uy, x1 * ss.ux + y1 * ss.uy});
-        drawSilhouetteShadow(*bodySp, ax, ay, cam, bodyRot);
-        if (turretSp && turretSp->rendered3d) drawSilhouetteShadow(*turretSp, ax, ay, cam, turretRot);
+        // The pre-pass: vehicles the swept footprint; a standing soldier his figure laid on the ground from
+        // his feet (projectSilhouette; a fallen one - a frame wider than tall - the sweep). Without the mask
+        // (a render scale): the old stretch, drawn in the list (not for a soldier under a vehicle, flag
+        // 0x1000000: the early pass, before the mask).
+        if (silMode_ == SilMode::Collect) {
+            const bool upright = (bodySp->opaqueBottom - bodySp->opaqueTop) >= 0.75f * (bodySp->opaqueRight - bodySp->opaqueLeft);
+            if (u.isInfantry && upright && bodyRot == 0) {
+                projectSilhouette(*bodySp, ax, ay, cam, beta);
+            } else {
+                sweepSilhouette(*bodySp, ax, ay, cam, bodyRot);
+                if (turretSp && turretSp->rendered3d) sweepSilhouette(*turretSp, ax, ay, cam, turretRot);
+            }
+        } else if (silMode_ == SilMode::Direct && !(unit.flags & 0x1000000)) {
+            drawSilhouetteShadow(*bodySp, ax, ay, cam, bodyRot);
+            if (turretSp && turretSp->rendered3d) drawSilhouetteShadow(*turretSp, ax, ay, cam, turretRot);
+        }
         packShadowK_ = 1 - shadowWarp_.silhouette;
     }
+    if (silMode_ == SilMode::Collect) return;  // the shadow pre-pass: nothing else
     if (bodySp) blitUnit(*bodySp, ax, ay, cam, flash, bodyRot);
     if (turretSp) {
         warp_.tx += turretKickX;  // the turret / barrel recoils further than the hull
         warp_.ty += turretKickY;
         blitUnit(*turretSp, ax, ay, cam, flash, turretRot);
     }
+}
+
+// The charred hulks of destroyed vehicles (Effects::vehicleHulks; docs/enhanced-graphics.md "Vehicle wrecks"): the
+// unit's body and turret frames at the facings it died with, darkened, glowing while the fire inside burns, faded
+// out at the end. Drawn after the ground marks, before the sorted objects (live units drive over them).
+void MapRenderer::drawHulks(const game::World& w, const Camera& cam) {
+    const Effects& fx = *effects_;
+    auto frameAndResidual = [](float f, int& dir32, float& degrees) {
+        const float r = std::round(f);
+        dir32 = int(r) & 31;
+        degrees = (f - r) * 11.25f;
+    };
+    for (const Effects::VehicleHulk& h : fx.vehicleHulks()) {
+        if (h.type < 0 || h.type >= int(std::size(templates_.bin.units))) continue;
+        const auto& u = templates_.bin.units[std::size_t(h.type)];
+        const Effects::HulkLook look = Effects::hulkLook(h, fx.time());
+        if (look.alpha <= 0.01f) continue;
+        const int tx = int(h.x) >> 5, ty = int(h.y) >> 5;
+        if (showShroud && w.inBounds(tx, ty) && (w.cell(tx, ty).shroud & 0xF) == 1) continue;
+        char_ = {look.shade, look.ember, look.alpha};
+        const ShadowPivotScope pivot(shadowPivot_, cam, h.x, h.y, 7.0f, 7.0f);
+        if (u.unitArt >= 0 && u.unitArt < formats::kMaxUnitArt) {
+            const int dirs = templates_.bin.unitArtDirectionFrames[u.unitArt];
+            int f32 = 0;
+            float rot = 0;
+            frameAndResidual(h.facing, f32, rot);
+            if (dirs != 32) rot = 0;
+            const int frame = templates_.unitArtFirstFrame[u.unitArt] + u.directionFrames[f32];
+            if (const Sprite* sp = sprites_.get(frame, h.house)) blitUnit(*sp, h.x, h.y, cam, Blend::Char, rot);
+        }
+        if (u.barrelArt >= 0 && u.barrelArt < formats::kMaxUnitArt) {
+            int f32 = 0;
+            float rot = 0;
+            frameAndResidual(h.turret, f32, rot);
+            if (templates_.bin.unitArtDirectionFrames[u.barrelArt] != 32) rot = 0;
+            const int frame = templates_.unitArtFirstFrame[u.barrelArt] + u.directionFrames[f32];
+            if (const Sprite* sp = sprites_.get(frame, h.house)) blitUnit(*sp, h.x, h.y, cam, Blend::Char, rot);
+        }
+    }
+    char_ = {};
 }
 
 // Enhanced pips (harvester load, refinery / silo storage): n segments in a dark frame, the first
@@ -1864,7 +2472,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             const float y1 = std::round((b.tileY + r1 + 1) * 32 * zoom - oy) - 1;
             int artTop = (b.tileY + r0) * 32;
             if (t.buildingArt >= 0 && t.buildingArt < formats::kMaxBuildingArt)
-                if (const Sprite* main = sprites_.get(templates_.buildingArtFirstFrame[t.buildingArt], w.sides()[b.side].house))
+                if (const Sprite* main = sprites_.get(templates_.buildingArtFirstFrame[t.buildingArt], sideColour(w, b.side)))
                     artTop = std::min(artTop, b.tileY * 32 + t.artHeight - main->frame->y);
             const float barH = std::round(3 * z);
             const float width = std::max(8.0f, x1 - x0 - std::round(6 * zoom));
@@ -1913,13 +2521,16 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
         if (groupNumbers > 0 && groupFont && &side == &w.sides()[playerSide])
             for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
                 const auto& u = side.units[i];
-                if (!u.alive || u.groupId < 1 || u.groupId > 10 || (u.flags & 0x1200100) || u.state == game::UnitState::Dead) continue;
+                const int grp = groupOf(u);
+                if (!u.alive || grp < 1 || grp > 10 || (u.flags & 0x1200100) || u.state == game::UnitState::Dead) continue;
                 if (!u.selected && groupNumbers != 2) continue;
                 const auto& t = templates_.bin.units[u.type];
-                const float cx = std::round(unitPx(u.posX) * zoom - ox);
-                const float cy = std::round(unitPx(u.selected ? u.posY : u.posY - u.posZ) * zoom - oy);
-                const float h = std::round((t.isInfantry ? 9.0f : 14.0f) * zoom);
-                drawGroupBadge(r_, groupFont, u.groupId, cx - h - std::round(2 * z), cy - h - std::round(5 * z) + std::round(1.5f * z), z);
+                float bx = unitPx(u.posX), by = unitPx(u.selected ? u.posY : u.posY - u.posZ), half = t.isInfantry ? 9.0f : 14.0f;
+                if (t.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
+                const float cx = std::round(bx * zoom - ox);
+                const float cy = std::round(by * zoom - oy);
+                const float h = std::round(half * zoom);
+                drawGroupBadge(r_, groupFont, grp, cx - h - std::round(2 * z), cy - h - std::round(5 * z) + std::round(1.5f * z), z);
             }
         if (healthBars != 2) continue;
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
@@ -1928,9 +2539,11 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             if ((u.flags & 0x4) && u.side != playerSide) continue;  // cloaked enemies
             const auto& t = templates_.bin.units[u.type];
             if (t.hitPoints == 0) continue;
-            const float cx = std::round(unitPx(u.posX) * zoom - ox);
-            const float cy = std::round(unitPx(u.posY - u.posZ) * zoom - oy);
-            const float h = std::round((t.isInfantry ? 9.0f : 14.0f) * zoom);
+            float bx = unitPx(u.posX), by = unitPx(u.posY - u.posZ), half = t.isInfantry ? 9.0f : 14.0f;
+            if (t.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
+            const float cx = std::round(bx * zoom - ox);
+            const float cy = std::round(by * zoom - oy);
+            const float h = std::round(half * zoom);
             drawBar(cx - h, cy - h - std::round(5 * z), 2 * h, std::round(3 * z),
                     std::clamp(float(u.health) / float(t.hitPoints), 0.f, 1.f));
         }
@@ -1942,11 +2555,14 @@ void MapRenderer::drawSelection(const game::World& w, const game::Unit& unit, co
     // The box follows the unit's size on screen (h ~ the zoom); the bracket arms, bar heights
     // and gaps grow only gently (sqrt, at most 2x) so zoomed-in overlays stay thin.
     const float zoom = cam.zoom;
-    const float cx = std::round(unitPx(unit.posX) * zoom - std::round(cam.x * zoom));
-    const float cy = std::round(unitPx(unit.posY) * zoom - std::round(cam.y * zoom));
-    const float z = std::round(std::clamp(std::sqrt(zoom), 1.0f, 2.0f) * 2) / 2;  // 1, 1.5 or 2
     const auto& tmpl = templates_.bin.units[unit.type];
-    const float h = std::round((tmpl.isInfantry ? 9.0f : 14.0f) * zoom), len = std::round(4 * z);
+    // Infantry drawn bigger (infantryScale): the box grows with the figure, about its feet (infantryBox).
+    float bx = unitPx(unit.posX), by = unitPx(unit.posY), half = tmpl.isInfantry ? 9.0f : 14.0f;
+    if (tmpl.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
+    const float cx = std::round(bx * zoom - std::round(cam.x * zoom));
+    const float cy = std::round(by * zoom - std::round(cam.y * zoom));
+    const float z = std::round(std::clamp(std::sqrt(zoom), 1.0f, 2.0f) * 2) / 2;  // 1, 1.5 or 2
+    const float h = std::round(half * zoom), len = std::round(4 * z);
     SDL_SetRenderDrawColor(r_, 255, 255, 255, 230);
     const float xs[2] = {cx - h, cx + h}, ys[2] = {cy - h, cy + h};
     for (float x : xs)
@@ -2040,8 +2656,8 @@ void MapRenderer::drawClassicUnitSelection(const game::World& w, const game::Uni
         }
         groupUp = 10;
     }
-    if (unit.groupId < 10)
-        if (const Sprite* sp = sprites_.get(kFrameGroupDigit + unit.groupId, -1))
+    if (const int grp = groupOf(unit); grp < 10)
+        if (const Sprite* sp = sprites_.get(kFrameGroupDigit + grp, -1))
             blit(*sp, float(x0 + 2), float(y0 - groupUp + boxH), cam);
     if (static_cast<int>(unit.state) == 0x12)  // waiting for a carryall
         if (const Sprite* sp = sprites_.get(kFrameAirliftIcon, -1)) blit(*sp, float(x0 + 2), float(y0 + 6), cam);
@@ -2054,7 +2670,7 @@ void MapRenderer::drawClassicBuildingSelection(const game::World& w, const game:
     const int s = std::clamp(int(t.healthBarSize), 0, 5);
     const int boxH = kSelectionBoxHeight[s];
     if (!main && t.buildingArt >= 0 && t.buildingArt < formats::kMaxBuildingArt)
-        main = sprites_.get(templates_.buildingArtFirstFrame[t.buildingArt], w.sides()[bld.side].house);
+        main = sprites_.get(templates_.buildingArtFirstFrame[t.buildingArt], sideColour(w, bld.side));
     const int x0 = bld.tileX * 32;
     int y0 = bld.tileY * 32 + t.artHeight - (main ? main->frame->y : 0);
     if (t.specialBehavior == 5) y0 -= 6;   // silo

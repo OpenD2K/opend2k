@@ -232,7 +232,7 @@ vertex VOut model_shadow_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]], c
 struct FU {
     float4 house;     // rgb house colour, a = flash
     float4 sunDir;    // xyz towards the sun, w = alpha
-    float4 light;     // ambient, diffuse, 1 / flat-ground light, shroud on
+    float4 light;     // ambient, diffuse, 1 / flat-ground light, shroud (0 off, 1 on, 2 a flyer: along the view ray)
     float4 fogColor;  // rgb, a = fog start
     float4 fog;       // eye xyz, fog end
     float4 map;       // map width, height (px), shadow alpha, emission strength (0: alpha is no emission)
@@ -309,6 +309,9 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
         c.rgb = wk.rgb;
         ember = wk.a;
     }
+    // Ambient occlusion (docs/3d-mode.md "Ambient occlusion"): broad + creases; x on the sky light, y (a smaller
+    // share) on the sun's - and on the pre-lit parts (the buildings' baked bodies), whose texture holds the sun.
+    const float2 sao = ssaoModelAt(pl, ssaoTex, ssaoSamp, in.pos.xy);
     if (in.params.y > 0.5) {
         float3 n = normalize(in.nrm);
         if (!front) n = -n;  // two-sided: the inside of a face is lit as its outside
@@ -321,16 +324,15 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
             ndl *= mix(u.shadow.z, 1.0, shadowPCF(shadowMap, shadowSamp, (u.lightVP * float4(in.wpos, 1.0)).xyz, u.shadow));
         const float3 base = c.rgb;
         c.rgb = satur(pl, c.rgb);  // the time of day's saturation (night: towards grey) before the light
-        const float sao = ssaoAt(pl, ssaoTex, ssaoSamp, in.pos.xy);  // ambient occlusion: the sky light only
         if (in.pbr.x > 0.0) {
             // glTF models: sky ambient (brighter facing up) + a soft fill light from the side
             // opposite the sun, so faces turned away from the sun keep their shape (the PC art
             // is pre-rendered with fill lights too).
             const float3 fillDir = normalize(float3(-u.sunDir.x, 0.25, -u.sunDir.z));
             const float amb = u.light.x * (0.72 + 0.18 * n.y) + u.light.x * 0.4 * max(dot(n, fillDir), 0.0);
-            c.rgb *= sunAmb(pl, amb * sao, u.light.y * ndl) * u.light.z * (1.0 - 0.2 * in.pbr.y);
+            c.rgb *= sunAmb(pl, amb * sao.x, u.light.y * ndl * sao.y) * u.light.z * (1.0 - 0.2 * in.pbr.y);
         } else {
-            c.rgb *= sunAmb(pl, u.light.x * sao, u.light.y * ndl) * u.light.z;
+            c.rgb *= sunAmb(pl, u.light.x * sao.x, u.light.y * ndl * sao.y) * u.light.z;
         }
         if (in.pbr.x > 0.0) {  // glTF materials (pbr.x > 0): a sun highlight (Blinn-Phong), tinted on metals
             const float3 h = normalize(u.sunDir.xyz + normalize(u.fog.xyz - in.wpos));
@@ -339,16 +341,25 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
         }
         c.rgb += base * pointLights(pl, plg, in.wpos, n, 0.25);  // dynamic lights
     } else if (in.params.y > 0.2) {  // flat-shaded parts: the time of day's light, like the billboards
-        c.rgb = satur(pl, c.rgb) * pl.spriteTint.rgb + c.rgb * pointLights(pl, plg, in.wpos, float3(0.0, 1.0, 0.0), 0.8);
+        c.rgb = satur(pl, c.rgb) * pl.spriteTint.rgb * sao.y + c.rgb * pointLights(pl, plg, in.wpos, float3(0.0, 1.0, 0.0), 0.8);
     }
     c.rgb *= dustHaze(pl, in.wpos);  // Reimagined: drifting dust veils
     c.rgb = min(c.rgb + u.house.a, 1.0);
     c.rgb += glow * emit;  // may exceed 1 (HDR: blooms)
     if (ember > 0.0) c.rgb += float3(2.6, 0.7, 0.12) * ember;
     c.rgb += float3(1.0, 0.55, 0.2) * (band * band * 1.6) + float3(1.0, 0.95, 0.85) * pow(band, 12.0);
-    if (u.light.w > 0.5) c.rgb *= 1.0 - shroudAt(pl, shroud, shroudSamp, in.wpos.xz, u.map.xy);
     const float f = smoothstep(u.fogColor.a, u.fog.w, distance(in.wpos, u.fog.xyz)) * aerialK(pl);
     c.rgb = mix(c.rgb, u.fogColor.rgb, f);
+    // The shroud after the haze, as on the terrain (shrouded ground stays black at any distance). light.w 2
+    // (a flyer, Draw::air): read where the view ray through this pixel meets its flight ground - the ground
+    // it is seen against, as the 2D mask lies over the picture - not straight below it, which at its height
+    // lies cells away (a carryall drawn black over lit ground until it was far inside).
+    if (u.light.w > 0.5) {
+        float2 sp = in.wpos.xz;
+        const float dy = u.fog.y - in.wpos.y;
+        if (u.light.w > 1.5 && dy > 1.0) sp += (in.wpos.xz - u.fog.xz) * (max(in.wpos.y - u.gplane.w, 0.0) / dy);
+        c.rgb *= 1.0 - shroudAt(pl, shroud, shroudSamp, sp, u.map.xy);
+    }
     return float4(c.rgb, u.sunDir.w);
 }
 

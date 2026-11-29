@@ -53,6 +53,14 @@ Every future update must be signed with the same key or Android refuses to insta
   (the in-game menu, a page back).
 - Orientation: SDL_HINT_ORIENTATIONS "LandscapeLeft LandscapeRight" (SDLActivity ignores the manifest's
   screenOrientation for a resizable window).
+- Full screen on wide phones (RedMagic 10 Pro, 2480x1116 = 20:9; issue: black bars): the theme sets
+  `windowLayoutInDisplayCutoutMode` (shortEdges from API 28 in `values-v28`, always from API 30 in `values-v30`;
+  SDLActivity only requests `always` at run time, and not below API 30), the manifest declares
+  `resizeableActivity` and `android.max_aspect` 3.0 (OEM compat modes letterbox apps without a wide max aspect).
+  The map/3D scene covers the whole window; only UI stays in `SDL_GetWindowSafeArea`. Graphics: Original rounds the
+  auto game size UP (`Settings::gameResolution`), so a non-multiple window crops less than one game pixel instead of
+  leaving a black column/row. Not testable without a device: if bars remain, check the phone's per-app
+  "full screen display" switch.
 - Swapchain: the surface usually starts smaller (system bars, cutout) and grows when immersive fullscreen
   applies; SDL sends RESIZED but no PIXEL_SIZE_CHANGED, so SDL_gpu 3.4 keeps the first Vulkan swapchain
   (cropped, stretched picture, taps off). App re-sets the frames in flight on every resize, which rebuilds it.

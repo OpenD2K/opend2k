@@ -13,6 +13,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <string>
+
 namespace d2k::render3d {
 
 // SDL_CreateWindowAndRenderer replacement: the GPU renderer if available, else the default.
@@ -51,5 +53,31 @@ bool gpuRenderStateOk();
 TexCaps modelTextureCaps(SDL_GPUDevice* dev);
 // enable_depth_clip for a 3D pipeline's rasterizer state.
 inline bool gpuDepthClip() { return !gpuDepthClamp(); }
+
+// GPU failures (issue #3: Linux, Mesa on Intel). SDL 3.4.20 does not recover from a failed submission: with the
+// device lost every later frame's command buffer fails too, its resources are never recycled, the screen keeps
+// the last picture (a dead menu with the music playing) and SDL's Vulkan backend finally crashes on a NULL
+// uniform buffer once memory runs out. The 3D code submits through these, which log the first failures with
+// SDL_GetError and count them:
+//   gpuAcquire / gpuSubmit / gpuSubmitWithFence: SDL_AcquireGPUCommandBuffer / SDL_SubmitGPUCommandBuffer[AndAcquireFence]
+//     plus the bookkeeping (`what` names the work in the log);
+//   gpuFailures(): failed submissions so far (Session drops Graphics: 3D for the game when it grows);
+//   gpuDeviceLost(): the device is gone (an error naming VK_ERROR_DEVICE_LOST / DXGI_ERROR_DEVICE_REMOVED, also
+//     the GPU renderer's own "Failed to acquire swapchain texture" errors, seen through the SDL log hook that
+//     createWindowAndRenderer installs). Nothing draws any more: the App says so and closes.
+// D2K_GPU_FAIL=submit:N / lost:N / sdllost:N (tests): the N-th checked submission fails / reports a lost device /
+// logs the GPU renderer's device-lost error line (the log hook's path).
+// SDL_CreateGPUGraphicsPipeline that logs a failure with the pipeline's name and SDL_GetError (every 3D pipeline is
+// made through it; callers skip the draws of a pipeline that is nullptr - binding one and drawing crashes SDL).
+SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphicsPipelineCreateInfo& info, const char* name);
+SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what);
+bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what);
+SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what);
+// A failure found elsewhere (logged with SDL_GetError(), counted, device-lost text detected).
+void gpuNoteFailure(const char* what);
+int gpuFailures();
+bool gpuDeviceLost();
+// The first failure's log line ("3D frame: vkQueueSubmit VK_ERROR_DEVICE_LOST"), empty without one.
+std::string gpuFailureText();
 
 }  // namespace d2k::render3d

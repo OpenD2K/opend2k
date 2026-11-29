@@ -29,4 +29,5 @@ merged there and appear here with the next release, with credit to you in the co
 
 ## Licence of contributions
 By contributing you agree that your code is licensed under **GPL-3.0-or-later** (the project licence, see
-[LICENSE](LICENSE)) and art for the redesign art pack under **CC BY-SA 4.0**.
+[LICENSE](LICENSE)) and art for the art packs under **CC BY-NC-SA 4.0** (non-commercial; see [LICENSE-ART.md](LICENSE-ART.md); packs
+released before 0.0.4 stay CC BY-SA 4.0).

@@ -9,8 +9,21 @@
 
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 namespace d2k::game {
+
+// PlayMentatSound's house prefix (the advisor's lines in the player's own game data): Atreides S_, Harkonnen H_, Ordos O_.
+// Not original: the Emperor uses the Harkonnen advisor (docs/emperor-campaign.md G7) and the Mercenaries the Ordos one
+// (their buildings and units are Ordos'); the other houses play nothing (nullptr).
+inline const char* mentatPrefixForHouse(int house) {
+    switch (house) {
+        case 0: return "S_";
+        case 1: case 3: return "H_";
+        case 2: case 6: return "O_";
+        default: return nullptr;
+    }
+}
 
 class SoundOutput {
 public:
@@ -59,7 +72,26 @@ public:
     //    S_MONEYTICK neither interrupts nor is queued behind another money tick.
     //  always == true: dropped when it is playing right now or already waiting in its queue.
     // Returns whether it was queued.
-    bool queue(const SoundOutput& out, int sample, bool always, int throttle, int priority, std::uint32_t ticks);
+    bool queue(const SoundOutput& out, int sample, bool always, int throttle, int priority, std::uint32_t ticks) {
+        const Result r = queueEx(out, sample, always, throttle, priority, ticks);
+        return r == Queued || r == QueuedReplaced || r == QueuedPending;
+    }
+    // "Modern announcer" (NOT original; Settings::modernAnnouncer; presentation only, never part of the model or the
+    // lockstep hash). Off = the rules above exactly. On, only for `always` requests:
+    //  (a) a line classed Essential ("construction / unit / upgrade ready") is never dropped for a full ring: it
+    //      replaces the NEWEST waiting Warning of its ring, else waits (up to kPendingMax lines) for the next free slot;
+    //  (b) a line already waiting (in either ring or the pending list) is not queued again;
+    //  (c) everything else (throttles, flag-0 rules, the "playing now" rule, priorities) is the original's.
+    enum class LineClass : std::uint8_t { Normal, Essential, Warning };
+    void setModern(bool on) { modern_ = on; }
+    bool modern() const { return modern_; }
+    void setLineClass(int sample, LineClass c) { if (sample >= 0) classes_[sample] = c; }
+    static constexpr int kPendingMax = 4;
+    int pending() const { return static_cast<int>(pending_.size()); }
+    // The same with the reason (D2K_SPEECH_LOG, tests).
+    enum Result { Queued, QueuedReplaced, QueuedPending, DroppedThrottle, DroppedQueuesBusy, DroppedMoneyTick, DroppedPlaying, DroppedDuplicate, DroppedFull, DroppedInvalid };
+    Result queueEx(const SoundOutput& out, int sample, bool always, int throttle, int priority, std::uint32_t ticks);
+    static const char* resultName(Result r);
     // FUN_0046faa0, every frame: when the speech channel is free, the next queued sample
     // (priority 1 first) starts on channel 0 at `volume` (SFXVolume in game, 100 in menus).
     void update(SoundOutput& out, int volume);
@@ -82,7 +114,18 @@ private:
     bool contains(int priority, int sample) const;  // FUN_0046f700
     bool pop(int& sample);                  // FUN_0046f7d0
 
+    LineClass classOf(int sample) const {
+        const auto it = classes_.find(sample);
+        return it == classes_.end() ? LineClass::Normal : it->second;
+    }
+    bool replaceNewestWarning(int priority);  // Modern: drop the newest waiting Warning of the ring (frees one slot)
+    void flushPending();                      // Modern: pending Essential lines into freed slots
+
+    struct Pending { int priority; int sample; };
     Ring q_[2];
+    bool modern_ = false;
+    std::unordered_map<int, LineClass> classes_;
+    std::vector<Pending> pending_;
     bool active_ = false;
     std::unordered_map<int, std::uint32_t> lastPlayed_;  // gSampleTable[id] + 8
     int moneyTick_ = -1;

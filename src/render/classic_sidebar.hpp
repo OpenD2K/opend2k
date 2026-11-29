@@ -50,6 +50,9 @@ struct ClassicAction {
 
 class ClassicSidebar {
 public:
+    // Upgrade reminder (Settings::upgradeReminder, off in Original): 0..1 = the brightness pulse of the UPGRADE
+    // button while an upgrade can be started; negative = none (the 1998 look).
+    float upgradePulse = -1;
     struct Assets {
         const formats::R16File& ui;            // UI_ENG.R16 (R16Layout::Ui)
         const std::vector<std::uint8_t>& uibb; // UIBB.R16 (640x400 RGB555)
@@ -89,7 +92,7 @@ public:
     ClassicAction mouseDown(float sx, float sy, int button, const game::World& w, int side, bool unitsSelected);
     void mouseUp(int button);
     // Radar drag (left button held, no units selected): world pixel of the cell under the
-    // point; false when outside the radar or the radar is off.
+    // point; false when outside the radar or the radar is off (navigateWithoutRadar: the camera works).
     bool radarToWorld(float sx, float sy, const game::World& w, int side, int& wx, int& wy) const;
     void wheel(float sx, float sy, float dy, const game::World& w, int side);
     // Opens the starport page (as the STARPORT button does), e.g. for one-frame screenshots.
@@ -98,6 +101,10 @@ public:
     // Not original: Extended production queue mode (Settings::productionQueue) - unit icons of a
     // busy factory are not greyed and every queued type shows its count / infinity mark.
     bool extendedQueue = false;
+    // Not original: Minimap without radar: Navigate (Settings::minimapNav; like the PS1 version) - with the
+    // radar off the box is black with only the view rectangle (no house logo) and a left click / drag centres
+    // the view; radar moves (units selected) still need a working radar.
+    bool navigateWithoutRadar = false;
     // Tooltips (FUN_0044b5c0): drawn only while no page is open (the session clears it while
     // paused); shroudShown = the shroud is on (_bool_shroud_4DFB04, "Unrevealed Terrain");
     // skirmish = GameType != 0 (the radar button's MapToggle tooltip).
@@ -174,6 +181,7 @@ private:
     std::array<Button, 15> buttons_{};
     int pressed_ = -1;
     Page page_ = Page::Normal;
+    bool upgradeRunning_ = false;  // an upgrade is in progress (no reminder pulse)
     int scroll_[2] = {0, 0}, prevScroll_[2] = {0, 0};  // DAT_00516440/44 (+48/4c)
     int pulse_ = 0;           // DAT_00512d70: Ready text/frame colour cycle 0..40
     Uint64 pulseAt_ = 0;

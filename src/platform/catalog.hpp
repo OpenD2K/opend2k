@@ -31,6 +31,10 @@ struct MissionInfo {
     std::vector<std::string> intel;  // those intel texts (up to 4)
     bool extendedMis = false;    // 1.06p+ extended .MIS (event system not supported yet)
     int extendedEvents = 0;      // its event count
+    // OpenD2K's own missions (not original; formats::findBuiltinMission): the campaigns/ folder
+    // name ("emperor") and the map of the player's data the mission runs on. `map` is then only a
+    // name ("E5V1.MAP"): the mission has no map file of its own.
+    std::string builtin, baseMap;
 };
 
 struct SkirmishMap {

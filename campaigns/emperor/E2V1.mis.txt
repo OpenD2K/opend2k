@@ -1,0 +1,101 @@
+# The Hidden Hand, mission 2 "No Witnesses"  (docs/emperor-campaign.md, sheet E2)
+# Runs on our own map E2V1.MAP (48x48, built from E2V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# The second mission in the original manner: our yard on the north-eastern plateau, a Harkonnen
+# post (yard, barracks, refinery, two wind traps) on the south-western one; build up, harvest,
+# destroy it. The Emperor's touch: two squads of Sardaukar by carryall.
+# Balance band: original mission 2 (docs/emperor-campaign.md 5.1); reference A2V1.
+
+format extended
+tileset BLOXBASE TILEATR2
+timer -1
+
+side 0 house=Atreides    tech=0 credits=0
+side 1 house=Harkonnen   tech=1 credits=2250     # the enemy post: 5 buildings, 7 light infantry, 5 trikes
+side 2 house=Ordos       tech=0 credits=0
+side 3 house=Emperor     tech=1 credits=4000     # the player: yard, 4 light infantry, 2 trikes, a quad
+side 4 house=Fremen      tech=0 credits=0
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E E E E E E
+diplomacy 1 = E A E E E E E E
+diplomacy 2 = E E A E E E E E
+diplomacy 3 = E E E A E E E E
+diplomacy 4 = E E E E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Harkonnen computer player. Band 2: first attack 3000-5000, between attacks 3000-7000, unit
+# build rate 500-1500, attack strength 30-100 %, credits 1-5000.
+ai 1
+    Enabled = 1
+    SquishInfantry = 1
+    FirstAttackBuildingDelay = 4500
+    TimeBetweenBuildingAttacks = 4000
+    AttackBuildingStrength = 100
+    GuardBuildings = 1
+    UnitBuildRate = 600
+    RebuildBuildings = 1
+    RepairUnits = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[39] = 8       # silo
+    UnitBuildPriority[2] = 0             # no engineers
+    UnitBuildPriority[3] = 0
+end
+
+condition t100      Timer op== ticks=100
+condition t5500     Timer op== ticks=5500
+condition t11000    Timer op== ticks=11000
+condition t4000     Timer op== ticks=4000
+condition t8000     Timer op== ticks=8000
+condition t14000    Timer op== ticks=14000
+condition h_base    BaseDestroyed side=1
+condition h_units   UnitsDestroyed side=1
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+condition won       Flag
+
+event ShowMessage if t100 duration=500 text=9201
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=37,11 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# The Emperor's hand: Sardaukar by unmarked carryall, three and then two (counted as 1000; band
+# 2 gives the player 0-450 - the deviation of this mission, paid for by the enemy's full purse).
+event Reinforcement if t5500 side=3 at=35,9 units=sardaukar*3
+event ShowMessage   if t5500 duration=500 text=9202
+event Reinforcement if t11000 side=3 at=35,9 units=sardaukar*2
+event ShowMessage   if t11000 duration=500 text=9202
+
+# Harkonnen hunting parties from the desert (1550 in three deliveries; band 2: 850-1750 in 2-4,
+# the first at 1500-5850).
+event Reinforcement if t4000 side=1 at=30,29 deploy=attack units=trike,light_infantry*2
+event ShowMessage   if t4000 duration=500 text=9203
+event Reinforcement if t8000 side=1 at=19,27 deploy=attack units=trike,light_infantry*3
+event Reinforcement if t14000 side=1 at=30,29 deploy=attack units=trike*2,light_infantry*2
+event ShowMessage   if t14000 duration=500 text=9203
+
+# With their post gone the last Harkonnen come out to die (the original's device).
+event Berserk if h_base side=1 once
+
+# Win: the post and its garrison are destroyed. Lose: everything of ours is.
+event ShowMessage if h_base h_units !won duration=500 text=9204
+event Win         if h_base h_units !won
+event SetFlag     if h_base h_units !won flag=won value=1
+event Lose        if my_base my_units

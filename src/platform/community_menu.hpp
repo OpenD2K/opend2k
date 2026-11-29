@@ -37,6 +37,9 @@ std::vector<std::string> communityCampaignInfo(const Catalog& cat, const formats
                                                bool translated = false);
 // Briefing plus the mission's intel entries and a note on unsupported features.
 std::string communityBriefingText(const MissionInfo& m, bool translated = false);
+// The map shown for a mission: its file, or for one of our own missions (MissionInfo::builtin)
+// the original map it runs on ("H5V1.MAP").
+std::string missionMapLabel(const MissionInfo& m);
 
 // A string for the modern pages' TrueType font: kept when it is valid UTF-8, else (a game string
 // in the active code page, e.g. "Coup de Gr\xe2ce") converted, so it can be joined with our UTF-8

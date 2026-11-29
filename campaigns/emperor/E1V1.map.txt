@@ -1,0 +1,41 @@
+# The Hidden Hand, mission 1 "The Quiet Landing" - the map (our own; built by tools/mission/map_tool.py).
+# A shelf of rock comes in over the west and south edges for the outpost, with a spur to the
+# north-east; the cliff on its east side runs on into the desert and closes the south-east. The
+# spice lies east of the shelf. The Harkonnen scouts come from the rock in the north-east corner.
+size 28 24
+tileset BLOXBASE TILEATR2
+seed 14
+bloom 17,21
+stage 1
+
+# the outpost shelf: comes in over the west and south edges, a spur points north-east
+rock poly -2,10 4,8 9,9 12,7 15,10 13,14 14,18 10,20 11,26 -2,26 cliff=4,5 rough=1.2 lobes=1.6 tail=6:17,20;21,18;25,19
+# the scouts' rocks: over the north-east corner
+rock poly 19,-2 30,-2 30,6 25,7 21,5 rough=1.1 lobes=1.2
+# a spine in the south-east
+rock ridge 19,22 26,22.5 width=4.6 rough=1.0 lobes=1.0
+
+cliff 15,0 17,4 16.5,7.5 open=start
+
+dunes blob 4,3 3.5,2.2
+spice 18,6 21,10 20,14 3.9 thick=2.6 core=all
+spice 7,4 12,4.5 3.0 thick=1.6
+spice 25,11 26,14 1.8 thick=0.8
+bloom 23,14
+decor sand=5 rock=2
+worm 1,1
+
+base 3 5,15
+building 3 construction_yard 3,13
+unit 3 light_inf 8,11
+unit 3 light_inf 9,13
+unit 3 light_inf 9,16
+unit 3 light_inf 8,18
+unit 3 trike 2,20
+unit 3 trike 4,21
+unit 3 quad 7,21
+# Harkonnen scouts (band 1: 3-5 units)
+unit 1 light_inf 22,4
+unit 1 light_inf 24,4
+unit 1 light_inf 23,5
+unit 1 trike 25,22

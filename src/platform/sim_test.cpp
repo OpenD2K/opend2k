@@ -10,7 +10,10 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -511,6 +514,449 @@ int runSimTest(const GameData& g) {
     return failures ? 1 : 0;
 }
 
+// --balance-probe (sim_test.hpp; docs/emperor-campaign.md 5.3). Plain stdout so the report can be
+// redirected into a file; nothing here changes the simulation except the pilot option.
+int runBalanceProbe(const GameData& g, const ProbeOptions& o) {
+    using namespace d2k::game;
+    const int me = g.playerSide & 7;
+    formats::MisFile mis = g.mission;
+    // pilot ai: the seat's own .MIS computer-player block, enabled for this run only.
+    if (o.pilot == ProbeOptions::Ai && me < static_cast<int>(mis.aiSegments.size())) mis.aiSegments[static_cast<std::size_t>(me)][1] = 1;
+    static const char* const kPilot[5] = {"idle", "ai", "rush", "hold", "build"};
+    const char* const pilotName = kPilot[o.pilot];
+    World world(g.map, mis, g.tileAtr, g.tileData, rulesOf(g), me, -1, o.difficulty);  // (as Session::createWorld)
+    if (o.seed) world.rng().reseed(o.seed);
+    const auto& T = g.templates.bin;
+
+    struct Group { int buildings = 0, units = 0, cost = 0, bandCost = 0, credits = 0, harvested = 0, lost = 0, killed = 0; };
+    auto armed = [&](const Unit& u) {
+        const auto& t = T.units[u.type];
+        return u.state != UnitState::Dead && t.primaryWeapon != -1 && t.specialBehavior != behaviour::kSandworm;
+    };
+    // Band sums count one Sardaukar as 200 (docs/emperor-campaign.md 5.2 rule 3).
+    auto bandCost = [&](int type) {
+        const auto& t = T.units[type];
+        return std::strcmp(T.unitGroupNames[t.unitGroup], "SARDAUKAR") == 0 ? 200 : static_cast<int>(t.cost);
+    };
+    auto deliveryCost = [&](const Delivery& d, int& count) {
+        int cost = 0;
+        count = 0;
+        for (const std::uint8_t ty : d.units) {
+            if (ty == 0xff) break;
+            if (ty >= formats::kMaxUnitTypes) continue;
+            ++count;
+            if (T.units[ty].primaryWeapon != -1) cost += bandCost(ty);
+        }
+        return cost;
+    };
+    auto addSide = [&](Group& gr, int s) {
+        const Side& S = world.sides()[s];
+        for (int i = S.firstBuilding; i != -1; i = S.nextObject(i))
+            if (T.buildings[S.buildings[i].type].specialBehavior != building_behaviour::kWall && S.buildings[i].state != 17)
+                ++gr.buildings;
+        for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) {
+            const Unit& u = S.units[i];
+            if (!armed(u)) continue;
+            ++gr.units;
+            gr.cost += static_cast<int>(T.units[u.type].cost);
+            gr.bandCost += bandCost(u.type);
+        }
+        gr.credits += S.cash + S.spice + S.cashDrip + S.spiceDrip;
+        gr.harvested += S.spiceHarvested;
+        gr.lost += S.unitsLost;
+        gr.killed += S.unitsKilled;
+    };
+    auto relation = [&](int s) {  // 0 the seat, 1 hostile to it, 2 allied, 3 neutral
+        if (s == me) return 0;
+        if (world.diplomacy(me, s) == 1 || world.diplomacy(s, me) == 1) return 1;
+        return world.diplomacy(me, s) == 0 && world.diplomacy(s, me) == 0 ? 2 : 3;
+    };
+    auto hasObjects = [&](int s) {
+        const Side& S = world.sides()[s];
+        for (int i = S.firstUnit; i != -1; i = S.nextObject(i))
+            if (T.units[S.units[i].type].specialBehavior != behaviour::kSandworm) return true;
+        return S.firstBuilding != -1;
+    };
+
+    std::printf("probe: %s (%s), %dx%d, player side %d (%s), pilot %s, difficulty %d, %d ticks%s\n", g.start.map.c_str(),
+                g.mission.extended ? "extended .MIS" : "vanilla .MIS", world.width(), world.height(), me,
+                houseName(world.sides()[me].house), pilotName, world.difficulty, o.ticks,
+                o.seed ? (" seed " + std::to_string(o.seed)).c_str() : "");
+    for (int s = 0; s < kMaxSides; ++s) {
+        const Side& S = world.sides()[s];
+        if (!hasObjects(s) && s != me) continue;
+        static const char* const kRel[4] = {"player", "enemy", "ally", "neutral"};
+        Group gr;
+        addSide(gr, s);
+        std::printf("probe: side %d %-11s %-7s tech %d credits %5d computer player %-3s buildings %2d armed units %2d cost %5d\n", s,
+                    houseName(S.house), kRel[relation(s)], S.techLevel, gr.credits, world.ai(s).enabled() ? "on" : "off",
+                    gr.buildings, gr.units, gr.bandCost);
+    }
+    std::printf("probe: columns - bld: buildings without walls; arm: armed units; val: their cost (a Sardaukar counts 200);\n"
+                "probe:           cred: credits; recv: credits received so far; harv: spice harvested; lost / kill: units\n");
+    std::printf("probe:   tick | player bld arm   val   cred   recv lost kill | enemy bld arm    val   cred   harv lost kill | "
+                "ally bld arm    val lost kill | clock\n");
+
+    std::array<std::array<bool, 10>, kMaxSides> wasActive{};
+    struct Mark { std::uint32_t tick; std::string text; };
+    std::vector<Mark> marks;
+    std::int64_t received = 0;
+    std::int32_t lastCredits = world.sides()[me].cash + world.sides()[me].spice + world.sides()[me].cashDrip + world.sides()[me].spiceDrip;
+    int firstHit = -1, firstHitBy = -1, firstUnitLost = -1, firstBuildingLost = -1, firstEnemyDelivery = -1, endTick = -1;
+    int enemyStart = -1, enemyMax = 0, enemyMaxTick = 0;
+    GameEnd end = GameEnd::None;
+    auto row = [&](std::uint32_t tick) {
+        Group p, e, allies;  // (neutral sides are left out)
+        for (int s = 0; s < kMaxSides; ++s) {
+            const int r = relation(s);
+            if (r == 0) addSide(p, s);
+            else if (r == 1) addSide(e, s);
+            else if (r == 2) addSide(allies, s);
+        }
+        const std::int32_t timer = world.missionTimer();
+        char clock[16] = "-";
+        if (timer >= 0) std::snprintf(clock, sizeof clock, "%d:%02d", timer / 1500, timer / 25 % 60);
+        std::printf("probe: %6u | %10d %3d %5d %6d %6lld %4d %4d | %9d %3d %6d %6d %6d %4d %4d | %8d %3d %6d %4d %4d | %s\n", tick,
+                    p.buildings, p.units, p.bandCost, p.credits, static_cast<long long>(received), p.lost, p.killed, e.buildings,
+                    e.units, e.bandCost, e.credits, e.harvested, e.lost, e.killed, allies.buildings, allies.units,
+                    allies.bandCost, allies.lost, allies.killed, clock);
+        if (enemyStart < 0) enemyStart = e.bandCost;
+        if (e.bandCost > enemyMax) { enemyMax = e.bandCost; enemyMaxTick = static_cast<int>(tick); }
+        return e.bandCost;
+    };
+    // pilot rush: a direct assault without any finesse. An armed ground unit of the seat that has
+    // a hostile ground unit within kRushSight tiles fights it (also when it was walking to a
+    // building); otherwise, when idle, it goes for the nearest hostile building that is not a wall
+    // (the nearest hostile unit anywhere once no building is left).
+    constexpr long kRushSight = 6;
+    auto rush = [&] {
+        const Side& P = world.sides()[me];
+        for (int i = P.firstUnit; i != -1; i = P.nextObject(i)) {
+            const Unit& u = P.units[i];
+            if (!armed(u) || (u.flags & unit_flags::kExcluded)) continue;
+            const bool idle = u.state == UnitState::Idle || u.state == UnitState::Guarding;
+            if (!idle && u.state != UnitState::AttackingBuilding && u.state != UnitState::Moving) continue;
+            int us = -1, ui = -1, bs = -1, bi = -1;
+            long bestUnit = 1L << 40, bestBuilding = 1L << 40;
+            for (int s = 0; s < kMaxSides; ++s) {
+                if (relation(s) != 1) continue;
+                const Side& S = world.sides()[s];
+                for (int b = S.firstBuilding; b != -1; b = S.nextObject(b)) {
+                    const Building& bd = S.buildings[b];
+                    if (bd.state == 17 || T.buildings[bd.type].specialBehavior == building_behaviour::kWall) continue;
+                    const long dx = bd.tileX - u.blockFromX, dy = bd.tileY - u.blockFromY;
+                    if (dx * dx + dy * dy < bestBuilding) { bestBuilding = dx * dx + dy * dy; bs = s; bi = b; }
+                }
+                for (int e = S.firstUnit; e != -1; e = S.nextObject(e)) {
+                    const Unit& eu = S.units[e];
+                    if (eu.state == UnitState::Dead || (eu.flags & unit_flags::kExcluded) ||
+                        T.units[eu.type].specialBehavior == behaviour::kSandworm)
+                        continue;
+                    const long dx = eu.blockFromX - u.blockFromX, dy = eu.blockFromY - u.blockFromY;
+                    if (dx * dx + dy * dy < bestUnit) { bestUnit = dx * dx + dy * dy; us = s; ui = e; }
+                }
+            }
+            if (ui >= 0 && (bestUnit <= kRushSight * kRushSight || (idle && bi < 0))) world.orderAttackUnit(me, i, us, ui);
+            else if (idle && bi >= 0) world.orderAttackBuilding(me, i, bs, bi);
+        }
+    };
+    // pilot hold: whenever the port takes orders, pick what is in stock and affordable - Sardaukar
+    // first, then the dearest - up to the six units of an order, and send it.
+    int bought = 0, spent = 0;
+    auto hold = [&] {
+        if (!world.starportOpen(me) || world.starportBusy(me) || world.sides()[me].starportPurchasePending) return;
+        const auto opts = world.starportUnits(me);
+        std::vector<StarportOption> list;
+        for (const StarportOption& so : opts)
+            if (so.type >= 0 && so.stock > 0 && T.units[so.type].primaryWeapon != -1) list.push_back(so);
+        std::sort(list.begin(), list.end(), [&](const StarportOption& a, const StarportOption& b) {
+            const bool sa = bandCost(a.type) != static_cast<int>(T.units[a.type].cost), sb = bandCost(b.type) != static_cast<int>(T.units[b.type].cost);
+            return sa != sb ? sa : a.price > b.price;
+        });
+        int budget = world.sides()[me].cash + world.sides()[me].spice, picked = world.starportPickedTotal(me);
+        for (const StarportOption& so : list)
+            for (int k = 0; k < so.stock && picked < 6 && so.price <= budget; ++k) {
+                if (!world.orderStarportPick(me, so.type)) break;
+                budget -= so.price;
+                spent += so.price;
+                ++picked;
+                ++bought;
+            }
+    };
+    // pilot build: a plain base builder, the stand-in for a player in the missions that start with
+    // a construction yard. It follows one fixed build order (whatever of it the seat's tech level
+    // offers), puts each building on the nearest free spot to the first one, and trains armed
+    // units - the dearest type each factory offers - while more than a reserve is in the purse. It
+    // gives no other order: its units guard the base until --assault-from sends them out.
+    int builtBuildings = 0, builtUnits = 0, noPlace = 0;
+    auto build = [&] {
+        const Side& P = world.sides()[me];
+        static const char* const kOrder[] = {"WIND_TRAP", "REFINERY", "BARRACKS", "WIND_TRAP", "LIGHT_FACTORY", "REFINERY",
+                                             "OUTPOST", "WIND_TRAP", "HEAVY_FACTORY", "WIND_TRAP", "MEDIUM_GUN_TURRET",
+                                             "MEDIUM_GUN_TURRET", "REPAIR_PAD", "WIND_TRAP", "STAR_PORT", "RESEARCH_CENTRE"};
+        std::map<std::string, int> have;
+        int ax = -1, ay = -1;
+        for (int b = P.firstBuilding; b != -1; b = P.nextObject(b)) {
+            const Building& bd = P.buildings[b];
+            if (bd.state == 17) continue;
+            ++have[T.buildingGroupNames[T.buildings[bd.type].buildingGroup]];
+            if (ax < 0) { ax = bd.tileX + 1; ay = bd.tileY + 1; }
+        }
+        if (ax < 0) return;
+        const std::int32_t purse = P.cash + P.spice;
+        const QueueState q = world.buildingQueue(me);
+        const auto options = world.buildableBuildings(me);
+        bool wantsBuilding = false;
+        if (q.active && q.ready) {
+            int bx = -1, by = -1;
+            long best = 1L << 40;
+            for (int y = std::max(0, ay - 14); y < std::min(world.height(), ay + 15); ++y)
+                for (int x = std::max(0, ax - 14); x < std::min(world.width(), ax + 15); ++x) {
+                    const long d = long(x - ax) * (x - ax) + long(y - ay) * (y - ay);
+                    if (d < best && world.canPlaceBuilding(me, q.type, x, y)) { best = d; bx = x; by = y; }
+                }
+            if (bx >= 0 && world.orderPlaceBuilding(me, q.type, bx, by)) ++builtBuildings;
+            else if (noPlace++ % 200 == 0) std::fprintf(stderr, "probe: pilot build finds no place for building type %d\n", q.type);
+        } else if (!q.active && (o.buildLimit < 0 || builtBuildings < o.buildLimit)) {
+            std::map<std::string, int> asked;
+            for (const char* name : kOrder) {
+                const int n = ++asked[name];
+                if (have[name] >= n) continue;
+                const auto it = std::find_if(options.begin(), options.end(), [&](const BuildOption& bo) {
+                    return std::strcmp(T.buildingGroupNames[bo.group], name) == 0;
+                });
+                if (it == options.end()) continue;  // not at this tech level: on to the next
+                wantsBuilding = true;
+                if (it->cost <= purse + 200) world.orderBuildBuilding(me, it->type);
+                break;
+            }
+        } else if (!q.active && P.maxStorage > 0 && P.spice >= P.maxStorage - 50) {
+            // Past the limit, but the store is full: a silo, as any player would add (on Hard the
+            // first missions' quota is more than one refinery holds beside what is left in cash).
+            const auto it = std::find_if(options.begin(), options.end(), [&](const BuildOption& bo) {
+                return std::strcmp(T.buildingGroupNames[bo.group], "SILO") == 0;
+            });
+            if (it != options.end() && it->cost <= purse) world.orderBuildBuilding(me, it->type);
+        }
+        // Units: only with a refinery working, and never the last credits the next building needs.
+        if (!have["REFINERY"]) return;
+        int army = 0;
+        for (int i = P.firstUnit; i != -1; i = P.nextObject(i))
+            if (armed(P.units[i])) ++army;
+        if (army >= 30 || purse < (wantsBuilding || q.active ? 900 : 300)) return;
+        auto units = world.buildableUnits(me);
+        std::sort(units.begin(), units.end(), [](const BuildOption& a, const BuildOption& b) { return a.cost > b.cost; });
+        for (const BuildOption& u : units) {
+            const auto& ut = T.units[u.type];
+            if (ut.primaryWeapon == -1 || u.cost > purse) continue;
+            if (std::strcmp(T.unitGroupNames[ut.unitGroup], "TRIKE") == 0 && units.size() > 2) continue;  // quads instead
+            if (world.unitQueueFor(me, u.type).active) continue;
+            // (a factory that is busy with another type ignores the order, as it does for a player)
+            if (world.orderBuildUnit(me, u.type)) ++builtUnits;
+        }
+    };
+    // --strike-side S --strike-from T: the seat's idle armed units attack the nearest unit of side S
+    // while it has any (E5: take the smugglers' den, whose buildings surrender with the last guard).
+    const int strike = o.strikeSide >= 0 && o.strikeSide < kMaxSides && o.strikeSide != me ? o.strikeSide : -1;
+    int strikeX = 0, strikeY = 0, strikeN = 0;  // the centre of the strike side's buildings at the start
+    if (strike >= 0) {
+        const Side& S = world.sides()[strike];
+        for (int b = S.firstBuilding; b != -1; b = S.nextObject(b)) {
+            strikeX += S.buildings[b].tileX;
+            strikeY += S.buildings[b].tileY;
+            ++strikeN;
+        }
+        if (strikeN) { strikeX /= strikeN; strikeY /= strikeN; }
+    }
+    auto strikeOrders = [&] {
+        const Side& P = world.sides()[me];
+        const Side& S = world.sides()[strike];
+        for (int i = P.firstUnit; i != -1; i = P.nextObject(i)) {
+            const Unit& u = P.units[i];
+            if (!armed(u) || (u.flags & unit_flags::kExcluded)) continue;
+            if (u.state != UnitState::Idle && u.state != UnitState::Guarding) continue;
+            int best = -1;
+            long bestD = 1L << 40;
+            for (int e = S.firstUnit; e != -1; e = S.nextObject(e)) {
+                const Unit& eu = S.units[e];
+                if (eu.state == UnitState::Dead || (eu.flags & unit_flags::kExcluded)) continue;
+                const long dx = eu.blockFromX - u.blockFromX, dy = eu.blockFromY - u.blockFromY;
+                if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = e; }
+            }
+            if (best >= 0) world.orderAttackUnit(me, i, strike, best);
+        }
+    };
+    bool strikeUnitsGone = false, strikeBuildingsGone = false;
+    int strikeDiplomacy = strike >= 0 ? world.diplomacy(strike, me) : -1;
+    struct HarvesterSeen { int x, y, by; };
+    std::map<int, HarvesterSeen> harvesters;
+    int enemyEnd = row(0);
+    for (int t = 1; t <= o.ticks; ++t) {
+        if (o.pilot == ProbeOptions::Build && t % 50 == 10 && t >= o.pilotFrom) build();
+        if (t % 50 == 0 && ((o.pilot == ProbeOptions::Rush && t >= o.pilotFrom) || (o.assaultFrom > 0 && t >= o.assaultFrom))) rush();
+        if (o.pilot == ProbeOptions::Hold && t % 100 == 20 && t >= o.pilotFrom) hold();
+        if (strike >= 0 && t >= o.strikeFrom && t % 50 == 30 && world.sides()[strike].firstUnit != -1) strikeOrders();
+        // (the picks are queued orders: the purchase follows once they are in the order)
+        if (o.pilot == ProbeOptions::Hold && t % 100 == 25 && world.starportPickedTotal(me) > 0) world.orderStarportPurchase(me);
+        world.tick();
+        world.clearMessages();
+        const Side& P = world.sides()[me];
+        const std::int32_t now = P.cash + P.spice + P.cashDrip + P.spiceDrip;
+        if (now > lastCredits) received += now - lastCredits;
+        lastCredits = now;
+        // Scripted deliveries (and starport orders): a slot that became active this tick.
+        for (int s = 0; s < kMaxSides; ++s) {
+            const Side& S = world.sides()[s];
+            for (std::size_t k = 0; k < S.deliveries.size(); ++k) {
+                const Delivery& d = S.deliveries[k];
+                if (d.active && !wasActive[static_cast<std::size_t>(s)][k]) {
+                    int count = 0;
+                    const int cost = deliveryCost(d, count);
+                    static const char* const kDeploy[5] = {"guard", "hunt", "retreat", "stay", "harvester"};
+                    char buf[200];
+                    std::snprintf(buf, sizeof buf, "delivery for side %d (%s, %s): %s, %d units, armed cost %d, deploy %s", s,
+                                  houseName(S.house), relation(s) == 0 ? "player" : relation(s) == 1 ? "enemy" : "other",
+                                  d.type == 2 ? "frigate" : "carryall", count, cost, kDeploy[std::clamp(d.deployAction, 0, 4)]);
+                    marks.push_back({world.gameTicks(), buf});
+                    if (relation(s) == 1 && cost > 0 && firstEnemyDelivery < 0) firstEnemyDelivery = t;
+                }
+                wasActive[static_cast<std::size_t>(s)][k] = d.active;
+            }
+        }
+        if (strike >= 0) {
+            const Side& S = world.sides()[strike];
+            char buf[160];
+            if (!strikeUnitsGone && S.firstUnit == -1) {
+                strikeUnitsGone = true;
+                std::snprintf(buf, sizeof buf, "side %d (%s) has no units left", strike, houseName(S.house));
+                marks.push_back({world.gameTicks(), buf});
+                // The strike is over: the units walk back to the seat's first building (a player
+                // would not leave the port bare); the pilot's other orders take over from there.
+                const Side& P = world.sides()[me];
+                if (t >= o.strikeFrom && P.firstBuilding != -1) {
+                    const Building& home = P.buildings[P.firstBuilding];
+                    int k = 0;
+                    for (int i = P.firstUnit; i != -1; i = P.nextObject(i), ++k)
+                        if (armed(P.units[i])) world.orderMove(me, i, home.tileX - 2 + k % 5, home.tileY + 3 + (k / 5) % 3);
+                }
+            }
+            if (!strikeBuildingsGone && S.firstBuilding == -1) {
+                strikeBuildingsGone = true;
+                std::snprintf(buf, sizeof buf, "side %d (%s) has no buildings left", strike, houseName(S.house));
+                marks.push_back({world.gameTicks(), buf});
+            }
+            if (world.diplomacy(strike, me) != strikeDiplomacy) {
+                strikeDiplomacy = world.diplomacy(strike, me);
+                static const char* const kStance[3] = {"ally", "enemy", "neutral"};
+                std::snprintf(buf, sizeof buf, "side %d now sees the player as %s", strike, kStance[std::clamp(strikeDiplomacy, 0, 2)]);
+                marks.push_back({world.gameTicks(), buf});
+            }
+        }
+        // The first damage to a player object: lastAttacked restarts at 0 when something hits it.
+        if (firstHit < 0) {
+            int by = kNoIndex, vx = 0, vy = 0;
+            std::string victim;
+            for (int i = P.firstUnit; i != -1 && firstHit < 0; i = P.nextObject(i))
+                if (P.units[i].lastAttacked != 0xFF && P.units[i].attackerSide != 0xFF && (P.units[i].attackerSide & 7) != me) {
+                    firstHit = t;
+                    firstHitBy = P.units[i].attackerSide & 7;
+                    by = P.units[i].attackerIndex;
+                    victim = g.templates.unitName(P.units[i].type);
+                    vx = P.units[i].blockFromX;
+                    vy = P.units[i].blockFromY;
+                }
+            for (int i = P.firstBuilding; i != -1 && firstHit < 0; i = P.nextObject(i))
+                if (P.buildings[i].lastAttacked != 0xFF && P.buildings[i].attackerSide != 0xFF &&
+                    (P.buildings[i].attackerSide & 7) != me) {
+                    firstHit = t;
+                    firstHitBy = P.buildings[i].attackerSide & 7;
+                    by = P.buildings[i].attackerIndex;
+                    victim = g.templates.buildingName(P.buildings[i].type);
+                    vx = P.buildings[i].tileX;
+                    vy = P.buildings[i].tileY;
+                }
+            if (firstHit >= 0) {
+                std::string who = "?";  // the attacker's slot may hold a unit or a building (turret)
+                if (const Unit* au = world.unit(firstHitBy, by))
+                    who = g.templates.unitName(au->type) + " at " + std::to_string(au->blockFromX) + "," + std::to_string(au->blockFromY);
+                else if (const Building* ab = world.building(firstHitBy, by))
+                    who = g.templates.buildingName(ab->type) + " at " + std::to_string(ab->tileX) + "," + std::to_string(ab->tileY);
+                marks.push_back({world.gameTicks(), "first damage to a player object: " + victim + " at " + std::to_string(vx) + "," +
+                                                        std::to_string(vy) + " by side " + std::to_string(firstHitBy) + " (" +
+                                                        houseName(world.sides()[firstHitBy].house) + ") " + who});
+            }
+        }
+        // A lost harvester decides an early mission: say where it died and who hit it last (side 7
+        // is the sandworm; "nobody" means it was swallowed or crushed without taking damage first).
+        {
+            std::map<int, HarvesterSeen> nowSeen;
+            for (int i = P.firstUnit; i != -1; i = P.nextObject(i)) {
+                const Unit& hu = P.units[i];
+                if (T.units[hu.type].specialBehavior != behaviour::kHarvester || hu.state == UnitState::Dead) continue;
+                nowSeen[i] = {hu.blockFromX, hu.blockFromY,
+                              hu.lastAttacked != 0xFF && hu.attackerSide != 0xFF ? (hu.attackerSide & 7) : -1};
+            }
+            for (const auto& [i, was] : harvesters)
+                if (!nowSeen.count(i)) {
+                    char buf[160];
+                    if (was.by >= 0)
+                        std::snprintf(buf, sizeof buf, "player harvester lost at %d,%d, last hit by side %d (%s)", was.x, was.y, was.by,
+                                      houseName(world.sides()[was.by].house));
+                    else std::snprintf(buf, sizeof buf, "player harvester lost at %d,%d, hit by nobody", was.x, was.y);
+                    marks.push_back({world.gameTicks(), buf});
+                }
+            harvesters.swap(nowSeen);
+        }
+        if (firstUnitLost < 0 && P.unitsLost > 0) { firstUnitLost = t; marks.push_back({world.gameTicks(), "first player unit lost"}); }
+        if (firstBuildingLost < 0 && P.buildingsLost > 0) {
+            firstBuildingLost = t;
+            marks.push_back({world.gameTicks(), "first player building lost"});
+        }
+        if (end == GameEnd::None && world.gameEndState() != GameEnd::None) {
+            end = world.gameEndState();
+            endTick = t;
+            marks.push_back({world.gameTicks(), end == GameEnd::Won ? "MISSION WON" : "MISSION LOST"});
+        }
+        if (t % 1000 == 0) enemyEnd = row(static_cast<std::uint32_t>(t));
+    }
+    std::printf("probe: marks\n");
+    for (const Mark& m : marks) std::printf("probe:   %6u  %s\n", m.tick, m.text.c_str());
+    auto tickOr = [](int v) { return v < 0 ? std::string("never") : std::to_string(v); };
+    std::printf("probe: summary %s pilot %s\n", g.start.map.c_str(), pilotName);
+    if (strike >= 0 && strikeN) {  // who holds what stood around the strike side's start position
+        std::printf("probe:   buildings within 8 tiles of %d,%d (side %d's start) at the end:", strikeX, strikeY, strike);
+        for (int s = 0; s < kMaxSides; ++s) {
+            const Side& S = world.sides()[s];
+            int n = 0;
+            for (int b = S.firstBuilding; b != -1; b = S.nextObject(b)) {
+                const Building& bd = S.buildings[b];
+                if (bd.state == 17 || T.buildings[bd.type].specialBehavior == building_behaviour::kWall) continue;
+                const int dx = bd.tileX - strikeX, dy = bd.tileY - strikeY;
+                if (dx * dx + dy * dy <= 64) ++n;
+            }
+            if (n) std::printf(" side %d: %d", s, n);
+        }
+        std::printf("\n");
+    }
+    if (o.pilot == ProbeOptions::Build)
+        std::printf("probe:   pilot build placed %d buildings and ordered %d units\n", builtBuildings, builtUnits);
+    if (o.pilot == ProbeOptions::Hold) std::printf("probe:   pilot hold bought %d units at the starport for %d credits\n", bought, spent);
+    std::printf("probe:   first enemy delivery with armed units: %s\n", tickOr(firstEnemyDelivery).c_str());
+    std::printf("probe:   time to first attack (first damage to a player object): %s\n", tickOr(firstHit).c_str());
+    std::printf("probe:   first player unit lost: %s, first player building lost: %s\n", tickOr(firstUnitLost).c_str(),
+                tickOr(firstBuildingLost).c_str());
+    std::printf("probe:   enemy army value: %d at the start, highest %d at tick %d, %d at the end\n", std::max(enemyStart, 0),
+                enemyMax, enemyMaxTick, enemyEnd);
+    std::printf("probe:   player credits received: %lld in %d ticks (%lld per 1000 ticks), spice harvested %d\n",
+                static_cast<long long>(received), o.ticks, static_cast<long long>(o.ticks ? received * 1000 / o.ticks : 0),
+                world.sides()[me].spiceHarvested);
+    std::printf("probe:   result: %s\n", end == GameEnd::Won    ? ("won at tick " + std::to_string(endTick)).c_str()
+                                         : end == GameEnd::Lost ? ("lost at tick " + std::to_string(endTick)).c_str()
+                                                                : "still running at the end of the run");
+    std::fflush(stdout);
+    return 0;
+}
+
 void orderBattle(game::World& world) {
     using namespace d2k::game;
     for (int as = 0; as < kMaxSides; ++as) {
@@ -566,8 +1012,11 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // of sand cells, one of rock cells near the tile), nothing else - a crater look check.
     // D2K_VFX_DEMO=base: a small base of side 0 on concrete (buildings placed with their slabs, an
     // open apron of concrete next to them), laid at tick 1 - a concrete look check. Needs build-on
-    // ground around the tile (H5V1: --at 6 8).
-    if (const char* mode = std::getenv("D2K_VFX_DEMO"); mode && std::string(mode) == "base") {
+    // ground around the tile (H5V1: --at 6 8). D2K_VFX_DEMO_HOUSE=ATREIDES|ORDOS|... picks the
+    // buildings' house (default HARKONNEN; the slabs stay Harkonnen concrete). D2K_VFX_DEMO=base-units: the same
+    // base with a parked group on and beside the apron (tanks, a harvester, a quad) - the ambient occlusion check
+    // (docs/3d-mode.md "Ambient occlusion").
+    if (const char* mode = std::getenv("D2K_VFX_DEMO"); mode && (std::string(mode) == "base" || std::string(mode) == "base-units")) {
         if (t != 1) return;
         auto building = [&](const char* name) {
             for (int i = 0; i < int(T.bin.buildingCount); ++i)
@@ -576,21 +1025,39 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         };
         const int ax = cx / 32 - 5, ay = cy / 32 - 4;
         struct B { const char* name; int dx, dy; };
-        static const B kBase[] = {{"HARKONNEN CONSTRUCTION YARD", 0, 0}, {"HARKONNEN WIND TRAP", 4, 0},
-                                  {"HARKONNEN BARRACKS", 7, 0},          {"HARKONNEN REFINERY", 0, 4},
-                                  {"HARKONNEN WIND TRAP", 4, 4}};
+        static const B kBase[] = {{"CONSTRUCTION YARD", 0, 0}, {"WIND TRAP", 4, 0}, {"BARRACKS", 7, 0},
+                                  {"REFINERY", 0, 4},          {"WIND TRAP", 4, 4}};
+        const char* house = std::getenv("D2K_VFX_DEMO_HOUSE");
+        const std::string prefix = std::string(house && *house ? house : "HARKONNEN") + " ";
         for (const B& b : kBase)
-            if (const int type = building(b.name); type >= 0) world.addBuilding(0, type, ax + b.dx, ay + b.dy, true, true);
+            if (const int type = building((prefix + b.name).c_str()); type >= 0) world.addBuilding(0, type, ax + b.dx, ay + b.dy, true, true);
         // An apron of bare slabs (2x2 concrete pieces).
         if (const int conc = building("HARKONNEN CONCRETE"); conc >= 0)
             for (int y = 0; y < 4; y += 2)
                 for (int x = 0; x < 6; x += 2) world.addConcrete(0, conc, ax + 7 + x, ay + 4 + y, 0x33);
+        if (std::string(mode) == "base-units") {
+            auto unit = [&](const char* name) {
+                for (int i = 0; i < int(T.bin.unitCount); ++i)
+                    if (std::string(T.bin.unitNames[i]) == name) return i;
+                return -1;
+            };
+            struct U { const char* name; int dx, dy; };
+            static const U kUnits[] = {{"HARKONNEN COMBAT TANK", 7, 4}, {"HARKONNEN COMBAT TANK", 9, 4}, {"SIEGE TANK", 11, 4},
+                                       {"MISSILE TANK", 7, 6},          {"HARVESTER", 9, 6},             {"QUAD", 11, 6},
+                                       {"HARKONNEN COMBAT TANK", 8, 8}, {"DEVASTATOR", 10, 8}};
+            for (const U& u : kUnits)
+                if (const int type = unit(u.name); type >= 0) world.addUnit(0, type, ax + u.dx, ay + u.dy, ax + u.dx, ay + u.dy);
+        }
         return;
     }
     // D2K_VFX_DEMO=slabs: an 8 x 4 apron of concrete slabs (side 0) laid at tick 1 west of the
     // tile - and with D2K_VFX_DEMO=slabs-built a wind trap built in the middle of it at tick 12
     // (after the slabs were drawn): the slabs must look the same with and without the building.
-    if (const char* mode = std::getenv("D2K_VFX_DEMO"); mode && (std::string(mode) == "slabs" || std::string(mode) == "slabs-built")) {
+    // D2K_VFX_DEMO=slabs-buildup: that wind trap rises from the ground (its build-up animation, as a
+    // placed building) - a look at the build-up art / Modern build-up. D2K_VFX_DEMO_BUILDING=<Templates
+    // name> builds another building there (e.g. "ATREIDES REFINERY").
+    if (const char* mode = std::getenv("D2K_VFX_DEMO");
+        mode && (std::string(mode) == "slabs" || std::string(mode) == "slabs-built" || std::string(mode) == "slabs-buildup")) {
         auto building = [&](const char* name) {
             for (int i = 0; i < int(T.bin.buildingCount); ++i)
                 if (std::string(T.bin.buildingNames[i]) == name) return i;
@@ -601,9 +1068,14 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             if (const int conc = building("HARKONNEN CONCRETE"); conc >= 0)
                 for (int y = 0; y < 4; y += 2)
                     for (int x = 0; x < 8; x += 2) world.addConcrete(0, conc, ax + x, ay + y, 0x33);
-        } else if (t == 12 && std::string(mode) == "slabs-built") {
-            if (const int type = building("HARKONNEN WIND TRAP"); type >= 0) {
+        } else if (t == 12 && std::string(mode) != "slabs") {
+            const char* name = std::getenv("D2K_VFX_DEMO_BUILDING");
+            if (const int type = building(name && *name ? name : "HARKONNEN WIND TRAP"); type >= 0) {
                 const int idx = world.addBuilding(0, type, ax + 3, ay + 1, true, true);
+                if (game::Building* b = std::string(mode) == "slabs-buildup" ? world.building(0, idx) : nullptr) {
+                    b->flags |= game::building_flags::kBuildup;
+                    b->buildupCounter = 0;
+                }
                 SDL_Log("vfx demo: wind trap %d built on the slabs at tick %u", idx, t);
             }
         }
@@ -694,13 +1166,16 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // yard, outpost, silo): the yard's crane plays its build animation every 200 ticks (the flag a
     // placed building sets, spawn.cpp), the side's spice steps through the silo fill levels every
     // 100 ticks - the building animation check (3D model poses: docs/3d-models.md "Animation").
+    // D2K_VFX_DEMO_HOUSE=HARKONNEN|ORDOS|... picks the house (default ATREIDES).
     if (demo == "buildings") {
         static int yard = -1;
         const int me = world.mySide(), bx = cx / 32, by = cy / 32;
         if (t == 1) {
-            if (const int ty = buildingType("ATREIDES CONSTRUCTION YARD"); ty >= 0) yard = world.addBuilding(me, ty, bx - 5, by - 1, true, true);
-            if (const int ty = buildingType("ATREIDES OUTPOST"); ty >= 0) world.addBuilding(me, ty, bx - 1, by - 1, true, true);
-            if (const int ty = buildingType("ATREIDES SILO"); ty >= 0) world.addBuilding(me, ty, bx + 3, by, true, true);
+            const char* hs = std::getenv("D2K_VFX_DEMO_HOUSE");
+            const std::string house = std::string(hs && *hs ? hs : "ATREIDES") + " ";
+            if (const int ty = buildingType((house + "CONSTRUCTION YARD").c_str()); ty >= 0) yard = world.addBuilding(me, ty, bx - 5, by - 1, true, true);
+            if (const int ty = buildingType((house + "OUTPOST").c_str()); ty >= 0) world.addBuilding(me, ty, bx - 1, by - 1, true, true);
+            if (const int ty = buildingType((house + "SILO").c_str()); ty >= 0) world.addBuilding(me, ty, bx + 3, by, true, true);
         }
         if (yard >= 0 && t % 200 == 20) world.sides()[me].buildings[yard].flags |= 0x20;  // animate once
         if (t % 100 == 0) {
@@ -721,10 +1196,32 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // light factory, heavy factory, star port and repair pad of the player's house (D2K_VFX_DEMO_HOUSE) in a row,
     // instant build; from tick 20 every 120 ticks an infantry, a trike and a combat tank are ordered, a frigate
     // delivery is bought, a damaged quad is sent to the pad; tick 40 an MCV deploys into a construction yard.
+    // D2K_VFX_DEMO=starport: one frigate purchase through the player's UI path at the real starportFrigateDelay - the
+    // PORTORDER -> FRIGATEIN5..1 speech timing check (D2K_SOUND_LOG=1, docs/ai-voices.md "Pauses"). Tick 1: without one,
+    // a star port of D2K_VFX_DEMO_HOUSE (default ATREIDES) at the tile (no credits cheat: its money ticks would make the
+    // speech queue drop PORTORDER, as in the original); tick 600 (the mission-start speech is over): the first unit in
+    // stock picked, tick 840 purchased.
+    if (demo == "starport") {
+        const int me = world.mySide();
+        if (t == 1 && !world.starportOpen(me)) {
+            const char* he = std::getenv("D2K_VFX_DEMO_HOUSE");
+            const int ty = buildingType(((he && *he ? std::string(he) : std::string("ATREIDES")) + " STAR PORT").c_str());
+            if (ty >= 0) world.addBuilding(me, ty, cx / 32, cy / 32, false, true, true);
+        }
+        if (t == 600)
+            for (const int ty : world.sides()[me].starportTypes)
+                if (ty >= 0 && ty < formats::kMaxUnitTypes && world.sides()[me].starportStock[std::size_t(ty)] > 0) {
+                    world.orderStarportPick(me, ty);
+                    break;
+                }
+        if (t == 840) world.orderStarportPurchase(me);  // 4 s later: the money ticks of the pick are over
+        return;
+    }
     if (demo == "exits") {
-        // D2K_VFX_DEMO_DX=N shifts the row N tiles east (close-ups: 10 puts the barracks under the camera).
+        // D2K_VFX_DEMO_DX=N shifts the row N tiles east (close-ups: 10 puts the barracks under the camera), _DY=N south.
         const char* dxe = std::getenv("D2K_VFX_DEMO_DX");
-        const int me = world.mySide(), bx = cx / 32 + (dxe ? std::atoi(dxe) : 0), by = cy / 32;
+        const char* dye = std::getenv("D2K_VFX_DEMO_DY");
+        const int me = world.mySide(), bx = cx / 32 + (dxe ? std::atoi(dxe) : 0), by = cy / 32 + (dye ? std::atoi(dye) : 0);
         const char* he = std::getenv("D2K_VFX_DEMO_HOUSE");
         const std::string house = he && *he ? he : "ATREIDES";
         static int pad = -1, port = -1;
@@ -926,6 +1423,36 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         for (const int i : made) world.sides()[me].buildings[i].flags |= game::building_flags::kAnimPermanent;
         return;
     }
+    // D2K_VFX_DEMO=deathhand: a Harkonnen palace of the player 2 tiles west / 1 north of the tile (powered by two
+    // wind traps), and from tick 10 every 240 ticks a finished Death Hand put into its queue and launched (order 0x30,
+    // the real World::specialWeapon path: accuracy RNG, launch delay, climb, dive, warhead) at the tile
+    // D2K_VFX_DEMO_TARGET=x,y (default 6 tiles east of the tile); the map is revealed (the missile leaves over the
+    // map's north edge; D2K_VFX_DEMO_REVEAL=0 keeps the shroud) - the launch flame / missile check
+    // (docs/3d-models.md "Death Hand").
+    if (demo == "deathhand") {
+        const int me = world.mySide(), bx = cx / 32, by = cy / 32;
+        if (t == 1) {
+            if (const int ty = buildingType("HARKONNEN PALACE"); ty >= 0) world.addBuilding(me, ty, bx - 2, by - 1, true, true, true);
+            if (const int wt = buildingType("HARKONNEN WIND TRAP"); wt >= 0)
+                for (int k = 0; k < 2; ++k) world.addBuilding(me, wt, bx - 6, by - 2 + 3 * k, true, true, true);
+            if (const char* r = std::getenv("D2K_VFX_DEMO_REVEAL"); !r || r[0] != '0') world.orderCheatRevealMap();
+        }
+        if (t >= 10 && (t - 10) % 240 == 0) {
+            int tx = bx + 6, ty = by;
+            if (const char* e = std::getenv("D2K_VFX_DEMO_TARGET")) std::sscanf(e, "%d,%d", &tx, &ty);
+            const int type = static_cast<std::uint8_t>(T.bin.groupIds[19]);
+            Side& sd = world.sides()[me];
+            for (auto& q : sd.unitQueue)
+                if (q.type < 0) {
+                    q.type = type;
+                    q.progress = game::kBuildDone;
+                    break;
+                }
+            world.orderSpecialWeapon(me, behaviour::kDeathHand, tx, ty);
+            SDL_Log("vfx demo: Death Hand launched at tick %u towards %d,%d", t, tx, ty);
+        }
+        return;
+    }
     // D2K_VFX_DEMO=ornithopter: an air strike in view - three ornithopters of the player set up as
     // Ornithopter_LaunchStrike 0x49e770 does (12 bombs, flags 0x10800, Moving), but starting 9 / 11 / 13
     // tiles west of the tile, every 300 ticks: their wing beat (unit art rows 0-1-2,
@@ -935,6 +1462,52 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // (LARGE GUN TURRET, powered by two wind traps) and four troopers around the tile. The
     // shooters' cells are revealed by FireAt (shooter's cell cleared when the target is the
     // player's), the shroud check of re/notes/shroud.md §7 (radar vs battlefield).
+    // D2K_VFX_DEMO=turretfog (the soft shroud check "a turret shooting from the fog", docs/enhanced-graphics.md
+    // "Soft shroud"): at tick 1 an enemy side gets a gun turret (D2K_VFX_DEMO_UNIT=building or unit name, default
+    // HARKONNEN MEDIUM GUN TURRET) 4 tiles east of the tile, powered by two wind traps further east, all in the shroud;
+    // a unit of the player (D2K_VFX_DEMO_MOVER=unit name, default QUAD) 9 tiles west of the turret drives towards
+    // it (from D2K_VFX_DEMO_START, below): the turret opens fire from the shroud (FireAt clears its
+    // cell), then the quad's sight reveals the ground around it. D2K_VFX_DEMO_LOG=1 logs the shroud bytes.
+    if (demo == "turretfog") {
+        const int me = world.mySide(), bx = cx / 32, by = cy / 32;
+        static int mover = -1;
+        if (t == 1) {
+            int enemy = -1;
+            for (int s = 0; s < kMaxSides && enemy < 0; ++s)
+                if (s != me && world.diplomacy(me, s) == 1 && world.sides()[s].participates) enemy = s;
+            SDL_Log("turretfog: enemy side %d", enemy);
+            const char* tn = std::getenv("D2K_VFX_DEMO_UNIT") ? std::getenv("D2K_VFX_DEMO_UNIT") : "HARKONNEN MEDIUM GUN TURRET";
+            if (enemy >= 0) {
+                if (const int trap = buildingType("HARKONNEN WIND TRAP"); trap >= 0) {
+                    world.addBuilding(enemy, trap, bx + 8, by - 3, false, true);
+                    world.addBuilding(enemy, trap, bx + 10, by - 3, false, true);
+                }
+                if (const int tur = buildingType(tn); tur >= 0) world.addBuilding(enemy, tur, bx + 4, by, false, true);
+                else if (const int ut = unitType(tn); ut >= 0) world.addUnit(enemy, ut, bx + 4, by, bx + 4, by);  // (a unit shooter)
+                else SDL_Log("turretfog: no building or unit type '%s'", tn);
+            }
+            const char* mn = std::getenv("D2K_VFX_DEMO_MOVER") ? std::getenv("D2K_VFX_DEMO_MOVER") : "QUAD";
+            if (const int q = unitType(mn); q >= 0) mover = world.addUnit(me, q, bx - 5, by, bx - 5, by);
+        }
+        // D2K_VFX_DEMO_START=tick: when the unit sets off (default 20; a turret placed at tick 1 is ready to fire
+        // only after its build-up, about 120 ticks).
+        static const int start = std::getenv("D2K_VFX_DEMO_START") ? std::atoi(std::getenv("D2K_VFX_DEMO_START")) : 20;
+        if (int(t) == start && mover >= 0) world.orderMove(me, mover, bx + 3, by);
+        if (std::getenv("D2K_VFX_DEMO_LOG") && t % 5 == 0) {
+            std::string rows;
+            for (int y = by - 3; y <= by + 3; ++y) {
+                rows += "\n  ";
+                for (int x = bx + 0; x <= bx + 8; ++x) {
+                    char b[4];
+                    const int v = world.inBounds(x, y) ? world.cell(x, y).shroud : 0x11;
+                    std::snprintf(b, sizeof b, v ? "%02x " : ".. ", v);
+                    rows += b;
+                }
+            }
+            SDL_Log("turretfog t=%u shroud x %d..%d, y %d..%d:%s", t, bx, bx + 8, by - 3, by + 3, rows.c_str());
+        }
+        return;
+    }
     if (demo == "airdefence" && t == 1) {
         const int me = world.mySide(), bx = cx / 32, by = cy / 32;
         int enemy = -1;
@@ -1672,6 +2245,40 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         }
         return;
     }
+    // D2K_VFX_DEMO=lamps (headlight anchors check, docs/3d-mode.md "Headlight beams"): every ground vehicle of the
+    // player parked in rows of D2K_VFX_DEMO_COLS (default 4) vehicles, 3 tiles apart, centred on the tile, all facing
+    // D2K_VFX_DEMO_FACING (0..31, default 12); D2K_VFX_DEMO_ONLY="NAME" one type only (at the tile).
+    if (demo == "lamps") {
+        if (t != 1) return;
+        static const char* kUnits[] = {"TRIKE", "RAIDER", "STEALTH RAIDER", "QUAD", "ATREIDES COMBAT TANK",
+                                       "HARKONNEN COMBAT TANK", "ORDOS COMBAT TANK", "SIEGE TANK", "MISSILE TANK",
+                                       "SONIC TANK", "DEVASTATOR TANK", "DEVIATOR", "MCV", "HARVESTER"};
+        const char* fe = std::getenv("D2K_VFX_DEMO_FACING");
+        const int facing = fe ? (std::atoi(fe) & 31) : 12;
+        const char* ce = std::getenv("D2K_VFX_DEMO_COLS");
+        const int cols = ce ? std::clamp(std::atoi(ce), 1, 16) : 4;
+        const char* only = std::getenv("D2K_VFX_DEMO_ONLY");
+        const int me = world.mySide();
+        int slot = 0, count = 0;
+        for (const char* name : kUnits)
+            if (!(only && *only && std::string(only) != name) && unitType(name) >= 0) ++count;
+        const int rows = (count + cols - 1) / cols;
+        const int x0 = cx / 32 - (std::min(count, cols) - 1) * 3 / 2, y0 = cy / 32 - (rows - 1) * 3 / 2;
+        for (const char* name : kUnits) {
+            if (only && *only && std::string(only) != name) continue;
+            const int ty = unitType(name);
+            if (ty < 0) continue;
+            const int x = x0 + (slot % cols) * 3, y = y0 + (slot / cols) * 3;
+            ++slot;
+            const int id = world.addUnit(me, ty, x, y, x, y);
+            if (id < 0) continue;
+            game::Unit& u = world.sides()[std::size_t(me)].units[std::size_t(id)];
+            u.facing = facing;
+            u.facingTurret = u.facingTurretTarget = facing;
+            u.mm.heading = -1;
+        }
+        return;
+    }
     // D2K_VFX_DEMO=march (Modern movement check, docs/modern-movement.md): ten combat tanks of the
     // player in a 5 x 2 block west of a wall (side 0) with a 2-tile gap; beyond the gap a second wall
     // they have to drive round (its south end) to reach the goal north-east of it. At tick 20 they are sent to a point past both (one group order), and
@@ -1729,8 +2336,9 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     }
     // D2K_VFX_DEMO=harvestcycle (Modern movement check): a refinery of the player ~10 tiles from the
     // nearest spice to the tile and one nearly full harvester on the spice: field -> refinery dock ->
-    // unload -> field.
-    if (demo == "harvestcycle") {
+    // unload -> field. D2K_VFX_DEMO=airlift (the carried-cargo check, docs/3d-mode.md "Flyers"): the same with the
+    // refinery 16..24 tiles away and an idle carryall of the player over it, which airlifts the harvester both ways.
+    if (demo == "harvestcycle" || demo == "airlift") {
         static bool placed = false;
         if (placed) return;
         placed = true;
@@ -1766,7 +2374,8 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             return true;
         };
         int bx = -1, by = -1;
-        for (int r = 8; r <= 14 && bx < 0; ++r)
+        const bool airlift = demo == "airlift";
+        for (int r = airlift ? 16 : 8; r <= (airlift ? 24 : 14) && bx < 0; ++r)
             for (int dy = -r; dy <= r && bx < 0; ++dy)
                 for (int dx = -r; dx <= r && bx < 0; ++dx)
                     if (std::max(std::abs(dx), std::abs(dy)) == r && freeBlock(sx + dx, sy + dy)) bx = sx + dx, by = sy + dy;
@@ -1775,6 +2384,14 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             return;
         }
         const int b = world.addBuilding(me, ref, bx, by, true, true);
+        // (The carryall first: it is updated before its cargo, as in a real game where the carryall is older.)
+        if (const int ct = airlift ? unitType("CARRYALL") : -1; ct >= 0) {
+            const int c = world.addUnit(me, ct, bx + 1, by + 3, bx + 1, by + 3);
+            if (Unit* cu = world.unit(me, c)) {  // (as the crash demo: an idle carryall goes about its side's pickups)
+                cu->byte29 = 0xff;
+                world.unitAdjustState(*cu, UnitState::State33);
+            }
+        }
         const int h = world.addUnit(me, harv, sx, sy, sx, sy);
         if (Unit* hu = world.unit(me, h)) hu->byte29 = 6;  // nearly full: one load, then off to the refinery
         SDL_Log("harvestcycle demo: refinery %d at %d,%d, harvester %d on spice %d,%d (side %d)", b, bx, by, h, sx, sy, me);
@@ -1868,6 +2485,58 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         if (e.wreck) world.addExplosion(0, explosion("EX_WHITEN1"), cx + e.dx, cy + e.dy, 0);
         world.addExplosion(0, type, cx + e.dx, cy + e.dy, 0);
     }
+}
+
+}  // namespace d2k::platform
+
+namespace d2k::platform {
+
+int runMpSelfTest(const GameData& g) {
+    using namespace d2k::game;
+    if (!g.start.mp) {
+        SDL_Log("mp-selftest: no multiplayer start");
+        return 1;
+    }
+    const formats::TechPos* techPos = g.haveTechPos ? &g.techPos : nullptr;
+    int failures = 0;
+    auto run = [&](const char* name, const MpStart& start, std::array<int, 2> sides, const PeerScript& script,
+                   int sabotage, bool expectDesync) {
+        const SkirmishSetup setup = skirmishSetupOf(start, techPos);
+        Rules rules = rulesOf(g);
+        WorldFactory make = [&]() { return std::make_unique<World>(g.map, g.mission, g.tileAtr, g.tileData, rules, setup); };
+        const LockstepPairReport r = runLockstepPair(make, sides, 3000, start.inputDelay, 100, script, sabotage);
+        const bool pass = expectDesync ? (!r.ok && r.divergedAt > 0) : r.ok;
+        SDL_Log("mp-selftest: %s: %s - %d ticks, %d hash checks, %d orders%s%s, hash %016llx", name, pass ? "ok" : "FAILED",
+                r.ticks, r.checks, r.orders, r.error.empty() ? "" : ", ", r.error.c_str(),
+                static_cast<unsigned long long>(r.finalHash));
+        if (!pass) ++failures;
+    };
+    const MpStart& base = *g.start.mp;
+    auto own = [](World& w, int side, int, std::uint32_t step) { mpScriptedOrders(w, side, step); };
+    run("2 humans + AI", base, {0, 1}, own, 0, false);
+    // Co-op shared command: players 0 and 1 both command side 0 (different orders, interleaved).
+    {
+        MpStart coop = base;
+        coop.players[1].side = 0;
+        run("co-op shared side", coop, {0, 0}, [](World& w, int side, int player, std::uint32_t step) {
+            if (player == 0) mpScriptedOrders(w, side, step);
+            else coopPartnerOrders(w, side, step);
+        }, 0, false);
+    }
+    // Peer 1's own settings differ from the lobby rules (written every frame, as a session
+    // would): the rules stored in the World must win, the hashes stay equal.
+    run("different local settings", base, {0, 1}, [](World& w, int side, int player, std::uint32_t step) {
+        if (player == 1) {
+            w.setModernMovement(!(w.mpRules() & mp_rules::kModernMovement));
+            w.rallyPointsEnabled = !(w.mpRules() & mp_rules::kRallyPoints);
+            w.setOrderUnitLimit(w.mpRules() & mp_rules::kUnlimitedOrders ? kOrderUnitsOriginal : 0);
+            w.orderCheatAddCredits(side, 100000);  // cheats: dropped by every peer
+        }
+        mpScriptedOrders(w, side, step);
+    }, 0, false);
+    run("deliberate desync is caught", base, {0, 1}, own, 1234, true);
+    SDL_Log("mp-selftest: %s", failures ? "FAILED" : "all passed");
+    return failures ? 1 : 0;
 }
 
 }  // namespace d2k::platform

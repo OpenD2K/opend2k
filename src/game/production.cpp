@@ -26,21 +26,28 @@ bool isSpecialWeapon(int beh) {  // palace / special units: built automatically,
            beh == behaviour::kFremen;
 }
 std::uint8_t gid(const formats::TemplatesBin& T, int i) { return static_cast<std::uint8_t>(T.groupIds[i]); }
+
+// The Imperial palace: Emperor-only, a stock tech level of -1 (never buildable), needs a research centre and an Imperial yard.
+bool isImperialPalaceTemplate(const formats::BuildingTemplate& t) {
+    return t.ownerHouse == (1u << 3) && t.techLevelBuild < 0 && t.prereq1BuildingGroup != -1 && t.prereq2BuildingGroup != -1 &&
+           t.prereq2OwnerHouse == (1u << 3) && t.specialBehavior == 0;
+}
 }  // namespace
 
 // =======================================================================================
 // Costs and speeds
 
-// GetDifficultyCostPercentage 0x4429b0 (campaign: only the local player uses the difficulty).
+// GetDifficultyCostPercentage 0x4429b0 (campaign: only the local player uses the difficulty;
+// multiplayer: every human side).
 std::uint32_t World::difficultyCostPercent(int side) const {
-    const int lvl = side == mySide_ ? difficulty : 1;
+    const int lvl = isHuman(side) ? difficulty : 1;
     if (lvl == 0) return rulesExt().costPercentageEasy;  // (75 / 125 unless a map rule changes them)
     return lvl != 1 ? rulesExt().costPercentageHard : 100;
 }
 
 // FUN_00442960: build speed by difficulty (easy builds faster).
 std::uint32_t World::difficultySpeedPercent(int side) const {
-    const int lvl = side == mySide_ ? difficulty : 1;
+    const int lvl = isHuman(side) ? difficulty : 1;
     if (lvl == 0) return rulesExt().buildSpeedPercentageEasy;
     return lvl != 1 ? rulesExt().buildSpeedPercentageHard : 100;
 }
@@ -178,12 +185,28 @@ void World::updateIcons(int side) {
     const std::uint8_t tech = static_cast<std::uint8_t>(s.techLevel);
     auto upgradesOf = [&](int g) { return g >= 0 && g < formats::kMaxBuildingTypes ? s.upgrades[g] : 0; };
     auto housesOf = [&](int g) { return g >= 0 && g < formats::kMaxBuildingTypes ? houses[g] : 0; };
+    // Not original (docs/multiplayer.md section 11): an Emperor co-op partner (own base) may build the Imperial palace at the
+    // tech level the three houses' palaces need; its stock tech level -1 is read as 255, so nobody else ever can.
+    const bool imperialPartner = s.house == 3 && coopPartner() == side;
+    const auto palaceTech = [&]() {  // the palaces of the three houses: the same prerequisites, a positive tech level (7)
+        std::uint8_t best = 255;
+        for (int i = 0; i < T.buildingCount; ++i) {
+            const auto& p = T.buildings[i];
+            if (isImperialPalaceTemplate(p) || p.techLevelBuild <= 0 || p.specialBehavior == 0) continue;
+            for (int j = 0; j < T.buildingCount; ++j)
+                if (isImperialPalaceTemplate(T.buildings[j]) && T.buildings[j].prereq1BuildingGroup == p.prereq1BuildingGroup &&
+                    T.buildings[j].prereq2BuildingGroup == p.prereq2BuildingGroup)
+                    best = std::min(best, static_cast<std::uint8_t>(p.techLevelBuild));
+        }
+        return best == 255 ? static_cast<std::uint8_t>(7) : best;
+    };
     if (conyard) {
         // Buildable flags are sticky: set here, cleared only when no construction yard is left.
         for (int i = 0; i < T.buildingCount; ++i) {
             const auto& t = T.buildings[i];
             bool ok = t.prereq1BuildingGroup != -1 && (t.prereq1OwnerHouse & housesOf(t.prereq1BuildingGroup)) != 0;
-            if (tech < static_cast<std::uint8_t>(t.techLevelBuild)) ok = false;
+            const bool imperialPalace = imperialPartner && isImperialPalaceTemplate(t);
+            if (tech < (imperialPalace ? palaceTech() : static_cast<std::uint8_t>(t.techLevelBuild))) ok = false;
             if (upgradesOf(t.prereq1BuildingGroup) < t.prereq1UpgradesNeeded) ok = false;
             if (t.prereq2BuildingGroup != -1) {
                 if ((t.prereq2OwnerHouse & housesOf(t.prereq2BuildingGroup)) == 0) ok = false;
@@ -206,7 +229,12 @@ void World::updateIcons(int side) {
         }
         if (t.prereq2BuildingGroup != -1 && housesOf(t.prereq2BuildingGroup) == 0) ok = false;
         if (tech < static_cast<std::uint8_t>(t.techLevel)) ok = false;
-        if (t.multiplayerOnly) ok = false;  // campaign (!NetworkGame && GameType != 1)
+        if (t.multiplayerOnly) {
+            // UpdateIcons 0x46c0b0: the flag only disables the unit in the campaign (!NetworkGame && GameType != 1);
+            // the Thumper (special behaviour 14) additionally needs sandworms on (gNetWorms).
+            if (!(skirmish || mp_.active)) ok = false;
+            if (t.specialBehavior == 14 && !netWorms_) ok = false;
+        }
         if (!ok) continue;
         const int v = sideVersionOfUnit(s, t.unitGroup, true);
         if (v >= 0 && s.unitIcons.size() < 60) s.unitIcons.push_back(v);  // AddUnitIcon 0x46c6d0
@@ -229,7 +257,7 @@ void World::updateIcons(int side) {
                 q.type = -1;
             }
     }
-    if (side == mySide_) {
+    if (isHuman(side)) {
         const int dh = gid(T, 19);  // Death Hand missile
         if (std::find(prevU.begin(), prevU.end(), dh) == prevU.end() &&
             std::find(s.unitIcons.begin(), s.unitIcons.end(), dh) != s.unitIcons.end())
@@ -568,11 +596,11 @@ void World::placeBuilding(int side, int type, int x, int y) {
     if (t.specialBehavior == building_behaviour::kConcrete) {
         s.buildingQueue.type = -1;
         addConcrete(side, type, x, y, t.tilesOccupiedSolid);
-        if (side == mySide_) playNamed("S_BUILDCONC", 0, x, y);
+        playNamedFor(side, "S_BUILDCONC", 0, x, y);
     } else if (footprintFree(type, x, y)) {
         s.buildingQueue.type = -1;
         addBuilding(side, type, x, y, false, false, false);
-        if (side == mySide_) playNamed("S_BUILDUP", 0, x, y);
+        playNamedFor(side, "S_BUILDUP", 0, x, y);
     }
 }
 
@@ -619,7 +647,7 @@ void World::sellBuilding(int side, int index) {
         b->buildupTick = gameTicks_;
         b->selected = false;
     }
-    if (side == mySide_ && buildingTemplate(*b).specialBehavior != building_behaviour::kWall) mentat(side, "SELL", false);
+    if (buildingTemplate(*b).specialBehavior != building_behaviour::kWall) mentat(side, "SELL", false);
 }
 
 // FUN_004466e0: special-weapon units on the sidebar are picked automatically every tick.
@@ -734,23 +762,31 @@ void World::updateProduction() {
     }
     // Local player advisories: LOWPOWER / SILOSNEEDED are requested every tick while the
     // condition holds; the sound queue's 2000-tick repeat guard spaces them out.
-    Side& me = sides_[mySide_ & 7];
+    // (The original: MySideID; here every human side, single player = mySide only.)
+    for (int h = 0; h < kMaxSides; ++h)
+        if (isHuman(h)) productionAdvisories(h);
+}
+
+void World::productionAdvisories(int side) {
+    const auto& T = rules_.templates->bin;
+    Side& me = sides_[side & 7];
     if (me.unitIcons.size() > me.prevUnitIcons || me.buildingIcons.size() > me.prevBuildingIcons)
-        mentat(mySide_, "NEWOPTIONS", true);
+        mentat(side, "NEWOPTIONS", true);
     me.prevUnitIcons = me.unitIcons.size();
     me.prevBuildingIcons = me.buildingIcons.size();
-    if (me.powerPercent < 100 && me.powerOutput != 0) mentat(mySide_, "LOWPOWER", true, 2000);
+    if (me.powerPercent < 100 && me.powerOutput != 0) mentat(side, "LOWPOWER", true, 2000);
     if (static_cast<std::uint32_t>(me.maxStorage) < static_cast<std::uint32_t>(me.spice + 100) &&
         me.buildingsExistPerGroup[gid(T, group_ids::kRefinery)] != 0)
-        mentat(mySide_, "SILOSNEEDED", true, 2000);
+        mentat(side, "SILOSNEEDED", true, 2000);
     const std::uint32_t total = static_cast<std::uint32_t>(me.cash + me.spice);
+    bool& warned = lowMoneyWarnedOf(side);
     if (total == 0) {
-        if (!lowMoneyWarned_) {
-            lowMoneyWarned_ = true;
-            mentat(mySide_, "LOWMONEY", true, 2000);
+        if (!warned) {
+            warned = true;
+            mentat(side, "LOWMONEY", true, 2000);
         }
     } else if (total > 99) {
-        lowMoneyWarned_ = false;
+        warned = false;
     }
 }
 
@@ -807,7 +843,7 @@ void World::updateDeploying(Unit& u) {
     cell(u.blockFromX, u.blockFromY).flags &= ~kVehicle;
     const float ratio = static_cast<float>(u.health) / static_cast<float>(static_cast<std::int32_t>(unitTemplate(u).hitPoints));
     const int idx = addBuilding(u.side, conyard, u.blockFromX - 1, u.blockFromY - 1, false, false, false);
-    if (u.side == mySide_) playNamed("S_BUILDUP", 0, u.blockFromX, u.blockFromY);
+    playNamedFor(u.side, "S_BUILDUP", 0, u.blockFromX, u.blockFromY);
     if (idx >= 0)
         sides_[u.side].buildings[idx].health = static_cast<std::int32_t>(
             static_cast<std::int64_t>(static_cast<double>(ratio) * static_cast<double>(T.buildings[conyard].hitPoints)));
@@ -1092,6 +1128,15 @@ bool World::orderSetPrimary(int side, int buildingIndex) {
     return true;
 }
 
+// The "make primary" click both mouse schemes share (HandleBattlefieldClick 0x4433a0: a click on an own building that is
+// already selected and has a sibling of its group, MoreProductionBuildingsOfSameGroupExist 0x4432f0). Queues the order.
+bool World::orderPrimaryClick(int side, int tileX, int tileY) {
+    int bs = -1, bi = -1;
+    if (!buildingAt(tileX, tileY, bs, bi) || bs != (side & 7)) return false;
+    if (!sides_[bs].buildings[bi].selected) return false;
+    return orderSetPrimary(side, bi);
+}
+
 bool World::orderRepairBuilding(int side, int buildingIndex) {
     const Building* b = building(side, buildingIndex);
     if (!b) return false;
@@ -1139,6 +1184,53 @@ bool World::orderRepairUnit(int side, int unitIndex, int repairPadIndex) {
     return true;
 }
 
+bool World::orderEnterBuilding(int side, int buildingIndex) {
+    const Building* b = building(side, buildingIndex);
+    if (!b) return false;
+    const int bb = buildingTemplate(*b).specialBehavior;
+    bool anyUnit = false, allHarvesters = true, anyVehicle = false;
+    for (int i = sides_[side].firstUnit; i != -1; i = sides_[side].nextObject(i)) {
+        const Unit& u = sides_[side].units[i];
+        if (!u.selected) continue;
+        anyUnit = true;
+        if (unitTemplate(u).specialBehavior != behaviour::kHarvester) allHarvesters = false;
+        if (!unitTemplate(u).isInfantry) anyVehicle = true;
+    }
+    if (!anyUnit) return false;
+    bool sent = false;
+    if (bb == building_behaviour::kRefinery && allHarvesters) {
+        for (int i : orderGroup(side)) sent = orderDockAtRefinery(side, i, buildingIndex) || sent;
+    } else if (bb == building_behaviour::kRepairPad && anyVehicle) {
+        for (int i : orderGroup(side, [&](const Unit& u) { return !unitTemplate(u).isInfantry; }))
+            sent = orderRepairUnit(side, i, buildingIndex) || sent;
+    }
+    if (!sent) return false;
+    sides_[side].buildings[buildingIndex].flicker = 7;  // SetBuildingToFlicker 0x49f320
+    std::uint32_t best = 0;                              // PlayUnitResponse 0x49f240 (see smartOrder)
+    unitResponseType_ = -1;
+    for (int i = sides_[side].firstUnit; i != -1; i = sides_[side].nextObject(i))
+        if (sides_[side].units[i].selected && best <= unitTemplate(sides_[side].units[i]).voicePriority) {
+            best = unitTemplate(sides_[side].units[i]).voicePriority;
+            unitResponseType_ = sides_[side].units[i].type;
+        }
+    unitResponseKind_ = 1;
+    return true;
+}
+
+int World::orderRepairModeUnit(int side, int pixelX, int pixelY) {
+    if (side < 0 || side >= kMaxSides) return -1;
+    int us = -1, ui = -1;
+    const Unit* u = getUnitOnTile(pixelX, pixelY, us, ui, false);
+    if (!u || us != side || unitTemplate(*u).isInfantry) return -1;
+    bool pad = false;  // IsBuildingWithBehaviorBuilt(MySideID, 6)
+    for (int i = sides_[side].firstBuilding; i != -1 && !pad; i = sides_[side].nextObject(i))
+        pad = buildingTemplate(sides_[side].buildings[i]).specialBehavior == building_behaviour::kRepairPad;
+    if (!pad || u->health >= std::int32_t(unitTemplate(*u).hitPoints)) return -1;
+    if (!orderRepairUnit(side, ui, kNoIndex)) return -1;
+    sides_[side].units[ui].flicker = 7;  // SetUnitToFlicker
+    return u->type;
+}
+
 bool World::orderDockAtRefinery(int side, int unitIndex, int refineryIndex) {
     const Building* r = building(side, refineryIndex);
     if (!r || buildingTemplate(*r).specialBehavior != building_behaviour::kRefinery || !unit(side, unitIndex)) return false;
@@ -1151,6 +1243,29 @@ bool World::orderGuardSelected(int side) {
     const std::vector<int> group = orderGroup(side, [&](const Unit& u) { return unitTemplate(u).primaryWeapon != -1; });
     for (int i : group) orders_.push_back({Order::Guard, side, i, 0, 0});
     return !group.empty();
+}
+
+// X key (main loop 0x445e90): GenerateUnitScatterOrder 0x459a20 takes the selected, alive units (max 64).
+bool World::orderScatterSelected(int side) {
+    const std::vector<int> group = orderGroup(side);
+    for (int i : group) orders_.push_back({Order::Scatter, side, i, 0, 0});
+    return !group.empty();
+}
+
+// P key (main loop 0x445e90): GenerateBuildingSetPrimaryOrder 0x459ea0 for every selected, living building (max 64;
+// the click's PRIMARY speech is not played by the key). orderSetPrimary applies the group / behaviour checks.
+bool World::orderSetPrimarySelected(int side) {
+    if (side < 0 || side >= kMaxSides) return false;
+    const Side& s = sides_[side];
+    bool any = false;
+    int n = 0;
+    for (int i = s.firstBuilding; i != -1 && n < 64; i = s.nextObject(i)) {
+        const Building& b = s.buildings[static_cast<std::size_t>(i)];
+        if (!b.selected) continue;
+        ++n;
+        any = orderSetPrimary(side, i) || any;
+    }
+    return any;
 }
 
 // Retreat button (0x4433a0): needs a selected unit and a base position, then

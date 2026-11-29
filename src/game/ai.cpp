@@ -2460,8 +2460,21 @@ void AiController::doSpecialWeapons() {
     }
 }
 
-void AiController::autoBerserkCheck() {  // FUN_00423850
-    if ((w.gameTicks_ & 7) != static_cast<std::uint32_t>(s) || B(0x1e) != 0 || B(3) == 0) return;
+void AiController::autoBerserkCheck() {  // FUN_00423850; the community patch's Mod__CAI__DoSetGoBerserk (ai-do-set-go-berserk.c)
+    if ((w.gameTicks_ & 7) != static_cast<std::uint32_t>(s)) return;
+    // AutoBerserkMode (AI byte 0x19f5, new in the patch): 0 = practice AIs only (the original's rule:
+    // EnablePractice), 1 = never, 2 = every AI.
+    const std::uint8_t mode = B(0x19f5);
+    if (!((B(3) != 0 && mode == 0) || mode == 2)) return;
+    if (B(0x1e) != 0) {
+        // Patch: a side that receives an MCV is no longer berserk (it builds a base again).
+        if (S.unitsExistPerType[gid(group_ids::kMcv)] != 0) SB(0x1e, 0);
+        return;
+    }
+    // Patch: a side that started with no buildings or units (and has built none since) never goes berserk -
+    // Summers' Solstice "Razorback": the Harkonnen ally has nothing until its MCV arrives, and the original
+    // check would send it berserk at once (selling the construction yard it deploys).
+    if (S.unitsBuilt == 0 && S.buildingsBuilt == 0) return;
     const bool noRefinery = groupCount(gid(group_ids::kRefinery)) == 0;
     const std::uint8_t harv = static_cast<std::uint8_t>(S.harvesterCount);
     const bool noConyard = primary(0) == -1 && S.unitsExistPerType[gid(group_ids::kMcv)] == 0;

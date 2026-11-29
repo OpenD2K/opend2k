@@ -12,3 +12,9 @@
 android/gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+# Translated campaign texts (<stem>.<fr|de|es|ru>.ini): UTF-8 with LF everywhere (formats_test checks it;
+# a Windows checkout with core.autocrlf would otherwise give them CRLF).
+campaigns/**/*.de.ini text eol=lf
+campaigns/**/*.es.ini text eol=lf
+campaigns/**/*.fr.ini text eol=lf
+campaigns/**/*.ru.ini text eol=lf

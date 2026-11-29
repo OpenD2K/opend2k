@@ -1,0 +1,59 @@
+# The Emperor house's in-battle announcer in Russian (tools/voice/emperor_announcer.py --lang ru,
+# docs/emperor-campaign.md G7): the same 47 events as emperor_announcer.tsv, file campaigns/emperor/voice/ru/<EVENT>.AUD,
+# played as "E_" + EVENT when the speech language is Russian.
+# Our own wording: plain status phrases in the project's Russian terms (the "recommended RU" column of
+# artpacks/lang/ru-fixes/voice_lines_ru.txt, the glossary of docs/russian-translation-review.md: харвестер, юнит,
+# подкрепление, хранилище, космопорт, Рука Смерти), so every house's Russian announcer says the same thing.
+# HARVLOST / HARVSTUCK have no line in the game; they get plain phrases of the same kind.
+# No "ё" in the text column (the Fargus font has no glyph for it).
+# The optional third column is what is sent to SpeechKit when the text needs help: "+" before a stressed vowel
+# where a word is ambiguous, a phonetic spelling where SpeechKit softens a consonant (the same spellings as
+# voice_lines_ru.txt's tts_text column).
+# event	text	[spoken]
+BUILDREADY	Строительство завершено.
+UNITREADY	Юнит готов.	+Юнит готов.
+NEWOPTIONS	Новые варианты строительства.
+STARPORTOPTN	Космопорт: новые поставки.
+UPGRADEOPTN	Доступна модернизация.	Доступна модэрнизация.
+LOWPOWER	Мало энергии.	М+ало эн+эргии.
+SILOSNEEDED	Нужны хранилища.
+LOWMONEY	Недостаточно средств.
+TRAINING	Обучение.
+BUILDING	Строительство.
+BUILDUPGRADE	Модернизация.	Модэрнизация.
+ONHOLD	Приостановлено.
+CANCELLED	Отменено.
+SELL	Здание продано.
+PRIMARY	Основное здание выбрано.
+CANTBUILD	Здесь строить нельзя.
+CANTDEPLOY	Здесь развернуться нельзя.
+NOROOM	Нет места для нового юнита.	Нет места для нового +юнита.
+DEATHPREPPING	Ракета Рука Смерти готовится.
+DEATHREADY	Ракета Рука Смерти готова.
+DEATHLAUNCHED	Обнаружен запуск ракеты.
+PORTORDER	Заказ принят.
+FRIGATEIN5	Доставка через пять минут.
+FRIGATEIN4	Осталось четыре минуты.
+FRIGATEIN3	Осталось три минуты.
+FRIGATEIN2	Осталось две минуты.
+FRIGATEIN1	Осталась одна минута.
+REINFORCE	Прибыло подкрепление.
+UNDERATTACK	Наша база атакована.
+HARVATTACK	Харвестер атакован.
+HARVLOST	Харвестер потерян.
+HARVSTUCK	Харвестер застрял.
+ENEMYAPPROACH	Приближается противник.
+BUILDINGLOST	Здание потеряно.
+UNITLOST	Юнит потерян.	+Юнит потерян.
+CAPTURE	Вражеское здание захвачено.
+REPAIRUNIT	Ремонт.
+UNITREPAIRED	Юнит отремонтирован.	+Юнит отремонтирован.
+WORMSIGN	Замечен червь.
+WORMATTACK	Атака червя!
+RETREAT	Отступаем.
+GUARDING	Охраняю.
+MISSIONWON	Миссия выполнена.
+MISSIONFAILED	Миссия провалена.
+MISSIONABORT	Миссия прервана.
+GAMESAVED	Игра сохранена.
+GAMELOADED	Игра загружена.

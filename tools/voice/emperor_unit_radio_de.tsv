@@ -1,0 +1,17 @@
+# Emperor unit replies over the radio, German (tools/voice/emperor_unit_radio.py --lang de, docs/emperor-campaign.md G7):
+# the same events as emperor_unit_radio.tsv, file campaigns/emperor/voice/de/<EVENT>.AUD, played as "E_" + EVENT when the
+# speech language is German. Our own wording, short radio German; "Imperator" as in the game's German text.
+# V* = the crew set (vehicles and aircraft), I* = the infantry set (every Emperor infantry type except the Sardaukar).
+# Columns: EVENT <tab> text [<tab> spoken].
+VSEL1	Besatzung bereit.
+VSEL2	Warten auf Befehle.
+VSEL3	Ihre Befehle?
+VCONF1	Verstanden.
+VCONF2	Wird ausgeführt.
+VCONF3	Für den Imperator!
+ISEL1	Ja, Sir?
+ISEL2	Bereit.
+ISEL3	Soldat meldet sich.
+ICONF1	Unterwegs.
+ICONF2	Jawohl.
+ICONF3	Lang lebe der Imperator!

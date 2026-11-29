@@ -38,6 +38,9 @@ public:
     // mouseX / mouseY: hover.
     void drawBlock(const game::World& w, int side, int cursorMode, bool upgradeLit, bool starportLit, float mouseX = -1,
                    float mouseY = -1);
+    // Upgrade reminder: 0..1 = the glow of the UPGRADE button this frame (shown only while an upgrade can start);
+    // negative = off (Settings::upgradeReminder). Presentation only.
+    void setUpgradePulse(float p) { upgradePulse_ = p; }
     void drawTopBar(const game::World& w, int side, float mouseX = -1, float mouseY = -1);
 
     CommandAction mouseDown(float x, float y, int button, const game::World& w, int side);
@@ -58,6 +61,7 @@ private:
     float panelX_ = 0;
     int outW_ = 0, outH_ = 0;
     int pressed_ = -1;
+    float upgradePulse_ = -1;
     bool timerShown_ = false;
 };
 

@@ -1,0 +1,362 @@
+# The Hidden Hand, mission 7 "The Pact"  (docs/emperor-campaign.md, sheet 11.4)
+# Runs on our own map E7V1.MAP (80x80, BLOXTREE, built from E7V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# An original-style mission 7 with the Imperial palace in the starting base (south): yard, palace,
+# a wind trap and twelve units. Two Ordos bases (east, north-east) are the enemy; two Atreides bases
+# (west, north-west) march beside us. When both Ordos bases have no building left the Duke sends an
+# ultimatum and the mission clock shows two minutes; when it runs out both Atreides sides turn on
+# us: a strike party lands on the western approach, the guard base marches 300 ticks later, the
+# camp 3000 ticks later, sonic tanks follow (1200 and 4500 ticks after the turn). Striking the Duke first (or taking one of his
+# buildings) starts the war at once. A player who leaves the Ordos standing gets the ultimatum at
+# 60000 anyway (warned at 54000). The palace must stand through all of it.
+# Balance band: original mission 7 (docs/emperor-campaign.md 5.1); references O7V1 / A7V1 (11.2).
+
+format extended
+tileset BLOXTREE TILEATR1
+
+side 0 house=Atreides    tech=6 credits=3000     # the Duke's guard base (west): ally, then enemy
+side 1 house=Ordos       tech=6 credits=2500     # Ordos forward base (east)
+side 2 house=Ordos       tech=6 credits=15000     # Ordos main base (north-east)
+side 3 house=Emperor     tech=6 credits=5000     # the player
+side 4 house=Atreides    tech=6 credits=4500     # the Duke's camp (north-west): ally, then enemy
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E A A E E E    # the Duke: allied with the Emperor while the Ordos stand
+diplomacy 1 = E A A E E E E E
+diplomacy 2 = E A A E E E E E
+diplomacy 3 = A E E A A E E E
+diplomacy 4 = A E E A A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Computer players. Band 7: first attack 7000-12000, between attacks 5000-9000, unit build rate
+# 750-900, attack strength 30-100 %, 2 of 3 buy at a starport. A small home guard (GuardGroupSize
+# 250: with the default 1000 every new unit joins the guard and the marches leave empty, 10.6);
+# a march takes its share of the units built since the last one (10.8). No computer side builds
+# an engineer, a thumper, a harvester (their own rule replaces those), an MCV or a carryall.
+ai 1        # Ordos forward base: the first to march
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 12000
+    TimeBetweenBuildingAttacks = 9000
+    AttackBuildingStrength = 30
+    UnitBuildRate = 900
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 45      # wind trap
+    AttackBuildingPriority[14] = 12      # barracks
+    AttackBuildingPriority[18] = 0       # wall
+    AttackBuildingPriority[21] = 25      # refinery
+    AttackBuildingPriority[27] = 15      # outpost
+    AttackBuildingPriority[36] = 20      # light factory
+    AttackBuildingPriority[39] = 8       # silo
+    AttackBuildingPriority[45] = 28      # Imperial heavy factory
+    AttackBuildingPriority[47] = 18      # starport
+    AttackBuildingPriority[51] = 5       # repair pad
+    AttackBuildingPriority[54] = 8       # research centre
+    AttackBuildingPriority[59] = 15      # the Imperial palace
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+end
+ai 2        # Ordos main base: buys at its starport, deviators and tanks first
+    Enabled = 1
+    BuyUnits = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 12000
+    TimeBetweenBuildingAttacks = 8000
+    AttackBuildingStrength = 35
+    UnitBuildRate = 850
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[59] = 15
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    UnitBuildPriority[14] = 3            # deviators
+    UnitBuildPriority[11] = 2            # Ordos combat tanks
+    UnitBuildPriority[15] = 2            # siege tanks
+end
+ai 0        # the Duke's guard base: marches on the Ordos while allied (30 % every 9000, first at 14000);
+            # after the turn (script) 4500 between marches, 35 %, build rate 750
+    Enabled = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 14000
+    TimeBetweenBuildingAttacks = 9000
+    AttackBuildingStrength = 30
+    UnitBuildRate = 900
+    RebuildBuildings = 1
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[59] = 80      # after the turn: the palace
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    HarvestersPerRefinery = 1
+end
+ai 4        # the Duke's camp: buys at its starport; no air strike before 36000, then on the Ordos;
+            # after the turn (script) 5500 between marches, 25 %, build rate 750, the air strike on us.
+            # One harvester per refinery on both Atreides sides: what they save while allied waits in
+            # their bases for the second half, and it must not outgrow the band (11.4 "As built").
+    Enabled = 1
+    BuyUnits = 1
+    GuardBase = 1
+    GuardGroupSize = 250
+    GuardBuildings = 1
+    FirstAttackBuildingDelay = 14000
+    TimeBetweenBuildingAttacks = 9000
+    AttackBuildingStrength = 30
+    UnitBuildRate = 900
+    RebuildBuildings = 1
+    SpecialWeaponDelay = 36000
+    AttackBuildingPriority[3] = 100
+    AttackBuildingPriority[11] = 45
+    AttackBuildingPriority[14] = 12
+    AttackBuildingPriority[18] = 0
+    AttackBuildingPriority[21] = 25
+    AttackBuildingPriority[27] = 15
+    AttackBuildingPriority[36] = 20
+    AttackBuildingPriority[39] = 8
+    AttackBuildingPriority[45] = 28
+    AttackBuildingPriority[47] = 18
+    AttackBuildingPriority[51] = 5
+    AttackBuildingPriority[54] = 8
+    AttackBuildingPriority[59] = 80
+    UnitBuildPriority[2] = 0
+    UnitBuildPriority[3] = 0
+    UnitBuildPriority[8] = 0
+    UnitBuildPriority[12] = 0
+    UnitBuildPriority[18] = 0
+    UnitBuildPriority[19] = 0
+    UnitBuildPriority[20] = 0
+    UnitBuildPriority[21] = 0
+    UnitBuildPriority[23] = 0
+    UnitBuildPriority[24] = 0
+    UnitBuildPriority[16] = 2            # sonic tanks
+    HarvestersPerRefinery = 1
+end
+
+
+condition t1        Timer op== ticks=1
+condition t10       Timer op== ticks=10
+condition t100      Timer op== ticks=100
+condition sard_top  Interval first=8000 every=8000
+condition t600      Timer op== ticks=600
+condition t9000     Timer op== ticks=9000
+condition palace    BuildingExists side=3 building=palace_imperial
+condition guard     Interval first=6000 every=6000
+condition my_base   BaseDestroyed side=3
+condition my_units  UnitsDestroyed side=3
+condition refinery  BuildingExists side=3 building=refinery_h
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag
+condition o1_base   BaseDestroyed side=1
+condition o1_units  UnitsDestroyed side=1
+condition o2_base   BaseDestroyed side=2
+condition o2_units  UnitsDestroyed side=2
+condition a0_base   BaseDestroyed side=0
+condition a0_units  UnitsDestroyed side=0
+condition a4_base   BaseDestroyed side=4
+condition a4_units  UnitsDestroyed side=4
+condition d1        Timer op== ticks=5000
+condition d2        Timer op== ticks=10000
+condition d3        Timer op== ticks=14000
+condition d4        Timer op== ticks=19000
+# the ultimatum and the turn
+condition ult       Flag                                    # the ultimatum is running
+condition go        Flag                                    # the Duke turns on the next tick
+condition turned    Flag
+condition ult_half  Timer inactive=1 op== ticks=1500        # started by Activate Timer at the ultimatum
+condition ult_end   Timer inactive=1 op== ticks=3000
+condition w2        Timer inactive=1 op== ticks=1200        # started at the turn
+condition w3        Timer inactive=1 op== ticks=4500
+condition cap_warn  Timer op== ticks=54000
+condition cap       Timer op== ticks=60000
+# Trip-wires (Check Buildings with an object filter; mis_tool has no words for filters yet). The
+# record is the condition itself: bytes 0-7 position filter (off), 8-15 criteria types, 16-23
+# criteria values, 24 side, 25 type 15, 26 flags, 27 amount 1. Criterion 4 "category" value 29 =
+# the building's recorded attacker is the player's side; criterion 6 "owner house" value 0 = the
+# building's template belongs to House Atreides (bit 0).
+condition a0_hit    raw=000000000000000004000000000000001d00000000000000000f0001   # a side-0 building hit by us
+condition a4_hit    raw=000000000000000004000000000000001d00000000000000040f0001   # a side-4 building hit by us
+condition a_taken   raw=000000000000000006000000000000000000000000000000030f0001   # an Atreides building of ours (engineer)
+
+# Tick 1: the view on the palace. The computer sides start with their barracks, light and heavy
+# factories and yards upgraded (troopers, quads, siege and missile tanks, rocket turrets rebuilt);
+# the camp's high-tech factory too (the air strike).
+event ChangeViewport      if t1 at=41,70
+event SetBuildingUpgrades if t1 side=0 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=0 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=1 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=2 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=4 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=13 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=15 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=0 op=set value=1
+event SetBuildingUpgrades if t1 side=4 group=11 op=set value=1
+event ShowMessage         if t100 duration=500 text=9701
+
+# Tick 10 (owner 2026-11-27): the Guild lists Sardaukar at any starport of ours too (slot 0, the trike's),
+# two in stock, one more every 8000 (never more than 4) - beside the barracks under the palace.
+event ChangeStarportUnit if t10 side=3 slot=0 unit=sardaukar
+event SetStarportCost    if t10 side=3 unit=sardaukar default=1
+event SetStarportStock   if t10 side=3 unit=sardaukar op=set value=2
+event SetStarportStock   if sard_top side=3 unit=sardaukar op=add value=1
+event SetStarportStock   if sard_top side=3 unit=sardaukar op=cap value=4
+
+# A lost harvester is replaced, as in the original campaigns.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=36,74 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# The palace guard: three Sardaukar by carryall every 6000 while the palace stands (G3a).
+event Reinforcement if guard palace side=3 at=45,72 units=sardaukar*3
+event ShowMessage   if guard palace duration=500 text=9703
+
+# Ordos hunting parties (band 7: 3520-13130 in 3-5 lists, the first at 3000-10000), on the two
+# approaches: a, the sand east of the plateau north of our south-eastern cliff, and b, north-east
+# of the ramp.
+event Reinforcement if d1 side=1 at=60,57 deploy=attack units=raider,trooper*3
+event ShowMessage   if d1 duration=500 text=9704
+event Reinforcement if d2 side=2 at=50,53 deploy=attack units=combat_tank_o*2,quad
+event Reinforcement if d3 side=2 at=50,53 deploy=attack units=deviator,combat_tank_o,trooper*3
+event ShowMessage   if d3 duration=500 text=9704
+event Reinforcement if d4 side=2 at=60,57 deploy=attack units=siege_tank,combat_tank_o*2
+
+# Foreshadowing: the briefing, then "allies while the Ordos stand", the patrols, the courier.
+event ShowMessage   if t600 duration=500 text=9702
+event ShowMessage   if t9000 !ult !turned duration=500 text=9705
+event ShowMessage   if o1_base !o2_base !ult !turned duration=600 text=9706 once
+event ShowMessage   if cap_warn !ult !turned duration=600 text=9712
+
+# The ultimatum: both Ordos bases have no building left. The mission clock shows 2:00 and runs;
+# the Duke's own marches and his air strike are held for the two minutes (a computer player with
+# no enemy left must not pick a target by itself, 11.2).
+event ShowMessage   if o1_base o2_base !ult !turned !go duration=800 text=9707
+event SetTimer      if o1_base o2_base !ult !turned !go op=set value=3000
+event ActivateTimer if o1_base o2_base !ult !turned !go timer=ult_half
+event ActivateTimer if o1_base o2_base !ult !turned !go timer=ult_end
+event SetAIProperty if o1_base o2_base !ult !turned !go side=0 amount=2 value=1000000 data=00180f0000
+event SetAIProperty if o1_base o2_base !ult !turned !go side=4 amount=2 value=1000000 data=00180f0000
+event SetAIProperty if o1_base o2_base !ult !turned !go side=4 amount=2 value=0x7fffffff data=00181d0000
+event SetFlag       if o1_base o2_base !ult !turned !go flag=ult value=1
+# ... or the Duke's patience runs out (60000) with the Ordos still standing: the same, text 9716.
+event ShowMessage   if cap !ult !turned !go duration=800 text=9716
+event SetTimer      if cap !ult !turned !go op=set value=3000
+event ActivateTimer if cap !ult !turned !go timer=ult_half
+event ActivateTimer if cap !ult !turned !go timer=ult_end
+event SetAIProperty if cap !ult !turned !go side=0 amount=2 value=1000000 data=00180f0000
+event SetAIProperty if cap !ult !turned !go side=4 amount=2 value=1000000 data=00180f0000
+event SetAIProperty if cap !ult !turned !go side=4 amount=2 value=0x7fffffff data=00181d0000
+event SetFlag       if cap !ult !turned !go flag=ult value=1
+event ShowMessage   if ult_half !turned !go duration=500 text=9708
+event SetFlag       if ult_end !turned flag=go value=1
+
+# Striking at the Duke's house needs no clock: an Atreides building whose attacker is one of ours,
+# or an Atreides building in our hands, ends the alliance on the next tick.
+event ShowMessage   if a0_hit !turned !go duration=600 text=9711
+event SetFlag       if a0_hit !turned !go flag=go value=1
+event ShowMessage   if a4_hit !turned !go duration=600 text=9711
+event SetFlag       if a4_hit !turned !go flag=go value=1
+event ShowMessage   if a_taken !turned !go duration=600 text=9711
+event SetFlag       if a_taken !turned !go flag=go value=1
+
+# The turn: enemies both ways; the clock goes; a strike party lands at x; the guard base marches in
+# 300 ticks with 35 % of what is outside its home guard, the camp in 3000 with 25 %; from then on
+# every 4500 / 5500 and faster building; the air strike is released (on us).
+event Allegiance    if go !turned side=0 target=3 stance=enemy both=1
+event Allegiance    if go !turned side=4 target=3 stance=enemy both=1
+event HideTimer     if go !turned
+event ShowMessage   if go !turned duration=800 text=9709
+event PlayMusic     if go !turned data=414d425553482e415544
+event SetAIProperty if go !turned side=0 amount=0 value=35 data=003d0f0000
+event SetAIProperty if go !turned side=0 amount=2 value=300 data=00180f0000
+event SetAIProperty if go !turned side=4 amount=0 value=25 data=003d0f0000
+event SetAIProperty if go !turned side=4 amount=2 value=3000 data=00180f0000
+event SetAIProperty if go !turned side=4 amount=2 value=0 data=00181d0000
+event SetAttackBuildingRate if go !turned side=0 op=set value=4500
+event SetAttackBuildingRate if go !turned side=4 op=set value=5500
+event SetBuildRate  if go !turned side=0 op=set value=750
+event SetBuildRate  if go !turned side=4 op=set value=750
+event Reinforcement if go !turned side=0 at=22,62 deploy=attack units=combat_tank_a*2,trike*2,trooper*3
+event ActivateTimer if go !turned timer=w2
+event ActivateTimer if go !turned timer=w3
+event SetFlag       if go !turned flag=turned value=1
+event Reinforcement if w2 side=4 at=30,53 deploy=attack units=sonic_tank,trooper*3
+event Reinforcement if w3 side=4 at=30,53 deploy=attack units=sonic_tank,combat_tank_a*2
+event ShowMessage   if w3 duration=500 text=9710
+
+# Bases gone: the last units come out to die; a word for each Atreides base.
+event Berserk       if o1_base o2_base side=1 once
+event Berserk       if o1_base o2_base side=2 once
+event ShowMessage   if a0_base turned !a4_base duration=500 text=9713 once
+event Berserk       if a0_base a4_base turned side=0 once
+event Berserk       if a0_base a4_base turned side=4 once
+event ShowMessage   if a0_base a0_units a4_base a4_units palace duration=600 text=9714 once
+
+# Win: Ordos and Atreides destroyed. Lose: the palace destroyed; or nothing of ours left.
+event Win           if o1_base o1_units o2_base o2_units a0_base a0_units a4_base a4_units
+event ShowMessage   if !palace duration=600 text=9715 once
+event Lose          if !palace
+event Lose          if my_base my_units

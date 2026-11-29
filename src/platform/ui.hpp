@@ -112,6 +112,22 @@ public:
     // Mouse wheel steps this frame (consumed) and Up/Down presses (not consumed), for the
     // original pages' list boxes.
     float takeWheel() { float w = wheel_; wheel_ = 0; return w; }
+    // Hides this frame's input from the widgets drawn until restoreInput() (a modal box drawn above
+    // them gets it back).
+    void holdInput() {
+        held_ = {mx_, my_, wheel_, touchPx_, mouseMoved_, mousePressed_, mouseReleased_, mouseDown_, activate_, back_, anyKey_,
+                 vert_, horiz_, tab_, page_};
+        mx_ = my_ = -1e6f;
+        wheel_ = touchPx_ = 0;
+        mouseMoved_ = mousePressed_ = mouseReleased_ = mouseDown_ = activate_ = back_ = anyKey_ = false;
+        vert_ = horiz_ = tab_ = page_ = 0;
+    }
+    void restoreInput() {
+        mx_ = held_.mx; my_ = held_.my; wheel_ = held_.wheel; touchPx_ = held_.touchPx;
+        mouseMoved_ = held_.moved; mousePressed_ = held_.pressed; mouseReleased_ = held_.released; mouseDown_ = held_.down;
+        activate_ = held_.activate; back_ = held_.back; anyKey_ = held_.anyKey;
+        vert_ = held_.vert; horiz_ = held_.horiz; tab_ = held_.tab; page_ = held_.page;
+    }
     int vertical() const { return vert_; }
     // Touch scrolling for widgets that scroll by themselves (cheat grids, the original pages'
     // list boxes): the finger's vertical travel this frame in window points (positive = finger
@@ -214,6 +230,11 @@ private:
     bool touchDown_ = false, touchPress_ = false, touchScrolled_ = false, touchUsed_ = false;
     TouchMode touchMode_ = TouchMode::Pending;
     float tx0_ = 0, ty0_ = 0, tLastY_ = 0, touchAccum_ = 0, touchPx_ = 0, touchVel_ = 0, momentum_ = 0;
+    struct HeldInput {
+        float mx = 0, my = 0, wheel = 0, touchPx = 0;
+        bool moved = false, pressed = false, released = false, down = false, activate = false, back = false, anyKey = false;
+        int vert = 0, horiz = 0, tab = 0, page = 0;
+    } held_;
     Uint64 tLastMove_ = 0, lastFrameNs_ = 0;
 };
 

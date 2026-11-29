@@ -576,7 +576,7 @@ void Effects::updateRefineryVents(const game::World& w, float dt, const Camera& 
             // The glow of the hot pipe mouth (flickers, cools with the heat).
             const float fl = 0.8f + 0.2f * std::sin(time_ * 17 + float(v.seed & 63) + 2.1f * float(ci));
             const int a = int(55 * hot * fl + 18 * k);
-            if (a > 2) lights_.push_back({cx, top - 2, 46 * power, rgba(255, 130, 50, a), z + 2});
+            if (a > 2) lights_.push_back({cx, top - 2, 46 * power, rgba(255, 130, 50, a), z + 2, false, true});
         }
     }
 }
@@ -707,7 +707,7 @@ void Effects::updateBlooms(const game::World& w, const TileAtlas& atlas, float d
             m.vrot = rnd(-0.6f, 0.6f);
             add(m);
         }
-        if (stage == 3) lights_.push_back({x, y - 4, 44 + 10 * pulse, rgba(255, 150, 60, int(26 + 34 * pulse)), 3});
+        if (stage == 3) lights_.push_back({x, y - 4, 44 + 10 * pulse, rgba(255, 150, 60, int(26 + 34 * pulse)), 3, false, true});
     }
 }
 

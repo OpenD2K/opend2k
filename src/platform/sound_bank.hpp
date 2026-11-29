@@ -20,6 +20,8 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace d2k::platform {
 
@@ -43,11 +45,19 @@ public:
     // before the game's while set ("" = none; docs/community-campaigns.md). Clips stay cached
     // per folder, so sounds still playing keep their data.
     bool setOverlay(const std::string& modsData);  // true = changed
+    // The Emperor house's announcer (not original; docs/emperor-campaign.md G7): OpenD2K's own generated lines
+    // campaigns/emperor/voice/<EVENT>.AUD appended to the sample table as "E_<EVENT>" (after the game's own
+    // entries, so their ids stay). PlayMentatSound has no prefix for house 3; the session uses this one.
+    // The same folder holds the Emperor unit replies: crew VSEL1-3 / VCONF1-3 (E_VSELn / E_VCONFn) and infantry
+    // ISEL1-3 / ICONF1-3 (E_ISELn / E_ICONFn; Session::unitVoice). With a Russian speech language its ru/ subfolder
+    // (the same names; German de/, French fr/, Spanish es/) is taken first, file by file; anything missing there stays English.
+    static constexpr const char* kEmperorPrefix = "E_";
 
 private:
     const formats::AudClip* resolve(const std::string& file);
     const formats::AudClip* resolveLocked(const std::string& file);
     void stopPrefetch();
+    void appendHouseVoices(formats::StringTable& table) const;
     std::recursive_mutex mutex_;  // everything below (the worker and the main thread)
     std::thread worker_;
     std::atomic<bool> stop_{false};
@@ -59,6 +69,7 @@ private:
     formats::StringTable baseSamples_;
     std::optional<formats::SoundArchive> archive_;
     std::string overlay_;
+    std::vector<std::pair<std::string, std::string>> houseVoiceFiles_;  // ("E_EVENT", "*" + path)
     std::optional<formats::SoundArchive> overlayArchive_;
     std::map<std::string, std::optional<formats::AudClip>> cache_;
     std::map<std::string, std::string> sources_;  // cache key -> source (sourceOf, D2K_SOUND_LOG)

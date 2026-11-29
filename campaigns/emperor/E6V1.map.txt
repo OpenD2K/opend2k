@@ -1,0 +1,174 @@
+# The Hidden Hand, mission 6 "Bought and Paid For" - the map (our own; built by tools/mission/map_tool.py).
+# Our plateau comes in over the west and south edges in the south-west: a cliff on its north and
+# north-east sides with one ramp north, its east side open. Two Ordos bases hold the north: the
+# forward base in the north-west (cliff south and east, a ramp at its south-east corner, open to the
+# north) and the main base over the north and east edges (cliff along its south-west, two ramps).
+# In the middle desert the mercenaries' starport stands on a mesa ringed by cliff, with a ramp in
+# the south-west and one in the north-east, each closed by walls and a pair of turrets. The mesa's
+# cliff runs on into the sand: west, parting our northern field from the forward base (the way round
+# is the gap along the west edge), and south-east, fencing the far field. Spice in stepped blocks.
+size 80 80
+tileset BLOXBGBS TILEATR3
+seed 61
+blooms 6
+stage 6
+
+# our plateau: over the west and south edges; cliff north and north-east, a ramp north, open east
+rock poly -3,56 9,55 13,59 17,57 21,64 18,69 20,73 22,83 -3,83 cliff=0,1,2,3 rough=1.6 lobes=2.4 bays=4 tail=4:25,62;30,60;36,60;41,60
+ramp 7,55.5 r=2.4
+# the Ordos forward base: cliff south and east, a ramp at its south-east corner, open to the north
+rock poly -3,4 8,3 18,6 22,12 19,15 21,19 14,24 9,22 4,23 -3,21 cliff=2,3,4,5,6,7,8 rough=1.6 lobes=2.4 bays=4
+ramp 19.5,20.5 r=2.6
+# the Ordos main base: over the north and east edges; cliff along the south-west, two ramps; the
+# cliff of its west side runs on south into the desert between the two Ordos bases
+rock poly 54,-3 83,-3 83,21 73,25 68,23 64,22 58,16 56,11 54,1 cliff=2,3,4,5,6,7 rough=1.6 lobes=2.4 bays=4 tail=8:51,9;49,18;50,27
+ramp 58.5,17 r=2.0
+ramp 71,24 r=2.0
+# the port mesa: cliff round the north, east and south, the way up an open slope in the south-west
+# and a ramp in the north-east; its cliff runs on into the sand to the west (parting our northern
+# field from the forward base) and to the south-east
+rock poly 37,42 38,34 46,31 55,33 57,42 52,48 43,47 cliff=0,1,2,3,4,5 rough=0.8 lobes=0.6 tail=0:30,39;22,36;14,37
+ramp 55,35.5 r=2.2
+cliff 54,50 57,55 60,64 wiggle=1.2
+rock poly 24,83 25,77 29,74 35,76 39,83 cliff=0,1,2,3 rough=1.2 lobes=1.4 bays=2
+# masses that come in over the map border, each behind a cliff
+rock poly 44,83 47,77 53,75 59,77 61,83 cliff=1,2,3 rough=1.2 lobes=1.4 tail=1:46,72;47,67
+rock poly 83,44 77,46 75,51 78,56 83,57 cliff=1,2,3 rough=1.2 lobes=1.4 tail=1:72,46;67,44;63,42
+rock poly 24,-3 27,3 33,4 38,1 42,-3 cliff=0,1,2,3 rough=1.2 lobes=1.4 bays=2
+rock poly -3,27 4,26 7,30 5,35 -3,36 cliff=0,1,2,3 rough=1.2 lobes=1.4 bays=2
+cliff 24,14 28,20 31,25 30,31 wiggle=1.2
+
+dunes blob 34,24 4,2.4
+dunes blob 66,55 3.4,2.2
+# ours: the northern field (below the sand cliff) and the eastern one
+spice box 11,41 17,43 15,43 23,46 21,46 29,49
+spice box 27,62 33,64 31,64 38,67 36,67 43,70
+# under the mesa
+spice box 40,52 45,54 44,54 53,57
+# between the Ordos bases
+spice box 28,6 34,8 32,8 39,11 38,11 45,14
+# south of the Ordos main base
+spice box 61,31 66,33 64,33 71,37 70,37 76,40
+# the far south-eastern field
+spice box 63,62 68,64 66,64 73,68 71,68 77,72
+bloom 35,27
+bloom 45,22
+bloom 62,47
+bloom 35,55
+bloom 70,76
+decor sand=40 rock=10
+worm 33,53
+
+base 3 8,68
+base 1 10,12
+base 2 68,10
+base 6 47,39
+
+# our base (band 6: 1 (0-6) buildings, 9 (5-13) units)
+building 3 construction_yard 7,67
+unit 3 sardaukar 12,64
+unit 3 sardaukar 13,66
+unit 3 sardaukar 12,68
+unit 3 combat_tank 15,62
+unit 3 combat_tank 16,66
+unit 3 quad 11,60
+unit 3 quad 14,70
+unit 3 trike 9,61
+unit 3 trooper 5,64
+unit 3 trooper 4,72
+unit 3 light_inf 10,74
+unit 3 light_inf 15,74
+
+# the Ordos forward base (side 1): yard, 4 wind traps, refinery, barracks, light factory, outpost,
+# silo; 3 gun turrets over the ramp and the open north
+building 1 construction_yard 4,8
+building 1 wind_trap 2,13
+building 1 wind_trap 2,17
+building 1 wind_trap 8,15
+building 1 wind_trap 11,6
+building 1 refinery 14,9
+building 1 barracks 10,19
+building 1 light_factory 14,13
+building 1 outpost 8,11
+building 1 silo 14,7
+building 1 medium_gun_turret 15,18
+building 1 medium_gun_turret 14,21
+building 1 medium_gun_turret 7,4
+unit 1 raider 17,16
+unit 1 raider 12,21
+unit 1 quad 11,11
+unit 1 trooper 16,19
+unit 1 trooper 19,15
+unit 1 light_inf 7,11
+unit 1 light_inf 13,17
+unit 1 harvester 21,11
+unit 1 harvester 17,4
+
+# the Ordos main base (side 2): yard, 7 wind traps, 2 refineries, barracks, light and heavy
+# factory, outpost, repair pad, high-tech factory, 2 silos; 6 gun turrets on the cliff and ramps
+building 2 construction_yard 70,3
+building 2 wind_trap 75,2
+building 2 wind_trap 78,2
+building 2 wind_trap 75,6
+building 2 wind_trap 78,6
+building 2 wind_trap 60,4
+building 2 wind_trap 63,4
+building 2 wind_trap 78,10
+building 2 refinery 63,14
+building 2 refinery 73,17
+building 2 barracks 60,9
+building 2 light_factory 64,9
+building 2 heavy_factory 69,12
+building 2 outpost 66,4
+building 2 repair_pad 74,12
+building 2 high_tech_factory 69,7
+building 2 silo 77,16
+building 2 silo 77,18
+building 2 medium_gun_turret 57,11
+building 2 medium_gun_turret 61,15
+building 2 medium_gun_turret 68,20
+building 2 medium_gun_turret 73,22
+building 2 medium_gun_turret 58,6
+building 2 medium_gun_turret 79,20
+unit 2 combat_tank 62,20
+unit 2 combat_tank 70,22
+unit 2 siege_tank 67,16
+unit 2 quad 59,15
+unit 2 quad 73,20
+unit 2 raider 64,17
+unit 2 raider 76,19
+unit 2 trooper 61,12
+unit 2 trooper 72,15
+unit 2 light_inf 67,2
+unit 2 light_inf 58,8
+unit 2 harvester 62,22
+unit 2 harvester 66,24
+unit 2 harvester 72,26
+unit 2 harvester 76,24
+
+# the mercenaries' port (side 6) on the mesa: the starport in the middle, no turret within three
+# cells of it; an outpost, a barracks, 4 wind traps; a pair of turrets and two walls across each
+# way up (the open slope in the south-west, the ramp in the north-east)
+building 6 star_port 46,37
+building 6 outpost 51,39
+building 6 barracks 42,35
+building 6 wind_trap 50,35
+building 6 wind_trap 44,35
+building 6 wind_trap 47,41
+building 6 wind_trap 49,43
+building 6 medium_gun_turret 53,34
+building 6 medium_gun_turret 53,37
+building 6 wall 53,35
+building 6 wall 53,36
+building 6 medium_gun_turret 42,41
+building 6 medium_gun_turret 44,43
+building 6 wall 41,40
+building 6 wall 43,42
+unit 6 combat_tank 49,40
+unit 6 combat_tank 45,39
+unit 6 quad 44,40
+unit 6 quad 52,33
+unit 6 trooper 46,40
+unit 6 trooper 50,38
+unit 6 light_inf 49,36
+unit 6 light_inf 45,34

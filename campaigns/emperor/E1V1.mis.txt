@@ -1,0 +1,86 @@
+# The Hidden Hand, mission 1 "The Quiet Landing"  (docs/emperor-campaign.md, sheet E1)
+# Runs on our own map E1V1.MAP (28x24, built from E1V1.map.txt by tools/mission/map_tool.py).
+# Compile: tools/mission/mis_tool.py build campaigns/emperor
+#
+# A first mission in the original manner: a construction yard and a handful of units on a rock
+# shelf, a spice quota to fill, a few enemy scouts. The Emperor's touch is the squad of Sardaukar
+# that comes down by carryall once the outpost stands.
+# Balance band: original mission 1 (docs/emperor-campaign.md 5.1).
+
+format extended
+tileset BLOXBASE TILEATR2
+timer -1
+
+side 0 house=Atreides    tech=0 credits=0
+side 1 house=Harkonnen   tech=1 credits=1        # scouts only: no base, nothing to build with
+side 2 house=Ordos       tech=0 credits=0
+side 3 house=Emperor     tech=0 credits=2300     # the player: yard, 4 light infantry, 2 trikes, a quad
+side 4 house=Fremen      tech=0 credits=0
+side 5 house=Smugglers   tech=0 credits=0
+side 6 house=Mercenaries tech=0 credits=0
+side 7 house=Sandworm    tech=0 credits=0
+
+#            0 1 2 3 4 5 6 7
+diplomacy 0 = A E E E E E E E
+diplomacy 1 = E A E E E E E E
+diplomacy 2 = E E A E E E E E
+diplomacy 3 = E E E A E E E E
+diplomacy 4 = E E E E A E E E
+diplomacy 5 = E E E E E A E E
+diplomacy 6 = E E E E E E A E
+diplomacy 7 = E E E E E E E A
+
+# Harkonnen scouts. Band 1: first attack 1600-4000, between attacks 1000-5000, strength 100 %.
+ai 1
+    Enabled = 1
+    FirstAttackBuildingDelay = 2400
+    TimeBetweenBuildingAttacks = 3000
+    AttackBuildingStrength = 100
+    UnitBuildRate = 600
+    AttackBuildingPriority[3] = 100      # Imperial yard
+    AttackBuildingPriority[11] = 40      # wind trap
+    AttackBuildingPriority[21] = 30      # refinery
+    AttackBuildingPriority[39] = 10      # silo
+end
+
+condition t100      Timer op== ticks=100
+condition every2000 Timer op=% ticks=2000
+condition t3200     Timer op== ticks=3200
+condition t3500     Timer op== ticks=3500
+condition t6500     Timer op== ticks=6500
+condition windtrap  BuildingExists side=3 building=windtrap_h
+condition refinery  BuildingExists side=3 building=refinery_h
+condition yard      BuildingExists side=3 building=yard_imperial
+condition harvester UnitExists side=3 unit=harvester
+condition every500  Timer op=% ticks=500
+condition had_harv  Flag                                  # a harvester has existed since the last free one
+condition quota     Credits side=3 credits=2500
+condition won       Flag
+condition lost      Flag
+
+# What to do, until it is done (the texts are in E1V1.ini).
+event ShowMessage if t100 duration=500 text=9101
+event ShowMessage if every2000 !windtrap duration=500 text=9102
+event ShowMessage if every2000 windtrap !refinery duration=500 text=9103
+
+# A lost harvester is replaced once, as in the original campaigns: when none is left and one has
+# existed since the last replacement.
+event Reinforcement if refinery !harvester every500 had_harv side=3 at=7,19 units=harvester
+event SetFlag       if refinery !harvester every500 had_harv flag=had_harv value=0
+event SetFlag       if harvester !had_harv flag=had_harv value=1
+
+# The Emperor's hand: three Sardaukar by unmarked carryall (the original gives three light
+# infantry here; counted as 600, band 1: 150-550).
+event Reinforcement if t3200 side=3 at=6,18 units=sardaukar*3
+event ShowMessage   if t3200 duration=500 text=9104
+
+# Harkonnen scouts hunting for the outpost (250 in two deliveries; band 1: 100-250 in 1-2).
+event Reinforcement if t3500 side=1 at=23,4 deploy=attack units=light_infantry*2
+event ShowMessage   if t3500 duration=500 text=9105
+event Reinforcement if t6500 side=1 at=23,4 deploy=attack units=light_infantry*3
+
+# Win: 2500 credits. Lose: neither a refinery nor the yard is left.
+event Win     if quota !won !lost
+event SetFlag if quota !won !lost flag=won value=1
+event Lose    if !refinery !yard !won !lost
+event SetFlag if !refinery !yard !won !lost flag=lost value=1

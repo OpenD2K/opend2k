@@ -92,6 +92,7 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
         c.rgb = wk.rgb;
         ember = wk.a;
     }
+    const float2 sao = ssaoModelAt(pl, ssaoTex, ssaoSamp, in.pos.xy);  // ambient occlusion: broad + creases (sky, sun)
     if (in.params.y > 0.5) {
         float3 n0 = normalize(in.nrm);
         if (!front) n0 = -n0;
@@ -119,7 +120,7 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
         const float3 fillDir = normalize(float3(-L.x, 0.25, -L.z));
         const float amb = u.light.x * (0.72 + 0.18 * n.y) + u.light.x * 0.4 * max(dot(n, fillDir), 0.0);
         // (Ambient occlusion, docs/3d-mode.md: the screen-space term with the baked one, on the sky light only.)
-        c.rgb *= sunAmb(pl, amb * ao * ssaoAt(pl, ssaoTex, ssaoSamp, in.pos.xy), u.light.y * lit) * u.light.z * (1.0 - 0.75 * metal);
+        c.rgb *= sunAmb(pl, amb * ao * sao.x, u.light.y * lit * sao.y) * u.light.z * (1.0 - 0.75 * metal);
         // GGX sun highlight + sky / ground reflection.
         const float3 V = normalize(u.fog.xyz - in.wpos);
         const float3 H = normalize(L + V);
@@ -137,17 +138,26 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
         const float3 fe = f0 + (max(float3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
         c.rgb += sky * fe * (ao * u.light.x * u.light.z * q.k.w * (1.0 - 0.6 * rough));
         c.rgb += base * (1.0 - 0.75 * metal) * pointLights(pl, plg, in.wpos, n, 0.25);
-    } else if (in.params.y > 0.2) {
-        c.rgb = satur(pl, c.rgb) * pl.spriteTint.rgb + c.rgb * pointLights(pl, plg, in.wpos, float3(0.0, 1.0, 0.0), 0.8);
+    } else if (in.params.y > 0.2) {  // pre-lit parts: the occlusion's sun share (their texture holds the sun)
+        c.rgb = satur(pl, c.rgb) * pl.spriteTint.rgb * sao.y + c.rgb * pointLights(pl, plg, in.wpos, float3(0.0, 1.0, 0.0), 0.8);
     }
     c.rgb *= dustHaze(pl, in.wpos);  // Reimagined: drifting dust veils
     if (u.house.a > 0.0) c.rgb = min(c.rgb + u.house.a, 1.0);  // the attack flash
     c.rgb += glow * emit;
     if (ember > 0.0) c.rgb += float3(2.6, 0.7, 0.12) * ember;
     c.rgb += float3(1.0, 0.55, 0.2) * (band * band * 1.6) + float3(1.0, 0.95, 0.85) * pow(band, 12.0);
-    if (u.light.w > 0.5) c.rgb *= 1.0 - shroudAt(pl, shroud, shroudSamp, in.wpos.xz, u.map.xy);
     const float fo = smoothstep(u.fogColor.a, u.fog.w, distance(in.wpos, u.fog.xyz)) * aerialK(pl);
     c.rgb = mix(c.rgb, u.fogColor.rgb, fo);
+    // The shroud after the haze, as on the terrain (shrouded ground stays black at any distance). light.w 2
+    // (a flyer, Draw::air): read where the view ray through this pixel meets its flight ground - the ground
+    // it is seen against, as the 2D mask lies over the picture - not straight below it, which at its height
+    // lies cells away (a carryall drawn black over lit ground until it was far inside).
+    if (u.light.w > 0.5) {
+        float2 sp = in.wpos.xz;
+        const float dy = u.fog.y - in.wpos.y;
+        if (u.light.w > 1.5 && dy > 1.0) sp += (in.wpos.xz - u.fog.xz) * (max(in.wpos.y - u.gplane.w, 0.0) / dy);
+        c.rgb *= 1.0 - shroudAt(pl, shroud, shroudSamp, sp, u.map.xy);
+    }
     return float4(c.rgb, u.sunDir.w);
 }
 )MSL";

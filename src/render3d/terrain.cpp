@@ -1,9 +1,11 @@
 #include "render3d/terrain.hpp"
 
 #include "game/world.hpp"
+#include <SDL3/SDL_log.h>
 #include "render3d/terrain_guide.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <deque>
 #include <iterator>
@@ -237,6 +239,8 @@ void Terrain::build(const game::World& w, const std::vector<float>& tileRgb, boo
     dirtyRows_ = {-1, -1};
     spiceChanged_.clear();
     found_.clear();
+    ghosts_.clear();
+    ease_.clear(), easeV_.clear(), easeActive_ = false;
     foundCell_.assign(std::size_t(n), -1);
     foundNear_.assign(std::size_t(n), 0);
     computeHeights(0, 0, gw_ - 1, gh_ - 1);
@@ -350,7 +354,54 @@ bool Terrain::setFoundations(const game::World& w, int& x0, int& y0, int& x1, in
         return a.y != b.y ? a.y < b.y : a.x != b.x ? a.x < b.x : a.mask < b.mask;
     };
     std::sort(want.begin(), want.end(), less);
+    // Sticky pads: a building that went away (it was a live footprint in found_) leaves its levelled pad as a
+    // permanent ghost footprint at the height it had (nothing changes at its removal); a newer pad replaces the
+    // older ones on the cells it covers. D2K_FOUNDATION_EASEBACK=1 = the old behaviour (A/B: the ground eases back).
+    static const bool stickyOn = std::getenv("D2K_FOUNDATION_EASEBACK") == nullptr;
+    const auto cellBits = [&](const Foundation& f, auto&& fn) {
+        for (int k = 0; k < 16; ++k)
+            if (f.mask & (1u << k)) fn(k, f.x + k % 4, f.y + k / 4);
+    };
+    if (stickyOn && foundationsOn_) {
+        for (const Foundation& f : found_) {
+            if (f.ghost || std::binary_search(want.begin(), want.end(), f, less)) continue;
+            Foundation g = f;
+            g.ghost = true;
+            for (Foundation& o : ghosts_) {
+                cellBits(g, [&](int, int cx, int cy) {
+                    if (cx >= o.x && cy >= o.y && cx < o.x + 4 && cy < o.y + 4) o.mask &= std::uint16_t(~(1u << ((cy - o.y) * 4 + (cx - o.x))));
+                });
+                o.solid &= o.mask;
+            }
+            ghosts_.erase(std::remove_if(ghosts_.begin(), ghosts_.end(), [](const Foundation& o) { return o.mask == 0; }), ghosts_.end());
+            ghosts_.push_back(g);
+        }
+        // The ghosts as footprints: without the cells a live building stands on now.
+        std::vector<int> liveCells;
+        for (const Foundation& f : want) cellBits(f, [&](int, int cx, int cy) { liveCells.push_back(cy * cw_ + cx); });
+        std::sort(liveCells.begin(), liveCells.end());
+        for (const Foundation& g : ghosts_) {
+            Foundation d = g;
+            cellBits(g, [&](int k, int cx, int cy) {
+                if (std::binary_search(liveCells.begin(), liveCells.end(), cy * cw_ + cx)) d.mask &= std::uint16_t(~(1u << k));
+            });
+            d.solid &= d.mask;
+            if (d.mask) want.push_back(d);
+        }
+        std::sort(want.begin(), want.end(), less);
+    } else {
+        ghosts_.clear();
+    }
     if (want == found_) return false;
+    // Pad ownership by cell (ghosts_ are disjoint): for the live buildings' levelled height below.
+    std::vector<int> ghostAt;
+    if (!ghosts_.empty()) {
+        ghostAt.assign(std::size_t(cw_) * ch_, -1);
+        for (std::size_t gi = 0; gi < ghosts_.size(); ++gi)
+            cellBits(ghosts_[gi], [&](int, int cx, int cy) {
+                if (cx >= 0 && cy >= 0 && cx < cw_ && cy < ch_) ghostAt[std::size_t(cy) * cw_ + cx] = int(gi);
+            });
+    }
     // Levelled height: a low quantile (kFoundationLevel) of the natural heights of the footprint's
     // vertices - on sloping ground the building is set into the slope (a cut on the uphill side) rather
     // than raised onto a fill that would stand out over the ground below as a mound.
@@ -372,7 +423,44 @@ bool Terrain::setFoundations(const game::World& w, int& x0, int& y0, int& x1, in
             for (int gy = cy * sub_; gy <= (cy + 1) * sub_; ++gy)
                 for (int gx = cx * sub_; gx <= (cx + 1) * sub_; ++gx) hs.push_back(H(gx, gy));
         }
-        if (hs.empty()) continue;
+        if (f.ghost) f.frozen = true;
+        if (hs.empty() || f.ghost) continue;  // (a ghost pad keeps the height it was levelled to)
+        // A building that stood already keeps the height it was levelled to: removing or adding ANY other building never
+        // re-levels it (nor, with it, the ground and rocks around it). Only a new building levels its own cells.
+        if (const auto old = std::lower_bound(found_.begin(), found_.end(), f, less);
+            old != found_.end() && !old->ghost && old->x == f.x && old->y == f.y && old->mask == f.mask) {
+            f.h = old->h, f.frozen = true;
+            continue;
+        }
+        // A building over an earlier pad: the existing pad's height where it overlaps one (flat there already: no
+        // change at all; a bigger one levels only what is not flat and compatible to that pad), else the quantile.
+        if (!ghostAt.empty()) {
+            float sum = 0.0f, lo = 1e30f, hi = -1e30f, n = 0.0f, bestH = 0.0f;
+            int bestN = 0, covered = 0, total = 0;
+            std::vector<std::pair<int, float>> per;  // (ghost index, its height) -> cells
+            for (int k = 0; k < 16; ++k) {
+                if (!(f.mask & (1u << k))) continue;
+                const int cx = f.x + k % 4, cy = f.y + k / 4;
+                if (cx < 0 || cy < 0 || cx >= cw_ || cy >= ch_) continue;
+                ++total;
+                const int gi = ghostAt[std::size_t(cy) * cw_ + cx];
+                if (gi < 0) continue;
+                ++covered;
+                const float gh = ghosts_[std::size_t(gi)].h;
+                sum += gh, n += 1.0f, lo = std::min(lo, gh), hi = std::max(hi, gh);
+                per.emplace_back(gi, gh);
+            }
+            if (covered > 0) {
+                for (const auto& pr : per) {
+                    const int cnt = int(std::count_if(per.begin(), per.end(), [&](const auto& q) { return q.first == pr.first; }));
+                    if (cnt > bestN) bestN = cnt, bestH = pr.second;
+                }
+                // Compatible (all on one pad, or pads within kPadTolerance): the biggest overlapped pad's height exactly;
+                // a partial overlap: the pads' mean, which changes the levelled cells least.
+                f.h = (covered == total && hi - lo <= kFoundationPadTolerance) ? bestH : sum / n;
+                continue;
+            }
+        }
         const auto nth = hs.begin() + std::ptrdiff_t(std::lround(kFoundationLevel * float(hs.size() - 1)));
         std::nth_element(hs.begin(), nth, hs.end());
         f.h = *nth;
@@ -418,10 +506,12 @@ bool Terrain::setFoundations(const game::World& w, int& x0, int& y0, int& x1, in
             if (p.gap == 0.0f && !p.apron) continue;
             float& ha = want[std::size_t(p.a)].h;
             float& hb = want[std::size_t(p.b)].h;
+            const bool ga = want[std::size_t(p.a)].frozen, gb = want[std::size_t(p.b)].frozen;
+            if (ga && gb) continue;  // (two levelled pads keep their heights)
             const float allowed = p.apron ? kFoundationTouchStep : (kFoundationRamp + kFoundationRampOver) * p.gap;
             const float excess = std::fabs(ha - hb) - allowed;
             if (excess <= 0.01f) continue;
-            const float wa = cells[std::size_t(p.b)] / (cells[std::size_t(p.a)] + cells[std::size_t(p.b)]);
+            const float wa = ga ? 0.0f : gb ? 1.0f : cells[std::size_t(p.b)] / (cells[std::size_t(p.a)] + cells[std::size_t(p.b)]);
             const float s = ha > hb ? -1.0f : 1.0f;
             ha += s * excess * wa;
             hb -= s * excess * (1.0f - wa);
@@ -440,9 +530,13 @@ bool Terrain::setFoundations(const game::World& w, int& x0, int& y0, int& x1, in
                 y1 = std::max(y1, f.y + k / 4);
             }
     };
+    foundAdded_ = false;
     for (const Foundation& f : want) {
         auto it = std::lower_bound(found_.begin(), found_.end(), f, less);
-        if (it == found_.end() || !(*it == f) || std::fabs(it->h - f.h) > 1e-4f) grow(f);
+        // A footprint that only changed height (its neighbour went away and the pair limits relaxed) eases like a removal:
+        // foundationAt follows the drawn pad, so its model moves with the ground.
+        const bool isNew = it == found_.end() || it->x != f.x || it->y != f.y || it->mask != f.mask;  // (a live footprint turning into its pad is no change)
+        if (isNew || std::fabs(it->h - f.h) > 1e-4f) grow(f), foundAdded_ = foundAdded_ || isNew;
     }
     for (const Foundation& f : found_)
         if (!std::binary_search(want.begin(), want.end(), f, less)) grow(f);
@@ -459,26 +553,104 @@ bool Terrain::setFoundations(const game::World& w, int& x0, int& y0, int& x1, in
     return x1 >= 0;
 }
 
-bool Terrain::updateFoundations(const game::World& w) {
+bool Terrain::updateFoundations(const game::World& w, float dt) {
     if (w.width() != cw_ || w.height() != ch_ || hNat_.empty()) return false;
+    bool moved = false;
     int x0, y0, x1, y1;
-    if (!setFoundations(w, x0, y0, x1, y1)) return false;
-    const int s = int(std::ceil(kFoundationReach / step_)) + 1;
-    const int hx0 = std::max(0, x0 * sub_ - s), hy0 = std::max(0, y0 * sub_ - s);
-    const int hx1 = std::min(gw_ - 1, (x1 + 1) * sub_ + s), hy1 = std::min(gh_ - 1, (y1 + 1) * sub_ + s);
-    int c[4];
-    if (!applyFoundations(hx0, hy0, hx1, hy1, c)) return true;
-    // Normals one vertex around the vertices that moved; the sun visibility down-sun as far as the shadow march reaches.
+    if (setFoundations(w, x0, y0, x1, y1)) {
+        const int s = int(std::ceil(kFoundationReach / step_)) + 1;
+        const int hx0 = std::max(0, x0 * sub_ - s), hy0 = std::max(0, y0 * sub_ - s);
+        const int hx1 = std::min(gw_ - 1, (x1 + 1) * sub_ + s), hy1 = std::min(gh_ - 1, (y1 + 1) * sub_ + s);
+        // Only removals (a destroyed or sold building) ease: the drawn ground is kept and returns to the new
+        // target. A new footprint levels at once (the model is placed on it).
+        static const bool instant = std::getenv("D2K_FOUNDATION_INSTANT") != nullptr;  // (A/B: the old one-frame snap)
+        const bool ease = dt >= 0.0f && !foundAdded_ && !instant;
+        if (std::getenv("D2K_TERRAIN_JUMP_LOG")) SDL_Log("TERRAIN-JUMP footprints changed: ease=%d foundAdded=%d", int(ease), int(foundAdded_));
+        std::vector<float> old;
+        const int rw = hx1 - hx0 + 1;
+        if (ease) {
+            old.resize(std::size_t(rw) * (hy1 - hy0 + 1));
+            for (int gy = hy0; gy <= hy1; ++gy)
+                for (int gx = hx0; gx <= hx1; ++gx) old[std::size_t(gy - hy0) * rw + (gx - hx0)] = h_[std::size_t(gy) * gw_ + gx];
+        }
+        int c[4];
+        const bool changed = applyFoundations(hx0, hy0, hx1, hy1, c);
+        if (ease) {
+            if (ease_.empty()) ease_.assign(h_.size(), 0.0f), easeV_.assign(h_.size(), 0.0f);
+            for (int gy = hy0; gy <= hy1; ++gy)
+                for (int gx = hx0; gx <= hx1; ++gx) {
+                    const std::size_t vi = std::size_t(gy) * gw_ + gx;
+                    const float o = old[std::size_t(gy - hy0) * rw + (gx - hx0)];
+                    if (std::fabs(o - h_[vi]) < 1e-4f) continue;
+                    ease_[vi] = o - h_[vi];  // (applyFoundations zeroed the ease of what it wrote; the rate carries on)
+                    h_[vi] = o;
+                    verts_[vi].y = o;
+                }
+            if (!easeActive_) easeRect_[0] = hx0, easeRect_[1] = hy0, easeRect_[2] = hx1, easeRect_[3] = hy1;
+            else easeRect_[0] = std::min(easeRect_[0], hx0), easeRect_[1] = std::min(easeRect_[1], hy0),
+                 easeRect_[2] = std::max(easeRect_[2], hx1), easeRect_[3] = std::max(easeRect_[3], hy1);
+            easeActive_ = true;
+        } else if (changed) {
+            // Normals one vertex around the vertices that moved; the sun visibility down-sun as far as the shadow march reaches.
+            const int reach = int(std::ceil(float(marchSteps()) * marchStep() / step_)) + 2;
+            computeNormalsAndSun(std::max(0, c[0] - reach), std::max(0, c[1] - reach), std::min(gw_ - 1, c[2] + reach),
+                                 std::min(gh_ - 1, c[3] + reach));
+            moved = true;
+        }
+    }
+    if (easeActive_ && dt >= 0.0f) moved = stepFoundationEase(dt) || moved;
+    static const bool logJump = std::getenv("D2K_TERRAIN_JUMP_LOG") != nullptr;  // (check: the largest per-frame vertex change)
+    if (logJump) {
+        static std::vector<float> prev;
+        if (prev.size() == h_.size()) {
+            float mx = 0;
+            int at = -1, n = 0;
+            for (std::size_t i = 0; i < h_.size(); ++i) {
+                if (h_[i] != prev[i]) ++n;
+                if (std::fabs(h_[i] - prev[i]) > mx) mx = std::fabs(h_[i] - prev[i]), at = int(i);
+            }
+            if (mx > 0.0f) SDL_Log("TERRAIN-JUMP max %.3f px at vertex %d,%d ease=%d (%d vertices changed)", double(mx), at % gw_, at / gw_, int(easeActive_), n);
+        }
+        prev = h_;
+    }
+    return moved;
+}
+
+// One step of the pad easing: per vertex a critically damped spring on (drawn - target), exact for any dt.
+bool Terrain::stepFoundationEase(float dt) {
+    dt = std::min(dt, 0.1f);
+    const float w = kFoundationEaseOmega, e = std::exp(-w * dt);
+    int bx0 = gw_, by0 = gh_, bx1 = -1, by1 = -1;  // the box still easing
+    int cx0 = gw_, cy0 = gh_, cx1 = -1, cy1 = -1;  // the box that moved
+    for (int gy = easeRect_[1]; gy <= easeRect_[3]; ++gy)
+        for (int gx = easeRect_[0]; gx <= easeRect_[2]; ++gx) {
+            const std::size_t vi = std::size_t(gy) * gw_ + gx;
+            float x = ease_[vi], v = easeV_[vi];
+            if (x == 0.0f && v == 0.0f) continue;
+            const float b = v + w * x;
+            float nx = (x + b * dt) * e, nv = (v - w * b * dt) * e;
+            if (std::fabs(nx) < 0.02f && std::fabs(nv) < 0.2f) nx = nv = 0.0f;
+            ease_[vi] = nx, easeV_[vi] = nv;
+            h_[vi] += nx - x;
+            verts_[vi].y = h_[vi];
+            cx0 = std::min(cx0, gx), cy0 = std::min(cy0, gy), cx1 = std::max(cx1, gx), cy1 = std::max(cy1, gy);
+            if (nx != 0.0f || nv != 0.0f) bx0 = std::min(bx0, gx), by0 = std::min(by0, gy), bx1 = std::max(bx1, gx), by1 = std::max(by1, gy);
+        }
+    easeActive_ = bx1 >= 0;
+    easeRect_[0] = bx0, easeRect_[1] = by0, easeRect_[2] = bx1, easeRect_[3] = by1;
+    if (cx1 < 0) return false;
     const int reach = int(std::ceil(float(marchSteps()) * marchStep() / step_)) + 2;
-    computeNormalsAndSun(std::max(0, c[0] - reach), std::max(0, c[1] - reach), std::min(gw_ - 1, c[2] + reach),
-                         std::min(gh_ - 1, c[3] + reach));
+    computeNormalsAndSun(std::max(0, cx0 - reach), std::max(0, cy0 - reach), std::min(gw_ - 1, cx1 + reach), std::min(gh_ - 1, cy1 + reach));
     return true;
 }
 
 float Terrain::foundationAt(int cx, int cy, float fallback) const {
     if (cx < 0 || cy < 0 || cx >= cw_ || cy >= ch_ || foundCell_.empty()) return fallback;
     const int i = foundCell_[std::size_t(cy) * cw_ + cx];
-    return i >= 0 ? found_[std::size_t(i)].h : fallback;
+    if (i < 0) return fallback;
+    // While the ground eases (a neighbour went away, the pad's level moved) the model follows the drawn pad.
+    const std::size_t vi = std::size_t(cy * sub_) * gw_ + std::size_t(cx * sub_);
+    return found_[std::size_t(i)].h + (easeActive_ && vi < ease_.size() ? ease_[vi] : 0.0f);
 }
 
 // The foundations' ramps (docs/3d-mode.md "Building foundations"). Two bounds per vertex, each a
@@ -502,8 +674,11 @@ bool Terrain::applyFoundations(int gx0, int gy0, int gx1, int gy1, int* changed)
             changed[0] = std::min(changed[0], gx), changed[1] = std::min(changed[1], gy);
             changed[2] = std::max(changed[2], gx), changed[3] = std::max(changed[3], gy);
         }
+        // (A spice refresh over a pad that is still easing: the drawn ground keeps its offset from the new target.)
+        if (keepEase_ && !ease_.empty()) h += ease_[vi];
         h_[vi] = h;
         verts_[vi].y = h;
+        if (!ease_.empty() && !keepEase_) ease_[vi] = 0.0f;
     };
     auto natural = [&] {
         for (int gy = gy0; gy <= gy1; ++gy)
@@ -717,7 +892,9 @@ bool Terrain::refreshSpiceRelief(const game::World& w) {
                 const std::size_t vi = std::size_t(gy) * gw_ + gx;
                 hNat_[vi] = hBase_[vi] + spiceRelief(float(gx) * step_, float(gy) * step_);
             }
+        keepEase_ = true;
         applyFoundations(hx0, hy0, hx1, hy1);
+        keepEase_ = false;
         // (New relief on coarse 8 px quads - a bloom's spice: the index buffer again.)
         if (sub_ == 8 && !needIdx) {
             const int qw = (gw_ - 1) / 2, qh = (gh_ - 1) / 2;
@@ -801,7 +978,10 @@ void Terrain::computeHeights(int gx0, int gy0, int gx1, int gy1) {
 // the same mesh.
 float Terrain::reimaginedRelief(float wx, float wy) const {
     const float g0 = guide_->heightAt(wx, wy);
-    if (g0 <= 0.0f) return 0.0f;
+    if (g0 <= 0.0f) {  // (sand; inside an impassable cell the scree apron may still reach it)
+        const int ccx = int(std::floor(wx / 32.0f)), ccy = int(std::floor(wy / 32.0f));
+        if (ccx < 0 || ccy < 0 || ccx >= cw_ || ccy >= ch_ || kind_[std::size_t(ccy) * cw_ + ccx] != kCliffCell) return 0.0f;
+    }
     // Ground units use: the sculpting may only cut into impassable cliff cells. Near a sand / rock
     // cell (where units drive or walk) it fades out within 2..10 px, so a narrow sand gap between
     // two cliffs is never carved into a pit. (The ground of those cells is continuous with gentle
@@ -818,10 +998,15 @@ float Terrain::reimaginedRelief(float wx, float wy) const {
                 dPass = std::min(dPass, std::sqrt(ddx * ddx + ddy * ddy));
             }
     }
-    const float carve = smoothstep01((dPass - 2.0f) / 8.0f);
+    const float carve = smoothstep01((dPass - 1.0f) / 5.0f);  // (round 3: was 2..10 px; the wall's outline is mostly within 10 px of a cell vehicles use)
     if (carve <= 0.0f) return reliefHeight(g0, true);
     const float plain = reliefHeight(g0, true);
-    return plain + (reimaginedSculpt(wx, wy, g0) - plain) * carve;
+    float out = g0 > 0.0f ? plain + (reimaginedSculpt(wx, wy, g0) - plain) * carve : 0.0f;
+    // The scree apron at the foot of tall walls: only inside impassable cells, fading in over 1..7 px
+    // from the nearest cell vehicles use.
+    const float sw = smoothstep01((dPass - 1.0f) / 6.0f);
+    if (sw > 0.0f && out < 26.0f) out = std::max(out, out + (reimaginedScree(wx, wy) - out) * sw);
+    return out;
 }
 
 float Terrain::reimaginedSculpt(float wx, float wy, float g0) const {
@@ -862,19 +1047,63 @@ float Terrain::reimaginedSculpt(float wx, float wy, float g0) const {
     const float A = 4.0f * tall;
     const float ox = (fbm(wx, wy, 14.0f, 2) - 0.5f) * 2.0f, oy = (fbm(wx + 51.7f, wy - 23.1f, 14.0f, 2) - 0.5f) * 2.0f;
     g = std::min(g, guide_->heightAt(wx + ox * A, wy + oy * A));
+    // Erosion, round 3 (owner 2026-11-27: "table-like straight walls"): the outline wanders IN and OUT
+    // along the whole face - a coarse warp of the lookup (~70 px waves, up to +-14 px) and a medium one
+    // (~26 px, +-4 px). Unlike the cuts above this may also push the wall out; carve (below) keeps
+    // every cell vehicles use exactly as it was.
+    {
+        const float cx = (fbm(wx + 311.0f, wy - 97.0f, 70.0f, 2) - 0.5f) * 2.0f, cy = (fbm(wx - 173.0f, wy + 411.0f, 70.0f, 2) - 0.5f) * 2.0f;
+        const float mx = (fbm(wx - 61.0f, wy + 29.0f, 26.0f, 2) - 0.5f) * 2.0f, my = (fbm(wx + 97.0f, wy + 203.0f, 26.0f, 2) - 0.5f) * 2.0f;
+        const float wxp = wx + (cx * 40.0f + mx * 12.0f) * tall, wyp = wy + (cy * 40.0f + my * 12.0f) * tall;
+        g = guide_->heightAt(wxp, wyp);  // (the outline moves; the face stays steep)
+    }
     float h = reliefHeight(g, true);
-    // Ledges, where the original relief is steep.
+    // A rounded, broken top edge: where the profile is convex (the rim) it is cut back towards the
+    // average of the ring 6 px around it, never raised.
+    if (h > 8.0f) {
+        const float r = 6.0f;
+        float avg = 0.0f;
+        for (int k = 0; k < 6; ++k) {
+            const float a = 1.0471976f * float(k) + 0.6f * fbm(wx, wy, 31.0f, 1);
+            avg += guide_->heightAt(wx + std::cos(a) * r, wy + std::sin(a) * r);
+        }
+        const float hb = reliefHeight(avg / 6.0f, true);
+        const float chip = 0.55f + 0.45f * fbm(wx + 19.0f, wy + 71.0f, 12.0f, 2);
+        if (hb < h) h -= (h - hb) * 0.4f * chip * tall;
+    }
+    // Vertical unevenness: the face height varies by up to +-9 % along the wall (steep parts only, so
+    // level tops stay level).
+    const float wSteep = smoothstep01((slope - 0.5f) / 1.5f) * tall;
+    if (wSteep > 0.0f && h > 4.0f) h *= 1.0f + (fbm(wx + 401.0f, wy - 233.0f, 38.0f, 2) - 0.5f) * 0.45f * wSteep;
+    // Ledges, where the original relief is steep: strata with jittered thickness and a ragged edge.
     const float wTer = smoothstep01((slope - 0.8f) / 1.6f) * tall;
     if (wTer > 0.0f && h > 4.0f) {
-        const float T = 11.0f + 5.0f * fbm(wx, wy, 90.0f, 1);
-        const float t = (h - 4.0f) / T, fl = std::floor(t), fr = t - fl;
+        const float T = 9.0f + 9.0f * fbm(wx, wy, 90.0f, 1);
+        const float t = (h - 4.0f + (fbm(wx + 5.0f, wy + 9.0f, 17.0f, 2) - 0.5f) * 14.0f) / T, fl = std::floor(t), fr = t - fl;
         const float ter = 4.0f + (fl + std::max(0.0f, (fr - 0.3f) / 0.7f)) * T;  // <= h: only ever lower
-        h += (ter - h) * wTer * 0.85f;
+        h += (std::min(ter, h) - h) * wTer * 0.85f;
     }
     // Talus: the foot keeps the unsculpted profile up to 6-14 px (a skirt of fallen rock the columns
     // stand on, no spikes; never above the original relief).
     const float talus = 6.0f + 8.0f * fbm(wx + 7.0f, wy - 3.0f, 17.0f, 2);
-    return std::max(h, std::min(reliefHeight(g0, true), talus));
+    h = std::max(h, std::min(reliefHeight(g0, true), talus));
+    return h;
+}
+
+// Scree apron at the foot of tall walls (Reimagined, impassable cells only): a heap of fallen rock,
+// slope ~1 (45 degrees), up to ~26 px high and ~24 px wide, from the tallest relief within reach.
+float Terrain::reimaginedScree(float wx, float wy) const {
+    float best = 0.0f;
+    static const float kDirs[8][2] = {{1, 0}, {0.7071f, 0.7071f}, {0, 1}, {-0.7071f, 0.7071f}, {-1, 0}, {-0.7071f, -0.7071f}, {0, -1}, {0.7071f, -0.7071f}};
+    const float jit = 0.8f + 0.4f * fbm(wx + 33.0f, wy + 5.0f, 20.0f, 2);  // the apron's reach wanders
+    for (int ring = 0; ring < 3; ++ring) {
+        const float d = (6.0f + 7.0f * float(ring)) * jit;
+        for (const auto& dir : kDirs) {
+            const float q = reliefHeight(guide_->heightAt(wx + dir[0] * d, wy + dir[1] * d), true);
+            best = std::max(best, std::min(0.3f * q, 26.0f) - d);
+        }
+    }
+    return std::max(best, 0.0f);
 }
 
 void Terrain::computeNormalsAndSun(int gx0, int gy0, int gx1, int gy1) {

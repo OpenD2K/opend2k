@@ -1,0 +1,19 @@
+# Emperor unit replies over the radio, English (tools/voice/emperor_unit_radio.py --lang en, docs/emperor-campaign.md G7).
+# The game has two reply events with 3 variants each: select (unit selected) and order (any order: move and attack
+# share them, so no line says "move" or "attack"). Sample name "E_" + EVENT, file campaigns/emperor/voice/<EVENT>.AUD
+# (the original houses' replies are A_/H_/O_VSELn / VCONFn and ISELn / ICONFn).
+# V* = the crew set (vehicles and aircraft), I* = the infantry set (every Emperor infantry type except the Sardaukar,
+# which keeps its original replies from the player's data).
+# Columns: EVENT <tab> text (our own wording) [<tab> spelling sent to SpeechKit, when it differs].
+VSEL1	Crew ready.
+VSEL2	Awaiting orders.
+VSEL3	Your orders?
+VCONF1	Acknowledged.
+VCONF2	As you command.
+VCONF3	For the Emperor.
+ISEL1	Yes, sir?
+ISEL2	Ready.
+ISEL3	Trooper reporting.
+ICONF1	Moving.
+ICONF2	Yes, sir.
+ICONF3	Long live the Emperor!
