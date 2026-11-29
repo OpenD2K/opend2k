@@ -13,6 +13,16 @@
 
 namespace d2k::formats {
 
+// The entries of `dir`, never throwing: empty when it cannot be opened, cut short when reading it fails.
+// (A range-for over fs::directory_iterator(dir, ec) only checks the open: its ++ throws on a read error, and
+// macOS App Translocation mounts - an app started from a quarantined download - fail readdir with ERANGE.)
+inline std::vector<std::filesystem::directory_entry> listDir(const std::filesystem::path& dir) {
+    std::vector<std::filesystem::directory_entry> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) out.push_back(*it);
+    return out;
+}
+
 // Find `name` inside `dir` ignoring case (game data mixes "Bloxbgbs"/"BLOXBGBS"/"0PLAY4.map").
 // Returns the full path, or an empty string if not found.
 inline std::string findFileNoCase(const std::string& dir, const std::string& name) {
@@ -25,7 +35,7 @@ inline std::string findFileNoCase(const std::string& dir, const std::string& nam
     std::error_code ec;
     if (fs::exists(exact, ec)) return exact.string();
     const std::string want = lower(name);
-    for (const auto& e : fs::directory_iterator(dir, ec))
+    for (const auto& e : listDir(dir))
         if (lower(e.path().filename().string()) == want) return e.path().string();
     return {};
 }

@@ -151,7 +151,7 @@ std::string subDir(const std::string& dir, const std::string& name) {
 
 bool hasFileWithExt(const std::string& dir, const std::string& ext) {
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(dir, ec))
+    for (const auto& e : formats::listDir(dir))
         if (e.is_regular_file(ec) && e.file_size(ec) > 0 && lowerStr(e.path().extension().string()) == ext) return true;
     return false;
 }
@@ -161,7 +161,7 @@ bool hasMovies(const std::vector<std::string>& dirs, char letter) {
     const std::string tail = std::string("_") + letter + ".vqa";
     for (const std::string& d : dirs) {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(d, ec)) {
+        for (const auto& e : formats::listDir(d)) {
             if (!e.is_regular_file(ec) || e.file_size(ec) == 0) continue;
             const std::string n = lowerStr(e.path().filename().string());
             if (n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0) return true;
@@ -309,7 +309,7 @@ Translation scanTranslation(const std::string& root) {
         if (depth >= 4) return;
         std::error_code ec;
         std::vector<fs::path> subs;
-        for (const auto& e : fs::directory_iterator(dir, ec))
+        for (const auto& e : formats::listDir(dir))
             if (e.is_directory(ec)) subs.push_back(e.path());
         std::sort(subs.begin(), subs.end());
         for (const auto& s : subs) walk(s, depth + 1);

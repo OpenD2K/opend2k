@@ -88,8 +88,8 @@ Catalog Catalog::load(const std::string& dataDir) {
     std::map<std::string, std::string> missionFiles, mapFiles;
     std::map<std::string, formats::StringTable> uibCache;  // mission TextUib tables
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(missions, ec)) missionFiles[lower(e.path().filename().string())] = e.path().filename().string();
-    for (const auto& e : fs::directory_iterator(maps, ec)) mapFiles[lower(e.path().filename().string())] = e.path().filename().string();
+    for (const auto& e : formats::listDir(missions)) missionFiles[lower(e.path().filename().string())] = e.path().filename().string();
+    for (const auto& e : formats::listDir(maps)) mapFiles[lower(e.path().filename().string())] = e.path().filename().string();
 
     for (const auto& [lname, fname] : missionFiles) {
         if (lname.size() < 5 || lname.substr(lname.size() - 4) != ".ini") continue;

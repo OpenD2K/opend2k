@@ -735,7 +735,7 @@ void GraphicsPreviews::trimMemory() {
 void GraphicsPreviews::trimDisk() {
     std::error_code ec;
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
-    for (const auto& f : fs::directory_iterator(cacheDir_, ec))
+    for (const auto& f : formats::listDir(cacheDir_))
         if (f.path().filename().string().rfind("preview-", 0) == 0) files.emplace_back(f.last_write_time(ec), f.path());
     if (files.size() <= kMaxFiles) return;
     std::sort(files.begin(), files.end());
@@ -946,7 +946,7 @@ bool GraphicsPreviews::envReady(bool block) {
             // Every installed pack, from the folder the game uses for that name (the first search dir).
             for (const auto& d : render::ArtPack::searchDirs()) {
                 std::error_code ec;
-                for (const auto& f : fs::directory_iterator(d, ec)) {
+                for (const auto& f : formats::listDir(d)) {
                     const std::string name = f.path().filename().string();
                     if (!f.is_directory(ec) || e.packs.count(name)) continue;
                     if (!fs::exists(f.path() / "pack.ini", ec) && !fs::is_directory(f.path() / "models", ec)) continue;
@@ -1144,7 +1144,7 @@ int GraphicsPreviews::renderShippedSet(const std::string& outDir, const Settings
     }
     idx << "\n  ]\n}\n";
     // Pictures of an older set that this one does not have.
-    for (const auto& f : fs::directory_iterator(outDir, ec)) {
+    for (const auto& f : formats::listDir(outDir)) {
         const std::string n = f.path().filename().string();
         if (n.rfind("preview-", 0) == 0 && f.path().extension() == ".png" && !written.count(n)) fs::remove(f.path(), ec);
     }

@@ -1,6 +1,7 @@
 #include "platform/music.hpp"
 
 #include "formats/aud.hpp"
+#include "formats/io.hpp"
 #include "platform/audio.hpp"
 
 #include <SDL3/SDL.h>
@@ -22,7 +23,7 @@ std::string lower(std::string s) {
 MusicPlayer::MusicPlayer(const std::string& dataDir) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(dataDir + "/Music", ec))  // MusicResourcePath
+    for (const auto& e : formats::listDir(dataDir + "/Music"))  // MusicResourcePath
         if (lower(e.path().extension().string()) == ".aud") files_[lower(e.path().filename().string())] = e.path().string();
     seed_ = static_cast<std::uint32_t>(SDL_GetTicks() ^ 0x9E3779B9u);
 }

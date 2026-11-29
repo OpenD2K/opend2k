@@ -57,7 +57,7 @@ void OriginalMenus::setData(const std::string& dataDir, const Catalog* catalog) 
     // Sound page: the music files (the original lists its CD tracks, GetCDTracks).
     if (const std::string dir = formats::findFileNoCase(dataDir, "MUSIC"); !dir.empty()) {
         std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        for (const auto& e : formats::listDir(dir)) {
             const std::string f = e.path().filename().string();
             if (lower(e.path().extension().string()) == ".aud") tracks_.push_back(lower(e.path().stem().string()));
             (void)f;

@@ -73,7 +73,7 @@ DocumentsScan scanDocuments() {
     std::vector<std::string> bins;
     auto visit = [&](const fs::path& dir, int depth, auto& self) -> void {
         std::size_t vqas = 0;
-        for (const auto& e : fs::directory_iterator(dir, ec)) {
+        for (const auto& e : formats::listDir(dir)) {
             const fs::path p = e.path();
             if (p.filename().string().rfind('.', 0) == 0) continue;  // hidden / .Trash
             if (e.is_directory(ec)) {
@@ -193,7 +193,7 @@ std::string discoverDataDir(const std::string& cliDir, const std::string& savedD
     const fs::path root = gameDataRoot();
     fs::path best;
     fs::file_time_type bestTime{};
-    for (const auto& e : fs::directory_iterator(root, ec)) {
+    for (const auto& e : formats::listDir(root)) {
         const fs::path marker = e.path() / ".d2k-extracted";
         if (!e.is_directory(ec) || !fs::exists(marker, ec)) continue;
         const auto t = fs::last_write_time(marker, ec);

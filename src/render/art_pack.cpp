@@ -1,5 +1,6 @@
 #include "render/art_pack.hpp"
 #include "formats/utf8_bom.hpp"
+#include "formats/io.hpp"
 
 #include "platform/user_data.hpp"
 #include "render/mod_art.hpp"
@@ -55,7 +56,7 @@ std::string findChild(const std::string& dir, const std::string& name) {
     std::error_code ec;
     if (fs::is_directory(fs::path(dir) / name, ec)) return (fs::path(dir) / name).string();
     const std::string want = lower(name);
-    for (const auto& e : fs::directory_iterator(dir, ec))
+    for (const auto& e : formats::listDir(dir))
         if (e.is_directory(ec) && lower(e.path().filename().string()) == want) return e.path().string();
     return {};
 }
@@ -150,7 +151,7 @@ std::vector<std::string> ArtPack::available() {
     std::vector<std::string> names;
     for (const auto& d : searchDirs()) {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(d, ec))
+        for (const auto& e : formats::listDir(d))
             if (e.is_directory(ec) && fs::exists(e.path() / "pack.ini", ec)) names.push_back(e.path().filename().string());
     }
     std::sort(names.begin(), names.end());
@@ -167,7 +168,7 @@ std::string ArtPack::threeDPack(const std::string& preferred) {
         packs.clear();
         for (const auto& d : searchDirs()) {
             std::error_code ec;
-            for (const auto& e : fs::directory_iterator(d, ec))
+            for (const auto& e : formats::listDir(d))
                 if (e.is_directory(ec) && fs::exists(e.path() / "pack.ini", ec) && fs::is_directory(e.path() / "models", ec) &&
                     fs::is_directory(e.path() / "DATA", ec))
                     packs.push_back(e.path().filename().string());
@@ -235,7 +236,7 @@ std::unique_ptr<ArtPack> ArtPack::open(const std::string& name) {
         }
         const std::string data = findChild(p->root_, "DATA");
         if (!data.empty()) {
-            for (const auto& e : fs::directory_iterator(data, ec)) {
+            for (const auto& e : formats::listDir(data)) {
                 int n = 0, kind = 0;
                 if (!e.is_regular_file(ec) || !parseFrameName(e.path().filename().string(), n, kind)) continue;
                 (kind == 0 ? p->frames_ : kind == 1 ? p->houseMasks_ : kind == 2 ? p->shadowMasks_ : p->glowMasks_).insert(n);
@@ -301,7 +302,7 @@ const ArtPack::TileDir& ArtPack::tileDir(const std::string& tileset) const {
     d.path = findChild(root_, tileset);
     std::error_code ec;
     if (!d.path.empty())
-        for (const auto& e : fs::directory_iterator(d.path, ec)) {
+        for (const auto& e : formats::listDir(d.path)) {
             int n = 0, kind = 0;
             if (e.is_regular_file(ec) && parseFrameName(e.path().filename().string(), n, kind) && kind == 0) d.tiles.insert(n);
         }

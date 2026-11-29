@@ -1,5 +1,6 @@
 #include "render3d/models.hpp"
 #include "formats/utf8_bom.hpp"
+#include "formats/io.hpp"
 
 #include "render3d/model_assembly.hpp"
 
@@ -535,7 +536,7 @@ std::vector<std::string> ModelRenderer::availablePacks() {
     const bool builtIn = !builtInModelsDir().empty();
     for (const auto& d : render::ArtPack::searchDirs()) {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(d, ec))
+        for (const auto& e : formats::listDir(d))
             if (e.is_directory(ec) && fs::is_directory(e.path() / "models", ec)) names.push_back(e.path().filename().string());
     }
     std::sort(names.begin(), names.end());
@@ -1001,7 +1002,7 @@ bool ModelRenderer::loadVariants(int mi, const std::string& packDir, const std::
     }
     std::map<int, fs::path> files;
     bool rowFiles = false;
-    for (const auto& e : fs::directory_iterator(vdir, ec)) {
+    for (const auto& e : formats::listDir(vdir)) {
         const std::string n = e.path().filename().string();
         for (const char* tag : {"_pose", "_unload", "_row"}) {
             const std::string pre = key + tag;

@@ -121,7 +121,7 @@ std::string Movies::locate(const std::string& stem) const {
         if (std::string p = fromDisc(); !p.empty()) return p;
     for (const std::string& dir : searchFolders()) {
         std::string alt, altE;
-        for (const auto& e : fs::directory_iterator(dir, ec)) {
+        for (const auto& e : formats::listDir(dir)) {
             if (!e.is_regular_file(ec) || e.file_size(ec) == 0) continue;  // 0-byte placeholders
             const std::string n = lower(e.path().filename().string());
             if (n == want) return e.path().string();
