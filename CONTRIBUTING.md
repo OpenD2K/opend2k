@@ -8,8 +8,8 @@ Open an issue with the **Bug report** template. The most useful things to includ
 - Graphics mode (Original / Enhanced / 3D / Custom), art pack installed or not, game language.
 - What you did, what you expected, what happened. A screenshot or short video helps a lot.
 - For gameplay bugs: the mission or skirmish map and, if you can, a **save game** from just before the problem
-  (saves are in the app data folder: macOS `~/Library/Application Support/d2k-mac/Dune 2000/saves/`,
-  Windows `%APPDATA%\d2k-mac\Dune 2000\saves\`, Linux `~/.local/share/d2k-mac/Dune 2000/saves/`).
+  (saves are in the app data folder: macOS `~/Library/Application Support/OpenD2K/Dune 2000/saves/`,
+  Windows `%APPDATA%\OpenD2K\Dune 2000\saves\`, Linux `~/.local/share/OpenD2K/Dune 2000/saves/`).
 - If the original 1998 game behaves differently, say how — OpenD2K's Original mode aims to match it exactly.
 
 **Never attach the original game files** (DATA.R16, .MIX, .BIN, maps from the install, cutscenes): they are
