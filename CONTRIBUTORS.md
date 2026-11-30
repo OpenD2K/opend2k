@@ -37,7 +37,6 @@ links their profiles (docs: the release checklist, export step).
 | profjang4058 | moving the map without a radar | YouTube | 0.0.4 |
 | IlfirinPL | Modern-controls repair pad / refinery / primary building clicks; auto save and select-all ideas | GitHub #14, #16, #17 | 0.0.4 / 0.0.5 |
 | Brakker643 | confirming #14, primary building, 3D edge panning | GitHub #14, #19 | 0.0.4 |
-| JIaroJIy4 | multiplayer-only units, Modern click-deploy, the original letter hotkeys | GitHub #4 | 0.0.4 |
 | optimyst99 | art pack installer crash | GitHub #2 | 0.0.4 |
 | pandafirebird | Harkonnen repair pad | GitHub #1 | earlier |
 | N0iRWoLF | skirmish music | GitHub #13 | earlier |

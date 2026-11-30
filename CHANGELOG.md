@@ -154,7 +154,7 @@ the OpenD2K Discord is at https://discord.opend2k.com.
   original.
 - **Announcer: Original / Modern** (Options and the in-game options): *Modern* never drops the "ready" lines and merges
   duplicates; *Original* keeps the 1998 speech queue exactly.
-- **Right-drag keeps selection** (Original controls; Options and in-game options): On (default) deselects when you let
+- **Right-drag keeps selection** (JacksonAllan, issue #7; Original controls; Options and in-game options): On (default) deselects when you let
   go of the right button without having dragged; Off deselects on press, as in 1998. Dragging the view no longer
   deselects.
 - **Frame rate limit** (Options → Graphics → Display): Display refresh (default) / 30 / 60 / 120 / 144 / 240 /
@@ -168,10 +168,10 @@ the OpenD2K Discord is at https://discord.opend2k.com.
 - **Modern controls: make a building primary by clicking it** (IlfirinPL, Brakker643, issue #14 follow-up): a click on an
   already selected production building makes it primary, as the original's second click does (the cursor showed it, the
   click did nothing).
-- **Modern controls: click a selected MCV to deploy it** (JIaroJIy4, issue #4): a click on a selected MCV (or Devastator,
+- **Modern controls: click a selected MCV to deploy it** (issue #4): a click on a selected MCV (or Devastator,
   thumper, saboteur) deploys it, as the original's second click; the cursor shows the deploy / can't-deploy arrow (and a
   blocked MCV says so). Original controls are unchanged.
-- **The original's letter hotkeys** (JIaroJIy4, issue #4): **T** repair, **Y** sell, **G** guard, **R** retreat,
+- **The original's letter hotkeys** (issue #4): **T** repair, **Y** sell, **G** guard, **R** retreat,
   **X** scatter, **P** make the selected building primary (Original controls; Shift+P with Modern controls, where P
   keeps opening the menu), **H** centre on the base, **N** next unit, **E** select all units on screen and **Home**
   centre on the selection. Where they clashed with the 3D camera, the camera moved: with Original controls it turns with
@@ -361,7 +361,7 @@ the OpenD2K Discord is at https://discord.opend2k.com.
   ends cleanly; all directory scans are exception-safe.
 
 ### Fixes
-- **Multiplayer-only units in skirmish and multiplayer** (JIaroJIy4, issue #4): the Thumper, Grenadier (Atreides), Stealth
+- **Multiplayer-only units in skirmish and multiplayer** (issue #4): the Thumper, Grenadier (Atreides), Stealth
   Raider (Ordos) and MP Sardaukar (Harkonnen) can be built again, as in the original, which disables them only in the
   campaign: Grenadier / Stealth Raider / Sardaukar need their barracks / light factory upgrade and a high-tech factory
   (capturing an Atreides barracks or Ordos light factory unlocks the Grenadier for any house); the Thumper needs the
