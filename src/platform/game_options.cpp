@@ -2,6 +2,7 @@
 
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
+#include "platform/window_mode.hpp"
 #include "platform/ui.hpp"
 #include "render/art_pack.hpp"
 #include "render/ui_text.hpp"
@@ -291,15 +292,16 @@ void vsyncChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 // Windows: Vulkan / Direct3D 12 for the next start (Settings::gpuDriver).
 std::string gActiveGpuDriver;  // setActiveGpuDriver
 void gpuDriverChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
-    static const char* const kValues[] = {"auto", "vulkan", "direct3d12"};
+    static const char* const kValues[] = {"auto", "vulkan", "direct3d12", "direct3d11"};
     int g = 0;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         if (s.gpuDriver == kValues[i]) g = i;
     // Applied when the game starts: the label says so until the chosen one is running (Auto: whatever runs).
     const bool pending = g > 0 && gActiveGpuDriver != kValues[g];
-    const std::string active = gActiveGpuDriver == "vulkan" ? "Vulkan" : gActiveGpuDriver == "direct3d12" ? "Direct3D 12" : "";
+    const std::string active = gActiveGpuDriver == "vulkan" ? "Vulkan" : gActiveGpuDriver == "direct3d12" ? "Direct3D 12"
+                               : gActiveGpuDriver == "direct3d11" ? "Direct3D 11" : "";
     const std::vector<std::string> labels = {active.empty() ? std::string(tr("Auto")) : std::string(tr("Auto")) + " (" + active + ")",
-                                             "Vulkan", "Direct3D 12"};
+                                             "Vulkan", "Direct3D 12", "Direct3D 11 (2D only)"};
     if (ui.choice(r, tr(pending ? "Restart to apply" : "Graphics API"), g, labels)) s.gpuDriver = kValues[g];
 }
 void fpsLimitChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
@@ -612,7 +614,7 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
     resolutionOrScale(ui, s, L.rect(y, L.rowH));
     y += L.rowH + L.gap;
     const SDL_FRect r = L.rect(y, L.rowH);
-    if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) SDL_SetWindowFullscreen(window, s.fullscreen);
+    if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);
     renderChoice(ui, s, rightHalf(r));
     y += L.rowH + L.gap;
     if constexpr (!kTouchPlatform) {  // (touch devices are always full screen at their own resolution)

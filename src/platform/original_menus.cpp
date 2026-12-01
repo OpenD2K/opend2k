@@ -2,6 +2,7 @@
 
 #include "formats/io.hpp"
 #include "platform/app_update.hpp"
+#include "platform/window_mode.hpp"
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
 #include "platform/ui.hpp"
@@ -712,7 +713,7 @@ void OriginalMenus::widgetEvent(const std::string& menu, const UilEvents& ev, Ui
         }
         if (ev.checked == "fullscreen") {
             settings_.fullscreen = s.checks["fullscreen"];
-            SDL_SetWindowFullscreen(SDL_GetRenderWindow(r_), settings_.fullscreen);
+            window_mode::setFullscreen(SDL_GetRenderWindow(r_), settings_.fullscreen);
         }
         if (ev.checked == "smoothMotion") settings_.smoothMotion = s.checks["smoothMotion"];
         if (ev.checked == "modernMouse")

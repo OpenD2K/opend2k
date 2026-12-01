@@ -202,6 +202,8 @@ d2k_deterministic_fp(d2k_core)
 # Native executable: SDL3 platform layer + renderer.
 set(D2K_APP_SOURCES
     src/platform/app.cpp
+    src/platform/window_mode.cpp
+    src/platform/watchdog.cpp
     src/platform/artpack_download.cpp
     src/platform/app_update.cpp
     src/platform/http_client.cpp

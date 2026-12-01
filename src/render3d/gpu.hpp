@@ -73,6 +73,13 @@ SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphic
 SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what);
 bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what);
 SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what);
+// Diagnostics (opend2k.log): the name of the last GPU call the 3D code / the app made (a hang report says where
+// it stood: platform/watchdog.cpp), the GPU the renderer got, and whether it is an AMD one (the AMD
+// compatibility defaults: docs/3d-mode.md "AMD"). D2K_FORCE_AMD=1 / 0 overrides the detection (tests).
+void gpuBreadcrumb(const char* what);
+const char* gpuLastCall();
+bool gpuIsAmd();
+const std::string& gpuDescription();
 // A failure found elsewhere (logged with SDL_GetError(), counted, device-lost text detected).
 void gpuNoteFailure(const char* what);
 int gpuFailures();

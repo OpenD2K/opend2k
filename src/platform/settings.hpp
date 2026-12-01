@@ -316,10 +316,16 @@ struct Settings {
     static constexpr int kMinDisplayAdjust = -50, kMaxDisplayAdjust = 50, kMinGamma = 80, kMaxGamma = 140;
     bool displayAdjusted() const { return brightness != 0 || contrast != 0 || gamma != 100 || saturation != 0; }
     void resetDisplayAdjust() { brightness = contrast = saturation = 0, gamma = 100; }
-    // Windows: the GPU backend for the next start ("gpuDriver" auto | vulkan | direct3d12; Auto = Vulkan first,
+    // Windows: the GPU backend for the next start ("gpuDriver" auto | vulkan | direct3d12 | direct3d11 (SDL's plain renderer: 2D only, no 3D mode); Auto = Vulkan first,
     // Direct3D 12 when no Vulkan device can be made - render3d/gpu.cpp; a start that did not finish makes the next
     // one try the other, App::decideSafeMode). The SDL_GPU_DRIVER variable wins.
     std::string gpuDriver = "auto";
+    // Windows, issues #3 / #7 (AMD GPUs froze in Vulkan fullscreen): "fullscreenStyle" auto | desktop | window - how
+    // Fullscreen is made (platform/window_mode.hpp; auto = a borderless display-sized window on AMD, SDL's
+    // fullscreen elsewhere) - and "cursorStyle" auto | system | game - who draws the mouse pointer (auto = the
+    // game on AMD in fullscreen: no animated OS cursor). settings.ini only; no UI.
+    std::string fullscreenStyle = "auto";
+    std::string cursorStyle = "auto";
     enum class HealthBars { Selected, Damaged, Always };
     HealthBars healthBars = HealthBars::Selected;  // like the original
     static const char* healthBarsName(HealthBars h) {

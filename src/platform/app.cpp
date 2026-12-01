@@ -35,6 +35,8 @@
 #include "render/cursor.hpp"
 #include "render/frame_probe.hpp"
 #include "render/hdr.hpp"
+#include "platform/watchdog.hpp"
+#include "platform/window_mode.hpp"
 #include "platform/mac_display.hpp"
 #include "render/text.hpp"
 #include "render3d/gpu.hpp"
@@ -308,6 +310,8 @@ void App::startMarker(bool on) {
         // the other (decideSafeMode).
         if (SDL_GPUDevice* dev = renderer_ ? render3d::gpuDeviceOf(renderer_) : nullptr)
             if (const char* d = SDL_GetGPUDeviceDriver(dev)) o << "driver=" << d << "\n";
+        if (renderer_ && !render3d::gpuDeviceOf(renderer_))
+            if (const char* n = SDL_GetRendererName(renderer_)) o << "driver=" << n << "\n";  // (the plain renderer: direct3d11)
         markerActive_ = true;
         markerSinceNs_ = 0;
     } else if (markerActive_) {
@@ -336,7 +340,7 @@ void App::decideSafeMode() {
         while (std::getline(in, line))
             if (line.rfind("driver=", 0) == 0) {
                 const std::string d = line.substr(7);
-                safeDriver_ = d == "vulkan" ? "direct3d12" : d == "direct3d12" ? "vulkan" : "";
+                safeDriver_ = d == "vulkan" ? "direct3d12" : d == "direct3d12" ? "direct3d11" : d == "direct3d11" ? "vulkan" : "";
             }
     }
 #endif
@@ -382,6 +386,7 @@ void App::flushAfterResize() {
     }
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
+    render3d::gpuBreadcrumb("SDL_RenderPresent (blank, after a window size change)");
     SDL_RenderPresent(renderer_);
     SDL_SetRenderTarget(renderer_, prev);
     int w = 0, h = 0;
@@ -395,7 +400,7 @@ void App::flushAfterResize() {
 void App::applyRenderScale() {
     if (!window_ || !renderer_ || kTouchPlatform) return;
     float want = 1.0f;
-    const bool full = settings_.fullscreen && persist_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN);
+    const bool full = settings_.fullscreen && persist_ && window_mode::isFullscreen(window_);
     if (full && settings_.fullscreenScale < 100) want = float(settings_.fullscreenScale) / 100.0f;
     if (const char* f = std::getenv("D2K_FORCE_RENDER_SCALE")) want = std::clamp(float(std::atof(f)) / 100.0f, 0.25f, 1.0f);  // tests
     int ow = 0, oh = 0;
@@ -424,7 +429,7 @@ void App::applyRenderScale() {
 
 void App::setFullscreen(bool on) {
     settings_.fullscreen = on;
-    if (window_) SDL_SetWindowFullscreen(window_, on);
+    if (window_) window_mode::setFullscreen(window_, on);
     persistSettings();
 }
 
@@ -724,13 +729,23 @@ bool App::initVideo() {
     const bool wantHdr = !kTouchPlatform && settings_.hdrOutput && settings_.enhanced() && !d3d12Wanted &&
                          !(flags & SDL_WINDOW_HIDDEN);
     const bool startFull = (flags & SDL_WINDOW_FULLSCREEN) != 0;
-    if (wantHdr) flags &= ~SDL_WindowFlags(SDL_WINDOW_FULLSCREEN);
+    // Windows: always created windowed; the fullscreen follows once the renderer exists and the GPU is known
+    // (window_mode.hpp: an AMD GPU gets the emulated style; issues #3 / #7). D2K_FULLSCREEN_AT_CREATE=1: as before.
+    bool laterFull = wantHdr;
+#ifdef _WIN32
+    if (!std::getenv("D2K_FULLSCREEN_AT_CREATE")) laterFull = true;
+#endif
+    if (laterFull) flags &= ~SDL_WindowFlags(SDL_WINDOW_FULLSCREEN);
     // Windows: Options > Graphics > Graphics API (Settings::gpuDriver) for this start; the SDL_GPU_DRIVER
     // environment variable still wins. Auto = Vulkan first, then Direct3D 12 (render3d/gpu.cpp).
 #ifdef _WIN32
     if (!std::getenv("SDL_GPU_DRIVER")) {
-        if (!safeDriver_.empty()) SDL_SetHint(SDL_HINT_GPU_DRIVER, safeDriver_.c_str());
-        else if (persist_ && settings_.gpuDriver != "auto") SDL_SetHint(SDL_HINT_GPU_DRIVER, settings_.gpuDriver.c_str());
+        // Direct3D 11 = SDL's plain renderer (no GPU device: 2D only, the 3D mode falls back to Enhanced): the way out
+        // for a PC where neither Vulkan nor Direct3D 12 works (render3d/gpu.cpp does not make a GPU renderer when
+        // a render driver is named).
+        const std::string wantDrv = !safeDriver_.empty() ? safeDriver_ : persist_ ? settings_.gpuDriver : std::string("auto");
+        if (wantDrv == "direct3d11") SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11");
+        else if (wantDrv != "auto") SDL_SetHint(SDL_HINT_GPU_DRIVER, wantDrv.c_str());
     }
 #endif
     // The SDL GPU renderer when available: the 3D mode shares its device (render3d/gpu.hpp).
@@ -743,7 +758,9 @@ bool App::initVideo() {
     SDL_SetWindowMinimumSize(window_, std::min(800, winW), std::min(500, winH - 1));
     {
         SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_);
-        setActiveGpuDriver(dev ? SDL_GetGPUDeviceDriver(dev) : "");  // (the Graphics API row's label)
+        setActiveGpuDriver(dev ? SDL_GetGPUDeviceDriver(dev) : SDL_GetRendererName(renderer_));  // (the Graphics API row's label)
+        window_mode::setStyle(window_mode::resolveStyle(settings_.fullscreenStyle, render3d::gpuIsAmd()));
+        window_mode::logWindowState(window_, "created");
     }
     if (markerActive_) startMarker(true);  // (again: now with the Graphics API in use)
 #if !defined(__APPLE__) && !defined(__ANDROID__)
@@ -767,9 +784,9 @@ bool App::initVideo() {
         hdrExtended_ = hdrWanted_ && edrDisplay(true) && setHdrSwapchain(true);
         if (!hdrWanted_) hdrOut_.reset();
         SDL_SetWindowSize(window_, winW, winH);
-        if (startFull) SDL_SetWindowFullscreen(window_, true);
         hdrCheckFrames_ = hdrExtended_ ? 3 : 0;
     }
+    if (startFull && !(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN)) window_mode::setFullscreen(window_, true);
     setHdrOutputStart(settings_.hdrOutput, hdrExtended_);
     updateHdrHeadroom(true);
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
@@ -863,7 +880,7 @@ void App::retargetHdr() {
         render::setScreenTarget(nullptr);
         SDL_Log("HDR output: SDR display - SDR swapchain");
     } else {
-        if (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) return;
+        if (window_mode::isFullscreen(window_)) return;
         if (!setHdrSwapchain(true)) return;
         hdrExtended_ = true;
         hdrCheckFrames_ = 4;
@@ -934,6 +951,7 @@ void App::resolveFrame() {
 // Present (the canvas resolved into the backbuffer first).
 void App::presentFrame() {
     resolveFrame();
+    render3d::gpuBreadcrumb("SDL_RenderPresent");
     SDL_RenderPresent(renderer_);
     if (markerActive_) {  // the start survived: ~5 s of frames drawn (safe start mode marker)
         if (markerSinceNs_ == 0) markerSinceNs_ = SDL_GetTicksNS();
@@ -990,6 +1008,16 @@ void App::applySync() {
             SDL_GetRendererName(renderer_) ? SDL_GetRendererName(renderer_) : "?", vsync_ ? "effective" : "not effective",
             framePaceName(framePace(settings_.fpsLimit, vsync_, dm ? dm->refresh_rate : 0.0f).why));
     if (hdrExtended_) setHdrSwapchain(true);  // SDL_SetRenderVSync may have reset it to SDR
+    // D2K_PRESENT_MODE=vsync|mailbox|immediate (diagnosis of a driver that hangs in one mode; GPU renderer only).
+    if (const char* pm = std::getenv("D2K_PRESENT_MODE"); pm && *pm && !hdrExtended_)
+        if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_)) {
+            const SDL_GPUPresentMode m = std::strcmp(pm, "mailbox") == 0     ? SDL_GPU_PRESENTMODE_MAILBOX
+                                         : std::strcmp(pm, "immediate") == 0 ? SDL_GPU_PRESENTMODE_IMMEDIATE
+                                                                             : SDL_GPU_PRESENTMODE_VSYNC;
+            const bool ok = SDL_WindowSupportsGPUPresentMode(dev, window_, m) &&
+                            SDL_SetGPUSwapchainParameters(dev, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, m);
+            SDL_Log("Present mode %s (D2K_PRESENT_MODE): %s", pm, ok ? "set" : SDL_GetError());
+        }
 }
 
 // The EDR / HDR headroom of the window's display (changes with the brightness on a Mac; SDL sends
@@ -1032,6 +1060,7 @@ void App::enterBackground(bool bg) {
 }
 
 void App::shutdownVideo() {
+    watchdog::stop();
     startMarker(false);  // a clean exit
     if (window_) SDL_RemoveEventWatch(&App::appEventWatch, this);
     hdrOut_.reset();
@@ -1455,7 +1484,23 @@ void App::drawCursor() {
     if (!cursor_ || !realMouse_) return;  // iPad: only for a connected mouse / trackpad
     // Desktop, mouse over the window: the system cursor shows the game's cursor (it keeps moving
     // when a frame is late); one-frame runs (--cursor-at, screenshots) and the iPad draw it.
-    const bool system = !kTouchPlatform && persist_ && !opt_.cursorAt && SDL_GetMouseFocus() == window_ && !systemCursorFailed_;
+    // (Windows + an AMD GPU in fullscreen, or Settings::cursorStyle / D2K_CURSOR_STYLE = game: no animated OS cursor -
+    // the click-time freeze of issues #3 / #7 may involve it; the game draws the pointer, as on the iPad.)
+    bool gameCursor = false;
+    {
+        std::string cs = settings_.cursorStyle;
+        if (const char* e = std::getenv("D2K_CURSOR_STYLE"); e && *e) cs = e;
+        gameCursor = cs == "game";
+#ifdef _WIN32
+        if (cs == "auto") gameCursor = render3d::gpuIsAmd() && window_mode::isFullscreen(window_);
+#endif
+        static int lastLogged = -1;
+        if (lastLogged != int(gameCursor)) {
+            lastLogged = int(gameCursor);
+            SDL_Log("Pointer: %s", gameCursor ? "drawn by the game" : "the system cursor (animated)");
+        }
+    }
+    const bool system = !kTouchPlatform && persist_ && !opt_.cursorAt && SDL_GetMouseFocus() == window_ && !systemCursorFailed_ && !gameCursor;
     float x = 0, y = 0;
     if (opt_.cursorAt) {
         x = opt_.cursorAt->first;
@@ -1718,8 +1763,10 @@ int App::run() {
     const double quitAfter = std::getenv("D2K_QUIT_AFTER") ? std::atof(std::getenv("D2K_QUIT_AFTER")) : 0.0;
     const Uint64 runStart = SDL_GetTicksNS();
     Uint64 logLast = runStart;
+    if (persist_) watchdog::start();  // (opend2k.log notes a frame that never finishes: platform/watchdog.hpp)
     while (running) {
         const Uint64 cpuStart = SDL_GetTicksNS();
+        watchdog::phase("events");
         if (quitAfter > 0 && double(cpuStart - runStart) / 1e9 > quitAfter) running = false;
         SDL_Event e;
         const float pixelsPerPt = windowToPixels(window_);  // 1 unless Render resolution: Full on Retina
@@ -1739,7 +1786,8 @@ int App::run() {
                 SDL_GetWindowSize(window_, &ww2, &wh2);
                 SDL_Log("Window: %s - drawable %dx%d pixels, window %dx%d points, fullscreen %d",
                         e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ? "resized" : "fullscreen change", dw, dh, ww2, wh2,
-                        (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) ? 1 : 0);
+                        window_mode::isFullscreen(window_) ? 1 : 0);
+                if (e.type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) window_mode::logWindowState(window_, "fullscreen event");
             }
             if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) retargetHdr();
             if (e.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) updateHdrHeadroom(false);
@@ -1837,9 +1885,12 @@ int App::run() {
             SDL_Delay(100);
             continue;
         }
+        watchdog::phase("window size / render scale");
         flushAfterResize();
         applyRenderScale();
+        watchdog::phase("begin frame");
         beginFrame();
+        watchdog::phase("draw (menu / game / movie)");
         // Our own labels (render/ui_text.hpp) follow the text language.
         render::setUiLanguage(settings_.languageText.empty() ? settings_.language : settings_.languageText);
         if (movies_->active()) {
@@ -1976,7 +2027,9 @@ int App::run() {
         }
         {
             render::FrameProbe::Scope ps("present");
+            watchdog::phase("present (SDL_RenderPresent)");
             presentFrame();
+            watchdog::phase("frame pacing / sound");
         }
         if (!syncApplied_ || appliedVsync_ != settings_.vsync) applySync();
         {
@@ -2015,6 +2068,7 @@ int App::run() {
             render::FrameProbe::Scope ps("sound");
             updateSound();
         }
+        watchdog::beat();
         if (settings_.perfOverlay) {
             const Uint64 now = SDL_GetTicksNS();
             if (perfFrameMs_.size() < 120) {

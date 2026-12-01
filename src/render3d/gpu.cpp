@@ -3,6 +3,7 @@
 #include "render3d/shader_blobs.hpp"
 
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -69,6 +70,57 @@ void installGpuLogHook() {
     done = true;
     SDL_GetLogOutputFunction(&gPrevLogFn, &gPrevLogData);
     SDL_SetLogOutputFunction(gpuLogHook, nullptr);
+}
+
+std::atomic<const char*> gLastCall{"none yet"};
+bool gAmd = false;
+std::string gDescription;
+
+// Case-insensitive "contains" for the vendor check.
+bool containsNoCase(const char* hay, const char* needle) {
+    if (!hay) return false;
+    const std::size_t n = std::strlen(needle);
+    for (; *hay; ++hay) {
+        std::size_t i = 0;
+        while (i < n && hay[i] && std::tolower(static_cast<unsigned char>(hay[i])) == std::tolower(static_cast<unsigned char>(needle[i]))) ++i;
+        if (i == n) return true;
+    }
+    return false;
+}
+
+// The GPU / driver as SDL reports it (opend2k.log: the first thing a graphics report needs) and what the formats
+// our passes use do on it (a missing one is the usual cause of a pass that draws nothing on one vendor).
+void describeDevice(SDL_GPUDevice* dev, SDL_Window* window) {
+    const SDL_PropertiesID p = SDL_GetGPUDeviceProperties(dev);
+    const char* name = SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_NAME_STRING, "?");
+    const char* drvName = SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, "?");
+    const char* drvVer = SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "?");
+    const char* drvInfo = SDL_GetStringProperty(p, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "");
+    gAmd = containsNoCase(name, "AMD") || containsNoCase(name, "Radeon") || containsNoCase(name, "ATI ") ||
+           containsNoCase(drvName, "AMD") || containsNoCase(drvName, "Radeon");
+    if (const char* f = std::getenv("D2K_FORCE_AMD"); f && *f) gAmd = f[0] == '1';  // (tests of the AMD paths on other GPUs)
+    gDescription = std::string(name) + ", driver " + drvName + " " + drvVer + (*drvInfo ? std::string(" (") + drvInfo + ")" : "");
+    SDL_Log("GPU: %s%s", gDescription.c_str(), gAmd ? " [AMD: compatibility defaults on]" : "");
+    auto fmt = [&](SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags u) { return SDL_GPUTextureSupportsFormat(dev, f, SDL_GPU_TEXTURETYPE_2D, u) ? 1 : 0; };
+    const SDL_GPUTextureUsageFlags ds = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    const SDL_GPUTextureUsageFlags ct = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    SDL_Log("GPU formats: depth D32S8 %d D24S8 %d D32 %d D16 %d; shadow D32 sampled %d; colour RGBA8 %d RGBA16F %d; MSAA4 on RGBA8 %d / D32S8 %d / D24S8 %d; "
+            "BC1 %d BC3 %d BC5 %d",
+            fmt(SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, ds), fmt(SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT, ds), fmt(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, ds),
+            fmt(SDL_GPU_TEXTUREFORMAT_D16_UNORM, ds), fmt(SDL_GPU_TEXTUREFORMAT_D32_FLOAT, ds | SDL_GPU_TEXTUREUSAGE_SAMPLER),
+            fmt(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, ct), fmt(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, ct),
+            SDL_GPUTextureSupportsSampleCount(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_SAMPLECOUNT_4) ? 1 : 0,
+            SDL_GPUTextureSupportsSampleCount(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_SAMPLECOUNT_4) ? 1 : 0,
+            SDL_GPUTextureSupportsSampleCount(dev, SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT, SDL_GPU_SAMPLECOUNT_4) ? 1 : 0,
+            fmt(SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER), fmt(SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER),
+            fmt(SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER));
+    if (window)
+        SDL_Log("GPU swapchain: composition SDR %d, HDR extended linear %d; present modes: vsync %d, immediate %d, mailbox %d",
+                SDL_WindowSupportsGPUSwapchainComposition(dev, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR) ? 1 : 0,
+                SDL_WindowSupportsGPUSwapchainComposition(dev, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR) ? 1 : 0,
+                SDL_WindowSupportsGPUPresentMode(dev, window, SDL_GPU_PRESENTMODE_VSYNC) ? 1 : 0,
+                SDL_WindowSupportsGPUPresentMode(dev, window, SDL_GPU_PRESENTMODE_IMMEDIATE) ? 1 : 0,
+                SDL_WindowSupportsGPUPresentMode(dev, window, SDL_GPU_PRESENTMODE_MAILBOX) ? 1 : 0);
 }
 
 bool gDepthClamp = false;
@@ -187,6 +239,7 @@ bool createWindowAndRenderer(const char* title, int w, int h, SDL_WindowFlags fl
     }
     if (SDL_GPUDevice* dev = gpuDeviceOf(*renderer)) {
         installGpuLogHook();
+        describeDevice(dev, *window);
         // Direct3D 12 (SDL 3.4.20): anisotropic samplers in the 3D mode break the device - every later
         // texture / buffer creation fails (DXGI_ERROR_INVALID_CALL) and the game crashes; depth clamping is
         // fine. Vulkan (the Windows default) keeps anisotropy. D2K_D3D12_ANISO=1 tries it anyway.
@@ -222,6 +275,7 @@ SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphic
 
 SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what) {
     if (!dev) return nullptr;
+    gLastCall.store(what, std::memory_order_relaxed);
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
     if (!cmd) gpuNoteFailure(what);
     return cmd;
@@ -229,6 +283,7 @@ SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what) {
 
 bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what) {
     if (!cmd) return false;
+    gLastCall.store(what, std::memory_order_relaxed);
     bool lost = false;
     if (injectedFailure(lost)) {
         SDL_CancelGPUCommandBuffer(cmd);
@@ -242,6 +297,7 @@ bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what) {
 
 SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what) {
     if (!cmd) return nullptr;
+    gLastCall.store(what, std::memory_order_relaxed);
     bool lost = false;
     if (injectedFailure(lost)) {
         SDL_CancelGPUCommandBuffer(cmd);
@@ -264,6 +320,11 @@ std::string gpuFailureText() {
     std::lock_guard lock(gFailMutex);
     return gFailText;
 }
+
+void gpuBreadcrumb(const char* what) { gLastCall.store(what, std::memory_order_relaxed); }
+const char* gpuLastCall() { return gLastCall.load(std::memory_order_relaxed); }
+bool gpuIsAmd() { return gAmd; }
+const std::string& gpuDescription() { return gDescription; }
 
 bool gpuDepthClamp() { return gDepthClamp; }
 bool gpuAnisotropy() { return gAnisotropy; }
@@ -292,6 +353,7 @@ SDL_GPUTexture* gpuTextureOf(SDL_Texture* t) {
 }
 
 void submitRendererWork(SDL_Renderer* r) {
+    gpuBreadcrumb("submitRendererWork (SDL_RenderReadPixels: submit + wait)");
     const SDL_Rect one{0, 0, 1, 1};
     if (SDL_Surface* s = SDL_RenderReadPixels(r, &one)) SDL_DestroySurface(s);
 }

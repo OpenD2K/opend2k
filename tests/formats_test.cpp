@@ -149,6 +149,9 @@ void testReleaseInfo() {
     CHECK(compareSemver("0.1", "0.1.0") == 0 && compareSemver("1.0.0", "0.99.99") > 0 && compareSemver("0.0.1", "0.0.2") < 0);
     CHECK(compareSemver("0.1.0-beta", "0.1.0") < 0 && compareSemver("0.1.0", "0.1.0-rc.1") > 0);
     CHECK(compareSemver("0.1.0-alpha", "0.1.0-alpha.1") < 0 && compareSemver("0.1.0-alpha.2", "0.1.0-alpha.10") < 0);
+    // A four-part hotfix version (0.0.4.1): newer than 0.0.4, older than 0.0.5; "0.0.4.0" = "0.0.4"
+    CHECK(compareSemver("v0.0.4.1", "0.0.4") > 0 && compareSemver("0.0.4.1", "0.0.5") < 0 && compareSemver("0.0.4.0", "0.0.4") == 0);
+    CHECK(compareSemver("0.0.4.2", "0.0.4.1") > 0 && compareSemver("0.0.4.10", "0.0.4.9") > 0 && compareSemver("0.0.4.1-rc.1", "0.0.4.1") < 0);
     CHECK(compareSemver("0.1.0-1", "0.1.0-alpha") < 0 && compareSemver("0.1.0-beta", "0.1.0-alpha") > 0);
     CHECK(compareSemver("0.1.0+build.5", "0.1.0") == 0 && compareSemver("00012.0", "12") == 0);
     CHECK(compareSemver("99999999999999999999.0", "99999999999999999998.9") > 0);  // no overflow

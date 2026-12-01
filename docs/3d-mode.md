@@ -69,6 +69,31 @@ shaders. **A start that does not finish** (`starting.marker` left over; the mark
 start a safe-mode start on the *other* API, for that start only (`App::decideSafeMode`; issue #7: an AMD driver crashed
 in Vulkan fullscreen). On Direct3D 12 anisotropic filtering and HDR stay off (below).
 
+### AMD GPUs on Windows (issues #3 / #7, 0.0.4; unverified - no AMD hardware in the lab)
+
+Reports: Vulkan + fullscreen froze at the first click and crashed (Ryzen 7 5800H iGPU, RX 580, Renoir iGPU; a maximized
+window at the same resolution works, so it is the fullscreen state, not the swapchain size); Direct3D 12 drew the UI and
+the shroud but no battlefield (terrain triangles flashing for single frames). What the code does about it
+(`render3d/gpu.cpp` `describeDevice`, `platform/window_mode.*`, `platform/watchdog.*`):
+- **Diagnostics in opend2k.log**: `GPU:` (name, driver name / version / info), `GPU formats:` (every depth / colour /
+  MSAA / BC format we pick from), `GPU swapchain:` (compositions, present modes), `Window (...)` lines at creation and on
+  every fullscreen change (flags, display bounds, the fullscreen *mode* - we never set one: SDL's desktop fullscreen is
+  borderless, not exclusive), `Pointer:` (system or game cursor), and `WATCHDOG: no frame finished for N s - main thread
+  phase: ...; last GPU call: ...` every 4, 8, 16 ... s of a hang (the log is flushed per line, so it survives the crash).
+- **Fullscreen style** (`fullscreenStyle=auto|desktop|window` in settings.ini, env `D2K_FULLSCREEN_STYLE`): `window` =
+  a borderless window over the display's bounds, SDL's fullscreen state never set (no OS fullscreen transition). Auto =
+  `window` on Windows with an AMD GPU, else SDL's fullscreen. On Windows the window is always created windowed and goes
+  fullscreen after the renderer exists (`D2K_FULLSCREEN_AT_CREATE=1`: as before).
+- **Pointer** (`cursorStyle=auto|system|game`, env `D2K_CURSOR_STYLE`): `game` = drawn by the game, no animated OS
+  cursor (SDL_CreateAnimatedCursor). Auto = `game` on Windows + AMD in fullscreen.
+- **Graphics API Direct3D 11** (`gpuDriver=direct3d11`): SDL's plain renderer, 2D only (the 3D mode falls back to
+  Enhanced). The safe start after a start that did not finish rotates Vulkan -> Direct3D 12 -> Direct3D 11 -> Vulkan.
+- `D2K_FORCE_AMD=1` runs the AMD defaults on any GPU (`0` turns them off); `D2K_PRESENT_MODE=vsync|mailbox|immediate`.
+- Direct3D 12 suspects (not changed, to test): the 2D map draws thousands of distinct textures per frame at 2880x1800 and
+  SDL's D3D12 backend switches its shader-visible descriptor heap (2048 samplers per command buffer) mid-frame - tables bound
+  before the switch are not re-bound; NVIDIA tolerates that, AMD may not (also see the sampler heap note below). 3D:
+  the depth buffer (`D32_FLOAT_S8_UINT`, MSAA 4, `store_op DONT_CARE`) and the sun shadow map are logged by `GPU formats:`.
+
 **Anisotropic filtering is off on Direct3D 12** (`createWindowAndRenderer`): with SDL 3.4.20 an anisotropic
 sampler in the 3D mode broke the device - right after the tile array every texture / buffer creation failed
 with `DXGI_ERROR_INVALID_CALL` and the game crashed (all terrain styles; 2D was fine). Bisected on an RTX 3080
