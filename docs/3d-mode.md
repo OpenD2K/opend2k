@@ -88,6 +88,26 @@ the shroud but no battlefield (terrain triangles flashing for single frames). Wh
   cursor (SDL_CreateAnimatedCursor). Auto = `game` on Windows + AMD in fullscreen.
 - **Graphics API Direct3D 11** (`gpuDriver=direct3d11`): SDL's plain renderer, 2D only (the 3D mode falls back to
   Enhanced). The safe start after a start that did not finish rotates Vulkan -> Direct3D 12 -> Direct3D 11 -> Vulkan.
+- **Test build 2: the hang in the blank present after a window size change** (logs of issue #7, RX 580 and Ryzen 5800H on
+  Vulkan: after `Window: resized ... fullscreen 1` the watchdog shows the main thread in `SDL_RenderPresent (blank, after a
+  window size change)` for good; present modes there: vsync + immediate, no mailbox). `App::flushAfterResize` (the first thing
+  after a size change; render/platform only, no simulation / save / protocol change) now has modes:
+  `resizeFlush=auto|blank|idle|skip|wait` in settings.ini (env `D2K_RESIZE_FLUSH` wins):
+  - `blank` = the old behaviour: one cleared frame is presented at once;
+  - `idle` = `SDL_SyncWindow` + `SDL_WaitForGPUIdle`, then the blank present;
+  - `skip` = no blank present; the next 2 frames draw nothing (events are pumped, 16 ms each), then drawing goes on - the
+    renderer re-makes its backbuffer at its own next present;
+  - `wait` = `SDL_SyncWindow` + `SDL_WaitForGPUIdle` + the 2 skipped frames, no blank present;
+  - `auto` = `wait` on Windows with an AMD GPU, `blank` elsewhere (`D2K_FORCE_AMD=1` selects `wait` on any OS, for tests).
+  `presentMode=auto|vsync|immediate` (env `D2K_PRESENT_MODE=vsync|mailbox|immediate` wins): auto = the renderer's choice (vsync);
+  `immediate` makes presents not wait for the display, so the frame cap (Options > fps limit) paces the frames; the mode is set
+  again after every swapchain re-make (size change). Every step logs a breadcrumb before its GPU call (`SDL_SyncWindow`,
+  `SDL_WaitForGPUIdle`, `SDL_SetGPUSwapchainParameters`, the blank present), the log says `Window: size changed to WxH -
+  resizeFlush=<mode>`, and a `WATCHDOG:` line ends with `resizeFlush=..., presentMode=...`. `D2K_TEST_FULLSCREEN=F[,F..]`
+  toggles fullscreen (and resizes a windowed window) in main-loop iteration F (tests).
+  **What AMD testers try, in order** (each needs a fullscreen switch in a battle, then a minute of play): 1. the default
+  (auto = `wait`); 2. `resizeFlush=skip`; 3. `presentMode=immediate` (with the default resizeFlush); 4. `resizeFlush=blank`
+  (the old build, for comparison). Send opend2k.log of each (the `WATCHDOG:` lines name the last GPU call).
 - `D2K_FORCE_AMD=1` runs the AMD defaults on any GPU (`0` turns them off); `D2K_PRESENT_MODE=vsync|mailbox|immediate`.
 - Direct3D 12 suspects (not changed, to test): the 2D map draws thousands of distinct textures per frame at 2880x1800 and
   SDL's D3D12 backend switches its shader-visible descriptor heap (2048 samplers per command buffer) mid-frame - tables bound

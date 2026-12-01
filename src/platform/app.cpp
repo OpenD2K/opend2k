@@ -370,28 +370,92 @@ void App::decideSafeMode() {
 // swapchain's size before anything is drawn.
 // Called before each frame draws (the main loop, beginFrame - the loading screens too): a change of the window's
 // pixel size since the backbuffer was last made / flushed.
+const char* App::resizeFlushMode() const {
+    std::string v = settings_.resizeFlush;
+    if (const char* e = std::getenv("D2K_RESIZE_FLUSH"); e && *e) v = e;
+    if (v == "blank") return "blank";
+    if (v == "idle") return "idle";
+    if (v == "skip") return "skip";
+    if (v == "wait") return "wait";
+    // auto: wait on Windows with an AMD GPU (D2K_FORCE_AMD=1 also off Windows: tests), blank elsewhere
+#ifdef _WIN32
+    constexpr bool winLike = true;
+#else
+    const bool winLike = std::getenv("D2K_FORCE_AMD") != nullptr;
+#endif
+    return winLike && render3d::gpuIsAmd() ? "wait" : "blank";
+}
+
+void App::updateWatchdogInfo() {
+    watchdog::setInfo(std::string("resizeFlush=") + resizeFlushMode() + ", presentMode=" + presentModeName_);
+}
+
 void App::flushAfterResize() {
     if (!renderer_ || !window_ || kTouchPlatform || !render3d::gpuDeviceOf(renderer_)) return;  // (others: no backbuffer)
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
     if (pw <= 0 || ph <= 0 || (pw == backbufferW_ && ph == backbufferH_)) return;
     backbufferW_ = pw, backbufferH_ = ph;
-    SDL_Texture* prev = SDL_GetRenderTarget(renderer_);
-    SDL_SetRenderTarget(renderer_, nullptr);
+    const std::string mode = resizeFlushMode();
+    const bool doIdle = mode == "idle" || mode == "wait", doBlank = mode == "blank" || mode == "idle", doSkip = mode == "skip" || mode == "wait";
+    SDL_Log("Window: size changed to %dx%d - resizeFlush=%s", pw, ph, mode.c_str());
+    updateWatchdogInfo();
+    SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_);
+    if (doIdle) {  // let the OS finish the resize and the GPU drain before anything is presented
+        watchdog::phase("window size: SDL_SyncWindow");
+        render3d::gpuBreadcrumb("SDL_SyncWindow (after a window size change)");
+        SDL_SyncWindow(window_);
+        watchdog::phase("window size: SDL_WaitForGPUIdle");
+        render3d::gpuBreadcrumb("SDL_WaitForGPUIdle (after a window size change)");
+        SDL_WaitForGPUIdle(dev);
+    }
     if (appliedScale_ < 1.0f) {
+        SDL_SetRenderTarget(renderer_, nullptr);
         SDL_SetRenderLogicalPresentation(renderer_, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         appliedScale_ = 1.0f;  // applyRenderScale sets it again right after
         appliedOutW_ = appliedOutH_ = 0;
         renderScaleFactor() = 1.0f;
     }
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-    SDL_RenderClear(renderer_);
-    render3d::gpuBreadcrumb("SDL_RenderPresent (blank, after a window size change)");
-    SDL_RenderPresent(renderer_);
-    SDL_SetRenderTarget(renderer_, prev);
-    int w = 0, h = 0;
-    SDL_GetRenderOutputSize(renderer_, &w, &h);
-    SDL_Log("Window: size changed - one blank present so the GPU renderer's backbuffer is %dx%d before drawing", w, h);
+    if (doBlank) {
+        SDL_Texture* prev = SDL_GetRenderTarget(renderer_);
+        SDL_SetRenderTarget(renderer_, nullptr);
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+        SDL_RenderClear(renderer_);
+        watchdog::phase("window size: blank present");
+        render3d::gpuBreadcrumb("SDL_RenderPresent (blank, after a window size change)");
+        SDL_RenderPresent(renderer_);
+        SDL_SetRenderTarget(renderer_, prev);
+        int w = 0, h = 0;
+        SDL_GetRenderOutputSize(renderer_, &w, &h);
+        SDL_Log("Window: size changed - one blank present so the GPU renderer's backbuffer is %dx%d before drawing", w, h);
+        applyPresentMode();  // (the swapchain was re-made: the chosen present mode again)
+    }
+    if (doSkip) {
+        skipFrames_ = 2;  // the main loop draws nothing for these frames; the renderer re-makes its backbuffer at its next present
+        SDL_Log("Window: size changed - no blank present, the next %d frames are not drawn", skipFrames_);
+    }
+}
+
+// The swapchain's present mode: Settings::presentMode (auto | vsync | immediate) or D2K_PRESENT_MODE (vsync | mailbox |
+// immediate; wins). Auto leaves what the renderer chose for the VSync setting (vsync). Called after SDL_SetRenderVSync and
+// again whenever the swapchain may have been re-made (a window size change). Immediate = the frame cap paces the frames.
+void App::applyPresentMode() {
+    SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_);
+    if (!dev || hdrExtended_) return;
+    std::string pm = settings_.presentMode;
+    if (const char* e = std::getenv("D2K_PRESENT_MODE"); e && *e) pm = e;
+    if (pm != "vsync" && pm != "mailbox" && pm != "immediate") {
+        presentModeName_ = "vsync (renderer default)";
+        updateWatchdogInfo();
+        return;
+    }
+    const SDL_GPUPresentMode m = pm == "mailbox" ? SDL_GPU_PRESENTMODE_MAILBOX : pm == "immediate" ? SDL_GPU_PRESENTMODE_IMMEDIATE : SDL_GPU_PRESENTMODE_VSYNC;
+    render3d::gpuBreadcrumb("SDL_SetGPUSwapchainParameters (present mode)");
+    const bool ok = SDL_WindowSupportsGPUPresentMode(dev, window_, m) && SDL_SetGPUSwapchainParameters(dev, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, m);
+    SDL_Log("Present mode %s: %s", pm.c_str(), ok ? "set" : SDL_GetError());
+    presentModeName_ = ok ? pm : "vsync (" + pm + " unavailable)";
+    if (ok && m != SDL_GPU_PRESENTMODE_VSYNC) vsync_ = false;  // the display no longer paces the presents: the frame cap does
+    updateWatchdogInfo();
 }
 
 // Settings::fullscreenScale: in fullscreen the whole drawing is at that share of the output's pixels and scaled up with
@@ -999,25 +1063,16 @@ void App::applySync() {
     int now = 0;
     vsync_ = SDL_GetRenderVSync(renderer_, &now) && now != SDL_RENDERER_VSYNC_DISABLED;
     if (!vsync_ && settings_.vsync != Settings::VSync::Off) SDL_Log("VSync unavailable (%s): pacing frames to the display rate", SDL_GetError());
+    applyPresentMode();  // (Settings::presentMode / D2K_PRESENT_MODE; immediate = vsync_ off: the frame cap paces)
     const SDL_DisplayID disp = SDL_GetDisplayForWindow(window_);
     const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(disp);
     SDL_Log("Display: %s at %.0f Hz, VSync %s (%d), frame limit %s", SDL_GetDisplayName(disp) ? SDL_GetDisplayName(disp) : "?",
             dm ? double(dm->refresh_rate) : 0.0, Settings::vsyncName(settings_.vsync), now,
             settings_.fpsLimit > 0 ? std::to_string(settings_.fpsLimit).c_str() : settings_.fpsLimit == 0 ? "unlimited" : "display refresh");
-    SDL_Log("Present: renderer %s, VSync %s, frame cap: %s (menus/pause/unfocused 30, minimized 10)",
-            SDL_GetRendererName(renderer_) ? SDL_GetRendererName(renderer_) : "?", vsync_ ? "effective" : "not effective",
+    SDL_Log("Present: renderer %s, present mode %s, VSync %s, frame cap: %s (menus/pause/unfocused 30, minimized 10)",
+            SDL_GetRendererName(renderer_) ? SDL_GetRendererName(renderer_) : "?", presentModeName_.c_str(), vsync_ ? "effective" : "not effective",
             framePaceName(framePace(settings_.fpsLimit, vsync_, dm ? dm->refresh_rate : 0.0f).why));
     if (hdrExtended_) setHdrSwapchain(true);  // SDL_SetRenderVSync may have reset it to SDR
-    // D2K_PRESENT_MODE=vsync|mailbox|immediate (diagnosis of a driver that hangs in one mode; GPU renderer only).
-    if (const char* pm = std::getenv("D2K_PRESENT_MODE"); pm && *pm && !hdrExtended_)
-        if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_)) {
-            const SDL_GPUPresentMode m = std::strcmp(pm, "mailbox") == 0     ? SDL_GPU_PRESENTMODE_MAILBOX
-                                         : std::strcmp(pm, "immediate") == 0 ? SDL_GPU_PRESENTMODE_IMMEDIATE
-                                                                             : SDL_GPU_PRESENTMODE_VSYNC;
-            const bool ok = SDL_WindowSupportsGPUPresentMode(dev, window_, m) &&
-                            SDL_SetGPUSwapchainParameters(dev, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, m);
-            SDL_Log("Present mode %s (D2K_PRESENT_MODE): %s", pm, ok ? "set" : SDL_GetError());
-        }
 }
 
 // The EDR / HDR headroom of the window's display (changes with the brightness on a Mac; SDL sends
@@ -1853,6 +1908,18 @@ int App::run() {
                 if (session_) session_->handleEvent(e);  // ignored while paused; keeps the camera keys alive after the end
             }
         }
+        // D2K_TEST_FULLSCREEN=F[,F...] (tests): toggles fullscreen in loop iteration F (resizeFlush smoke tests).
+        if (static const char* fs = std::getenv("D2K_TEST_FULLSCREEN"); fs && *fs) {
+            static int loopNo = 0;
+            for (const char* q = fs; q && *q; q = std::strchr(q, ',') ? std::strchr(q, ',') + 1 : nullptr)
+                if (std::atoi(q) == loopNo) {
+                    SDL_Log("Test fullscreen toggle (iteration %d)", loopNo);
+                    setFullscreen(!settings_.fullscreen);
+                    // (the compositor may not change the size at once - or at all in a one-frame run: force one too)
+                    if (!(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN)) SDL_SetWindowSize(window_, loopNo % 2 ? 1400 : 1200, 800);
+                }
+            ++loopNo;
+        }
         // D2K_TEST_CLICK=X,Y,F[;X,Y,F...] (tests of one-frame runs, which take no real input): left clicks on
         // the menu at output pixel X,Y - pressed in frame F, released in frame F+1.
         if (static const char* clicks = std::getenv("D2K_TEST_CLICK"); clicks && *clicks && !session_) {
@@ -1887,6 +1954,16 @@ int App::run() {
         }
         watchdog::phase("window size / render scale");
         flushAfterResize();
+        if (skipFrames_ > 0) {  // resizeFlush skip / wait: nothing is drawn or presented while the window settles
+            watchdog::phase("window size: skipped frame");
+            SDL_Delay(16);
+            if (--skipFrames_ == 0) {
+                SDL_Log("Window: size change settled - drawing again");
+                applyPresentMode();  // (the swapchain may have been re-made)
+            }
+            watchdog::beat();
+            continue;
+        }
         applyRenderScale();
         watchdog::phase("begin frame");
         beginFrame();

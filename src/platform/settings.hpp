@@ -326,6 +326,12 @@ struct Settings {
     // game on AMD in fullscreen: no animated OS cursor). settings.ini only; no UI.
     std::string fullscreenStyle = "auto";
     std::string cursorStyle = "auto";
+    // AMD test build 2 (issue #7: AMD + Vulkan hung in the blank present after a window size change): "resizeFlush"
+    // auto | blank | idle | skip | wait - what App::flushAfterResize does after a size change (docs/3d-mode.md "AMD");
+    // "presentMode" auto | vsync | immediate - the GPU swapchain's present mode (auto = vsync). settings.ini only; the
+    // D2K_RESIZE_FLUSH / D2K_PRESENT_MODE variables win.
+    std::string resizeFlush = "auto";
+    std::string presentMode = "auto";
     enum class HealthBars { Selected, Damaged, Always };
     HealthBars healthBars = HealthBars::Selected;  // like the original
     static const char* healthBarsName(HealthBars h) {

@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <string>
 #include <thread>
 
 namespace d2k::platform::watchdog {
@@ -14,6 +16,8 @@ std::atomic<long long> gBeatNs{0};
 std::atomic<const char*> gPhase{"start"};
 std::atomic<bool> gRun{false};
 std::thread gThread;
+std::mutex gInfoMutex;
+std::string gInfo;
 
 long long nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -22,6 +26,11 @@ long long nowNs() {
 
 void beat() { gBeatNs.store(nowNs(), std::memory_order_relaxed); }
 void phase(const char* what) { gPhase.store(what, std::memory_order_relaxed); }
+
+void setInfo(const std::string& info) {
+    std::lock_guard<std::mutex> l(gInfoMutex);
+    gInfo = info;
+}
 
 void start() {
     if (gRun.exchange(true)) return;
@@ -36,8 +45,13 @@ void start() {
                 continue;
             }
             if (idle >= nextLog) {
-                SDL_Log("WATCHDOG: no frame finished for %.0f s - main thread phase: %s; last GPU call: %s%s", idle,
-                        gPhase.load(), render3d::gpuLastCall(), render3d::gpuDeviceLost() ? " (device lost)" : "");
+                std::string info;
+                {
+                    std::lock_guard<std::mutex> l(gInfoMutex);
+                    info = gInfo;
+                }
+                SDL_Log("WATCHDOG: no frame finished for %.0f s - main thread phase: %s; last GPU call: %s%s; %s", idle,
+                        gPhase.load(), render3d::gpuLastCall(), render3d::gpuDeviceLost() ? " (device lost)" : "", info.c_str());
                 nextLog *= 2;
             }
         }

@@ -164,6 +164,8 @@ Settings Settings::load() {
         else if (k == "vsync") s.vsync = vsyncFrom(v);
         else if (k == "gpuDriver") s.gpuDriver = v == "vulkan" || v == "direct3d12" || v == "direct3d11" ? v : std::string("auto");
         else if (k == "fullscreenStyle") s.fullscreenStyle = v == "desktop" || v == "window" ? v : std::string("auto");
+        else if (k == "resizeFlush") s.resizeFlush = v == "blank" || v == "idle" || v == "skip" || v == "wait" ? v : std::string("auto");
+        else if (k == "presentMode") s.presentMode = v == "vsync" || v == "immediate" ? v : std::string("auto");
         else if (k == "cursorStyle") s.cursorStyle = v == "system" || v == "game" ? v : std::string("auto");
         else if (k == "fpsLimit") { const int f = toI(v, -1); s.fpsLimit = f < 0 ? -1 : f >= 240 ? 240 : f >= 144 ? 144 : f >= 120 ? 120 : f >= 60 ? 60 : f >= 30 ? 30 : 0; }
         else if (k == "fpsLimitRev") sawFpsRev = true;
@@ -549,6 +551,8 @@ void Settings::write(std::ostream& out) const {
         << "gpuDriver=" << gpuDriver << "\n"
         << "fullscreenStyle=" << fullscreenStyle << "\n"
         << "cursorStyle=" << cursorStyle << "\n"
+        << "resizeFlush=" << resizeFlush << "\n"
+        << "presentMode=" << presentMode << "\n"
         << "fpsLimit=" << fpsLimit << "\n"
         << "fpsLimitRev=1\n"
         << "minimapRev=1\n"

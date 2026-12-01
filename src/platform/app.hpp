@@ -76,6 +76,13 @@ private:
     float appliedScale_ = 1.0f;
     int backbufferW_ = 0, backbufferH_ = 0;  // the GPU renderer's backbuffer size as far as we know (flushAfterResize)
     void flushAfterResize();
+    // AMD test build 2 (docs/3d-mode.md "AMD"): what flushAfterResize does (blank | idle | skip | wait; auto resolved), the
+    // frames still to skip (no drawing, no present), and the swapchain's present mode (settings / D2K_PRESENT_MODE).
+    const char* resizeFlushMode() const;
+    int skipFrames_ = 0;
+    void applyPresentMode();
+    std::string presentModeName_ = "vsync (renderer default)";
+    void updateWatchdogInfo();
     int appliedOutW_ = 0, appliedOutH_ = 0;
     // Fullscreen shortcut (not original; 0.0.4): Alt+Enter everywhere on the desktop, Ctrl+Cmd+F on macOS.
     // Toggles Settings::fullscreen like Options -> Graphics -> Display "Fullscreen" and saves it. true = the
