@@ -20,6 +20,12 @@ enum class Style { Desktop, Window };
 
 // The style for this run: `setting` is Settings::fullscreenStyle; `amdGpu` the detected GPU (auto only).
 Style resolveStyle(const std::string& setting, bool amdGpu);
+// Emulated fullscreen only: the window is `gap` pixels shorter than the display (AMD test build 3: a borderless window
+// exactly covering the monitor may be promoted to independent-flip / exclusive fullscreen by the driver, whose Vulkan
+// present then hangs). Settings::fullscreenGap (auto | 0 | 1 | 2; D2K_FULLSCREEN_GAP wins); auto = 1 on Windows + AMD.
+int resolveGap(const std::string& setting, bool amdGpu);
+void setGap(int gap);
+int gap();
 // The style used by later setFullscreen calls (set once the GPU is known).
 void setStyle(Style s);
 Style style();

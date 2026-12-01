@@ -152,6 +152,7 @@ private:
     const ArtPack* pack_ = nullptr;
     std::size_t budget_ = 0, bytes_ = 0, peakBytes_ = 0;
     std::uint64_t frame_ = 0, evicted_ = 0;
+    std::uint64_t lastLogNs_ = 0, failedTextures_ = 0;  // (opend2k.log: the cache total every ~60 s; failed SDL_CreateTexture count)
     int radius_ = kNeighbours;
     void evict();
     void clear();

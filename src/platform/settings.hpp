@@ -327,11 +327,17 @@ struct Settings {
     std::string fullscreenStyle = "auto";
     std::string cursorStyle = "auto";
     // AMD test build 2 (issue #7: AMD + Vulkan hung in the blank present after a window size change): "resizeFlush"
-    // auto | blank | idle | skip | wait - what App::flushAfterResize does after a size change (docs/3d-mode.md "AMD");
+    // auto | blank | idle | skip | wait | rebuild | hide - what App::flushAfterResize does after a size change (docs/3d-mode.md "AMD");
     // "presentMode" auto | vsync | immediate - the GPU swapchain's present mode (auto = vsync). settings.ini only; the
     // D2K_RESIZE_FLUSH / D2K_PRESENT_MODE variables win.
     std::string resizeFlush = "auto";
     std::string presentMode = "auto";
+    // AMD test build 3 (issue #7: the first present after the switch to the emulated fullscreen hung): "fullscreenGap"
+    // auto | 0 | 1 | 2 - the emulated fullscreen window is that many pixels shorter than the display (auto = 1 on Windows +
+    // AMD); "gpuSync3d" auto | off | fence - wait for the 3D command buffer's fence before the renderer composites it
+    // (auto = fence on Windows + AMD + Direct3D 12). settings.ini only; D2K_FULLSCREEN_GAP / D2K_3D_SYNC win.
+    std::string fullscreenGap = "auto";
+    std::string gpuSync3d = "auto";
     enum class HealthBars { Selected, Damaged, Always };
     HealthBars healthBars = HealthBars::Selected;  // like the original
     static const char* healthBarsName(HealthBars h) {

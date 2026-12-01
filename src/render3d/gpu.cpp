@@ -309,6 +309,25 @@ SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what) {
     return f;
 }
 
+namespace {
+bool gSync3dFence = false;
+}
+void gpuResolveSync3d(const std::string& setting, SDL_GPUDevice* dev) {
+    std::string v = setting;
+    if (const char* e = std::getenv("D2K_3D_SYNC"); e && *e) v = e;
+    const bool d3d12 = dev && std::strcmp(SDL_GetGPUDeviceDriver(dev), "direct3d12") == 0;
+    bool win = false;
+#ifdef _WIN32
+    win = true;
+#endif
+    if (v == "fence") gSync3dFence = dev != nullptr;
+    else if (v == "off") gSync3dFence = false;
+    else gSync3dFence = dev && win && gAmd && d3d12;  // auto
+    SDL_Log("3D sync: %s (gpuSync3d=%s%s)", gSync3dFence ? "fence (submit, wait for the fence before the renderer composites)" : "off",
+            v == "fence" || v == "off" ? v.c_str() : "auto", dev ? "" : ", no GPU device");
+}
+bool gpuSync3dFence() { return gSync3dFence; }
+
 void gpuNoteFailure(const char* what) {
     const char* err = SDL_GetError();
     noteFailure(what, err, namesLostDevice(err));

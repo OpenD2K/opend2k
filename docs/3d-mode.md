@@ -108,6 +108,28 @@ the shroud but no battlefield (terrain triangles flashing for single frames). Wh
   **What AMD testers try, in order** (each needs a fullscreen switch in a battle, then a minute of play): 1. the default
   (auto = `wait`); 2. `resizeFlush=skip`; 3. `presentMode=immediate` (with the default resizeFlush); 4. `resizeFlush=blank`
   (the old build, for comparison). Send opend2k.log of each (the `WATCHDOG:` lines name the last GPU call).
+- **Test build 3** (logs of issue #7, Ryzen 5800H iGPU, Vulkan, 2880x1800: the blank present is gone, but the FIRST normal
+  present after the switch to fullscreen hangs - vsync and immediate alike; the emulated window is exactly 2880x1800 at 0,0).
+  Hypothesis: the driver promotes a borderless window that exactly covers the monitor to independent-flip / exclusive
+  fullscreen and its Vulkan present hangs in that transition. Render / platform only (no simulation / save / protocol change):
+  - `fullscreenGap=auto|0|1|2` (settings.ini, env `D2K_FULLSCREEN_GAP` wins): the emulated fullscreen window is that many pixels
+    SHORTER than the display (height - gap, at 0,0; the missing row stays the desktop / black), so it no longer equals the
+    monitor. auto = 1 on Windows + AMD (`D2K_FORCE_AMD=1` too, for tests), else 0. Logged in the `Window (fullscreen requested)`
+    line (`fullscreenGap N`). The game uses the renderer's output size everywhere, never the display's.
+  - `resizeFlush=hide` (and `rebuild`, an alias): after a size change the window is hidden, `SDL_SyncWindow`, the GPU drained
+    (`SDL_WaitForGPUIdle`), shown again, then 2 undrawn frames. A real swapchain release / re-claim
+    (`SDL_ReleaseWindowFromGPUDevice` + `SDL_ClaimWindowForGPUDevice`) was NOT done: SDL's GPU renderer keeps its own
+    backbuffer and swapchain state and would be left pointing at a window that is no longer claimed.
+  - `gpuSync3d=auto|off|fence` (env `D2K_3D_SYNC` wins): `fence` submits the 3D command buffer with
+    `SDL_SubmitGPUCommandBufferAndAcquireFence` and waits (`SDL_WaitForGPUFences`) before SDL's renderer composites the 3D image
+    (for the D3D12 "no battlefield, terrain flashes for single frames" report). auto = fence on Windows + AMD + Direct3D 12.
+    The log has a `3D sync:` line.
+  - Diagnostics: `Renderer info:` (name + max texture size) for every renderer, `Direct3D 11 adapter:` (description, VRAM,
+    feature level), `Sprite texture failed:` lines (frame, level, size, layer, SDL error; a failed level falls back to the next
+    smaller one instead of drawing nothing), and the sprite cache total in the log about every 60 s.
+  **What AMD testers try, in order** (fullscreen switch in a battle, then a minute of play; send opend2k.log of each):
+  1. the default (gap 1); 2. `fullscreenGap=2`; 3. `resizeFlush=hide` (or `rebuild`); 4. `gpuDriver=direct3d12` (2D works there;
+  3D with the default fence sync, `gpuSync3d=off` to compare).
 - `D2K_FORCE_AMD=1` runs the AMD defaults on any GPU (`0` turns them off); `D2K_PRESENT_MODE=vsync|mailbox|immediate`.
 - Direct3D 12 suspects (not changed, to test): the 2D map draws thousands of distinct textures per frame at 2880x1800 and
   SDL's D3D12 backend switches its shader-visible descriptor heap (2048 samplers per command buffer) mid-frame - tables bound

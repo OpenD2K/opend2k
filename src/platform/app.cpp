@@ -56,6 +56,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <d3d11.h>
+#include <dxgi.h>
+#endif
+
 // The window title (CMake D2K_APP_NAME: "Dune 2000" in development builds, "OpenD2K" in releases).
 #ifndef D2K_APP_TITLE
 #define D2K_APP_TITLE "Dune 2000"
@@ -377,6 +382,10 @@ const char* App::resizeFlushMode() const {
     if (v == "idle") return "idle";
     if (v == "skip") return "skip";
     if (v == "wait") return "wait";
+    // rebuild = hide: releasing / re-claiming the swapchain (SDL_ReleaseWindowFromGPUDevice + SDL_ClaimWindowForGPUDevice)
+    // would pull it from under SDL's GPU renderer, which keeps its own backbuffer + swapchain state - not safe; so both
+    // names hide the window around the resize instead (the OS drops and re-makes the window's surface).
+    if (v == "hide" || v == "rebuild") return "hide";
     // auto: wait on Windows with an AMD GPU (D2K_FORCE_AMD=1 also off Windows: tests), blank elsewhere
 #ifdef _WIN32
     constexpr bool winLike = true;
@@ -385,6 +394,38 @@ const char* App::resizeFlushMode() const {
 #endif
     return winLike && render3d::gpuIsAmd() ? "wait" : "blank";
 }
+
+namespace {
+// AMD test build 3 / issue #7 (D3D11: large buildings missing, nothing logged): the renderer's name, its texture size
+// limit and, for Direct3D 11, the adapter (description, dedicated VRAM, feature level).
+void logRendererInfo(SDL_Renderer* r) {
+    if (!r) return;
+    const SDL_PropertiesID pr = SDL_GetRendererProperties(r);
+    const char* name = SDL_GetRendererName(r);
+    SDL_Log("Renderer info: %s, max texture size %lld", name ? name : "?", (long long)SDL_GetNumberProperty(pr, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0));
+#ifdef _WIN32
+    if (name && std::strcmp(name, "direct3d11") == 0) {
+        auto* dev = static_cast<ID3D11Device*>(SDL_GetPointerProperty(pr, SDL_PROP_RENDERER_D3D11_DEVICE_POINTER, nullptr));
+        if (!dev) return;
+        const D3D_FEATURE_LEVEL fl = dev->GetFeatureLevel();
+        IDXGIDevice* dxgi = nullptr;
+        IDXGIAdapter* ad = nullptr;
+        if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi))) && dxgi && SUCCEEDED(dxgi->GetAdapter(&ad)) && ad) {
+            DXGI_ADAPTER_DESC d{};
+            if (SUCCEEDED(ad->GetDesc(&d))) {
+                char buf[256] = {};
+                WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, buf, int(sizeof buf) - 1, nullptr, nullptr);
+                SDL_Log("Direct3D 11 adapter: %s, vendor %04x device %04x, dedicated VRAM %llu MB, shared system memory %llu MB, feature level %d_%d",
+                        buf, unsigned(d.VendorId), unsigned(d.DeviceId), (unsigned long long)(d.DedicatedVideoMemory >> 20),
+                        (unsigned long long)(d.SharedSystemMemory >> 20), int(fl) >> 12, (int(fl) >> 8) & 15);
+            }
+            ad->Release();
+        }
+        if (dxgi) dxgi->Release();
+    }
+#endif
+}
+}  // namespace
 
 void App::updateWatchdogInfo() {
     watchdog::setInfo(std::string("resizeFlush=") + resizeFlushMode() + ", presentMode=" + presentModeName_);
@@ -397,11 +438,26 @@ void App::flushAfterResize() {
     if (pw <= 0 || ph <= 0 || (pw == backbufferW_ && ph == backbufferH_)) return;
     backbufferW_ = pw, backbufferH_ = ph;
     const std::string mode = resizeFlushMode();
-    const bool doIdle = mode == "idle" || mode == "wait", doBlank = mode == "blank" || mode == "idle", doSkip = mode == "skip" || mode == "wait";
+    const bool doHide = mode == "hide";
+    const bool doIdle = mode == "idle" || mode == "wait" || doHide, doBlank = mode == "blank" || mode == "idle", doSkip = mode == "skip" || mode == "wait" || doHide;
     SDL_Log("Window: size changed to %dx%d - resizeFlush=%s", pw, ph, mode.c_str());
     updateWatchdogInfo();
     SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_);
-    if (doIdle) {  // let the OS finish the resize and the GPU drain before anything is presented
+    if (doHide) {  // the window leaves the screen while the GPU drains and comes back: the driver makes its surface anew
+        watchdog::phase("window size: SDL_HideWindow");
+        render3d::gpuBreadcrumb("SDL_HideWindow (resizeFlush=hide)");
+        SDL_HideWindow(window_);
+        SDL_SyncWindow(window_);
+        watchdog::phase("window size: SDL_WaitForGPUIdle (hidden)");
+        render3d::gpuBreadcrumb("SDL_WaitForGPUIdle (hidden window)");
+        SDL_WaitForGPUIdle(dev);
+        watchdog::phase("window size: SDL_ShowWindow");
+        render3d::gpuBreadcrumb("SDL_ShowWindow (resizeFlush=hide)");
+        SDL_ShowWindow(window_);
+        SDL_SyncWindow(window_);
+        SDL_Log("Window: hidden and shown again around the size change (resizeFlush=hide)");
+    }
+    if (doIdle && !doHide) {  // let the OS finish the resize and the GPU drain before anything is presented
         watchdog::phase("window size: SDL_SyncWindow");
         render3d::gpuBreadcrumb("SDL_SyncWindow (after a window size change)");
         SDL_SyncWindow(window_);
@@ -824,6 +880,8 @@ bool App::initVideo() {
         SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_);
         setActiveGpuDriver(dev ? SDL_GetGPUDeviceDriver(dev) : SDL_GetRendererName(renderer_));  // (the Graphics API row's label)
         window_mode::setStyle(window_mode::resolveStyle(settings_.fullscreenStyle, render3d::gpuIsAmd()));
+        render3d::gpuResolveSync3d(settings_.gpuSync3d, dev);
+        window_mode::setGap(window_mode::resolveGap(settings_.fullscreenGap, render3d::gpuIsAmd()));
         window_mode::logWindowState(window_, "created");
     }
     if (markerActive_) startMarker(true);  // (again: now with the Graphics API in use)
@@ -855,6 +913,7 @@ bool App::initVideo() {
     updateHdrHeadroom(true);
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     applyRenderScale();
+    logRendererInfo(renderer_);
     {
         int ww = 0, wh = 0, ow = 0, oh = 0;
         SDL_GetWindowSize(window_, &ww, &wh);
@@ -1916,7 +1975,7 @@ int App::run() {
                     SDL_Log("Test fullscreen toggle (iteration %d)", loopNo);
                     setFullscreen(!settings_.fullscreen);
                     // (the compositor may not change the size at once - or at all in a one-frame run: force one too)
-                    if (!(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN)) SDL_SetWindowSize(window_, loopNo % 2 ? 1400 : 1200, 800);
+                    if (!settings_.fullscreen && !window_mode::isFullscreen(window_)) SDL_SetWindowSize(window_, loopNo % 2 ? 1400 : 1200, 800);
                 }
             ++loopNo;
         }

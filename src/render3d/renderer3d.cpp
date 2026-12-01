@@ -380,7 +380,7 @@ bool Renderer3D::init() {
     if (!initShadows()) return false;
     shroud_ = std::make_unique<render::SoftShroud>(r_);
     SDL_Log("3D mode: SDL_gpu %s, %dx MSAA, anisotropy %dx, %s scene", SDL_GetGPUDeviceDriver(dev_),
-            samples_ == SDL_GPU_SAMPLECOUNT_4 ? 4 : samples_ == SDL_GPU_SAMPLECOUNT_2 ? 2 : 1, std::max(1, quality_.aniso),
+            samples_ == SDL_GPU_SAMPLECOUNT_4 ? 4 : samples_ == SDL_GPU_SAMPLECOUNT_2 ? 2 : 1, gpuAnisotropy() ? std::max(1, quality_.aniso) : 1,
             hdrScene() ? "half-float (HDR)" : "8-bit");
     return true;
 }
@@ -3621,7 +3621,15 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         }
     } else {
         render::FrameProbe::Scope ps("3dSubmit");
-        gpuSubmit(cmd, "3D frame");
+        if (gpuSync3dFence()) {  // (gpuSync3d=fence: the composite below reads the 3D image only after the GPU finished it)
+            if (SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "3D frame (fenced)")) {
+                gpuBreadcrumb("SDL_WaitForGPUFences (3D frame)");
+                SDL_WaitForGPUFences(dev_, true, &fence, 1);
+                SDL_ReleaseGPUFence(dev_, fence);
+            }
+        } else {
+            gpuSubmit(cmd, "3D frame");
+        }
     }
 
     render::FrameProbe::Scope postScope("3dPost");

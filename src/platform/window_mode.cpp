@@ -6,6 +6,7 @@
 namespace d2k::platform::window_mode {
 namespace {
 Style gStyle = Style::Desktop;
+int gGap = 0;            // pixels the emulated window is shorter than the display (fullscreenGap)
 bool gEmulated = false;  // the window is currently in the emulated (borderless, display-sized) fullscreen
 SDL_Rect gSaved{0, 0, 0, 0};
 bool gSavedMaximized = false;
@@ -26,6 +27,23 @@ Style resolveStyle(const std::string& setting, bool amdGpu) {
 #endif
 }
 
+int resolveGap(const std::string& setting, bool amdGpu) {
+    std::string v = setting;
+    if (const char* e = std::getenv("D2K_FULLSCREEN_GAP"); e && *e) v = e;
+    if (v == "0") return 0;
+    if (v == "1") return 1;
+    if (v == "2") return 2;
+#ifdef _WIN32
+    return amdGpu ? 1 : 0;  // auto
+#else
+    (void)amdGpu;
+    return 0;
+#endif
+}
+
+void setGap(int g) { gGap = g < 0 ? 0 : g > 8 ? 8 : g; }
+int gap() { return gGap; }
+
 void setStyle(Style s) { gStyle = s; }
 Style style() { return gStyle; }
 
@@ -43,12 +61,12 @@ void logWindowState(SDL_Window* w, const char* why) {
     SDL_GetDisplayBounds(d, &b);
     const SDL_DisplayMode* fm = SDL_GetWindowFullscreenMode(w);  // nullptr = borderless desktop fullscreen (never exclusive)
     SDL_Log("Window (%s): %dx%d points at %d,%d, %dx%d pixels, display %d bounds %dx%d at %d,%d scale %.2f, flags:%s%s%s%s%s, "
-            "fullscreen mode: %s, style %s%s",
+            "fullscreen mode: %s, style %s%s, fullscreenGap %d",
             why, ww, wh, x, y, pw, ph, int(d), b.w, b.h, b.x, b.y, double(SDL_GetWindowDisplayScale(w)),
             (f & SDL_WINDOW_FULLSCREEN) ? " fullscreen" : "", (f & SDL_WINDOW_BORDERLESS) ? " borderless" : "",
             (f & SDL_WINDOW_MAXIMIZED) ? " maximized" : "", (f & SDL_WINDOW_HIGH_PIXEL_DENSITY) ? " hidpi" : "",
             (f & SDL_WINDOW_HIDDEN) ? " hidden" : "",
-            fm ? "exclusive display mode" : "desktop (none set)", styleName(gStyle), gEmulated ? ", emulated on" : "");
+            fm ? "exclusive display mode" : "desktop (none set)", styleName(gStyle), gEmulated ? ", emulated on" : "", gGap);
 }
 
 void setFullscreen(SDL_Window* w, bool on) {
@@ -68,7 +86,8 @@ void setFullscreen(SDL_Window* w, bool on) {
                 SDL_SetWindowResizable(w, false);  // (a fixed size: no frame to drag)
                 SDL_SetWindowBordered(w, false);
                 SDL_SetWindowPosition(w, b.x, b.y);
-                SDL_SetWindowSize(w, b.w, b.h);
+                const int h = b.h > gGap + 64 ? b.h - gGap : b.h;  // (fullscreenGap: not exactly the monitor's size, so the driver keeps it a window)
+                SDL_SetWindowSize(w, b.w, h);
                 SDL_SyncWindow(w);
                 gEmulated = true;
             } else {
