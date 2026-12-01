@@ -186,7 +186,7 @@ the OpenD2K Discord is at https://discord.opend2k.com.
 - **Unit orders**: a harvester docking or unloading ignores orders, as in the original (pinned by a test).
 
 ### Enhanced graphics
-- **Sandstorm shroud** (idea by DamianWozniak-g2s: "instead of just blackness, the fog of war should be like a sandstorm
+- **Sandstorm shroud** (idea by DamianWozniak-g2s, also asked by temp911Luke: "instead of just blackness, the fog of war should be like a sandstorm
   haze"): Options → Graphics → Shroud → **Shroud look: Black / Sandstorm** (also in the in-game options). With
   Sandstorm the unexplored ground lies under a slow dust storm instead of black: warm ochre by day, orange-brown at
   dusk, dark blue-grey at night, with gusts, wind streaks and sand streaming past. It thins out over the explored
@@ -242,7 +242,7 @@ the OpenD2K Discord is at https://discord.opend2k.com.
   buildings (and your allies' units) where they would otherwise be dim. No spotlight: the light is part of the same
   soft edge, moves smoothly with the unit without flicker, and nothing changes around units that are in the open.
   Classic shroud and Original graphics are unchanged.
-- **Wildlife** (Enhanced and 3D; Options → Graphics → Effects "Wildlife", on in every Enhanced / 3D setup, off in
+- **Wildlife** (idea by DamianWozniak-g2s; Enhanced and 3D; Options → Graphics → Effects "Wildlife", on in every Enhanced / 3D setup, off in
   Original): a few small desert animals of our own design live on the battlefield. Hopping mice with big ears and a
   long flagged tail sit on the open sand, sniff and look about; when a unit comes near they sit up and watch it, then
   bound away and dig themselves in with the sand flying - a burrow and their prints stay for a while, and new ones
@@ -351,7 +351,7 @@ the OpenD2K Discord is at https://discord.opend2k.com.
 - **Android**: a real mouse gets the game cursor, two-finger twist rotates the view the way the fingers turn, audio
   recovers from a stalled or lost device (CZpersi), and wide 20:9 phones fill the screen with no black bars and the
   cutout area drawn into (GavxSG).
-- **Windows 7 and 8.1 work** (reported by Duke Falcon and a viewer); the art pack download no longer fails with
+- **Windows 7 and 8.1 work** (reported by Duke Falcon and MODDEDbyBACTERIA); the art pack download no longer fails with
   "cannot create folder" there, and a data folder whose path has non-Latin letters is opened by its short (8.3) name there.
 - **Art packs found where players put them**: a pack unzipped one folder too deep is used, and Options → Art pack
   says so when the files are in the wrong place. The in-app art pack install retries when an antivirus or the

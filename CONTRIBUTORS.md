@@ -22,6 +22,7 @@ links their profiles (docs: the release checklist, export step).
 | CZpersi | menu music and cutscenes; Android mouse cursor, two-finger rotation, audio recovery | YouTube | 0.0.4 |
 | MarkFeuerborn | infantry size option and classic infantry sprites in 3D | GitHub #6 | 0.0.4 |
 | Duke Falcon | infantry size; Windows 7 testing | Dune2k forum / ModDB | 0.0.4 |
+| MODDEDbyBACTERIA | Windows 8.1 testing | YouTube | 0.0.4 |
 | JacksonAllan | fullscreen crash, safe start mode, fullscreen resolution | GitHub #7, #3 | 0.0.4 |
 | JohanW1977 | 3D GPU fallback, campaign start on Linux, fullscreen crash report | GitHub #3 | 0.0.4 |
 | X3M | 4K fullscreen report | ModDB forum | 0.0.4 |
@@ -30,7 +31,8 @@ links their profiles (docs: the release checklist, export step).
 | Dmcfrost | difficulty in the Enhanced menus | YouTube | 0.0.4 |
 | GavxSG | Android 20:9 full screen | Reddit | 0.0.4 |
 | Nyerguds | faster ornithopter wings | YouTube | 0.0.4 |
-| DamianWozniak-g2s | a sandstorm instead of the black fog of war | YouTube | 0.0.4 |
+| DamianWozniak-g2s | a sandstorm instead of the black fog of war; wild animals | YouTube | 0.0.4 |
+| temp911Luke | sandstorm haze as the fog of war | YouTube | 0.0.4 |
 | pausetacticality | tactical pause | YouTube | 0.0.4 |
 | alexandrepv | stronger ambient occlusion on 3D models | YouTube | 0.0.4 |
 | Mobay18 | flyers that feel airborne | YouTube | 0.0.4 |
