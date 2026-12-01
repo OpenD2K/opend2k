@@ -166,7 +166,12 @@ Settings Settings::load() {
         else if (k == "fullscreenStyle") s.fullscreenStyle = v == "desktop" || v == "window" ? v : std::string("auto");
         else if (k == "resizeFlush") s.resizeFlush = v == "blank" || v == "idle" || v == "skip" || v == "wait" || v == "rebuild" || v == "hide" ? v : std::string("auto");
         else if (k == "presentMode") s.presentMode = v == "vsync" || v == "immediate" ? v : std::string("auto");
-        else if (k == "fullscreenGap") s.fullscreenGap = v == "0" || v == "1" || v == "2" ? v : std::string("auto");
+        else if (k == "fullscreenGap") s.fullscreenGap = v == "-1" || v == "0" || v == "1" || v == "2" ? v : std::string("auto");
+        else if (k == "vkExclusiveFullscreen") s.vkExclusiveFullscreen = v == "disallow" || v == "allow" || v == "default" ? v : std::string("auto");
+        else if (k == "vkMinImages") s.vkMinImages = v == "2" || v == "3" ? v : std::string("auto");
+        else if (k == "fullscreenTopmost") s.fullscreenTopmost = v == "on" || v == "off" ? v : std::string("auto");
+        else if (k == "uploadBands") s.uploadBands = v == "on" || v == "off" ? v : std::string("auto");
+        else if (k == "msaaAmdD3d12") s.msaaAmdD3d12 = v == "on" || v == "off" ? v : std::string("auto");
         else if (k == "gpuSync3d") s.gpuSync3d = v == "off" || v == "fence" ? v : std::string("auto");
         else if (k == "cursorStyle") s.cursorStyle = v == "system" || v == "game" ? v : std::string("auto");
         else if (k == "fpsLimit") { const int f = toI(v, -1); s.fpsLimit = f < 0 ? -1 : f >= 240 ? 240 : f >= 144 ? 144 : f >= 120 ? 120 : f >= 60 ? 60 : f >= 30 ? 30 : 0; }
@@ -557,6 +562,11 @@ void Settings::write(std::ostream& out) const {
         << "presentMode=" << presentMode << "\n"
         << "fullscreenGap=" << fullscreenGap << "\n"
         << "gpuSync3d=" << gpuSync3d << "\n"
+        << "vkExclusiveFullscreen=" << vkExclusiveFullscreen << "\n"
+        << "vkMinImages=" << vkMinImages << "\n"
+        << "fullscreenTopmost=" << fullscreenTopmost << "\n"
+        << "msaaAmdD3d12=" << msaaAmdD3d12 << "\n"
+        << "uploadBands=" << uploadBands << "\n"
         << "fpsLimit=" << fpsLimit << "\n"
         << "fpsLimitRev=1\n"
         << "minimapRev=1\n"

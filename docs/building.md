@@ -131,7 +131,7 @@ desktops; no build dependency); without it the page shows the manual download li
 
 | Option | Default | |
 |---|---|---|
-| `D2K_FETCH_SDL` | `OFF` | Always download/build SDL3 3.4.20 (otherwise only when `find_package(SDL3 3.4)` fails). `-DFETCHCONTENT_SOURCE_DIR_SDL3=<dir>` uses a local source tree. |
+| `D2K_FETCH_SDL` | `OFF` | Always download/build SDL3 3.4.20 (otherwise only when `find_package(SDL3 3.4)` fails). `-DFETCHCONTENT_SOURCE_DIR_SDL3=<dir>` uses a local source tree (no patch is applied to it). The fetched SDL gets `cmake/patches/sdl-vulkan-fse-disallowed.patch` (Vulkan exclusive-fullscreen opt-out, docs/3d-mode.md "AMD GPUs on Windows"). |
 | `D2K_FETCH_ZLIB` | `OFF` | Build zlib 1.3.1 when none is installed (deflate NSIS installers only). |
 | `D2K_DXIL` | `AUTO` | DXIL shaders via dxc: `AUTO` = on Windows when dxc is found, `ON` = required, `OFF`. |
 | `D2K_DXC` | (search) | Path of `dxc` (else PATH, the Windows SDK, `%VULKAN_SDK%`). |

@@ -328,6 +328,23 @@ void gpuResolveSync3d(const std::string& setting, SDL_GPUDevice* dev) {
 }
 bool gpuSync3dFence() { return gSync3dFence; }
 
+namespace {
+bool gForceMsaa1 = false;
+}
+void gpuResolveMsaaAmdD3d12(const std::string& setting, SDL_GPUDevice* dev) {
+    std::string v = setting;
+    if (const char* e = std::getenv("D2K_MSAA_AMD_D3D12"); e && *e) v = e;
+    const bool d3d12 = dev && std::strcmp(SDL_GetGPUDeviceDriver(dev), "direct3d12") == 0;
+    bool win = false;
+#ifdef _WIN32
+    win = true;
+#endif
+    gForceMsaa1 = v == "off" && win && gAmd && d3d12;
+    SDL_Log("3D MSAA: %s (msaaAmdD3d12=%s)", gForceMsaa1 ? "forced to 1x on Windows + AMD + Direct3D 12" : "as set in Options (not overridden)",
+            v == "on" || v == "off" ? v.c_str() : "auto");
+}
+bool gpuForceMsaa1() { return gForceMsaa1; }
+
 void gpuNoteFailure(const char* what) {
     const char* err = SDL_GetError();
     noteFailure(what, err, namesLostDevice(err));

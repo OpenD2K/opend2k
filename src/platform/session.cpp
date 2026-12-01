@@ -1009,7 +1009,7 @@ void Session::sync3d() {
     }
     // Quality (MSAA, anisotropy, HDR scene): the pipelines depend on it - a change rebuilds the 3D renderer.
     render3d::Renderer3D::Quality q;
-    q.msaa = settings_.msaa;
+    q.msaa = render3d::gpuForceMsaa1() ? 1 : settings_.msaa;  // (msaaAmdD3d12=off: AMD test build 4)
     q.aniso = settings_.aniso;
     q.hdr = hdrIfOn() != nullptr;
     if (r3d_ && !(r3d_->quality() == q)) {

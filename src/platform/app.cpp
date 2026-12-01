@@ -1,4 +1,5 @@
 #include "platform/app.hpp"
+#include "render/tex_upload.hpp"
 #include "platform/mp_start.hpp"
 #include "platform/net_game.hpp"
 #include "platform/mp_downloads.hpp"
@@ -868,6 +869,13 @@ bool App::initVideo() {
         else if (wantDrv != "auto") SDL_SetHint(SDL_HINT_GPU_DRIVER, wantDrv.c_str());
     }
 #endif
+    // AMD test build 4: the patched SDL's Vulkan choices (cmake/patches/sdl-vulkan-fse-disallowed.patch) are read from the
+    // environment at device creation; a variable the user set wins. auto = disallow exclusive fullscreen (needs the extension).
+    {
+        const std::string& fse = settings_.vkExclusiveFullscreen;
+        SDL_setenv_unsafe("D2K_VK_FSE", fse == "allow" ? "allow" : fse == "default" ? "default" : "disallowed", 0);
+        if (settings_.vkMinImages == "2" || settings_.vkMinImages == "3") SDL_setenv_unsafe("D2K_VK_MIN_IMAGES", settings_.vkMinImages.c_str(), 0);
+    }
     // The SDL GPU renderer when available: the 3D mode shares its device (render3d/gpu.hpp).
     if (!render3d::createWindowAndRenderer(D2K_APP_TITLE, winW, wantHdr ? winH - 1 : winH, flags, &window_, &renderer_)) {
         SDL_Log("Window creation failed: %s", SDL_GetError());
@@ -881,7 +889,38 @@ bool App::initVideo() {
         setActiveGpuDriver(dev ? SDL_GetGPUDeviceDriver(dev) : SDL_GetRendererName(renderer_));  // (the Graphics API row's label)
         window_mode::setStyle(window_mode::resolveStyle(settings_.fullscreenStyle, render3d::gpuIsAmd()));
         render3d::gpuResolveSync3d(settings_.gpuSync3d, dev);
-        window_mode::setGap(window_mode::resolveGap(settings_.fullscreenGap, render3d::gpuIsAmd()));
+        {   // gap auto = 0 with FSE disallowed (the fix); with allow / default on Windows + AMD the test-build-3 workaround (1) is back
+            std::string gapSetting = settings_.fullscreenGap;
+            const char* fseNow = std::getenv("D2K_VK_FSE");
+#ifdef _WIN32
+            if (gapSetting == "auto" && render3d::gpuIsAmd() && fseNow && (std::strcmp(fseNow, "allow") == 0 || std::strcmp(fseNow, "default") == 0))
+                gapSetting = "1";
+#endif
+            window_mode::setGap(window_mode::resolveGap(gapSetting, render3d::gpuIsAmd()));
+        }
+        window_mode::setTopmost(window_mode::resolveTopmost(settings_.fullscreenTopmost));
+        {
+            std::string ub = settings_.uploadBands;
+            if (const char* e = std::getenv("D2K_UPLOAD_BANDS"); e && *e) ub = e;
+            const bool d3d11 = !dev && SDL_GetRendererName(renderer_) && std::strcmp(SDL_GetRendererName(renderer_), "direct3d11") == 0;
+            render::uploadBandsAlways() = ub == "on" || ub == "1" || (ub != "off" && ub != "0" && d3d11);
+        }
+        render3d::gpuResolveMsaaAmdD3d12(settings_.msaaAmdD3d12, dev);
+        {
+            const char* fseEnv = std::getenv("D2K_VK_FSE");
+            const char* imgEnv = std::getenv("D2K_VK_MIN_IMAGES");
+            SDL_Log("AMD test switches: amd=%d driver=%s vkExclusiveFullscreen=%s (D2K_VK_FSE=%s; SDL's own log line says what the "
+                    "swapchain got) vkMinImages=%s (D2K_VK_MIN_IMAGES=%s) fullscreenGap=%s (effective %d) fullscreenTopmost=%s (effective %s) "
+                    "fullscreenStyle=%s (effective %s) resizeFlush=%s presentMode=%s gpuSync3d=%s (effective %s) msaaAmdD3d12=%s (effective %s) "
+                    "uploadBands=%s (effective %s) gpuDriver=%s",
+                    render3d::gpuIsAmd() ? 1 : 0, dev ? SDL_GetGPUDeviceDriver(dev) : "(renderer)", settings_.vkExclusiveFullscreen.c_str(),
+                    fseEnv ? fseEnv : "-", settings_.vkMinImages.c_str(), imgEnv ? imgEnv : "-", settings_.fullscreenGap.c_str(),
+                    window_mode::gap(), settings_.fullscreenTopmost.c_str(), window_mode::topmost() ? "on" : "off",
+                    settings_.fullscreenStyle.c_str(), window_mode::styleName(window_mode::style()), settings_.resizeFlush.c_str(),
+                    settings_.presentMode.c_str(), settings_.gpuSync3d.c_str(), render3d::gpuSync3dFence() ? "fence" : "off",
+                    settings_.msaaAmdD3d12.c_str(), render3d::gpuForceMsaa1() ? "off (1x)" : "on", settings_.uploadBands.c_str(),
+                    render::uploadBandsAlways() ? "on" : "off", settings_.gpuDriver.c_str());
+        }
         window_mode::logWindowState(window_, "created");
     }
     if (markerActive_) startMarker(true);  // (again: now with the Graphics API in use)
@@ -1893,6 +1932,8 @@ int App::run() {
                 else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND || e.type == SDL_EVENT_WILL_ENTER_FOREGROUND)
                     audio_->foreground();
             }
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+                window_mode::onFocus(window_, e.type == SDL_EVENT_WINDOW_FOCUS_GAINED);  // (fullscreenTopmost)
             if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
                 e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
                 int dw = 0, dh = 0, ww2 = 0, wh2 = 0;

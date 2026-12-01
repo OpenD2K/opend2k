@@ -1,4 +1,5 @@
 #include "render/sprites.hpp"
+#include "render/tex_upload.hpp"
 
 #include "render/art_pack.hpp"
 #include "render/frame_probe.hpp"
@@ -148,7 +149,13 @@ void SpriteCache::upload(Sprite& s, std::vector<formats::Rgba>& px, std::vector<
     auto make = [&](const std::vector<formats::Rgba>& data, int w, int h, SDL_BlendMode blend) -> SDL_Texture* {
         SDL_Texture* t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
         if (!t) return nullptr;
-        SDL_UpdateTexture(t, nullptr, data.data(), w * 4);
+        if (!uploadTexture(t, data.data(), w, h)) {  // (checked: an ignored failure left an empty, transparent sprite)
+            ++failedTextures_;
+            if (failedTextures_ <= 30 || failedTextures_ % 200 == 0)
+                SDL_Log("Sprite texture upload failed: %dx%d: %s (%llu failed so far)", w, h, SDL_GetError(), (unsigned long long)failedTextures_);
+            SDL_DestroyTexture(t);
+            return nullptr;
+        }
         SDL_SetTextureBlendMode(t, blend);
         SDL_SetTextureScaleMode(t, mode);
         return t;
@@ -424,7 +431,15 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
                             levelNo, w, h, layerName, SDL_GetError(), (unsigned long long)failedTextures_, double(bytes_) / (1 << 20));
                 return nullptr;
             }
-            SDL_UpdateTexture(t, nullptr, data.data(), w * 4);
+            if (!uploadTexture(t, data.data(), w, h)) {  // (checked, retried in bands; a failed level falls back to the next smaller one)
+                ++failedTextures_;
+                if (failedTextures_ <= 30 || failedTextures_ % 200 == 0)
+                    SDL_Log("Sprite texture upload failed: frame %d, level %d, %dx%d, layer %s: %s (%llu failed so far, cache %.0f MB)",
+                            frameIndex, levelNo, w, h, layerName, SDL_GetError(), (unsigned long long)failedTextures_,
+                            double(bytes_) / (1 << 20));
+                SDL_DestroyTexture(t);
+                return nullptr;
+            }
             SDL_SetTextureBlendMode(t, blend);
             SDL_SetTextureScaleMode(t, mode);
             return t;

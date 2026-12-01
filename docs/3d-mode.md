@@ -130,6 +130,42 @@ the shroud but no battlefield (terrain triangles flashing for single frames). Wh
   **What AMD testers try, in order** (fullscreen switch in a battle, then a minute of play; send opend2k.log of each):
   1. the default (gap 1); 2. `fullscreenGap=2`; 3. `resizeFlush=hide` (or `rebuild`); 4. `gpuDriver=direct3d12` (2D works there;
   3D with the default fence sync, `gpuSync3d=off` to compare).
+- **Test build 4: the fix for the fullscreen present hang** (established cause: AMD's Vulkan driver promotes a window that
+  covers the whole monitor to EXCLUSIVE fullscreen unless the swapchain says otherwise; test build 3's one-pixel gap was a
+  workaround). Windows / Linux builds fetch SDL 3.4.20 (`cmake/FetchSDL.cmake`) and now apply
+  `cmake/patches/sdl-vulkan-fse-disallowed.patch` (idempotent, `cmake/ApplySdlPatch.cmake`; the patch header has the
+  reasoning): on Windows SDL's Vulkan backend enables `VK_KHR_get_surface_capabilities2` + `VK_EXT_full_screen_exclusive` when
+  the driver has them and creates the swapchain with `VkSurfaceFullScreenExclusiveInfoEXT{DISALLOWED}` (the same thing
+  mpv/libplacebo and Dolphin do), treats `VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT` like out-of-date (swapchain
+  re-make) and asks for at least 2 swapchain images (AMD may report `minImageCount` 1 for fullscreen, which makes
+  `vkAcquireNextImageKHR` wait forever). opend2k.log says `Vulkan full-screen exclusive: disallowed|default|unsupported`
+  once at the first swapchain. **`D2K_VK_FSE=default`** (env) turns the patch's behaviour off (A/B comparison); the default
+  is `disallowed`. `fullscreenGap` auto is back to **0** (the window is exactly the monitor, the taskbar hides normally);
+  1 / 2 stay for testers. Metal / Direct3D are untouched. Direct3D 12 3D: the 3D renderer uses no R11G11B10 / typed UAV
+  (storage) textures (formats: RGBA8, RGBA16F, R32F, R16F, D32S8 / D24S8 / D32 depth, BC1/3/5), so the "no battlefield" suspect
+  is not a format problem; testers on D3D12 3D may also try `msaa=0` in settings.ini (not changed by default).
+  Test build 4 switches (settings.ini; the startup line `AMD test switches:` in opend2k.log lists every one with its effective
+  value; build 4 is a broad diagnostic build, test build 3 is not to be used any more):
+  - `vkExclusiveFullscreen=auto|disallow|allow|default` (passed to the patched SDL as env `D2K_VK_FSE` = disallowed | allow |
+    default, a variable set by hand wins): auto = disallow wherever the extension exists (Windows); `allow` chains
+    `ALLOWED` (to compare); `default` leaves the swapchain as SDL 3.4.20 makes it. With allow / default on Windows + AMD,
+    `fullscreenGap` auto is 1 again (the test-build-3 workaround), otherwise 0.
+  - `vkMinImages=auto|2|3` (env `D2K_VK_MIN_IMAGES`): auto = max(2, minImageCount); 3 = at least 3 images.
+  - `fullscreenGap=-1|0|1|2`: -1 = the emulated fullscreen window is ONE pixel TALLER than the display (the Legion: the taskbar
+    hides, Alt+Tab works).
+  - `fullscreenTopmost=auto|off|on` (env `D2K_FULLSCREEN_TOPMOST`): on = `SDL_SetWindowAlwaysOnTop` while the gapped emulated
+    fullscreen window has focus, dropped on focus loss and when leaving fullscreen; auto = off.
+  - `msaaAmdD3d12=auto|on|off` (env `D2K_MSAA_AMD_D3D12`): off = 1x MSAA for the 3D mode on Windows + AMD + Direct3D 12; auto =
+    on = unchanged. The log has a `3D MSAA:` line and the renderer's own line with the samples it got.
+  - `uploadBands=auto|off|on` (env `D2K_UPLOAD_BANDS`): SDL 3.4.20's Direct3D 11 renderer makes a full-size STAGING texture
+    on every `SDL_UpdateTexture` (~15 MB per layer per level for a 1944x1944 building frame); if that fails on AMD the sprite
+    stayed empty and nothing was logged (large buildings missing). Uploads are now checked (`render/tex_upload.hpp`): a failed
+    one is retried in 256-row bands, then logged (`Sprite texture upload failed: frame, level, WxH, layer: error`; also
+    `Texture upload failed:` for the tile / shroud / wildlife atlases) and the sprite falls back to the next smaller level.
+    `on` = textures over 1024 px tall always go up in bands; auto = on for direct3d11 only.
+  **What AMD testers try, in order** (fullscreen switch in a battle, then a minute of play; send opend2k.log of each):
+  1. the default; 2. `vkExclusiveFullscreen=allow` (to compare); 3. `fullscreenGap=1`, then `-1`; 4. `fullscreenTopmost=on`
+  (with a gap); 5. `resizeFlush=hide`; 6. `msaaAmdD3d12=off` (3D on Direct3D 12); 7. `gpuDriver=direct3d12`.
 - `D2K_FORCE_AMD=1` runs the AMD defaults on any GPU (`0` turns them off); `D2K_PRESENT_MODE=vsync|mailbox|immediate`.
 - Direct3D 12 suspects (not changed, to test): the 2D map draws thousands of distinct textures per frame at 2880x1800 and
   SDL's D3D12 backend switches its shader-visible descriptor heap (2048 samplers per command buffer) mid-frame - tables bound

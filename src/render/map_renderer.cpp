@@ -4,6 +4,7 @@
 #include "render/side_colour.hpp"
 #include "platform/pointer.hpp"
 #include "render/map_renderer.hpp"
+#include "render/tex_upload.hpp"
 #include "render/target_log.hpp"
 
 #include "render/art_pack.hpp"
@@ -657,7 +658,7 @@ SDL_Texture* MapRenderer::shroudTexture(int shroudByte) {
     }
     SDL_Texture* t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, f->width, f->height);
     if (!t) return nullptr;
-    SDL_UpdateTexture(t, nullptr, px.data(), f->width * 4);
+    uploadTextureLogged(t, px.data(), f->width, f->height, "shroud frame");
     SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
     static const SDL_BlendMode kSubtract = SDL_ComposeCustomBlendMode(
         SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT, SDL_BLENDFACTOR_ZERO,
@@ -665,7 +666,7 @@ SDL_Texture* MapRenderer::shroudTexture(int shroudByte) {
     if (!SDL_SetTextureBlendMode(t, kSubtract)) {
         // Fallback if the backend lacks custom blending: approximate with alpha darkening.
         for (auto& p : px) p = (p & 0xFF) << 24;
-        SDL_UpdateTexture(t, nullptr, px.data(), f->width * 4);
+        uploadTextureLogged(t, px.data(), f->width, f->height, "shroud frame (fallback)");
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     }
     shroudTex_[shroudByte] = t;

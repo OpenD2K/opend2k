@@ -22,9 +22,15 @@ enum class Style { Desktop, Window };
 Style resolveStyle(const std::string& setting, bool amdGpu);
 // Emulated fullscreen only: the window is `gap` pixels shorter than the display (AMD test build 3: a borderless window
 // exactly covering the monitor may be promoted to independent-flip / exclusive fullscreen by the driver, whose Vulkan
-// present then hangs). Settings::fullscreenGap (auto | 0 | 1 | 2; D2K_FULLSCREEN_GAP wins); auto = 1 on Windows + AMD.
+// present then hangs). Settings::fullscreenGap (auto | 0 | 1 | 2; D2K_FULLSCREEN_GAP wins); auto = 0 since test build 4 (patched SDL, D2K_VK_FSE).
 int resolveGap(const std::string& setting, bool amdGpu);
-void setGap(int gap);
+void setGap(int gap);  // -1 = one pixel taller than the display (test build 4; the Legion: taskbar hides, Alt+Tab works)
+// fullscreenTopmost (auto | off | on, D2K_FULLSCREEN_TOPMOST wins; auto = off): SDL_SetWindowAlwaysOnTop while the gapped
+// emulated fullscreen window has focus; dropped on focus loss and when leaving fullscreen (onFocus: from the event loop).
+bool resolveTopmost(const std::string& setting);
+void setTopmost(bool on);
+bool topmost();
+void onFocus(SDL_Window* w, bool gained);
 int gap();
 // The style used by later setFullscreen calls (set once the GPU is known).
 void setStyle(Style s);

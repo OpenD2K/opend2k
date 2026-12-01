@@ -197,13 +197,13 @@ float3 NAME(float3 p, float3 n, float wrap) {                                   
     const float2 g = (p.xz - plGrid.xy) * plGrid.z;                                             \
     if (g.x < 0.0 || g.y < 0.0 || g.x >= plGrid.w || g.y >= plGrid2.x) return sum;              \
     const uint c = uint(g.y) * uint(plGrid.w) + uint(g.x);                                      \
-    const uint e = G[uint(plGrid2.y) + (c >> 2)][c & 3u];                                       \
+    const uint e = G.Load((uint(plGrid2.y) * 4u + c) * 4u);                                         \
     const uint cnt = e & 0xFFu;                                                                 \
     const uint first = uint(plGrid2.z) * 4u + (e >> 8);                                         \
     [loop] for (uint k = 0; k < cnt; ++k) {                                                     \
         const uint w = first + k;                                                               \
-        const uint li = G[w >> 2][w & 3u] * 3u;                                                 \
-        const float4 pr = asfloat(G[li]);                                                       \
+        const uint li = G.Load(w * 4u) * 3u;                                                        \
+        const float4 pr = asfloat(G.Load4(li * 16u));                                               \
         const float3 d = pr.xyz - p;                                                            \
         const float r2 = pr.w * pr.w;                                                           \
         const float d2 = dot(d, d);                                                             \
@@ -211,8 +211,8 @@ float3 NAME(float3 p, float3 n, float wrap) {                                   
         float att = 1.0 - d2 / r2;                                                              \
         att *= att;                                                                             \
         const float3 dir = d * rsqrt(max(d2, 1e-4));                                            \
-        const float4 sp = asfloat(G[li + 2u]);                                                  \
-        const float4 lc = asfloat(G[li + 1u]);                                                  \
+        const float4 sp = asfloat(G.Load4((li + 2u) * 16u));                                        \
+        const float4 lc = asfloat(G.Load4((li + 1u) * 16u));                                        \
         if (sp.w > -1.5) {                                                                      \
             const float cs = dot(-dir, sp.xyz);                                                 \
             if (lc.w > 0.5) {                                                                   \
@@ -227,14 +227,14 @@ float3 NAME(float3 p, float3 n, float wrap) {                                   
     }                                                                                           \
     return sum;                                                                                 \
 }
-// The grid at t<n>, space2 for the lit shaders' sampler counts: 3 (sprite_fs, clutter_fs), 4 (terrain_fs, model_fs,
+// The grid at t<n>, space2 (raw ByteAddressBuffers - see ModelPalette) for the lit shaders' sampler counts: 3 (sprite_fs, clutter_fs), 4 (terrain_fs, model_fs,
 // rock_fs), 6 (model_pbr_fs), 7 (terrain2_fs), 13 (terrain3_fs). (9: unused since the photo terrain.)
-StructuredBuffer<uint4> PlGrid3 : register(t3, space2);
-StructuredBuffer<uint4> PlGrid4 : register(t4, space2);
-StructuredBuffer<uint4> PlGrid7 : register(t7, space2);
-StructuredBuffer<uint4> PlGrid9 : register(t9, space2);
-StructuredBuffer<uint4> PlGrid6 : register(t6, space2);
-StructuredBuffer<uint4> PlGrid13 : register(t13, space2);
+ByteAddressBuffer PlGrid3 : register(t3, space2);
+ByteAddressBuffer PlGrid4 : register(t4, space2);
+ByteAddressBuffer PlGrid7 : register(t7, space2);
+ByteAddressBuffer PlGrid9 : register(t9, space2);
+ByteAddressBuffer PlGrid6 : register(t6, space2);
+ByteAddressBuffer PlGrid13 : register(t13, space2);
 D2K_POINT_LIGHTS_FN(pointLights3, PlGrid3)
 D2K_POINT_LIGHTS_FN(pointLights4, PlGrid4)
 D2K_POINT_LIGHTS_FN(pointLights7, PlGrid7)
@@ -464,7 +464,11 @@ cbuffer ModelVU : register(b0, space1) {
 // GPU skinning (docs/3d-models.md "Animation"): vertex storage buffer 0 (SPIR-V set 0, DXIL
 // t0 space0) = the joint palette, column-major matrices as 4 float4 columns each; a vertex = the
 // weighted sum of its (up to) four joints' matrices applied to it (v.w = 1 points, 0 directions).
-StructuredBuffer<float4> ModelPalette : register(t0, space0);
+// (A ByteAddressBuffer, as the light grids: SDL_gpu's Direct3D 12 backend makes every storage buffer view RAW -
+// R32_TYPELESS, stride 0 - and a StructuredBuffer read through a raw view is undefined: NVIDIA tolerates it, AMD does
+// not (SDL issue #12200; the AMD "no 3D battlefield on Direct3D 12" of #7). Same bytes and layout; SPIR-V maps it to
+// the same storage buffer.)
+ByteAddressBuffer ModelPalette : register(t0, space0);
 float4 Skinned(float4 j, float4 w, float4 v) {
     if (mSkin.x < 0.0 || w.x + w.y + w.z + w.w < 0.001) return v;
     const int base = int(mSkin.x + 0.5);
@@ -472,7 +476,8 @@ float4 Skinned(float4 j, float4 w, float4 v) {
     [unroll] for (int k = 0; k < 4; ++k) {
         const int i = (base + int(j[k] * 255.0 + 0.5)) * 4;
         if (w[k] > 0.0)
-            r += w[k] * (ModelPalette[i] * v.x + ModelPalette[i + 1] * v.y + ModelPalette[i + 2] * v.z + ModelPalette[i + 3] * v.w);
+            r += w[k] * (asfloat(ModelPalette.Load4(i * 16)) * v.x + asfloat(ModelPalette.Load4((i + 1) * 16)) * v.y +
+                         asfloat(ModelPalette.Load4((i + 2) * 16)) * v.z + asfloat(ModelPalette.Load4((i + 3) * 16)) * v.w);
     }
     return r;
 }

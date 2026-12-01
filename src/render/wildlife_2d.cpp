@@ -307,7 +307,10 @@ void WildlifeSprites::draw(const Wildlife& wl, const game::World& w, const Camer
         FrameProbe::Scope ps("wildUpload");
         // (only what changed: nothing when no animal is in view or every sprite is a kept one)
         const SDL_Rect rc{d.dirtyX0, d.dirtyY0, d.dirtyX1 - d.dirtyX0, d.dirtyY1 - d.dirtyY0};
-        SDL_UpdateTexture(d.atlas, &rc, &d.px[(std::size_t(rc.y) * kAtlas + std::size_t(rc.x)) * 4], kAtlas * 4);
+        if (!SDL_UpdateTexture(d.atlas, &rc, &d.px[(std::size_t(rc.y) * kAtlas + std::size_t(rc.x)) * 4], kAtlas * 4)) {
+            static unsigned wfail = 0;
+            if (++wfail <= 30 || wfail % 200 == 0) SDL_Log("Texture upload failed: wildlife atlas %dx%d at %d,%d: %s", rc.w, rc.h, rc.x, rc.y, SDL_GetError());
+        }
     }
     b.flush(r);  // (the bats' soft shadows: under the animals)
     d.drawQuads(d.shadows);

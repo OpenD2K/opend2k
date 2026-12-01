@@ -333,11 +333,25 @@ struct Settings {
     std::string resizeFlush = "auto";
     std::string presentMode = "auto";
     // AMD test build 3 (issue #7: the first present after the switch to the emulated fullscreen hung): "fullscreenGap"
-    // auto | 0 | 1 | 2 - the emulated fullscreen window is that many pixels shorter than the display (auto = 1 on Windows +
-    // AMD); "gpuSync3d" auto | off | fence - wait for the 3D command buffer's fence before the renderer composites it
+    // auto | 0 | 1 | 2 - the emulated fullscreen window is that many pixels shorter than the display (auto = 0 since test
+    // build 4: the patched SDL disallows Vulkan exclusive fullscreen); "gpuSync3d" auto | off | fence - wait for the 3D command buffer's fence before the renderer composites it
     // (auto = fence on Windows + AMD + Direct3D 12). settings.ini only; D2K_FULLSCREEN_GAP / D2K_3D_SYNC win.
     std::string fullscreenGap = "auto";
     std::string gpuSync3d = "auto";
+    // AMD test build 4 (all settings.ini only, logged in the "AMD test switches:" line): "vkExclusiveFullscreen"
+    // auto | disallow | allow | default (the patched SDL's Vulkan full-screen-exclusive choice, env D2K_VK_FSE wins; auto =
+    // disallow wherever VK_EXT_full_screen_exclusive exists), "vkMinImages" auto | 2 | 3 (swapchain images; auto =
+    // max(2, minImageCount); env D2K_VK_MIN_IMAGES wins), "fullscreenTopmost" auto | off | on (always-on-top while the gapped
+    // emulated fullscreen window has focus; auto = off; env D2K_FULLSCREEN_TOPMOST), "msaaAmdD3d12" auto | on | off (off =
+    // 1x MSAA in 3D on Windows + AMD + Direct3D 12; auto = on, unchanged; env D2K_MSAA_AMD_D3D12). fullscreenGap also takes -1.
+    std::string vkExclusiveFullscreen = "auto";
+    std::string vkMinImages = "auto";
+    std::string fullscreenTopmost = "auto";
+    std::string msaaAmdD3d12 = "auto";
+    // "uploadBands" auto | off | on (env D2K_UPLOAD_BANDS): on = textures over 1024 px tall are uploaded in 256-row bands (SDL's
+    // Direct3D 11 makes a full-size staging copy per SDL_UpdateTexture); auto = on for direct3d11, off elsewhere. A failed
+    // whole upload is always retried in bands (render/tex_upload.hpp).
+    std::string uploadBands = "auto";
     enum class HealthBars { Selected, Damaged, Always };
     HealthBars healthBars = HealthBars::Selected;  // like the original
     static const char* healthBarsName(HealthBars h) {

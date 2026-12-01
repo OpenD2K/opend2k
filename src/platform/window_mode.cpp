@@ -6,6 +6,7 @@
 namespace d2k::platform::window_mode {
 namespace {
 Style gStyle = Style::Desktop;
+bool gTopmost = false;   // fullscreenTopmost
 int gGap = 0;            // pixels the emulated window is shorter than the display (fullscreenGap)
 bool gEmulated = false;  // the window is currently in the emulated (borderless, display-sized) fullscreen
 SDL_Rect gSaved{0, 0, 0, 0};
@@ -30,18 +31,30 @@ Style resolveStyle(const std::string& setting, bool amdGpu) {
 int resolveGap(const std::string& setting, bool amdGpu) {
     std::string v = setting;
     if (const char* e = std::getenv("D2K_FULLSCREEN_GAP"); e && *e) v = e;
+    if (v == "-1") return -1;  // one pixel TALLER than the display
     if (v == "0") return 0;
     if (v == "1") return 1;
     if (v == "2") return 2;
-#ifdef _WIN32
-    return amdGpu ? 1 : 0;  // auto
-#else
+    // auto = 0: the patched SDL (cmake/patches/sdl-vulkan-fse-disallowed.patch) keeps Vulkan out of exclusive fullscreen
+    // (AMD test build 4), so the emulated window can be exactly the monitor's size again. 1 / 2 stay for testers.
     (void)amdGpu;
     return 0;
-#endif
 }
 
-void setGap(int g) { gGap = g < 0 ? 0 : g > 8 ? 8 : g; }
+void setGap(int g) { gGap = g < -1 ? -1 : g > 8 ? 8 : g; }
+
+bool resolveTopmost(const std::string& setting) {
+    std::string v = setting;
+    if (const char* e = std::getenv("D2K_FULLSCREEN_TOPMOST"); e && *e) v = e;
+    return v == "on" || v == "1";  // auto = off
+}
+void setTopmost(bool on) { gTopmost = on; }
+bool topmost() { return gTopmost; }
+void onFocus(SDL_Window* w, bool gained) {
+    if (!w || !gTopmost || !gEmulated || gGap == 0) return;
+    SDL_SetWindowAlwaysOnTop(w, gained);
+    SDL_Log("Window: always-on-top %s (fullscreenTopmost, focus %s)", gained ? "on" : "off", gained ? "gained" : "lost");
+}
 int gap() { return gGap; }
 
 void setStyle(Style s) { gStyle = s; }
@@ -90,11 +103,13 @@ void setFullscreen(SDL_Window* w, bool on) {
                 SDL_SetWindowSize(w, b.w, h);
                 SDL_SyncWindow(w);
                 gEmulated = true;
+                if (gTopmost && gGap != 0) SDL_SetWindowAlwaysOnTop(w, true);
             } else {
                 SDL_Log("Window: display bounds unavailable (%s) - SDL fullscreen instead", SDL_GetError());
                 SDL_SetWindowFullscreen(w, true);
             }
         } else if (!on && gEmulated) {
+            if (gTopmost) SDL_SetWindowAlwaysOnTop(w, false);
             SDL_SetWindowBordered(w, true);
             SDL_SetWindowResizable(w, true);
             if (gSaved.w > 0 && gSaved.h > 0) {
