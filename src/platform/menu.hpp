@@ -407,6 +407,7 @@ private:
 
     std::mutex folderMutex_;
     std::string pickedFolder_;
+    SDL_DialogFileFilter folderFilters_[2]{};  // kept alive until the dialog callback
     bool folderPending_ = false, folderPicked_ = false;
     // Building the data folder from the Gruntmods installer (data-folder page).
     std::string pickedInstaller_;

@@ -46,3 +46,10 @@
 {"Tablet", "Tablette", "Tablet", "Tableta", "Планшет"},
 {"Tiny", "Minuscule", "Winzig", "Diminuto", "Крошечный"},
 {"Small", "Petit", "Klein", "Pequeño", "Маленький"},
+
+{"Build", nullptr, nullptr, nullptr, "Построить"},
+{"Build x10", nullptr, nullptr, nullptr, "Построить ×10"},
+{"Repeat / Cancel", nullptr, nullptr, nullptr, "Повторить / Отменить"},
+{"Hold / Cancel", nullptr, nullptr, nullptr, "Пауза / Отменить"},
+{"One fewer", nullptr, nullptr, nullptr, "На один меньше"},
+{"Group %d set", nullptr, nullptr, nullptr, "Группа %d назначена"},

@@ -83,6 +83,7 @@ Catalog Catalog::load(const std::string& dataDir) {
     using formats::findFileNoCase;
     // Text.UIB with the active language's values (platform/language.hpp).
     try { c.text = loadGameText(dataDir); } catch (const std::exception& e) { SDL_Log("Text.UIB: %s", e.what()); }
+    const int gameCp = formats::lang::activeCodepage();  // c.text (the language's table)
     const std::string missions = formats::missionsDir(dataDir), maps = formats::dataSubdir(dataDir, "maps");
 
     // Index the folders once (case-insensitive lookups).
@@ -109,7 +110,6 @@ Catalog Catalog::load(const std::string& dataDir) {
         // community .ini is Latin unless it is UTF-8 or Russian), drawn right by the Play font
         // and, converted to the active code page, by the bitmap fonts (render/text.cpp).
         const int iniCp = mi.codepage;
-        const int gameCp = formats::lang::activeCodepage();  // c.text (the language's table)
         m.name = formats::lang::sourceToUtf8(mi.name, iniCp);
         if (m.name.empty()) m.name = stem;
         m.author = formats::lang::sourceToUtf8(mi.author, iniCp);
@@ -284,6 +284,22 @@ Catalog Catalog::load(const std::string& dataDir) {
             if (!cc.builtin.empty()) cc.allOpen = allOpen[cc.builtin];
     }
 
+    // Use the translated Text.UIB label for stock names. An INI can name its maps independently.
+    formats::StringTable english;
+    if (!activeLanguage().ownTextTsv.empty()) {
+        const std::string path = findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB");
+        if (!path.empty()) {
+            try { english = formats::loadUib(path); } catch (const std::exception& e) { SDL_Log("Text.UIB: %s", e.what()); }
+        }
+    }
+    const auto localizedMapName = [&](const std::string& stem, const std::string* name) {
+        const std::string key = "map_" + stem;
+        if (const auto* original = english.findNoCase(key); original && (!name || *name == *original)) {
+            if (const auto* translated = c.text.findNoCase(key); translated && !translated->empty())
+                return formats::lang::sourceToUtf8(*translated, gameCp);
+        }
+        return name ? formats::lang::sourceToUtf8(*name, formats::lang::detectCodepage(*name)) : stem;
+    };
     const auto mp = readIni(findFileNoCase(maps, "MultiplayerMaps.ini"));
     if (auto it = mp.find("maps"); it != mp.end()) {
         for (const auto& [stem, name] : it->second) {
@@ -291,7 +307,7 @@ Catalog Catalog::load(const std::string& dataDir) {
             if (f == mapFiles.end()) continue;
             SkirmishMap m;
             m.stem = stem;
-            m.name = formats::lang::sourceToUtf8(name, formats::lang::detectCodepage(name));
+            m.name = localizedMapName(stem, &name);
             m.file = f->second;
             // "(MED 2-4 player)" -> 4; else the digit in "<n>PLAY" (0 = unknown -> 8).
             m.maxPlayers = std::isdigit((unsigned char)stem[0]) ? stem[0] - '0' : 0;
@@ -311,7 +327,7 @@ Catalog Catalog::load(const std::string& dataDir) {
             SkirmishMap m;
             m.file = file;
             m.stem = std::filesystem::path(file).stem().string();
-            m.name = m.stem;
+            m.name = localizedMapName(m.stem, nullptr);
             m.maxPlayers = std::max(2, lname[0] - '0');
             c.skirmish.push_back(std::move(m));
         }

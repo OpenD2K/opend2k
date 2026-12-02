@@ -30,6 +30,10 @@ std::string lower(std::string s) {
     return s;
 }
 
+const char* trBitmapUi(const char* english) {
+    return formats::lang::activeCodepage() == 1251 ? render::tr(english) : english;
+}
+
 // A copy of a widget with a new name / position / text.
 formats::UilWidget clone(const formats::UilWidget& w, const std::string& name, int x, int y) {
     formats::UilWidget c = w;
@@ -411,7 +415,7 @@ void OriginalMenus::fillCustomBriefing(UilState& s) {
         b.dim.back() = true;
     }
     b.rows.push_back("");
-    for (auto& line : wrapLines(m.briefing.empty() ? std::string("(No briefing text.)") : m.briefing, kW))
+    for (auto& line : wrapLines(m.briefing.empty() ? std::string(trBitmapUi("(No briefing text.)")) : m.briefing, kW))
         b.rows.push_back(line);
     b.dim.resize(b.rows.size(), false);
 }
@@ -438,29 +442,33 @@ void OriginalMenus::fillLanguageInfo(UilState& s) {
     };
     add(lang::displayName(id, lang::activeCodepage()), false);
     add("", false);
-    add(std::string("Text and fonts: ") + (a.text ? "yes" : "no (English)"), !a.text);
-    add(std::string("Voices: ") + (a.voices ? "yes" : "no (English)"), !a.voices);
-    add(std::string("Cutscenes: ") + (a.movies ? "yes" : "no (English)"), !a.movies);
+    add(std::string(trBitmapUi("Text and fonts: ")) + trBitmapUi(a.text ? "yes" : "no (English)"), !a.text);
+    add(std::string(trBitmapUi("Voices: ")) + trBitmapUi(a.voices ? "yes" : "no (English)"), !a.voices);
+    add(std::string(trBitmapUi("Cutscenes: ")) + trBitmapUi(a.movies ? "yes" : "no (English)"), !a.movies);
     if (!a.needs.empty()) {
         add("", false);
-        add(a.needs, true);
+        add(trBitmapUi(a.needs.c_str()), true);
     }
     add("", false);
     if (lang::isRussian(id))
-        add("Translation folder: " + (src.translation.root.empty() ? std::string("none (Data Folder page)") : src.translation.root), true);
+        add(trBitmapUi("Translation folder: ") +
+            (src.translation.root.empty() ? std::string(trBitmapUi("none (Data Folder page)")) : src.translation.root), true);
     if (lang::isRussian(id))
-        add(std::string("Russian text (button below): ") + settings_.russianText + "; fixes " +
-                (src.ruFixesDir.empty() ? std::string("none found (artpacks/lang/ru-fixes)") : src.ruFixesDir) + "; OpenD2K text " +
-                (src.ruOwnText.empty() ? std::string("none found") : src.ruOwnText) +
-                " (needs the Fargus fonts here; else English)",
+        add(std::string(trBitmapUi("Russian text (button below): ")) + trBitmapUi(settings_.russianText.c_str()) +
+                "; " + trBitmapUi("fixes") + " " +
+                (src.ruFixesDir.empty() ? std::string(trBitmapUi("none found (artpacks/lang/ru-fixes)")) : src.ruFixesDir) + "; " +
+                trBitmapUi("OpenD2K text ") + (src.ruOwnText.empty() ? std::string(trBitmapUi("none found")) : src.ruOwnText) +
+                trBitmapUi(" (needs the Fargus fonts here; else English)"),
             true);
     if (id == lang::Id::RussianAi)
-        add("AI voices: " + (src.aiVoicesDir.empty() ? "none at " + src.aiVoicesRoot + " (download: Options > Art pack)" : src.aiVoicesDir) +
-                "; missing lines play in English",
+        add(trBitmapUi("AI voices: ") + (src.aiVoicesDir.empty()
+                ? trBitmapUi("none at ") + src.aiVoicesRoot + trBitmapUi(" (download: Options > Art pack)") : src.aiVoicesDir) +
+                "; " + trBitmapUi("missing lines play in English"),
             true);
     if (id == lang::Id::RussianPs1)
-        add("PS1 disc image: " + (src.ps1Image.empty() ? std::string("none (Data Folder page)") : src.ps1Image), true);
-    add("Text, voices and cutscenes can be mixed in the Enhanced Options (Advanced).", true);
+        add(trBitmapUi("PS1 disc image: ") +
+            (src.ps1Image.empty() ? std::string(trBitmapUi("none (Data Folder page)")) : src.ps1Image), true);
+    add(trBitmapUi("Text, voices and cutscenes can be mixed in the Enhanced Options (Advanced)."), true);
 }
 
 void OriginalMenus::openCustomMissions(int sel) {
@@ -520,7 +528,7 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
         ov.disabled.insert("serialModem");  // (no serial / modem play; Network and Internet open our Multiplayer pages)
     } else if (menu == "SKIRMISH") {
         ov.hidden.insert("tooltip");
-        ov.text["sideName"] = kHouseNames[std::clamp(settings_.skirmishHouse, 0, 2)];
+        ov.text["sideName"] = trBitmapUi(kHouseNames[std::clamp(settings_.skirmishHouse, 0, 2)]);
         // GetStringIfValue..Init gNetCrates / gNetWorms
         ov.text["crates"] = res_.text(settings_.skirmishCrates ? "CratesOn" : "CratesOff");
         static const char* const kWorms[4] = {"WormsOff", "WormsLow", "WormsMedium", "WormsHigh"};
@@ -536,18 +544,18 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
             const int p = std::clamp(static_cast<int>(settings_.activePreset()), 0, 4);
             ov.text["graphics"] = formats::lang::toCodepage(std::string(render::tr("Graphics")) + ": " + render::tr(kPreset[p]), cp);
         }
-        ov.text["fullscreenText"] = "Fullscreen";
-        ov.text["smoothMotionText"] = "Smooth unit motion";
-        ov.text["modernMouseText"] = "Modern mouse";
-        ov.text["cutscenesText"] = "Cutscenes";
+        ov.text["fullscreenText"] = trBitmapUi("Fullscreen");
+        ov.text["smoothMotionText"] = trBitmapUi("Smooth unit motion");
+        ov.text["modernMouseText"] = trBitmapUi("Modern mouse");
+        ov.text["cutscenesText"] = trBitmapUi("Cutscenes");
         // Half-width: the value alone ("Auto", "1280x800") after a short label.
-        ov.text["resolution"] = ui_.ellipsize("Res: " + Settings::resolutionLabel(resolution()), 74, 1);
+        ov.text["resolution"] = ui_.ellipsize(trBitmapUi("Res: ") + Settings::resolutionLabel(resolution()), 74, 1);
         ov.text["artPack"] = ui_.ellipsize(formats::lang::toCodepage(render::tr("Art pack"), formats::lang::activeCodepage()), 74, 1);
         ov.text["gameSettings"] = ui_.ellipsize(res_.text("GameSettings"), 74, 1);  // half-width button
         // Our label, in the text language when the font can write it ("Язык").
         ov.text["language"] = formats::lang::activeCodepage() == 1251 ? formats::lang::toCodepage("\xD0\xAF\xD0\xB7\xD1\x8B\xD0\xBA", 1251)
                                                                        : std::string("Language");
-        ov.text["dataFolder"] = "Data Folder";
+        ov.text["dataFolder"] = trBitmapUi("Data Folder");
     } else if (menu == "OPTIONS") {
         ov.hidden.insert("Debug");
         optionsOverrides(ov);
@@ -555,7 +563,7 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
         if (tracks_.empty()) ov.disabled.insert("play");
     } else if (menu == "LOADMISSION") {
         for (const char* b : {"atmis", "hkmis", "odmis", "Survival"}) ov.hidden.insert(b);  // test missions / Gruntmods survival
-        ov.text["customMissions"] = "Community";
+        ov.text["customMissions"] = trBitmapUi("Community");
         if (!catalog_ || catalog_->custom.empty()) ov.disabled.insert("customMissions");
         if (const formats::UilPage* p = page(menu); p && catalog_) {
             for (const auto& w : p->widgets) {
@@ -571,11 +579,12 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
             }
         }
     } else if (menu == "D2K_LANGUAGE") {
-        ov.text["title"] = "LANGUAGE";
-        ov.text["select"] = "Select";
+        ov.text["title"] = trBitmapUi("LANGUAGE");
+        ov.text["select"] = trBitmapUi("Select");
         {   // Russian text source (Settings::russianText)
             const auto rt = formats::lang::ruTextFromCode(settings_.russianText).value_or(formats::lang::RuText::Fixes);
-            ov.text["ruText"] = rt == formats::lang::RuText::Fargus ? "Fargus" : rt == formats::lang::RuText::Fixes ? "Fixes" : "OpenD2K";
+            ov.text["ruText"] = trBitmapUi(rt == formats::lang::RuText::Fargus ? "Fargus"
+                                         : rt == formats::lang::RuText::Fixes ? "Fixes" : "OpenD2K");
         }
         if (!formats::lang::availability(formats::lang::Id::RussianPc, languageSources()).text) ov.disabled.insert("ruText");
         const auto it = states_.find(menu);
@@ -589,8 +598,8 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
             ov.disabled.insert("select");
     } else if (menu == "D2K_CUSTOMMISSIONS") {
         const int n = catalog_ ? int(catalog_->custom.size()) : 0;
-        ov.text["title"] = "CUSTOM MISSIONS (" + std::to_string(n) + ")";
-        ov.text["start"] = "Start";
+        ov.text["title"] = std::string(trBitmapUi("CUSTOM MISSIONS")) + " (" + std::to_string(n) + ")";
+        ov.text["start"] = trBitmapUi("Start");
         const auto it = states_.find(menu);
         const int sel = it == states_.end() ? -1 : it->second.lists.count("missionList") ? it->second.lists.at("missionList").sel : -1;
         if (sel < 0 || sel >= n) ov.disabled.insert("start");

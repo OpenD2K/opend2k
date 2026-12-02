@@ -601,7 +601,8 @@ InstalledArtPack ArtPackDownloader::installed(const std::string& name) {
         if (!user.empty() && name != "ru-ai-voices") {
             const render::packlayout::Detection d = render::packlayout::detect(fs::path(user), name);
             if (d.layout == render::packlayout::Layout::TooShallow || d.layout == render::packlayout::Layout::MissingMarker) {
-                r.hint = d.hint;
+                r.misplacedDir = safefs::toUtf8(d.path);
+                r.filesAtRoot = d.layout == render::packlayout::Layout::TooShallow;
                 SDL_Log("Art pack %s: %s", name.c_str(), d.hint.c_str());
             }
         }

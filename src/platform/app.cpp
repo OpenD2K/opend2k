@@ -519,20 +519,21 @@ void App::netConnectFrame() {
         menu_->open(MenuPage::Main);
         menu_->showNotice(why);
     };
-    if (netConnect_->failed()) return giveUp(netConnect_->error());
+    if (netConnect_->failed()) return giveUp(trNet(netConnect_->error()));
     if (netConnect_->started()) {
         const game::MpStart mp = netConnect_->start();
         if (!netConnect_->isHost() && mpDataHash(dataDir_, mp) != mp.dataHash) {
             const std::string why = "Map / data mismatch: " + gameStartOf(mp).map + " or its mission file differs from the host's";
             netConnect_->abort(why);
-            return giveUp(why);
+            return giveUp(render::trf("Map / data mismatch: %s or its mission file differs from the host's",
+                                      gameStartOf(mp).map.c_str()));
         }
         GameStart gs = gameStartOf(mp);
         gs.mpSavePath = netConnect_->savePath();  // a resumed save: this machine's copy
         if (!startGame(gs)) {
             if (netConnect_) {
                 if (!netConnect_->isHost()) netConnect_->abort("could not start: " + startError_);
-                giveUp("Could not start the network game: " + startError_);
+                giveUp(render::trf("Could not start the network game: %s", startError_.c_str()));
             }
         }
         return;
@@ -551,7 +552,7 @@ void App::netConnectFrame() {
     ui_->gradient({0, 0, float(w), float(h)}, Colour{26, 18, 10, 255}, Colour{0, 0, 0, 255});
     const float s = h >= 1100 ? 2.f : 1.f;
     float y = h * 0.3f;
-    ui_->text("Multiplayer (LAN / IP)", w / 2.0f, y, theme::kTitle, 2 * s, Align::Centre);
+    ui_->text(render::tr("Multiplayer (LAN / IP)"), w / 2.0f, y, theme::kTitle, 2 * s, Align::Centre);
     y += ui_->textHeight(2 * s) + 16 * s;
     for (const std::string& l : lines) {
         ui_->text(l, w / 2.0f, y, theme::kDim, s, Align::Centre);
@@ -1127,7 +1128,7 @@ void App::drawLoading(const std::string& what) {
     SDL_RenderClear(renderer_);
     ui_->gradient({0, 0, float(w), float(h)}, Colour{26, 18, 10, 255}, Colour{0, 0, 0, 255});
     const float s = h >= 1100 ? 2.f : 1.f;
-    ui_->text("Loading", w / 2.0f, h / 2.0f - ui_->textHeight(2 * s), theme::kTitle, 2 * s, Align::Centre);
+    ui_->text(render::tr("Loading"), w / 2.0f, h / 2.0f - ui_->textHeight(2 * s), theme::kTitle, 2 * s, Align::Centre);
     ui_->text(what, w / 2.0f, h / 2.0f + 6 * s, theme::kDim, s, Align::Centre);
     presentFrame();
 }

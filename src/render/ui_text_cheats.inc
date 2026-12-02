@@ -37,12 +37,12 @@
     {"Side", "Camp", "Seite", "Bando", "Сторона"},
     {"Close", "Fermer", "Schließen", "Cerrar", "Закрыть"},
     // Money
-    {"Credits: %d", "Crédits : %d", "Credits: %d", "Créditos: %d", "Кредиты: %d"},
+    {"Credits: %d", "Crédits : %d", "Credits: %d", "Créditos: %d", "Солярисы: %d"},
     {"   (now %d, applied when the game runs)", "   (actuel %d, appliqué à la reprise)", "   (jetzt %d, gilt, sobald das Spiel läuft)",
      "   (ahora %d, se aplica al reanudar)", "   (сейчас %d, применится после паузы)"},
-    {"+%d credits", "+%d crédits", "+%d Credits", "+%d créditos", "+%d кредитов"},
+    {"+%d credits", "+%d crédits", "+%d Credits", "+%d créditos", "+%d солярисов"},
     {"Zero", "Zéro", "Null", "Cero", "Ноль"},
-    {"Credits set to %d", "Crédits fixés à %d", "Credits auf %d gesetzt", "Créditos fijados en %d", "Кредиты: %d"},
+    {"Credits set to %d", "Crédits fixés à %d", "Credits auf %d gesetzt", "Créditos fijados en %d", "Солярисы: %d"},
     {"Exact amount", "Montant exact", "Genauer Betrag", "Cantidad exacta", "Точная сумма"},
     {"Set exactly", "Fixer", "Setzen", "Fijar", "Установить"},
     {"Credits are cash plus stored spice. Setting an exact amount also drops pending (not yet counted) payouts. "
@@ -53,7 +53,7 @@
      "Auszahlungen. Links/Rechts am Regler: Schritte von 100.",
      "Créditos = dinero + especia almacenada. Fijar una cantidad exacta también anula los pagos pendientes (aún "
      "no contados). Izq./Der. en el control: pasos de 100.",
-     "Кредиты = деньги + спайс в хранилищах. Точная сумма также отменяет ещё не начисленные выплаты. "
+     "Солярисы = деньги + пряность в хранилищах. Точная сумма также отменяет ещё не начисленные выплаты. "
      "Влево/вправо на ползунке - шаг 100."},
     // Tech
     {"Tech level: %d", "Niveau tech : %d", "Techstufe: %d", "Nivel tecnológico: %d", "Уровень технологий: %d"},
@@ -132,7 +132,7 @@
  "Ocultar la niebla (solo vista)", "Скрыть туман войны (только вид)"},
 {"Debug markers (starts, worm spawners, blooms)", "Marqueurs de débogage (départs, vers, efflorescences)",
  "Debug-Marker (Startpunkte, Wurm-Spawner, Blüten)", "Marcadores de depuración (inicios, gusanos, floraciones)",
- "Отладочные метки (старты, черви, цветение пряности)"},
+ "Отладочные метки (старты, черви, выбросы пряности)"},
 {"Instant build for this side", "Construction instantanée pour ce camp", "Sofortbau für diese Seite",
      "Construcción instantánea para este bando", "Мгновенная стройка для стороны"},
     {"Instant build on", "Construction instantanée activée", "Sofortbau an", "Construcción instantánea activada", "Мгновенная стройка: вкл"},
