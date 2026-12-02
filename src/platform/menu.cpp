@@ -612,9 +612,8 @@ MenuResult Menu::frame() {
             else if (top != "CREDITS" && top != "SCORE") open(MenuPage::Main);
         }
     }
-    // The modern pages draw their text in the TrueType UI font (Cyrillic, matches the in-game
-    // panel); the original .uil pages (campaign flow, Graphics: Original) keep the bitmap font.
-    Ui::ModernScope modern(ui_, page_ != MenuPage::Original && page_ != MenuPage::Campaign);
+    // Use the TrueType UI font on campaign pages in Enhanced and 3D.
+    Ui::ModernScope modern(ui_, page_ != MenuPage::Original && (page_ != MenuPage::Campaign || settings_.enhanced()));
     const bool modal = !notice_.empty();  // the page below a notice gets no input
     if (modal) ui_.holdInput();
     switch (page_) {
