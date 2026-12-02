@@ -578,7 +578,7 @@ const MissionInfo* Menu::selectedMission() const {
 GameStart Menu::startFor(const MissionInfo& m, int house, int index) const {
     GameStart s;
     s.map = m.map;
-    s.title = house >= kCustomMissionsHouse ? m.name : std::string(kHouseNames[house]) + " - " + m.shortName;
+    s.title = house >= kCustomMissionsHouse ? m.name : std::string(tr(kHouseNames[house])) + " - " + missionLabel(m.shortName);
     s.campaignHouse = house;
     s.missionIndex = index;
     s.briefing = m.briefing;
@@ -1666,9 +1666,9 @@ void Menu::requestInstaller() {
             SDL_Log("File dialog failed: %s", SDL_GetError());
         }
     };
-    static const SDL_DialogFileFilter kFilters[] = {{"Gruntmods installer (*.exe)", "exe"}};
+    folderFilters_[0] = {tr("Gruntmods installer (*.exe)"), "exe"};
     // Android maps filters to MIME types; an .exe's type varies by provider, so no filter there.
-    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : kFilters, kAndroid ? 0 : 1, nullptr, false);
+    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : folderFilters_, kAndroid ? 0 : 1, nullptr, false);
 }
 
 void Menu::requestCd() {
@@ -1690,9 +1690,9 @@ void Menu::requestCd() {
         }
     };
     // A CD image, or SETUP.EXE / AUTORUN.EXE on a mounted CD (its folder is the CD).
-    static const SDL_DialogFileFilter kFilters[] = {{"Dune 2000 CD image (*.iso, *.cue, *.bin)", "iso;cue;bin;img"},
-                                                    {"SETUP.EXE on the CD", "exe"}};
-    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : kFilters, kAndroid ? 0 : 2, nullptr, false);
+    folderFilters_[0] = {tr("Dune 2000 CD image (*.iso, *.cue, *.bin)"), "iso;cue;bin;img"};
+    folderFilters_[1] = {tr("SETUP.EXE on the CD"), "exe"};
+    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : folderFilters_, kAndroid ? 0 : 2, nullptr, false);
 }
 
 void Menu::requestTranslation() {
@@ -1732,8 +1732,8 @@ void Menu::requestPs1Image() {
             SDL_Log("File dialog failed: %s", SDL_GetError());
         }
     };
-    static const SDL_DialogFileFilter kFilters[] = {{"PS1 disc image (*.cue, *.bin)", "cue;bin"}};
-    SDL_ShowOpenFileDialog(cb, this, window_, kFilters, 1, nullptr, false);
+    folderFilters_[0] = {tr("PS1 disc image (*.cue, *.bin)"), "cue;bin"};
+    SDL_ShowOpenFileDialog(cb, this, window_, folderFilters_, 1, nullptr, false);
 }
 
 // iPad: how to get the data in (Files app / Finder file sharing) and one button per usable item

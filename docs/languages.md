@@ -83,12 +83,12 @@ Fargus files. Draft for the owner's review.
 - Written from the English game text only (our loaders over `UI_DATA/Text.UIB`), never from the Fargus text or the
   ru-fixes overlay.
 - Short strings (menus, unit / building / house names, status and mission messages, options, ranks, map and music
-  titles, credits roles) are translated. Names in the credits stay as written.
+  titles, credit roles and copyright notices) are translated. Names in the credits stay as written.
 - Rewrite long prose as our own short Russian summaries (3-6 sentences). Briefings state the situation and the
   goals. Descriptions explain the role of the unit or building. The original campaigns for Atreides, Harkonnen and
   Ordos have both the front-end briefings (`*Text2`) and the in-battle recaps (`IG_*Text2`). The `B_*` descriptions
-  are covered too. The Gruntmods bonus campaign and Survival briefs remain in English. The Westwood Online lobby
-  names (`Lob_14_*`), movie file names (`mve_*`), URLs and mission codes are never translated.
+  are covered too, along with the Gruntmods bonus campaign and Survival briefs. Westwood Online lobby names
+  (`Lob_14_*`), movie file names (`mve_*`), URLs, version markers and mission codes are kept as written.
 - `tools/ru_overlap_check.py FARGUS_TEXT_UIB` is the only code that reads Fargus: it lists our lines that equal a
   Fargus line, are similar to the same key's Fargus value (difflib ratio >= 0.85) or share a run of 4+ words with
   any Fargus line, printing only our side (`--show-fargus` for the owner's own look). Flagged longer lines are
@@ -116,8 +116,8 @@ Fargus text or `text_ru.tsv`.
   `lang::bitmapFontsCyrillic`), never shown as Latin-1 accents. Our own Cyrillic bitmap font is a later step.
 - The classic unit and building cards in the picture-book briefing still use bitmap fonts in Enhanced and 3D.
   With OpenD2K Russian text and no Cyrillic bitmap fonts, these cards display Russian in Latin transliteration.
-- Known gap: some Enhanced screens take names from other files, not Text.UIB (the skirmish map list reads
-  MultiplayerMaps.ini), so they stay English.
+- Skirmish uses the OpenD2K Russian Text.UIB label for maps with their stock name in `MultiplayerMaps.ini`.
+  A different name supplied by the INI keeps its original spelling.
 
 **Packaging.** `tools/release/package_artpack.sh` puts `assets/lang/ru/text_ru.tsv` into the `ru-ai-voices` extra
 (`text_ru.tsv` next to `GAMESFX/`), so the game finds it in `<pref>/Voices/ru-ai`; `audit_artpack.py --kind voices`
@@ -201,8 +201,8 @@ The strings we write ourselves go through `lang::toCodepage(utf8, cp)`:
   the Cyrillic font). Otherwise the English name shows ("French" under the Russian font, which has no ç).
 - **Upper case:** `lang::upper` handles CP1251/CP1252 upper case (for any display upper-casing).
 - **Our own UI words**: the Enhanced UI (menus, in-game panel, tooltips, pause menu, options, cheats incl. the
-  placement hint on the battlefield, community pages) is translated by `render/ui_text.*` (UTF-8, Play font);
-  our rows on the original pages remain English, except the "Language" button ("Язык" in Russian).
+  placement hint on the battlefield, community pages) is translated by `render/ui_text.*` (UTF-8, Play font).
+  Some OpenD2K controls on the Original pages also use these strings with the Cyrillic bitmap fonts.
 
 ## Settings and UI
 `settings.ini`: `language=en|fr|de|es|ru-ps1|ru-pc|ru-ai`, the Advanced overrides
@@ -223,7 +223,7 @@ The strings we write ourselves go through `lang::toCodepage(utf8, cp)`:
   comes from and exits. `D2K_SOUND_LOG=1` logs each sample's file while playing.
 
 ## Gaps
-- Our own rows on the Original (bitmap-font) pages are English in every language.
+- Original pages need Cyrillic bitmap fonts to display Russian OpenD2K controls.
 - Fargus without the text fixes leaves the 96 Gruntmods-only keys in English.
 - OpenD2K's Russian text still uses the Fargus fonts for Cyrillic in Graphics: Original. The mode falls back to
   English when those fonts are unavailable.

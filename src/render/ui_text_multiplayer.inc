@@ -622,3 +622,8 @@
 {"Too pale: your units would wash out.", "Trop pâle : vos unités seraient délavées.", "Zu blass: deine Einheiten verblassen.", "Demasiado pálido: tus unidades se desvanecerían.", "Слишком бледный: юниты выцветут."},
 {"Too grey: pick a colour with more colour in it.", "Trop gris : choisissez une couleur plus vive.", "Zu grau: wähle eine kräftigere Farbe.", "Demasiado gris: elige un color más vivo.", "Слишком серый: выберите цвет поярче."},
 {"Practically the same as another player's colour.", "Pratiquement identique à la couleur d'un autre joueur.", "Praktisch dieselbe Farbe wie bei einem anderen Spieler.", "Prácticamente igual al color de otro jugador.", "Практически не отличается от цвета другого игрока."},
+
+{"%s left the game", nullptr, nullptr, nullptr, "%s покинул игру"},
+{"%s was disconnected", nullptr, nullptr, nullptr, "%s отключён"},
+{"Map / data mismatch: %s or its mission file differs from the host's", nullptr, nullptr, nullptr, "Карта или данные не совпадают: %s или её файл миссии отличается от файла ведущего"},
+{"Could not start the network game: %s", nullptr, nullptr, nullptr, "Не удалось начать сетевую игру: %s"},

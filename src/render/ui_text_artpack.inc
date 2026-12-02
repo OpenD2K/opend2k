@@ -105,3 +105,22 @@
 {"no AI voices: download them in Options > Art pack", "pas de voix IA : à télécharger dans Options > Pack graphique",
  "keine KI-Stimmen: unter Optionen > Grafikpaket herunterladen", "sin voces IA: descárgalas en Opciones > Paquete gráfico",
  "нет ИИ-голосов: скачайте их в «Настройки > Пакет графики»"},
+
+{"Game data:", nullptr, nullptr, nullptr, "Данные игры:"},
+{"found", nullptr, nullptr, nullptr, "есть"},
+{"missing", nullptr, nullptr, nullptr, "нет"},
+{"Cutscenes:", nullptr, nullptr, nullptr, "Ролики:"},
+{"%d cutscene files (.VQA) in the OpenD2K folder", nullptr, nullptr, nullptr, "Файлы роликов (.VQA) в папке OpenD2K: %d"},
+{"Nothing found in the OpenD2K folder yet (checked every few seconds).", nullptr, nullptr, nullptr, "Пока в папке OpenD2K ничего не найдено. Проверка повторяется каждые несколько секунд."},
+{"Use game folder", nullptr, nullptr, nullptr, "Использовать папку игры"},
+{"Unpack", nullptr, nullptr, nullptr, "Распаковать"},
+{"Use PS1 disc image", nullptr, nullptr, nullptr, "Использовать образ диска PS1"},
+{"Get all for 3D", nullptr, nullptr, nullptr, "Скачать всё для 3D"},
+{"downloading...", nullptr, nullptr, nullptr, "Загрузка..."},
+
+{"3D Reimagined extras", nullptr, nullptr, nullptr, "Дополнения для обновлённого 3D"},
+{"Extras for 3D (Reimagined)", nullptr, nullptr, nullptr, "Дополнения для 3D (обновлённый вид)"},
+
+{"The files of \"%s\" lie directly in %s. Create a folder named \"%s\" there and move them into it (the zip contains that folder: extract it with its folder).", nullptr, nullptr, nullptr, "Файлы пакета «%s» лежат прямо в %s. Создайте там папку «%s» и переместите в неё файлы. Эта папка уже есть в архиве: распакуйте её вместе с файлами."},
+{"The folder %s has no %s: the zip was not extracted completely, or into the wrong place.", nullptr, nullptr, nullptr, "В папке %s нет %s: архив распакован не полностью или не туда."},
+{"pack content", nullptr, nullptr, nullptr, "файлов пакета"},
