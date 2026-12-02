@@ -115,7 +115,7 @@
  "Le but de cette mission est de récolter l'épice ; une seconde base la rendrait triviale",
  "Ziel dieser Mission ist das Ernten von Spice; eine zweite Basis würde sie trivial machen",
  "El objetivo de esta misión es recolectar especia; una segunda base la haría trivial",
- "Цель миссии - добыть спайс; вторая база сделала бы её слишком лёгкой"},
+ "Цель миссии - добыть пряность; вторая база сделала бы её слишком лёгкой"},
 {"The player starts without a base", "Le joueur commence sans base", "Der Spieler beginnt ohne Basis", "El jugador empieza sin base",
  "Игрок начинает без базы"},
 {"All eight sides are used by this mission", "Cette mission utilise les huit camps", "Diese Mission nutzt alle acht Seiten",

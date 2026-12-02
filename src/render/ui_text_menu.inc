@@ -87,7 +87,7 @@
  "%d x %d casillas  -  hasta %d jugadores", "%d x %d клеток  -  до %d игроков"},
 {"Your house", "Votre maison", "Ihr Haus", "Tu casa", "Ваш Дом"},
 {"Opponents", "Adversaires", "Gegner", "Rivales", "Противники"},
-{"Starting credits", "Crédits de départ", "Startkapital", "Créditos iniciales", "Стартовые кредиты"},
+{"Starting credits", "Crédits de départ", "Startkapital", "Créditos iniciales", "Начальные солярисы"},
 {"AI difficulty", "Difficulté de l'IA", "KI-Stärke", "Dificultad de la IA", "Сложность ИИ"},
 {"Easy", "Facile", "Leicht", "Fácil", "Легко"},
 {"Normal", "Normal", "Normal", "Normal", "Нормально"},
