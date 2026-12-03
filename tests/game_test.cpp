@@ -8891,6 +8891,10 @@ void testMultiplayerSynthetic() {
         CHECK((w->shroudOf(0, 22, 24) & 0xF) == 1 && w->shroudOf(1, 22, 24) == 0);
         Side& s1 = w->sides()[1];
         for (int i = s1.firstUnit; i != -1; i = s1.nextObject(i)) s1.units[i].selected = true;
+        SaveWriter canonical, snapshot;
+        writeSyncAndSnapshot(*w, canonical, snapshot);
+        CHECK(snapshot.data() == saveWorldState(*w));
+        CHECK(fnv1a64(canonical.data()) == worldSyncHash(*w));
         render::CursorQuery cq;
         cq.side = 1;
         cq.overBattlefield = true;
