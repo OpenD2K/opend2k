@@ -530,14 +530,19 @@ void NetSession::step(game::World& w) {
     // Sync hash.
     const std::uint32_t every = std::max<std::uint32_t>(1, cfg_.start.syncEvery);
     if (executedTick_ % every == 0) {
-        const std::uint64_t h = game::worldSyncHash(w);
+        std::uint64_t h;
+        if ((executedTick_ / every) % 4 == 0) {
+            game::SaveWriter snapshot;
+            game::writeSyncAndSnapshot(w, hashScratch_, snapshot);
+            snapshots_.emplace_back(executedTick_, std::move(snapshot.data()));
+            h = game::fnv1a64(hashScratch_.data());
+        } else {
+            h = game::worldSyncHash(w, hashScratch_);
+        }
         localHashes_[executedTick_] = h;
         hashLog_.emplace_back(executedTick_, h);
         lastSyncTick_ = executedTick_;
         while (localHashes_.size() > 16) localHashes_.erase(localHashes_.begin());
-        // The snapshot (only for the desync report) is as expensive as the hash itself: every 4th check, so the frame
-        // that runs a sync tick does not hitch twice as hard.
-        if ((executedTick_ / every) % 4 == 0) snapshots_.emplace_back(executedTick_, game::saveWorldState(w));
         while (snapshots_.size() > kSnapshots) snapshots_.pop_front();
         for (LinkState& l : links_) {
             if (auto it = l.hashes.find(executedTick_); it != l.hashes.end()) {

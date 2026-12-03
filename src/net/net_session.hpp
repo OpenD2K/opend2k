@@ -264,6 +264,7 @@ private:
     bool newData_ = true;
     std::uint32_t desyncTick_ = 0;
     int checks_ = 0;
+    game::SaveWriter hashScratch_;
     std::uint32_t lastSyncTick_ = 0;
     std::uint32_t executedTick_ = 0;
     mutable std::uint64_t waitSince_ = 0;
