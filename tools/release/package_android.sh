@@ -9,13 +9,11 @@
 # D2K_KEYSTORE_PASS are set (key alias: D2K_KEY_ALIAS, default "opend2k"; key password = store password
 # unless D2K_KEY_PASS). The key is never in the repository (owner-held; docs/android.md "Signing").
 # Without them, or with --debug, the APK is debug-signed (sideloading tests only - not for a release).
+# Set REQUIRE_TERRAIN=1 to reject a package whose terrain materials are missing.
 # The SDL source tree for SDL's Java activity: build-release/sdl3-src (downloaded once, the version and
 # hash of cmake/FetchSDL.cmake), or SDL_SRC=<dir>.
 set -euo pipefail
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$REPO/build-release"
-die() { echo "error: $*" >&2; exit 1; }
-log() { echo; echo "== $*"; }
+source "$(dirname "$0")/common.sh"
 DEBUG=0
 ALLOW_STALE_PREVIEWS=0
 for a in "$@"; do
@@ -25,17 +23,10 @@ for a in "$@"; do
         *) die "unknown option $a" ;;
     esac
 done
-# The shipped Graphics previews (assets/previews, packed into the APK) must be current (common.sh check_previews).
-PY="$REPO/.venv/bin/python"; [ -x "$PY" ] || PY=python3
-if ! "$PY" -I "$REPO/tools/release/check_previews.py"; then
-    [ "$ALLOW_STALE_PREVIEWS" = 1 ] || die "assets/previews is stale: run tools/release/render_previews.sh and commit it (or pass --allow-stale-previews)"
-    echo "warning: packaging with STALE previews (--allow-stale-previews)" >&2
-fi
+check_terrain_assets
+check_previews
 [ -n "${JAVA_HOME:-}" ] || die "set JAVA_HOME to a JDK 17"
 [ -n "${ANDROID_HOME:-}" ] || die "set ANDROID_HOME to the Android SDK"
-VERSION="$(sed -n 's/^project(d2k VERSION \([0-9.]*\).*/\1/p' "$REPO/CMakeLists.txt")"
-[ -n "$VERSION" ] || die "version not found in CMakeLists.txt"
-mkdir -p "$OUT"
 
 log "SDL source (Java activity + native)"
 SDL_VER="$(sed -n 's/^set(D2K_SDL_VERSION "\(.*\)")/\1/p' "$REPO/cmake/FetchSDL.cmake")"

@@ -10,6 +10,7 @@
 #include "render3d/terrain.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -145,7 +146,17 @@ float valueNoise(float x, float y, int salt) {
 // file has another size). Empty on failure.
 std::vector<std::uint8_t> loadImage(const fs::path& p, int channels, int size) {
     int w = 0, h = 0, n = 0;
+#if defined(__ANDROID__)
+    size_t len = 0;
+    void* bytes = SDL_LoadFile(p.string().c_str(), &len);
+    if (!bytes) return {};
+    stbi_uc* px = len <= INT_MAX
+                      ? stbi_load_from_memory(static_cast<const stbi_uc*>(bytes), int(len), &w, &h, &n, channels)
+                      : nullptr;
+    SDL_free(bytes);
+#else
     stbi_uc* px = stbi_load(p.string().c_str(), &w, &h, &n, channels);
+#endif
     if (!px) return {};
     std::vector<std::uint8_t> out(std::size_t(size) * size * channels);
     for (int y = 0; y < size; ++y)
@@ -198,6 +209,13 @@ std::vector<float> DesignedTerrain::tileMeans(const render::TileAtlas* atlas) {
 }
 
 std::string DesignedTerrain::assetsDir() {
+#if defined(__ANDROID__)
+    // SDL resolves relative paths against the APK's assets/ as well as the filesystem.
+    if (SDL_IOStream* io = SDL_IOFromFile("terrain/materials/sand/albedo.jpg", "rb")) {
+        SDL_CloseIO(io);
+        return "terrain";
+    }
+#endif
     auto ok = [](const fs::path& p) {
         std::error_code ec;
         return fs::is_regular_file(p / "materials" / "sand" / "albedo.jpg", ec);
