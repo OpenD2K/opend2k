@@ -246,6 +246,23 @@ struct Json {
 bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Model3D& out, std::string& err) {
     out = formats::Model3D{};
     cgltf_options opt{};
+#if defined(__ANDROID__)
+    // Use SDL for both the model file and any external buffers so APK assets can be read.
+    opt.file.read = [](const cgltf_memory_options*, const cgltf_file_options*, const char* filename,
+                       cgltf_size* size, void** dest) {
+        size_t len = 0;
+        void* bytes = SDL_LoadFile(filename, &len);
+        if (!bytes) return cgltf_result_file_not_found;
+        if (*size > len) {
+            SDL_free(bytes);
+            return cgltf_result_io_error;
+        }
+        *size = len;
+        *dest = bytes;
+        return cgltf_result_success;
+    };
+    opt.file.release = [](const cgltf_memory_options*, const cgltf_file_options*, void* data) { SDL_free(data); };
+#endif
     cgltf_data* data = nullptr;
     if (cgltf_parse_file(&opt, path.c_str(), &data) != cgltf_result_success) {
         err = "cannot parse " + path;

@@ -56,6 +56,7 @@ android {
         java.srcDirs = [sdlJava, 'src/main/java']  // SDL's activity + ours (org.opend2k.HttpBridge)
         // APK assets: previews/ = the repository's assets/previews (the pre-rendered Graphics / welcome page
         // previews; the game opens "previews/index.json" through SDL_IOFromFile, platform/preset_previews.cpp).
+        // terrain/ = the repository's assets/terrain (3D terrain textures and models loaded through SDL's file API).
         assets.srcDirs = [new File(buildDir, 'd2k-assets')]
     }
     externalNativeBuild {
@@ -69,8 +70,12 @@ android {
     }
 }
 
-def copyD2kAssets = tasks.register('copyD2kAssets', Copy) {
-    from rootProject.file('../assets/previews')
-    into new File(buildDir, 'd2k-assets/previews')
+def copyD2kAssets = tasks.register('copyD2kAssets', Sync) {
+    from(rootProject.file('../assets/previews')) { into 'previews' }
+    from(rootProject.file('../assets/terrain')) {
+        into 'terrain'
+        exclude '.gitignore'
+    }
+    into new File(buildDir, 'd2k-assets')
 }
 preBuild.dependsOn copyD2kAssets
