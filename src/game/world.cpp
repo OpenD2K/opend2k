@@ -818,6 +818,10 @@ bool World::unitAdjustState(Unit& u, UnitState ns) {
     if (s != 10) u.routeMode = 0;
     u.routeRetryDelay = 0;
     const int cur = static_cast<int>(u.state);
+    if (u.mm.flags & ModernMotion::kReturnToPost) {
+        u.mm.flags &= ~ModernMotion::kReturnToPost;
+        u.mm.goalTileX = -1;
+    }
     if (cur == s) return true;
     if (cur == 17) return false;
     if ((cur == 31 || cur == 23 || cur == 30) && s != 17) return false;
@@ -977,6 +981,18 @@ bool World::updateUnit(Unit& u) {
             if (!deathHandFlight(u)) unitAdjustState(u, UnitState::Dead);
         } else if (!(u.flags & kFlying)) {
             if (moveUnit(u)) break;
+            if ((u.mm.flags & ModernMotion::kReturnToPost) &&
+                (u.blockFromX != u.rememberX || u.blockFromY != u.rememberY)) {
+                // Require a quiet interval between vehicles, including a tank
+                // that has momentarily stopped on the original parking space.
+                if (!modernPostClear(u)) u.mm.stall = 0;
+                else if (++u.mm.stall >= 24) {
+                    u.mm.flags &= ~ModernMotion::kReturnToPost;
+                    u.targetX = u.rememberX;
+                    u.targetY = u.rememberY;
+                }
+                break;
+            }
             // Arrived (re/notes/movement.md §1.4).
             const UnitState old = u.oldState;
             if (old != UnitState::None && old != UnitState::Moving && old != UnitState::AwaitingAirlift)

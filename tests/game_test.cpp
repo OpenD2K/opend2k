@@ -6897,6 +6897,47 @@ void testModernDockPocket() {
     CHECK(aField && bDocked);
 }
 
+void testModernParkedConvoy() {
+    Fixture fx;
+    for (bool stopAtBay : {false, true}) {
+        auto w = fx.world(24, 12);
+        w->setModernMovement(true);
+        for (int y = 0; y < 12; ++y)
+            for (int x = 0; x < 24; ++x)
+                if (y != 6 && !(x == 10 && y == 5)) w->cell(x, y).flags |= cell_flags::kBuilding;
+        const int guard = w->addUnit(0, kTrike, 10, 6, 10, 6);
+        Unit& car = w->sides()[0].units[guard];
+        car.selected = true;
+        CHECK(w->orderGuardSelected(0));
+        int tanks[3];
+        for (int i = 0; i < 3; ++i) {
+            tanks[i] = w->addUnit(0, kTank, 8 - 2 * i, 6, 8 - 2 * i, 6);
+            w->orderMove(0, tanks[i], 20 - 2 * i, 6);
+        }
+        bool usedBay = false, returnedEarly = false;
+        std::unique_ptr<World> resumed;
+        for (int tick = 0; tick < 1400; ++tick) {
+            w->tick();
+            if (resumed) resumed->tick();
+            if (!usedBay && car.blockFromY == 5 && car.mm.speed == 0) {
+                usedBay = true;
+                if (stopAtBay) w->orderStop(0, guard);
+                else {
+                    resumed = fx.world(24, 12);
+                    loadWorldState(*resumed, saveWorldState(*w));
+                }
+            }
+            if (usedBay && car.blockFromY == 6 && w->sides()[0].units[tanks[2]].blockFromX <= 10)
+                returnedEarly = true;
+        }
+        CHECK(usedBay && !returnedEarly);
+        for (int i = 0; i < 3; ++i) CHECK(w->sides()[0].units[tanks[i]].blockFromX == 20 - 2 * i);
+        CHECK(car.blockFromX == 10 && car.blockFromY == (stopAtBay ? 5 : 6));
+        if (!stopAtBay) CHECK(car.state == UnitState::Guarding);
+        if (resumed) CHECK(worldSyncHash(*resumed) == worldSyncHash(*w));
+    }
+}
+
 // Owner report 2026-11-25 (item 4): "units walking through a base keep going towards the unit in
 // their way instead of trying another path". A line of busy tanks (firing at a tile, so nobody asks
 // them to move) across the way with a gap 5 tiles off the straight line: the tank should plan through
@@ -11937,6 +11978,7 @@ int main() {
         testHarvesterAirlift();
         testModernLeaveBuildingCell();
         testModernDockPocket();
+        testModernParkedConvoy();
         testModernRoundStandingUnits();
         testModernGroupAttack();
         testModernAttackWhileMoving();
@@ -11962,6 +12004,7 @@ int main() {
     testHarvesterAirlift();
     testModernLeaveBuildingCell();
     testModernDockPocket();
+    testModernParkedConvoy();
     testModernRoundStandingUnits();
     testModernGroupAttack();
     testModernAttackWhileMoving();
