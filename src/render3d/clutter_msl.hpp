@@ -11,13 +11,14 @@
 //   faded at the map edge and hazed as the terrain. Two-sided (thin blades, plates).
 
 #include "render3d/lights_msl.hpp"
+#include "join.hpp"
 
 namespace d2k::render3d::msl {
 
-inline constexpr const char* kClutter = R"MSL(
+inline constexpr auto kClutterBuf = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR(R"MSL(
 
 struct VIn {
     float3 pos [[attribute(0)]];
@@ -132,6 +133,8 @@ fragment float4 clutter_fs(VOut in [[stage_in]], bool front [[front_facing]], co
     rgb = mix(rgb, u.fogColor.rgb, f) * (1.0 - s);
     return float4(rgb, 1.0);
 }
-)MSL";
+)MSL"));
+
+inline constexpr const char* kClutter = kClutterBuf.data();
 
 }  // namespace d2k::render3d::msl

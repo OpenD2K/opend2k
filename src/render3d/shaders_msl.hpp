@@ -9,13 +9,14 @@
 // time); render3d/shader_blobs.* picks the format per device. Change both files together.
 
 #include "render3d/lights_msl.hpp"
+#include "join.hpp"
 
 namespace d2k::render3d::msl {
 
-inline constexpr const char* kTerrain = R"MSL(
+inline constexpr auto kTerrainBuffer = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
 
 struct VIn {
     float3 pos [[attribute(0)]];
@@ -96,12 +97,14 @@ fragment float4 terrain_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], c
     rgb = mix(rgb, u.fogColor.rgb, f) * (1.0 - s);
     return float4(rgb, 1.0);
 }
-)MSL";
+)MSL"));
 
-inline constexpr const char* kSprite = R"MSL(
+inline constexpr const char* kTerrain = kTerrainBuffer.data();
+
+inline constexpr auto kSpriteBuffer = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
 
 struct VIn {
     float3 pos [[attribute(0)]];     // corner, world
@@ -218,8 +221,9 @@ fragment float4 sprite_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], co
     }
     return c;
 }
-)MSL";
+)MSL"));
 
+inline constexpr const char* kSprite = kSpriteBuffer.data();
 
 // HDR tone map (render/hdr.*; docs/enhanced-graphics.md "Quality"): a custom fragment shader of
 // SDL's GPU renderer (SDL_GPURenderState) - the vertex stage is SDL's own (colour at location 0,

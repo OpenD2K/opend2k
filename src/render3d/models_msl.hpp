@@ -7,13 +7,14 @@
 // Both vertex shaders skin animated models from the joint palette (storage buffer 0 = [[buffer(1)]]).
 
 #include "render3d/lights_msl.hpp"
+#include "join.hpp"
 
 namespace d2k::render3d::msl {
 
-inline constexpr const char* kModel = R"MSL(
+inline constexpr auto kModelBuffer = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
 
 struct VIn {
     float3 pos [[attribute(0)]];
@@ -170,7 +171,7 @@ void driveGear(thread float3& p, thread float3& n, float4 a, float4 t, float4 dr
     n.yz = float2(c * n.y - s * n.z, s * n.y + c * n.z);
 }
 
-)MSL" R"MSL(vertex VOut model_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]], const device float4* pal [[buffer(1)]]) {
+)MSL"), FIXSTR(R"MSL(vertex VOut model_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]], const device float4* pal [[buffer(1)]]) {
     VOut o;
     o.pbr = float4(in.pbr, 0.0, 0.0);
     if (u.skin.w > 0.5) {  // Assemble: the parts move (pbr.z = cut edge, pbr.w = seam glow for the fragment shaders)
@@ -368,6 +369,8 @@ fragment float4 shadow_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]],
                           sampler texSamp [[sampler(0)]], sampler shroudSamp [[sampler(1)]]) {
     return float4(0.0, 0.0, 0.0, u.map.z);
 }
-)MSL";
+)MSL"));
+
+inline constexpr const char* kModel = kModelBuffer.data();
 
 }  // namespace d2k::render3d::msl

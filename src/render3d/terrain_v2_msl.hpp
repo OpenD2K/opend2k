@@ -13,13 +13,14 @@
 // rock_vs / rock_fs: instanced rock-scan meshes along the cliffs (textured, colour-locked).
 
 #include "render3d/lights_msl.hpp"
+#include "join.hpp"
 
 namespace d2k::render3d::msl {
 
-inline constexpr const char* kTerrain2 = R"MSL(
+inline constexpr auto kTerrain2Buffer = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL") , FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
 
 struct VOut {
     float4 pos [[position]];
@@ -188,7 +189,7 @@ float3 concreteSlab(float2 p, float3 base, thread float3& nrm, float4 look0, flo
     const float stain = smoothstep(0.6, 0.85, vnoise(p / 6.0 + h1 * 37.0) * 0.75 + vnoise(p / 2.2) * 0.25) *
                         step(h4, 0.12 + 0.25 * weather);
     col = mix(col, col * float3(0.5, 0.48, 0.46), stain * 0.5);
-)MSL" R"MSL(    const float2 cq2 = 0.5 - q;  // corner chips
+)MSL"), FIXSTR(R"MSL(    const float2 cq2 = 0.5 - q;  // corner chips
     const float chip = step(cq2.x + cq2.y, 0.05 + 0.05 * weather * vnoise(p / 1.5 + h3 * 11.0)) * step(0.5, h2 + 0.3 * weather);
     // Sand: in the seams and grooves, drifting onto the slab edges in patches.
     const float drift = look1.w * smoothstep(0.3, 0.78, vnoise(p / 7.0 + 3.1) * 0.7 + vnoise(p / 2.0) * 0.3);
@@ -315,12 +316,14 @@ fragment float4 terrain2_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     rgb = mix(rgb, u.fogColor.rgb, f) * (1.0 - s);
     return float4(rgb, 1.0);
 }
-)MSL";
+)MSL"));
 
-inline constexpr const char* kRock = R"MSL(
+inline constexpr const char* kTerrain2 = kTerrain2Buffer.data();
+
+inline constexpr auto kRockBuffer = join(FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
 
 struct VIn {
     float3 pos [[attribute(0)]];
@@ -419,7 +422,9 @@ fragment float4 rock_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], cons
     rgb = mix(rgb, u.fogColor.rgb, f) * (1.0 - s);
     return float4(rgb, 1.0);
 }
-)MSL";
+)MSL"));
+
+inline constexpr const char* kRock = kRockBuffer.data();
 
 // Depth-only pass of the sun shadow map (terrain, rocks, models): no colour output.
 inline constexpr const char* kDepth = R"MSL(
