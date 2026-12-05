@@ -1,4 +1,5 @@
 #include "render/sprites.hpp"
+#include "render/tex_upload.hpp"
 
 #include "render/art_pack.hpp"
 #include "render/frame_probe.hpp"
@@ -148,7 +149,13 @@ void SpriteCache::upload(Sprite& s, std::vector<formats::Rgba>& px, std::vector<
     auto make = [&](const std::vector<formats::Rgba>& data, int w, int h, SDL_BlendMode blend) -> SDL_Texture* {
         SDL_Texture* t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
         if (!t) return nullptr;
-        SDL_UpdateTexture(t, nullptr, data.data(), w * 4);
+        if (!uploadTexture(t, data.data(), w, h)) {  // (checked: an ignored failure left an empty, transparent sprite)
+            ++failedTextures_;
+            if (failedTextures_ <= 30 || failedTextures_ % 200 == 0)
+                SDL_Log("Sprite texture upload failed: %dx%d: %s (%llu failed so far)", w, h, SDL_GetError(), (unsigned long long)failedTextures_);
+            SDL_DestroyTexture(t);
+            return nullptr;
+        }
         SDL_SetTextureBlendMode(t, blend);
         SDL_SetTextureScaleMode(t, mode);
         return t;
@@ -413,10 +420,26 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
             s.frame = &hd;
         }
         const SDL_ScaleMode mode = p.linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+        const char* layerName = "colour";
+        int levelNo = 0;
         auto make = [&](const std::vector<formats::Rgba>& data, int w, int h, SDL_BlendMode blend) -> SDL_Texture* {
             SDL_Texture* t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
-            if (!t) return nullptr;
-            SDL_UpdateTexture(t, nullptr, data.data(), w * 4);
+            if (!t) {  // (logged: the first 30, then every 200th - a D3D11 report of missing large buildings had no error at all)
+                ++failedTextures_;
+                if (failedTextures_ <= 30 || failedTextures_ % 200 == 0)
+                    SDL_Log("Sprite texture failed: frame %d, level %d, %dx%d, layer %s: %s (%llu failed so far, cache %.0f MB)", frameIndex,
+                            levelNo, w, h, layerName, SDL_GetError(), (unsigned long long)failedTextures_, double(bytes_) / (1 << 20));
+                return nullptr;
+            }
+            if (!uploadTexture(t, data.data(), w, h)) {  // (checked, retried in bands; a failed level falls back to the next smaller one)
+                ++failedTextures_;
+                if (failedTextures_ <= 30 || failedTextures_ % 200 == 0)
+                    SDL_Log("Sprite texture upload failed: frame %d, level %d, %dx%d, layer %s: %s (%llu failed so far, cache %.0f MB)",
+                            frameIndex, levelNo, w, h, layerName, SDL_GetError(), (unsigned long long)failedTextures_,
+                            double(bytes_) / (1 << 20));
+                SDL_DestroyTexture(t);
+                return nullptr;
+            }
             SDL_SetTextureBlendMode(t, blend);
             SDL_SetTextureScaleMode(t, mode);
             return t;
@@ -424,10 +447,18 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
         for (const Prepared::Lvl& lv : p.levels) {
             Sprite::Level l;
             l.scale = lv.scale;
+            layerName = "colour";
             l.texture = make(lv.px, lv.w, lv.h, SDL_BLENDMODE_BLEND);
+            if (!l.texture) {  // this level could not be made (too big for the device / out of memory): the next smaller one serves
+                ++levelNo;
+                continue;
+            }
+            layerName = "shadow";
             if (!lv.shadow.empty()) l.shadow = make(lv.shadow, lv.w, lv.h, SDL_BLENDMODE_MOD);
+            layerName = "glow";
             if (!lv.glow.empty()) l.glow = make(lv.glow, lv.w, lv.h, SDL_BLENDMODE_ADD);
             s.levels.push_back(l);
+            ++levelNo;
         }
         if (!s.levels.empty()) {
             s.texture = s.levels.front().texture;
@@ -545,6 +576,17 @@ void SpriteCache::evict() {
 
 void SpriteCache::pump(double budgetMs) {
     ++frame_;
+    {  // opend2k.log: the cache total about every minute of play (D3D11 missing-sprites reports: is the VRAM / budget the limit?)
+        const Uint64 now = SDL_GetTicksNS();
+        if (lastLogNs_ == 0) lastLogNs_ = now;
+        if (now - lastLogNs_ >= 60ull * 1000000000ull && !cache_.empty()) {
+            lastLogNs_ = now;
+            SDL_Log("sprite cache: %zu sprites, %.0f MB of textures (peak %.0f MB, budget %s, %llu evicted, %llu textures failed)", cache_.size(),
+                    double(bytes_) / (1 << 20), double(peakBytes_) / (1 << 20),
+                    budget_ ? (std::to_string(budget_ >> 20) + " MB").c_str() : "none", (unsigned long long)evicted_,
+                    (unsigned long long)failedTextures_);
+        }
+    }
     if (budget_ && bytes_ > budget_) {
         FrameProbe::Scope probe("spriteEvict");
         evict();

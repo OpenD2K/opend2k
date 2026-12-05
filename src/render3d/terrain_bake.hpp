@@ -81,6 +81,7 @@ public:
     // Every frame before the map is drawn: builds for a new world / atlas (tile means = the colour
     // lock), re-bakes the chunks whose cells changed. False while nothing can be drawn.
     bool update(const game::World& w, const render::TileAtlas* atlas);
+    void forgetWorld() { world_ = nullptr; }  // a new World (Restart mission): full build at the next update
     bool drawTerrain(SDL_Renderer* r, const render::Camera& cam, int viewW, int viewH) override;
     bool cellSource(int cx, int cy, float zoom, SDL_Texture*& tex, SDL_FRect& src) const override;
 

@@ -753,6 +753,11 @@ void World::updateDeliveries(Side& s) {
     const auto& T = rules_.templates->bin;
     for (int i = 0; i < 10; ++i) {
         Delivery& d = s.deliveries[i];
+        // Not original ("Starport: retry blocked deliveries", PR #44 by morfidon): older saves can have an
+        // order marked started even though no frigate could spawn.
+        if (starportRetry_ && d.active && d.type == 2 && d.started && s.primaryBuilding[7] != kNoIndex &&
+            !s.unitsExistPerType[static_cast<std::uint8_t>(T.groupIds[group_ids::kFrigate])])
+            d.started = false;
         if (isHuman(s.id) && d.type == 2 && d.active && !d.started) frigateSpeech(s, d);
         if (!d.active || d.started || gameTicks_ < d.time) continue;
         d.started = true;
@@ -792,7 +797,13 @@ void World::updateDeliveries(Side& s) {
             ey = sy;
             const int fdir = carryallEntryPoint(ex, ey, 0);
             idx = addUnit(s.id, frigate, ex & 0xff, ey & 0xff, ex & 0xff, ey & 0xff, 0, 0);
-            if (idx < 0) continue;  // (no return here, unlike the carryall)
+            if (idx < 0) {
+                if (starportRetry_) {  // not original: try again soon (the original leaves the order started)
+                    d.started = false;
+                    d.time = gameTicks_ + 64;
+                }
+                continue;  // (no return here, unlike the carryall)
+            }
             Unit& c = s.units[idx];
             --s.unitsBuilt;
             --s.unitsBuiltPerType[c.type];
@@ -828,19 +839,49 @@ bool World::carryallDrop(Unit& c) {
     const int type = d.type;
     const std::uint32_t period = type != 2 ? 4 : 8;
     if (gameTicks_ % period != 0) return true;
-    const int x = c.blockToX & 0xff, y = c.blockToY & 0xff;
+    int x = c.blockToX & 0xff, y = c.blockToY & 0xff;
     const std::uint32_t f = inBounds(x, y) ? cell(x, y).flags : 0;
-    if (((f & kOccupied) && type == 1) || ((f & kAnyUnit) && type == 2)) {
-        c.lastFired = static_cast<std::uint8_t>(c.lastFired + 1);
-        if (c.lastFired > 0x28 && d.type == 1) {
-            unitAdjustState(c, UnitState::FlyingUp);  // try again after climbing
+    if (starportRetry_) {
+        // Not original ("Starport: retry blocked deliveries", PR #44 by morfidon): a frigate keeps the paid
+        // cargo aboard and retries while the pad is blocked or the unit pool is full.
+        if ((f & kOccupied) && type == 1) {
+            c.lastFired = static_cast<std::uint8_t>(c.lastFired + 1);
+            if (c.lastFired > 0x28) {
+                unitAdjustState(c, UnitState::FlyingUp);  // try again after climbing
+                return true;
+            }
             return true;
         }
-        if (c.lastFired < 0x51) return true;
-        d.active = false;
-        return false;
+        int k0 = 0;
+        while (k0 < 39 && d.units[k0] == 0xfe) ++k0;
+        if (d.units[k0] == 0xff) {
+            d.active = false;
+            return false;
+        }
+        if (type == 2 && (f & kAnyUnit)) {
+            // Give the previous unit time to drive off, then unload beside the port.
+            if (c.lastFired == 0xff) c.lastFired = 0;
+            if (c.lastFired < 0x50) {
+                ++c.lastFired;
+                return true;
+            }
+            if (!nearestFreeTile(x, y, 2)) return true;
+        } else {
+            c.lastFired = 0;
+        }
+    } else {
+        if (((f & kOccupied) && type == 1) || ((f & kAnyUnit) && type == 2)) {
+            c.lastFired = static_cast<std::uint8_t>(c.lastFired + 1);
+            if (c.lastFired > 0x28 && d.type == 1) {
+                unitAdjustState(c, UnitState::FlyingUp);  // try again after climbing
+                return true;
+            }
+            if (c.lastFired < 0x51) return true;
+            d.active = false;
+            return false;
+        }
+        c.lastFired = 0;
     }
-    c.lastFired = 0;
     int k = 0;
     while (k < 39 && d.units[k] == 0xfe) ++k;
     if (d.units[k] == 0xff) {
@@ -850,7 +891,12 @@ bool World::carryallDrop(Unit& c) {
     // Easy difficulty: every second unit of an enemy delivery is skipped.
     if (!(difficulty == 0 && (k & 1) && hostileToHuman(c.side))) {
         int lx = x, ly = y;
+        if (starportRetry_ && type == 2 && gameTicks_ < d.time) return true;
         const int idx = addUnit(c.side, d.units[k], x, y, x, y, 0, 0);
+        if (starportRetry_ && idx < 0 && type == 2) {
+            d.time = gameTicks_ + 64;  // retry the same cargo item after a slot becomes available
+            return true;
+        }
         if (idx >= 0) {
             Unit& v = s.units[idx];
             v.facing = c.facing;

@@ -546,22 +546,61 @@ def preview_material(png_dir):
 # Simplified version
 
 
-def export_lod(root, path, ratio):
-    """KEY_lod1.glb: every mesh under root decimated (collapse, ratio), same nodes / UVs / material."""
-    objs = V2.meshes_under(root)
-    mods = []
+LOD_SHARP_DEG = 32.0                     # finish_node's (combat_tank_v3): edges sharper than this stay sharp
+
+
+def _lod_sharp_group():
+    """Geometry nodes: every edge sharper than LOD_SHARP_DEG marked sharp, every other one smooth."""
+    g = bpy.data.node_groups.get("lod_sharp_by_angle")
+    if g:
+        return g
+    g = bpy.data.node_groups.new("lod_sharp_by_angle", "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    n = g.nodes
+    gi, go = n.new("NodeGroupInput"), n.new("NodeGroupOutput")
+    ea = n.new("GeometryNodeInputMeshEdgeAngle")
+    cmp = n.new("FunctionNodeCompare")
+    cmp.data_type = "FLOAT"
+    cmp.operation = "LESS_EQUAL"
+    cmp.inputs[1].default_value = math.radians(LOD_SHARP_DEG)
+    ss = n.new("GeometryNodeSetShadeSmooth")
+    ss.domain = "EDGE"
+    g.links.new(gi.outputs[0], ss.inputs["Geometry"])
+    g.links.new(ea.outputs["Unsigned Angle"], cmp.inputs[0])
+    g.links.new(cmp.outputs[0], ss.inputs["Shade Smooth"])
+    g.links.new(ss.outputs[0], go.inputs[0])
+    return g
+
+
+def export_lod(root, path, ratio, whole=0):
+    """KEY_lod1.glb: every mesh under root decimated (collapse, ratio), same nodes / UVs / material; a node with fewer
+    than `whole` triangles keeps its full mesh.
+
+    The shading normals are made anew on the collapsed meshes. The full meshes carry custom normals (finish_node's
+    weighted normals, applied) and sharp edges that are flags, not splits: the collapse drags both onto faces they
+    were not made for - in the simplified models exported before 2026-12-04 a fifth to a half of the surface was
+    shaded 30 deg or more off the full model (tools/models/wind_trap_check/lod_normals_check.py). So after the
+    Decimate modifier every edge is marked sharp by its angle again (LOD_SHARP_DEG, a geometry nodes modifier) and a
+    Weighted Normal modifier (keep sharp, weight 60: finish_node's) makes the normals anew; the exporter applies the
+    three on the way out. Positions and UVs are the collapse's, as before."""
+    objs = [o for o in V2.meshes_under(root) if not whole or V2.tri_count([o]) >= whole]
     for o in objs:
         m = o.modifiers.new("lod", "DECIMATE")
         m.decimate_type = "COLLAPSE"
         m.ratio = ratio
         m.use_collapse_triangulate = True
-        mods.append((o, m))
+        o.modifiers.new("lod_sharp", "NODES").node_group = _lod_sharp_group()
+        m = o.modifiers.new("lod_wn", "WEIGHTED_NORMAL")
+        m.keep_sharp = True
+        m.weight = 60
     bpy.context.view_layer.update()
     deps = bpy.context.evaluated_depsgraph_get()
-    tris = sum(sum(len(p.vertices) - 2 for p in o.evaluated_get(deps).data.polygons) for o in objs)
+    tris = sum(sum(len(p.vertices) - 2 for p in o.evaluated_get(deps).data.polygons) for o in V2.meshes_under(root))
     V3.export_glb(root, path)
-    for o, m in mods:
-        o.modifiers.remove(m)
+    for o in objs:
+        for name in ("lod", "lod_sharp", "lod_wn"):
+            o.modifiers.remove(o.modifiers[name])
     log(f"exported {path} ({os.path.getsize(path) // 1024} KB, {tris} triangles)")
     return tris
 

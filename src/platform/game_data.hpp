@@ -60,6 +60,14 @@ struct GameStart {
     // the game starts (App::startGame resolves it), 0 Original, 1 Modern. Saved (SaveMeta).
     int movement = -1;
     bool modernMovement() const { return movement == 1; }
+    // "Starport: retry blocked deliveries" / "Build on the top row of the map" (not original): -1 = from Settings
+    // when the game starts (App::startGame), 0 off, 1 on. Saved (SaveMeta).
+    int starportRetryRule = -1, buildTopRowRule = -1;
+    bool starportRetry() const { return starportRetryRule == 1; }
+    bool buildTopRow() const { return buildTopRowRule == 1; }
+    // "AI: Modern" (not original, game/ai_modern.cpp): -1 = from Settings when the game starts, 0 off, 1 on. Saved.
+    int modernAiRule = -1;
+    bool modernAi() const { return modernAiRule == 1; }
     // Multiplayer (docs/multiplayer.md): the game start every peer builds from - players, sides,
     // and the host's lobby rules. Set: the skirmish runs with several human sides and every
     // rule that changes the simulation comes from here, never from this machine's settings.

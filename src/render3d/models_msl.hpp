@@ -7,13 +7,14 @@
 // Both vertex shaders skin animated models from the joint palette (storage buffer 0 = [[buffer(1)]]).
 
 #include "render3d/lights_msl.hpp"
+#include "join.hpp"
 
 namespace d2k::render3d::msl {
 
-inline constexpr const char* kModel = R"MSL(
+inline constexpr auto kModelBuffer = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-)MSL" D2K_MSL_POINT_LIGHTS R"MSL(
+)MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
 
 struct VIn {
     float3 pos [[attribute(0)]];
@@ -170,7 +171,7 @@ void driveGear(thread float3& p, thread float3& n, float4 a, float4 t, float4 dr
     n.yz = float2(c * n.y - s * n.z, s * n.y + c * n.z);
 }
 
-)MSL" R"MSL(vertex VOut model_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]], const device float4* pal [[buffer(1)]]) {
+)MSL"), FIXSTR(R"MSL(vertex VOut model_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]], const device float4* pal [[buffer(1)]]) {
     VOut o;
     o.pbr = float4(in.pbr, 0.0, 0.0);
     if (u.skin.w > 0.5) {  // Assemble: the parts move (pbr.z = cut edge, pbr.w = seam glow for the fragment shaders)
@@ -244,6 +245,7 @@ struct FU {
     float4 gplane;    // the model's ground plane: xyz normal, w = dot(normal, a point on it) (Realistic grade: sand dust)
     float4 dust;      // sand dust (docs/3d-mode.md "Realistic grade"): x = 1 / the foot band's height (px; 0 = none), y = share;
                       // zw: vehicle wrecks (lights_msl.hpp wreckChar; 0, 0 = a live model)
+    float4 ps1amb;    // PS1 disc models: rgb = the house ambient (GTE back colour / 4096), w = 1 on (0 = the scene's ambient)
 };
 // A building's part above one of its walkable cells (higher than its floor)?
 bool walkPart(float3 wpos, float4 walk) {
@@ -319,9 +321,10 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
         const float dk = sandDustK(pl, in.uv * 61.0, n.y, dot(u.gplane.xyz, in.wpos) - u.gplane.w, u.dust) *
                          (1.0 - 0.5 * saturate(in.params.x));
         if (dk > 0.0) c.rgb = mix(c.rgb, pl.dustColor.rgb, dk);
-        float ndl = max(dot(n, u.sunDir.xyz), 0.0);
+        float vis = 1.0;  // the sun shadow map (1 = sunlit)
         if (u.shadow.x > 0.5)
-            ndl *= mix(u.shadow.z, 1.0, shadowPCF(shadowMap, shadowSamp, (u.lightVP * float4(in.wpos, 1.0)).xyz, u.shadow));
+            vis = mix(u.shadow.z, 1.0, shadowPCF(shadowMap, shadowSamp, (u.lightVP * float4(in.wpos, 1.0)).xyz, u.shadow));
+        const float ndl = max(dot(n, u.sunDir.xyz), 0.0) * vis;
         const float3 base = c.rgb;
         c.rgb = satur(pl, c.rgb);  // the time of day's saturation (night: towards grey) before the light
         if (in.pbr.x > 0.0) {
@@ -331,6 +334,16 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
             const float3 fillDir = normalize(float3(-u.sunDir.x, 0.25, -u.sunDir.z));
             const float amb = u.light.x * (0.72 + 0.18 * n.y) + u.light.x * 0.4 * max(dot(n, fillDir), 0.0);
             c.rgb *= sunAmb(pl, amb * sao.x, u.light.y * ndl * sao.y) * u.light.z * (1.0 - 0.2 * in.pbr.y);
+        } else if (u.ps1amb.w > 0.5) {
+            // PS1 disc models, lit as DUNE.EXE lights them (re/notes/ps1-house-colour.md): the house colour is the
+            // ambient (GTE back colour, ps1amb.rgb = BK / 4096) plus a white flat light of 207/255 from up / south /
+            // west (the PS1 camera's side, so the faces it shows are lit), at most x2 (the GPU's texel x colour /
+            // 128). Scaled by 1.35 (between 1, where the lit faces looked dull next to our brighter terrain, and
+            // 1 / 0.594 = flat ground under the PS1's default light as our flat ground, which washed the lit faces
+            // out), then tinted by our time of day's flat-ground light; our sun's shadows dim the flat light.
+            const float3 lp = float3(-0.57735, 0.57735, 0.57735);
+            const float3 lit = min(u.ps1amb.rgb * sao.x + 0.812 * max(dot(n, lp), 0.0) * vis * sao.y, 2.0) * 1.35;
+            c.rgb *= lit * sunAmb(pl, u.light.x, u.light.y * max(u.sunDir.y, 0.0)) * u.light.z;
         } else {
             c.rgb *= sunAmb(pl, u.light.x * sao.x, u.light.y * ndl * sao.y) * u.light.z;
         }
@@ -368,6 +381,8 @@ fragment float4 shadow_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]],
                           sampler texSamp [[sampler(0)]], sampler shroudSamp [[sampler(1)]]) {
     return float4(0.0, 0.0, 0.0, u.map.z);
 }
-)MSL";
+)MSL"));
+
+inline constexpr const char* kModel = kModelBuffer.data();
 
 }  // namespace d2k::render3d::msl

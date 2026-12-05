@@ -46,12 +46,14 @@ void ControlGroups::assign(game::World& w, int side, int grp) {
     }
 }
 
-void ControlGroups::select(game::World& w, int side, int grp) const {
+void ControlGroups::select(game::World& w, int side, int grp, bool add) const {
     if (side < 0 || side >= game::kMaxSides) return;
     auto& me = w.sides()[side];
     for (int i = me.firstUnit; i != -1; i = me.nextObject(i)) {
         auto& u = me.units[i];
-        if (u.alive) u.selected = groupOf(u) == grp;
+        if (!u.alive) continue;
+        if (add) u.selected = u.selected || groupOf(u) == grp;  // Shift+N (not original): the group joins the selection
+        else u.selected = groupOf(u) == grp;
     }
 }
 

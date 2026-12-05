@@ -10,6 +10,9 @@ std::uint32_t lobbyRulesOf(const Settings& s) {
     namespace r = game::mp_rules;
     std::uint32_t v = 0;
     if (s.modernMovement) v |= r::kModernMovement;
+    if (s.starportRetry) v |= r::kStarportRetry;
+    if (s.buildTopRow) v |= r::kBuildTopRow;
+    if (s.modernAi) v |= r::kModernAi;
     if (s.unlimitedUnits) v |= r::kUnlimitedUnits;
     if (s.rallyPoints) v |= r::kRallyPoints;
     if (s.extendedQueue()) v |= r::kExtendedQueue;

@@ -73,6 +73,22 @@ SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphic
 SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what);
 bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what);
 SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what);
+// AMD test build 3: the 3D command buffer is submitted with a fence and waited on before SDL's renderer composites the
+// 3D image (Settings::gpuSync3d auto | off | fence, D2K_3D_SYNC wins; auto = fence on Windows + AMD + Direct3D 12).
+// gpuResolveSync3d is called once the device exists and logs the mode; gpuSync3dFence() says which one runs.
+void gpuResolveSync3d(const std::string& setting, SDL_GPUDevice* dev);
+bool gpuSync3dFence();
+// AMD test build 4: Settings::msaaAmdD3d12 auto | on | off (D2K_MSAA_AMD_D3D12 wins): off = the 3D mode uses 1x MSAA on
+// Windows + AMD + Direct3D 12 (auto = on = unchanged). Logs the decision; gpuForceMsaa1() says if it applies.
+void gpuResolveMsaaAmdD3d12(const std::string& setting, SDL_GPUDevice* dev);
+bool gpuForceMsaa1();
+// Diagnostics (opend2k.log): the name of the last GPU call the 3D code / the app made (a hang report says where
+// it stood: platform/watchdog.cpp), the GPU the renderer got, and whether it is an AMD one (the AMD
+// compatibility defaults: docs/3d-mode.md "AMD"). D2K_FORCE_AMD=1 / 0 overrides the detection (tests).
+void gpuBreadcrumb(const char* what);
+const char* gpuLastCall();
+bool gpuIsAmd();
+const std::string& gpuDescription();
 // A failure found elsewhere (logged with SDL_GetError(), counted, device-lost text detected).
 void gpuNoteFailure(const char* what);
 int gpuFailures();

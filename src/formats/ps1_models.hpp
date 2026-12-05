@@ -12,7 +12,7 @@
 //   (pre-lit), bit2 gouraud, bit3 triangle, bit4 quad; 0x00200000 = no light calculation.
 // - Layout used by every 10/11-block model: block 1 = body, blocks 2..7 = one house marker each
 //   (Atreides blue, Harkonnen red, Ordos green, purple, brown, yellow: the PS1 colours houses by
-//   drawing one of six marker polygons, not by palette swaps), block 8 = flat black shadow
+//   drawing one of six marker polygons, not by palette swaps; the whole body is also tinted, kBodyHouseTint), block 8 = flat black shadow
 //   polygons, block 9 (only some) = the turret / second part on coordinate 8. 4-block models
 //   (ornithopter, frigate, Death Hand missile): block 1 = body, block 2 = shadow.
 // - One 64x64 (trike 32x32) 4bpp TIM with one 16-colour CLUT per model; tpage/CLUT are set at

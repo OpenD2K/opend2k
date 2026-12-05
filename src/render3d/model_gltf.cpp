@@ -246,6 +246,23 @@ struct Json {
 bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Model3D& out, std::string& err) {
     out = formats::Model3D{};
     cgltf_options opt{};
+#if defined(__ANDROID__)
+    // Use SDL for both the model file and any external buffers so APK assets can be read.
+    opt.file.read = [](const cgltf_memory_options*, const cgltf_file_options*, const char* filename,
+                       cgltf_size* size, void** dest) {
+        size_t len = 0;
+        void* bytes = SDL_LoadFile(filename, &len);
+        if (!bytes) return cgltf_result_file_not_found;
+        if (*size > len) {
+            SDL_free(bytes);
+            return cgltf_result_io_error;
+        }
+        *size = len;
+        *dest = bytes;
+        return cgltf_result_success;
+    };
+    opt.file.release = [](const cgltf_memory_options*, const cgltf_file_options*, void* data) { SDL_free(data); };
+#endif
     cgltf_data* data = nullptr;
     if (cgltf_parse_file(&opt, path.c_str(), &data) != cgltf_result_success) {
         err = "cannot parse " + path;
@@ -273,12 +290,20 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
         o[1] = dir ? p[1] : (p[1] * adj.scale + adj.y) * kTile;
     };
     // Anchor points: nodes named fx_* (any case), then the models.ini entries (same name replaces).
-    auto addAnchor = [&](const std::string& name, const float p[3], float size, bool onTurret) {
+    auto addAnchor = [&](const std::string& name, const float p[3], float size, bool onTurret, const float* world = nullptr,
+                         int node = -1) {
         formats::Model3D::AnchorPoint a;
         a.name = name;
         place(p, a.pos, false);
         a.size = size;
         a.onTurret = onTurret;
+        a.node = node;
+        if (world) {  // the node's local +Y (its world matrix's second column), turned as the model (yaw; unit)
+            const float d[3] = {world[4], world[5], world[6]};
+            const float x = d[0] * cy - d[2] * sy, z = d[0] * sy + d[2] * cy;
+            const float len = std::sqrt(x * x + d[1] * d[1] + z * z);
+            if (len > 1e-6f) a.dir[0] = x / len, a.dir[1] = d[1] / len, a.dir[2] = z / len;
+        }
         for (auto& o : out.anchors)
             if (o.name == name) {
                 o = a;
@@ -295,7 +320,31 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
         const float size = std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
         std::string name(node->name);
         for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
-        addAnchor(name, p, size > 1e-4f ? size : 1.0f, isUnderTurret(node));
+        addAnchor(name, p, size > 1e-4f ? size : 1.0f, isUnderTurret(node), world, int(ni));
+    }
+    // Gem glints (docs/3d-mode.md "Building life": the eye twinkle): every node named eye* also gives an anchor
+    // fx_glint_<name> at its origin (the gem's centre), beside any fx_glint* nodes of the file.
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node* node = &data->nodes[ni];
+        if (!node->name || std::strlen(node->name) < 3 || !iequals(std::string_view(node->name, 3), "eye")) continue;
+        float world[16];
+        cgltf_node_transform_world(node, world);
+        const float p[3] = {world[12], world[13], world[14]};
+        std::string name = std::string("fx_glint_") + node->name;
+        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+        addAnchor(name, p, 1.0f, isUnderTurret(node), world, int(ni));
+    }
+    // Horn lamps (docs/3d-mode.md "Building life"): every node named horn_light* gives an anchor fx_hornglow_<name> at
+    // its origin (the lamp), where its glow swells now and then.
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node* node = &data->nodes[ni];
+        if (!node->name || std::strlen(node->name) < 10 || !iequals(std::string_view(node->name, 10), "horn_light")) continue;
+        float world[16];
+        cgltf_node_transform_world(node, world);
+        const float p[3] = {world[12], world[13], world[14]};
+        std::string name = std::string("fx_hornglow_") + node->name;
+        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+        addAnchor(name, p, 1.0f, isUnderTurret(node), world, int(ni));
     }
     for (const auto& a : adj.anchors) addAnchor(a.name, a.pos, a.size, a.onTurret);
     std::sort(out.anchors.begin(), out.anchors.end(), [](const auto& a, const auto& b) { return a.name < b.name; });

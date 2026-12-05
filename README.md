@@ -1,5 +1,7 @@
 # OpenD2K
 
+*Faithful to the original gameplay, inspired by the original art, reimagined for modern graphics.*
+
 **OpenD2K is a native, open-source rebuild of the original *Dune 2000* (Westwood, 1998)** for macOS,
 Windows, Linux, Android and iPad / iPhone. It plays the original game, from the original game files, with the
 original rules: the game logic is reimplemented in modern C++ (C++20, SDL3) from a study of the original
@@ -13,23 +15,20 @@ quality-of-life features, each behind a setting.
 > **You need your own copy of Dune 2000.** OpenD2K contains no game data. The free community
 > *Gruntmods Edition* installer works directly, on every platform — no Windows or Wine needed to unpack it.
 
-Current release: **0.0.4** — [download the latest release](https://github.com/OpenD2K/opend2k/releases/latest) · what changed: [CHANGELOG.md](CHANGELOG.md).
+Current release: **0.0.5** — [download the latest release](https://github.com/OpenD2K/opend2k/releases/latest) · what changed: [CHANGELOG.md](CHANGELOG.md).
 Downloads: [Releases](https://github.com/OpenD2K/opend2k/releases) · Bugs: [Issues](https://github.com/OpenD2K/opend2k/issues) ·
 Ideas and questions: [Discussions](https://github.com/OpenD2K/opend2k/discussions) · Chat: [Discord](https://discord.opend2k.com)
 
-## What's new in 0.0.4
+## What's new in 0.0.5
 
-- **Multiplayer**: internet (three server regions, public and private rooms, no account), LAN and direct IP; Mac and
-  Windows players play together. Versus, co-op skirmish and **co-op campaign** (shared base, play the ally,
-  or your own base), with the host's lobby rules for everybody. See [Multiplayer and co-op](#multiplayer-and-co-op).
-- **The Emperor campaign** "The Hidden Hand": nine new missions for the Sardaukar - OpenD2K's own story, maps and text.
-- **Sandstorm shroud** (Enhanced / 3D): unexplored ground under a drifting dust storm instead of black; in 3D a storm
-  of sand smoke with lightning inside it.
-- **Tactical pause** (Space), one-press **attack-move** (A), **Mac trackpad** scrolling, the original game's
-  **letter hotkeys**, free player colours, an infantry size option, difficulty and crates / worms in the Enhanced
-  menus, a minimap that navigates without a radar, crates as 3D models, redesigned buildings (version 2) for all houses.
-- **Windows 7 / 8.1**, a **safe start mode** after a crash, and a **portable mode**. Many fixes from your reports -
-  thank you! Full list: [CHANGELOG.md](CHANGELOG.md).
+- **AI: Modern** (optional): the computer player gathers its whole wave in rows, waits just outside your turrets
+  until every unit has arrived, and attacks all at once; it avoids a stronger army, falls back and repairs.
+- **New barracks** for the Atreides, Harkonnen and Ordos in 3D and Enhanced 2D, and a **tilting 3D camera**.
+- **Options in tabs** with a description and a short clip for every option, **auto save**, **cursor size**,
+  **double-click** and **Shift + group** selection, building names on hover.
+- **PS1 disc 3D models as on the PlayStation**: the PS1's house glow, building positions and walls.
+- Many fixes, including **AMD graphics on Windows**, and code from the community - thank you! Full list:
+  [CHANGELOG.md](CHANGELOG.md).
 
 ## Trailer
 
@@ -206,7 +205,7 @@ asks only when it finds nothing. The art pack is downloaded again only when a ne
 ### The redesigned art pack
 
 `OpenD2K-redesign-pack-<version>.zip` holds the redesigned 3D models and the sprites rendered from them (~580 MB).
-The 0.0.4 pack brings the version 2 buildings of all houses, the new crates and the fixed Harkonnen light factory.
+The 0.0.5 pack brings the new Atreides, Harkonnen and Ordos barracks.
 Optional extras for the 3D (Reimagined) look: `OpenD2K-reimagined-models-pack-<version>.zip`,
 `OpenD2K-photo-terrain-pack-<version>.zip` and `OpenD2K-ground-clutter-pack-<version>.zip`; and the Russian AI
 voices `OpenD2K-ru-ai-voices-pack-<version>.zip`.

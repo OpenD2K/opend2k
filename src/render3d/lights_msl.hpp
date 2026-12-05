@@ -4,7 +4,9 @@
 // evaluation. Spliced into the MSL sources by adjacent string literal concatenation; the HLSL twin is at
 // the top of render3d/shaders.hlsl.
 
-#define D2K_MSL_POINT_LIGHTS R"MSL(
+#include <string_view>
+
+inline constexpr std::string_view D2K_MSL_POINT_LIGHTS = R"MSL1(
 struct PointLights {
     float4 info;            // x = light count, y = specular multiplier, z = saturation of the sun / sky lit colour,
                             // w = Aerial haze: 1 - the fog's cap (0 = off)
@@ -207,4 +209,4 @@ float3 pointLights(constant PointLights& L, const device uint4* G, float3 p, flo
     }
     return sum;
 }
-)MSL"
+)MSL1";

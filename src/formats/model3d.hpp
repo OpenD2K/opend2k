@@ -91,6 +91,11 @@ struct Model3D {
     MeshPart house;            // house-colour marker polygons (also turned with the body)
     float turretPivot[3] = {};
     bool houseOnTurret = false;  // the house marker turns with the turret (PS1 combat tank)
+    // PS1 disc models (re/notes/ps1-house-colour.md): the model is lit as DUNE.EXE lights it - the owner's house
+    // colour is the GTE ambient (back colour), per colour index - and its six marker blocks' own colours (index
+    // 0..6 -> marker block min(index, 5); the drawn colour of each block, 0..1). ps1 = false for glTF models.
+    bool ps1 = false;
+    float ps1Marker[6][3] = {};
     // Named anchor points (docs/3d-models.md "Anchors": glTF nodes / models.ini entries named
     // fx_*, e.g. fx_flue_0 = a chimney top, fx_muzzle_0 = a barrel tip), in model space like the
     // vertices; onTurret = turns with the turret part (about turretPivot). size = the node's scale.
@@ -99,6 +104,11 @@ struct Model3D {
         float pos[3] = {};
         float size = 1;
         bool onTurret = false;
+        // A node's own axis (glTF nodes only; 0 = not known, models.ini entries): the node's local +Y through
+        // its world transform, in model space (unit) - the direction an effect leaves along (fx_snort, fx_roar,
+        // fx_beam: docs/3d-mode.md "Building life"). node = its glTF node (= skeleton index), -1 none.
+        float dir[3] = {};
+        int node = -1;
     };
     std::vector<AnchorPoint> anchors;  // sorted by name
     // Animation (glTF; docs/3d-models.md "Animation"): the node hierarchy with its rest transforms,

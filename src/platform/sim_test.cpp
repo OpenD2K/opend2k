@@ -1,5 +1,6 @@
 #include "platform/sim_test.hpp"
 
+#include <cctype>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -982,8 +983,131 @@ void orderBattle(game::World& world) {
     }
 }
 
+// --- Placement checks of the demo scenes (dev / clip recordings only: --vfx-demo, D2K_BUILDUP; never in a normal
+// game). The scenes put objects straight into the world (addBuilding / addUnit skip the game's rules), so a scene
+// laid out for one map spot could stand buildings on sand or cliffs and units on cliffs. These helpers check the
+// terrain as the game would (a building's every footprint tile buildable and free: the terrain part of
+// World::canPlaceBuilding; a unit's cell drivable / walkable and free: the empty-cell case of CanUnitUseSquare) and
+// move an object that does not fit to the nearest spot within 4 tiles that does (a warning in the log), or skip it.
+
+bool demoBuildingFits(const game::World& w, int type, int x, int y) {
+    using namespace d2k::game::cell_flags;
+    const auto& T = w.rules().templates->bin;
+    if (type < 0 || type >= int(T.buildingCount)) return false;
+    const std::uint32_t mask = T.buildings[type].tilesOccupiedAll;
+    for (int b = 0; b < 16; ++b) {
+        if (!(mask & (1u << b))) continue;
+        const int tx = x + b % 4, ty = y + b / 4;
+        if (!w.inBounds(tx, ty) || ty < 1) return false;
+        const std::uint32_t f = w.cell(tx, ty).flags;
+        if (!(f & kBuildOn) || (f & (kOccupied | kWall | kCrate))) return false;
+    }
+    return true;
+}
+
+bool demoUnitFits(const game::World& w, int type, int x, int y) {
+    using namespace d2k::game::cell_flags;
+    const auto& T = w.rules().templates->bin;
+    if (type < 0 || type >= int(T.unitCount) || !w.inBounds(x, y)) return false;
+    const std::uint32_t f = w.cell(x, y).flags;
+    const bool inf = T.units[type].isInfantry != 0;
+    return (f & (inf ? kWalkOn : kDriveOn)) && !(f & (kOccupied | kWall));
+}
+
+// Can a unit of `type` drive / walk on (x, y) when nothing stands there (a move order's goal, a route waypoint)?
+static bool demoGroundOk(const game::World& w, int type, int x, int y) {
+    using namespace d2k::game::cell_flags;
+    const auto& T = w.rules().templates->bin;
+    if (type < 0 || type >= int(T.unitCount) || !w.inBounds(x, y)) return false;
+    const std::uint32_t f = w.cell(x, y).flags;
+    return (f & (T.units[type].isInfantry ? kWalkOn : kDriveOn)) && !(f & (kBuilding | kWall));
+}
+
+template <class Fits>
+static bool demoNearest(int& x, int& y, Fits fits) {
+    if (fits(x, y)) return true;
+    for (int r = 1; r <= 4; ++r)
+        for (int dy = -r; dy <= r; ++dy)
+            for (int dx = -r; dx <= r; ++dx)
+                if (std::max(std::abs(dx), std::abs(dy)) == r && fits(x + dx, y + dy)) {
+                    x += dx, y += dy;
+                    return true;
+                }
+    return false;
+}
+
+int demoAddBuilding(game::World& w, int side, int type, int x, int y, bool concrete, bool noFreeHarvester, bool noConyardAnim) {
+    if (type < 0) return -1;
+    int px = x, py = y;
+    const char* name = w.rules().templates->bin.buildingNames[type];
+    if (!demoNearest(px, py, [&](int a, int b) { return demoBuildingFits(w, type, a, b); })) {
+        SDL_Log("demo: WARNING %s at %d,%d is not on free buildable ground, none within 4 tiles: skipped", name, x, y);
+        return -1;
+    }
+    if (px != x || py != y) SDL_Log("demo: WARNING %s at %d,%d is not on free buildable ground: moved to %d,%d", name, x, y, px, py);
+    return w.addBuilding(side, type, px, py, concrete, noFreeHarvester, noConyardAnim);
+}
+
+int demoAddUnit(game::World& w, int side, int type, int x, int y) {
+    if (type < 0) return -1;
+    int px = x, py = y;
+    const char* name = w.rules().templates->bin.unitNames[type];
+    if (!demoNearest(px, py, [&](int a, int b) { return demoUnitFits(w, type, a, b); })) {
+        SDL_Log("demo: WARNING %s at %d,%d cannot stand there, no free cell within 4 tiles: skipped", name, x, y);
+        return -1;
+    }
+    if (px != x || py != y) SDL_Log("demo: WARNING %s at %d,%d cannot stand there: moved to %d,%d", name, x, y, px, py);
+    return w.addUnit(side, type, px, py, px, py);
+}
+
+// A move goal checked like a placement (moved to the nearest usable cell, or the order is dropped).
+void demoMove(game::World& w, int side, int index, int x, int y) {
+    const game::Unit* u = index >= 0 ? w.unit(side, index) : nullptr;
+    if (!u) return;
+    int px = x, py = y;
+    if (!demoNearest(px, py, [&](int a, int b) { return demoGroundOk(w, u->type, a, b); })) {
+        SDL_Log("demo: WARNING move goal %d,%d is not open ground: order dropped", x, y);
+        return;
+    }
+    w.orderMove(side, index, px, py);
+}
+
+// D2K_VFX_DEMO_DUMP=1: the map's ground as text at tick 1 (B buildable, s sand, ~ spice, r other drivable,
+// i walk only, # impassable; upper case = occupied) - for laying out scenes.
+static void demoDumpMap(const game::World& w) {
+    using namespace d2k::game::cell_flags;
+    std::string s;
+    char head[64];
+    std::snprintf(head, sizeof head, "map %d x %d (rows: y, columns: x)\n     ", w.width(), w.height());
+    s += head;
+    for (int x = 0; x < w.width(); ++x) s += char('0' + x % 10);
+    s += '\n';
+    for (int y = 0; y < w.height(); ++y) {
+        char row[16];
+        std::snprintf(row, sizeof row, "%3d  ", y);
+        s += row;
+        for (int x = 0; x < w.width(); ++x) {
+            const std::uint32_t f = w.cell(x, y).flags;
+            char c = (f & kBuildOn) ? 'b' : (f & kSpiceMask) ? '~' : (f & kSand) ? 's' : (f & kDriveOn) ? 'r' : (f & kWalkOn) ? 'i' : '#';
+            if (f & (kOccupied | kWall)) c = char(c == '#' ? '@' : std::toupper(c));
+            s += c;
+        }
+        s += '\n';
+    }
+    const auto& T = w.rules().templates->bin;
+    for (int i = 0; i < int(T.buildingCount); ++i) {
+        std::snprintf(head, sizeof head, "footprint %04x ", unsigned(T.buildings[i].tilesOccupiedAll));
+        s += head;
+        s += T.buildingNames[i];
+        s += '\n';
+    }
+    std::fputs(s.c_str(), stdout);
+    std::fflush(stdout);
+}
+
 void vfxDemoTick(game::World& world, int cx, int cy) {
     using namespace d2k::game;
+    if (world.gameTicks() == 1 && std::getenv("D2K_VFX_DEMO_DUMP")) demoDumpMap(world);
     const auto& T = *world.rules().templates;
     auto weapon = [&](const char* name) {
         for (int i = 0; i < formats::kMaxWeapons; ++i)
@@ -1000,7 +1124,30 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // the output size in pixels: on a HiDPI Original view the two do not coincide).
     if (const char* site = std::getenv("D2K_VFX_DEMO_SITE")) {
         int sx = 0, sy = 0;
-        if (std::sscanf(site, "%d,%d", &sx, &sy) == 2) {
+        if (std::string(site) == "auto") {
+            // D2K_VFX_DEMO_SITE=auto: the buildable site nearest the map centre where the base demo's whole area (the
+            // five buildings with a one-tile margin: tiles sx-6 .. sx+4, sy-5 .. sy+3) is free, buildable ground.
+            static int found = -2, fx = 0, fy = 0;
+            if (found == -2) {
+                found = -1;
+                long best = -1;
+                for (int y = 6; y + 4 < world.height(); ++y)
+                    for (int x = 7; x + 5 < world.width(); ++x) {
+                        bool ok = true;
+                        for (int yy = y - 5; ok && yy < y + 4; ++yy)
+                            for (int xx = x - 6; ok && xx < x + 5; ++xx) {
+                                const std::uint32_t f = world.cell(xx, yy).flags;
+                                ok = (f & d2k::game::cell_flags::kBuildOn) && !(f & (d2k::game::cell_flags::kOccupied | d2k::game::cell_flags::kBuilding));
+                            }
+                        if (!ok) continue;
+                        const long dx = x - world.width() / 2, dy = y - world.height() / 2, d = dx * dx + dy * dy;
+                        if (best < 0 || d < best) best = d, fx = x, fy = y, found = 1;
+                    }
+                SDL_Log("base demo: auto site %s %d,%d (barracks at %d,%d)", found == 1 ? "found at" : "NOT found, using", fx, fy,
+                        fx + 2, fy - 4);
+            }
+            if (found == 1) cx = fx * 32, cy = fy * 32;
+        } else if (std::sscanf(site, "%d,%d", &sx, &sy) == 2) {
             cx = sx * 32;
             cy = sy * 32;
         }
@@ -1028,13 +1175,45 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         static const B kBase[] = {{"CONSTRUCTION YARD", 0, 0}, {"WIND TRAP", 4, 0}, {"BARRACKS", 7, 0},
                                   {"REFINERY", 0, 4},          {"WIND TRAP", 4, 4}};
         const char* house = std::getenv("D2K_VFX_DEMO_HOUSE");
-        const std::string prefix = std::string(house && *house ? house : "HARKONNEN") + " ";
-        for (const B& b : kBase)
-            if (const int type = building((prefix + b.name).c_str()); type >= 0) world.addBuilding(0, type, ax + b.dx, ay + b.dy, true, true);
+        std::string prefix = std::string(house && *house ? house : "HARKONNEN") + " ";
+        // D2K_VFX_DEMO_HOUSE=IMPERIAL (or EMPEROR): side 0 becomes the Emperor house (3) and builds the Imperial
+        // templates where they exist (construction yard), else the Harkonnen-style ones its build list has - the
+        // barracks then draws EMPEROR_BARRACKS in 3D (docs/3d-models.md "Emperor barracks").
+        const bool imperial = prefix == "IMPERIAL " || prefix == "EMPEROR ";
+        if (imperial) {
+            world.sides()[0].house = 3;
+            prefix = "IMPERIAL ";
+        }
+        // D2K_VFX_DEMO_APRON=1: the whole base stands on concrete (2x2 slabs over the base and a margin) - a built-up base
+        // for presentation shots. Slabs only go where concrete may be placed (rock); the buildings are placed on top.
+        if (const char* ap = std::getenv("D2K_VFX_DEMO_APRON"); ap && ap[0] == '1')
+            if (const int conc = building((prefix + "CONCRETE").c_str()) >= 0 ? building((prefix + "CONCRETE").c_str())
+                                                                               : building("HARKONNEN CONCRETE");
+                conc >= 0)
+                for (int y = -2; y < 10; y += 2)
+                    for (int x = -2; x < 14; x += 2) world.addConcrete(0, conc, ax + x, ay + y, 0x33);
+        for (const B& b : kBase) {
+            int type = building((prefix + b.name).c_str());
+            if (type < 0 && imperial) type = building((std::string("HARKONNEN ") + b.name).c_str());
+            if (type >= 0) demoAddBuilding(world, 0, type, ax + b.dx, ay + b.dy, true, true);
+        }
         // An apron of bare slabs (2x2 concrete pieces).
         if (const int conc = building("HARKONNEN CONCRETE"); conc >= 0)
             for (int y = 0; y < 4; y += 2)
                 for (int x = 0; x < 6; x += 2) world.addConcrete(0, conc, ax + 7 + x, ay + 4 + y, 0x33);
+        // D2K_VFX_DEMO_HEALTH=P[:NAME] as in the allbuildings demo: those buildings at P % health (damaged models).
+        if (const char* he = std::getenv("D2K_VFX_DEMO_HEALTH"); he && std::atoi(he) > 0) {
+            const std::string spec = he;
+            const std::size_t colon = spec.find(':');
+            const std::string only = colon == std::string::npos ? std::string() : spec.substr(colon + 1);
+            const int pct = std::clamp(std::atoi(he), 1, 100);
+            Side& sd = world.sides()[0];
+            for (int i = sd.firstBuilding; i >= 0; i = sd.nextObject(i)) {
+                Building& b = sd.buildings[std::size_t(i)];
+                if (!only.empty() && std::string(T.bin.buildingNames[b.type]).find(only) == std::string::npos) continue;
+                b.health = std::max<std::int32_t>(1, std::int32_t(T.bin.buildings[b.type].hitPoints) * pct / 100);
+            }
+        }
         if (std::string(mode) == "base-units") {
             auto unit = [&](const char* name) {
                 for (int i = 0; i < int(T.bin.unitCount); ++i)
@@ -1046,7 +1225,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                                        {"MISSILE TANK", 7, 6},          {"HARVESTER", 9, 6},             {"QUAD", 11, 6},
                                        {"HARKONNEN COMBAT TANK", 8, 8}, {"DEVASTATOR", 10, 8}};
             for (const U& u : kUnits)
-                if (const int type = unit(u.name); type >= 0) world.addUnit(0, type, ax + u.dx, ay + u.dy, ax + u.dx, ay + u.dy);
+                if (const int type = unit(u.name); type >= 0) demoAddUnit(world, 0, type, ax + u.dx, ay + u.dy);
         }
         return;
     }
@@ -1145,7 +1324,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                     const int type = unitType(kInf[k]);
                     if (type < 0) continue;
                     const int y = by - 4 + k, xa = bx - 4 - r, xb = bx + 4 + r;
-                    const int a = world.addUnit(me, type, xa, y, xa, y), b = world.addUnit(foe, type, xb, y, xb, y);
+                    const int a = demoAddUnit(world, me, type, xa, y), b = demoAddUnit(world, foe, type, xb, y);
                     pairs.push_back({type, a, b, foe});
                 }
         }
@@ -1157,7 +1336,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                     world.orderAttackUnit(me, p[1], p[3], p[2]);
                 } else {
                     const Unit& u = world.sides()[me].units[p[1]];
-                    world.orderMove(me, p[1], u.blockFromX + 9, u.blockFromY);
+                    demoMove(world, me, p[1], u.blockFromX + 9, u.blockFromY);
                 }
             }
         return;
@@ -1223,7 +1402,19 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         const char* dye = std::getenv("D2K_VFX_DEMO_DY");
         const int me = world.mySide(), bx = cx / 32 + (dxe ? std::atoi(dxe) : 0), by = cy / 32 + (dye ? std::atoi(dye) : 0);
         const char* he = std::getenv("D2K_VFX_DEMO_HOUSE");
-        const std::string house = he && *he ? he : "ATREIDES";
+        std::string house = he && *he ? he : "ATREIDES";
+        // IMPERIAL / EMPEROR: the player's side becomes house 3 (as the base demo) and builds the Harkonnen-style
+        // templates where no Imperial one exists - the Emperor barracks check (docs/3d-models.md "Emperor barracks").
+        const bool imperial = house == "IMPERIAL" || house == "EMPEROR";
+        if (imperial) {
+            house = "IMPERIAL";
+            world.sides()[std::size_t(me)].house = 3;
+        }
+        auto btype = [&](const std::string& nm) {
+            int ty = buildingType(nm.c_str());
+            if (ty < 0 && imperial) ty = buildingType(("HARKONNEN" + nm.substr(house.size())).c_str());
+            return ty;
+        };
         static int pad = -1, port = -1;
         if (t == 1) {
             world.orderCheatInstantBuild(me, true);
@@ -1232,18 +1423,32 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             const char* kinds[] = {"BARRACKS", "LIGHT FACTORY", "HEAVY FACTORY", "STAR PORT"};
             int x = bx - 11;
             for (const char* k : kinds) {
-                int ty = buildingType((house + " " + k).c_str());
+                int ty = btype(house + " " + k);
                 if (ty < 0) continue;
                 const int bi = world.addBuilding(me, ty, x, by - 3, false, true, true);
                 if (std::string(k) == "STAR PORT") port = bi;
                 x += std::max(1, int(T.bin.buildings[ty].artWidth) / 32) + 2;
             }
-            if (const int ty = buildingType((house + " REPAIR PAD").c_str()); ty >= 0)
+            if (const int ty = btype(house + " REPAIR PAD"); ty >= 0)
                 pad = world.addBuilding(me, ty, x, by - 2, false, true, true);
             for (int k = 0; k < 6; ++k)  // power
-                if (const int wt = buildingType((house + " WIND TRAP").c_str()); wt >= 0)
+                if (const int wt = btype(house + " WIND TRAP"); wt >= 0)
                     world.addBuilding(me, wt, bx - 9 + 2 * k, by + 6, false, true, true);
             if (const int mcv = unitType("MCV"); mcv >= 0) world.addUnit(me, mcv, bx - 1, by + 2, bx - 1, by + 2);
+            // D2K_VFX_DEMO_HEALTH=P[:NAME] as in the allbuildings demo: those buildings at P % health (damaged models,
+            // the Building life sparks).
+            if (const char* hp = std::getenv("D2K_VFX_DEMO_HEALTH"); hp && std::atoi(hp) > 0) {
+                const std::string spec = hp;
+                const std::size_t colon = spec.find(':');
+                const std::string only = colon == std::string::npos ? std::string() : spec.substr(colon + 1);
+                const int pct = std::clamp(std::atoi(hp), 1, 100);
+                Side& sd = world.sides()[me];
+                for (int i = sd.firstBuilding; i >= 0; i = sd.nextObject(i)) {
+                    Building& b = sd.buildings[std::size_t(i)];
+                    if (!only.empty() && std::string(T.bin.buildingNames[b.type]).find(only) == std::string::npos) continue;
+                    b.health = std::max<std::int32_t>(1, std::int32_t(T.bin.buildings[b.type].hitPoints) * pct / 100);
+                }
+            }
         }
         if (port >= 0 && t % 200 == 100) world.sides()[me].buildings[port].flags |= 0x20;  // landing lights (as a frigate)
         // The bought deliveries come 40 ticks after the purchase instead of starportFrigateDelay (1500): the frigate
@@ -1353,6 +1558,20 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                 const int wt = buildingType((house + " WIND TRAP").c_str());
                 y += rowH;
                 for (int k = 0; wt >= 0 && k < std::atoi(pw); ++k) world.addBuilding(me, wt, x0 + 2 * k, y, false, true, true);
+            }
+            // D2K_VFX_DEMO_HEALTH=P[:NAME]: the demo's buildings whose template name contains NAME (all without it) at
+            // P % health (the 3D damaged models check: below 50 % the KEY_damaged model, docs/3d-models.md).
+            if (const char* he = std::getenv("D2K_VFX_DEMO_HEALTH"); he && std::atoi(he) > 0) {
+                const std::string spec = he;
+                const std::size_t colon = spec.find(':');
+                const std::string only = colon == std::string::npos ? std::string() : spec.substr(colon + 1);
+                const int pct = std::clamp(std::atoi(he), 1, 100);
+                Side& sd = world.sides()[me];
+                for (int i = sd.firstBuilding; i >= 0; i = sd.nextObject(i)) {
+                    Building& b = sd.buildings[std::size_t(i)];
+                    if (!only.empty() && std::string(T.bin.buildingNames[b.type]).find(only) == std::string::npos) continue;
+                    b.health = std::max<std::int32_t>(1, std::int32_t(T.bin.buildings[b.type].hitPoints) * pct / 100);
+                }
             }
         }
         // D2K_VFX_DEMO_WORK=1: every building working as the simulation marks it (the working animations check,
@@ -1515,6 +1734,8 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             if (s != me && world.diplomacy(me, s) == 1 && world.sides()[s].participates && world.sides()[s].firstBuilding != -1)
                 enemy = s;
         SDL_Log("airdefence: enemy side %d", enemy);
+        // D2K_VFX_DEMO_REVEAL=1: the map revealed, so the player's strike and the turrets' rockets can be watched (3D AA check).
+        if (const char* r = std::getenv("D2K_VFX_DEMO_REVEAL"); r && r[0] == '1') world.orderCheatRevealMap();
         auto building = [&](const char* name) {
             for (int i = 0; i < int(T.bin.buildingCount); ++i)
                 if (std::string(T.bin.buildingNames[i]) == name) return i;
@@ -1811,12 +2032,19 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             world.setDiplomacy(other, me, 1);
             const char* mine[] = {"ATREIDES COMBAT TANK", "ATREIDES COMBAT TANK", "MISSILE TANK", "ATREIDES COMBAT TANK", "SIEGE TANK"};
             const char* theirs[] = {"HARKONNEN COMBAT TANK", "HARKONNEN COMBAT TANK", "SIEGE TANK", "HARKONNEN COMBAT TANK", "MISSILE TANK"};
+            // D2K_VFX_DEMO_HP=P: every tank starts at P % health (the option clips: the first wrecks within seconds).
+            const char* hpEnv = std::getenv("D2K_VFX_DEMO_HP");
+            const int hp = hpEnv ? std::clamp(std::atoi(hpEnv), 1, 100) : 100;
+            auto weaken = [&](int side, int i) {
+                if (Unit* u = i >= 0 && hp < 100 ? world.unit(side, i) : nullptr)
+                    u->health = std::max<std::int32_t>(1, std::int32_t(world.unitTemplate(*u).hitPoints) * hp / 100);
+            };
             for (int k = 0; k < 5; ++k) {
-                if (const int ty = unitType(mine[k]); ty >= 0) world.addUnit(me, ty, bx - 4, by - 2 + k, bx - 4, by - 2 + k);
-                if (const int ty = unitType(theirs[k]); ty >= 0) world.addUnit(other, ty, bx + 3, by - 2 + k, bx + 3, by - 2 + k);
+                if (const int ty = unitType(mine[k]); ty >= 0) weaken(me, demoAddUnit(world, me, ty, bx - 4, by - 2 + k));
+                if (const int ty = unitType(theirs[k]); ty >= 0) weaken(other, demoAddUnit(world, other, ty, bx + 3, by - 2 + k));
             }
-            if (const int w = buildingType("HARKONNEN WIND TRAP"); w >= 0) wt = world.addBuilding(other, w, bx + 5, by - 4, false, true);
-            if (const int b = buildingType("HARKONNEN BARRACKS"); b >= 0) world.addBuilding(other, b, bx + 5, by + 1, false, true);
+            if (const int w = buildingType("HARKONNEN WIND TRAP"); w >= 0) wt = demoAddBuilding(world, other, w, bx + 5, by - 4, false, true);
+            if (const int b = buildingType("HARKONNEN BARRACKS"); b >= 0) demoAddBuilding(world, other, b, bx + 5, by + 1, false, true);
         }
         if (t == 20) orderBattle(world);
         if (t > 20 && t % 60 == 0) orderBattle(world);  // the survivors pick new targets
@@ -2171,13 +2399,13 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         static int rows = 6;
         if (t == 1) {
             if (const char* r = std::getenv("D2K_VFX_DEMO_ROWS")) rows = std::clamp(std::atoi(r), 1, 16);
-            if (const int ty = buildingType("ATREIDES CONSTRUCTION YARD"); ty >= 0) world.addBuilding(me, ty, bx - 9, by - 4, true, true);
-            if (const int ty = buildingType("ATREIDES REFINERY"); ty >= 0) world.addBuilding(me, ty, bx - 9, by, true, true);
+            if (const int ty = buildingType("ATREIDES CONSTRUCTION YARD"); ty >= 0) demoAddBuilding(world, me, ty, bx - 9, by - 4, true, true);
+            if (const int ty = buildingType("ATREIDES REFINERY"); ty >= 0) demoAddBuilding(world, me, ty, bx - 9, by, true, true);
             // D2K_VFX_DEMO_HOUSE=HARKONNEN|ORDOS: that house's wind traps (the redesign checks, docs/3d-models.md).
             const char* wh = std::getenv("D2K_VFX_DEMO_HOUSE");
             if (const int ty = buildingType(((wh && *wh ? std::string(wh) : std::string("ATREIDES")) + " WIND TRAP").c_str()); ty >= 0) {
-                world.addBuilding(me, ty, bx - 5, by - 4, true, true);
-                world.addBuilding(me, ty, bx - 5, by, true, true);
+                demoAddBuilding(world, me, ty, bx - 5, by - 4, true, true);
+                demoAddBuilding(world, me, ty, bx - 5, by, true, true);
             }
             // D2K_VFX_DEMO_BASE=full: every other Atreides building too (rows of 5 south-west of the block, 4 tiles
             // apart) and one of each vehicle in a row south of the tanks - the Reimagined base overview / fps scene.
@@ -2188,17 +2416,17 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                     if (n.rfind("ATREIDES ", 0) != 0 || n == "ATREIDES WALL" || n == "ATREIDES CONSTRUCTION YARD" ||
                         n == "ATREIDES REFINERY" || n == "ATREIDES WIND TRAP")
                         continue;
-                    world.addBuilding(me, i, bx - 18 + (slot % 5) * 4, by + 8 + (slot / 5) * 4, true, true);
+                    demoAddBuilding(world, me, i, bx - 18 + (slot % 5) * 4, by + 8 + (slot / 5) * 4, true, true);
                     ++slot;
                 }
                 const char* kVehicles[] = {"TRIKE", "QUAD", "MCV", "MISSILE TANK", "SIEGE TANK", "SONIC TANK", "HARVESTER"};
                 for (int k = 0; k < int(std::size(kVehicles)); ++k)
-                    if (const int ty = unitType(kVehicles[k]); ty >= 0) world.addUnit(me, ty, bx - 9 + k * 2, by + 5, bx - 9 + k * 2, by + 5);
+                    if (const int ty = unitType(kVehicles[k]); ty >= 0) demoAddUnit(world, me, ty, bx - 9 + k * 2, by + 5);
             }
             if (const int ty = unitType("ATREIDES COMBAT TANK"); ty >= 0)
                 for (int r = 0; r < rows; ++r)
                     for (int c = 0; c < 6; ++c)
-                        tanks.push_back(world.addUnit(me, ty, bx - 1 + c * 2, by - 4 + r * 2, bx - 1 + c * 2, by - 4 + r * 2));
+                        tanks.push_back(demoAddUnit(world, me, ty, bx - 1 + c * 2, by - 4 + r * 2));
         }
         // D2K_VFX_DEMO_WORK=1: the factories, barracks and palaces hold the producing flag (kAnimPermanent), as in
         // allbuildings (the building life check: working stacks smoke, docs/3d-mode.md "Building life").
@@ -2218,7 +2446,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             for (int j = 0; j <= k; ++j) dx += kStep[j][0], dy += kStep[j][1];
             for (std::size_t i = 0; i < tanks.size(); ++i)
                 if (tanks[i] >= 0)
-                    world.orderMove(me, tanks[i], bx - 1 + int(i % 6) * 2 + dx, by - 4 + int(i / 6) * 2 + dy);
+                    demoMove(world, me, tanks[i], bx - 1 + int(i % 6) * 2 + dx, by - 4 + int(i / 6) * 2 + dy);
         }
         return;
     }
@@ -2232,16 +2460,16 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                 int type = -1;
                 for (int i = 0; i < int(T.bin.unitCount); ++i)
                     if (std::string(T.bin.unitNames[i]) == kUnits[k]) type = i;
-                ids.push_back(type >= 0 ? world.addUnit(0, type, ax, ay + k, ax, ay + k) : -1);
+                ids.push_back(type >= 0 ? demoAddUnit(world, 0, type, ax, ay + k) : -1);
             }
         }
         const std::uint32_t p = t % 400;
         for (int k = 0; k < int(ids.size()); ++k) {
             if (ids[k] < 0) continue;
-            if (p == 10) world.orderMove(0, ids[k], ax + 4, ay + k);
+            if (p == 10) demoMove(world, 0, ids[k], ax + 4, ay + k);
             if (p == 110) world.orderAttackTile(0, ids[k], ax + 7, ay + k);
-            if (p == 200) world.orderMove(0, ids[k], ax + 7, ay + k + 3);  // a diagonal: turning while driving
-            if (p == 290) world.orderMove(0, ids[k], ax + 1, ay + k);      // turn about, back west
+            if (p == 200) demoMove(world, 0, ids[k], ax + 7, ay + k + 3);  // a diagonal: turning while driving
+            if (p == 290) demoMove(world, 0, ids[k], ax + 1, ay + k);      // turn about, back west
         }
         return;
     }
@@ -2414,14 +2642,20 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                     if (std::string(T.bin.buildingNames[i]) == name) return i;
                 return -1;
             };
-            if (const int wall = building("ATREIDES WALL"); wall >= 0)
-                for (int y = 1; y <= 7; ++y) world.addBuilding(0, wall, ax + 3, ay + y, false, true);
+            if (const int wall = building("ATREIDES WALL"); wall >= 0) {
+                for (int y = 1; y <= 7; ++y) {  // (a wall piece only where a wall may stand: not moved, the line must stay)
+                    if (demoBuildingFits(world, wall, ax + 3, ay + y))
+                        world.addBuilding(0, wall, ax + 3, ay + y, false, true);
+                    else
+                        SDL_Log("demo: WARNING route wall at %d,%d is not on free buildable ground: skipped", ax + 3, ay + y);
+                }
+            }
             for (int k = 0; k < int(std::size(kUnits)); ++k) {
                 int type = -1;
                 for (int i = 0; i < int(T.bin.unitCount); ++i)
                     if (std::string(T.bin.unitNames[i]) == kUnits[k]) type = i;
                 const int* p = kWays[k][0];
-                ids.push_back(type >= 0 ? world.addUnit(0, type, ax + p[0], ay + p[1], ax + p[0], ay + p[1]) : -1);
+                ids.push_back(type >= 0 ? demoAddUnit(world, 0, type, ax + p[0], ay + p[1]) : -1);
                 next.push_back(1);
                 ordered.push_back(0);
             }
@@ -2433,7 +2667,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                 u->blockFromY != u->targetY)
                 continue;  // (an order runs at the start of the next tick)
             const int* p = kWays[k][next[k] & 1];
-            world.orderMove(0, ids[k], ax + p[0], ay + p[1]);
+            demoMove(world, 0, ids[k], ax + p[0], ay + p[1]);
             ++next[k];
             ordered[k] = t;
         }

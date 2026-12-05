@@ -31,7 +31,7 @@ namespace d2k::game {
 class World;
 
 inline constexpr char kSaveMagic[8] = {'D', '2', 'K', 'S', 'A', 'V', 'E', '\0'};
-inline constexpr std::uint32_t kSaveVersion = 12;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
+inline constexpr std::uint32_t kSaveVersion = 16;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
                                                   // 4: community extended events (World::ext_, tags);
                                                   // 5: cheat reinforcements, rally points, Order payload
                                                   // 6: play as any side (World::scriptSide_, SaveMeta::playAsSide)
@@ -55,6 +55,20 @@ inline constexpr std::uint32_t kSaveVersion = 12;  // 2: cheat state (World::che
                                                   //    pass to a unit that reuses a slot); single-
                                                   //    player world sections are unchanged; older
                                                   //    saves load it as 0
+                                                  // 13: optional per-game rules "Starport: retry blocked
+                                                  //    deliveries" (World::starportRetry_) and "Build on the
+                                                  //    top row" (World::buildTopRow_) in a marked bit-mask tail
+                                                  //    written only when one is on (both off: the same bytes
+                                                  //    as version 12); SaveMeta::starportRetry / buildTopRow
+                                                  // 14: the extended unit queue in click order (issue #24):
+                                                  //    Side::autoQueue may hold a type in several runs. Same
+                                                  //    bytes as version 13 (older saves hold one run per type,
+                                                  //    which is a valid click-order queue: they load as is);
+                                                  //    bumped so an older build refuses a newer save
+                                                  // 15: "AI: Modern" (World::modernAi_, bit 4 of the rules
+                                                  //    tail, then World::modernArmies_), only when it is on;
+                                                  //    SaveMeta::modernAi (bit 4 of the v13 meta byte)
+                                                  // 16: ModernAiArmy::wpX / wpY / stageTick (AI: Modern v2)
 inline constexpr std::uint32_t kOldestSaveVersion = 6;
 
 struct SaveError : std::runtime_error {
@@ -144,6 +158,9 @@ struct SaveMeta {
     int campaignHouse = -1, missionIndex = -1;  // where the menu returns after the game
     int playerSide = 0;
     int playAsSide = -1;  // GameStart::playAsSide ("Play as any side"; -1 = the mission's own side)
+    bool starportRetry = false;   // GameStart::starportRetry (v13)
+    bool buildTopRow = false;     // GameStart::buildTopRow (v13)
+    bool modernAi = false;        // GameStart::modernAi ("AI: Modern"; v15, bit 4 of the v13 rules byte)
     bool modernMovement = false;  // GameStart::modernMovement ("Unit movement: Modern"; v10)
     float cameraX = 0, cameraY = 0, cameraZoom = 1;
     std::uint32_t gameTicks = 0;  // informational (also in the world section)
@@ -170,6 +187,8 @@ std::uint64_t worldStateHash(const World& w);
 // The multiplayer desync check (docs/multiplayer.md): worldStateHash without the per-peer
 // presentation state kept in the model (selection, flicker, unit response, message queue).
 std::uint64_t worldSyncHash(const World& w);
+std::uint64_t worldSyncHash(const World& w, SaveWriter& scratch);
+void writeSyncAndSnapshot(const World& w, SaveWriter& canonical, SaveWriter& snapshot);
 std::uint64_t fnv1a64(std::span<const std::uint8_t> data);
 
 // Whole save file.

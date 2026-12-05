@@ -89,7 +89,7 @@ public:
     // Enhanced (classicSelection off): health bars. 0 Selected (selected units and buildings
     // only), 1 Damaged (also buildings below full health), 2 Always (every building and unit).
     // A selected building always shows corner brackets and its bar.
-    int healthBars = 2;
+    int healthBars = 3;  // Settings::healthBars: 0 selected, 1 damaged buildings, 2 + damaged units, 3 always
     // Enhanced (Settings::groupNumbers): own units' control-group badges. 0 off, 1 selected units,
     // 2 every grouped unit; drawn with groupFont (the UI's Play font; nullptr = none).
     int groupNumbers = 0;
@@ -119,6 +119,8 @@ public:
     void updateEffects(const game::World& w, const Camera& viewCam, int viewW, int viewH);
     const Effects* effects() const { return effects_.get(); }
     Effects* effects() { return effects_.get(); }
+    // A new World (Restart mission): the soft shroud, which keys its state on the World's address, starts afresh.
+    void forgetWorld();
     // Game clock for the effects (gameTicks + fraction of the next tick), set every frame before
     // draw(); effects advance by its difference (paused = no change = frozen).
     void setEffectClock(double ticks) { effectClock_ = ticks; }
@@ -186,6 +188,8 @@ private:
                        bool whole);
     // Modern build-up of redesigned buildings (render/buildup_fx.hpp).
     bool packBuildup(const game::World& w, const game::Building& b);
+    // ArtPack::kHouseVariantBase for an Emperor-owned barracks whose pack has the house-variant frames, else 0.
+    int houseVariant(const game::World& w, const game::Building& b) const;
     float deathAge(const game::World& w, const game::Building& bld) const;
     float buildupTickFrac(const game::World& w) const;
     float buildupCut(const Sprite& sp, float worldY, float baseY, const Camera& cam, float p) const;

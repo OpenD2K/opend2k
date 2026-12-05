@@ -227,6 +227,7 @@ void CinematicFx::reset() {
     glows_.clear();
     smokeAcc_.clear();
     lifeAcc_.clear();
+    lifeEvt_.clear();
     beaconLights_.clear();
     tracks_.clear();
     shells_.clear();
@@ -2005,6 +2006,54 @@ void CinematicFx::buildingLife(const Terrain& terr, const LifeSource* src, int n
                 beaconLights_.push_back({s.x, s.y, s.z, 11.0f + 8.0f * s.k, 0.8f * on * lamps, 0.06f * on * lamps, 0.03f * on * lamps});
             continue;
         }
+        if (s.kind == kLifeGlint) {
+            // One flash per cycle of 6-15 s (the period and offset from the building's key), on one of its anchors
+            // (picked per cycle); a 0.35 s rise and fall, a slow turn. None while paused (dt 0: the clock stands).
+            const std::uint32_t h = s.key * 2654435761u ^ 0x5bd1e995u;
+            const double period = 6.0 + 9.0 * double((h >> 8) & 0xFFFF) / 65536.0;
+            const double tt = lifeClock_ + double((h >> 3) & 0x3FF) * 0.0137;
+            const double cyc = std::floor(tt / period);
+            const bool lit = tt - cyc * period < 0.12;  // (the spawn window: the flash lives on by itself)
+            std::uint32_t c = std::uint32_t(cyc) * 0x9E3779B9u ^ s.key;
+            c ^= c >> 15, c *= 0x2c1b3c6du, c ^= c >> 12;
+            const std::uint32_t lifeKey = s.key ^ (std::uint32_t(s.idx) << 28) ^ 0x6a09e667u;
+            float& was = lifeAcc_[lifeKey];
+            if (lit && was == 0 && dt > 0 && int(c % std::max<std::uint32_t>(1, s.count)) == int(s.idx)) {
+                Part f;
+                f.mode = kFlash;
+                f.p = Vec3{s.x, terr.height(s.x, s.y) + s.z + 3.0f, s.y + 3.0f};  // (towards the camera: in front of the gem and the head round it)
+                f.life = 0.35f;
+                f.size0 = 9.0f * s.k;
+                f.size1 = 11.0f * s.k;
+                // The gem's colour by the building's family: Ordos cyan, Harkonnen deep red, Emperor red-gold,
+                // Atreides warm amber.
+                static const float kTint[4][3] = {{0.45f, 0.95f, 1.0f}, {1.0f, 0.16f, 0.1f}, {1.0f, 0.5f, 0.16f}, {1.0f, 0.7f, 0.3f}};
+                const float* tc = kTint[s.tint & 3];
+                f.er = tc[0] * 7.0f, f.eg = tc[1] * 7.0f, f.eb = tc[2] * 7.0f;
+                f.fadeIn = 0.45f;
+                f.fadeOut = 0.55f;
+                f.rays = -4;  // a thin four-pointed star with a white-hot core, no muzzle tongue (fx_fs)
+                f.rot = 0.785398f * float(c & 0xFF) / 255.0f;
+                f.vrot = (c & 0x100) ? 0.9f : -0.9f;
+                f.seed = 0;
+                lasting_ = true;  // (a light: never thinned out)
+                add(f);
+                lasting_ = false;
+                static const bool logGlint = [] {  // D2K_LIFE_LOG=1 (checks)
+                    const char* e = std::getenv("D2K_LIFE_LOG");
+                    return e && e[0] == '1';
+                }();
+                if (logGlint)
+                    SDL_Log("life: glint key %08x anchor %d/%d at %.1f %.1f clock %.2f period %.2f", s.key, int(s.idx),
+                            int(s.count), double(s.x), double(s.y), lifeClock_, period);
+            }
+            was = lit ? 1.0f : 0.0f;
+            continue;
+        }
+        if (s.kind >= kLifeSnort) {
+            lifeSignature(terr, s, lamps);
+            continue;
+        }
         if (dt <= 0) continue;
         float& acc = lifeAcc_[s.key];
         const float k = std::clamp(s.k, 0.2f, 1.6f);
@@ -2019,6 +2068,308 @@ void CinematicFx::buildingLife(const Terrain& terr, const LifeSource* src, int n
         }
     }
     if (lifeAcc_.size() > 1024) lifeAcc_.clear();
+    if (lifeEvt_.size() > 1024) lifeEvt_.clear();
+}
+
+// The signature effects of building life (docs/3d-mode.md "Building life"): snort, roar, fire, beam, horn lamps,
+// sparks. Effect seconds (dt_ 0 while paused: nothing new, the lights hold); the cinematic particles' own RNG.
+void CinematicFx::lifeSignature(const Terrain& terr, const LifeSource& s, float lamps) {
+    const float dt = dt_;
+    const float gy = terr.height(s.x, s.y);
+    const Vec3 at{s.x, gy + s.z, s.y};
+    // The anchor's axis (world: x east, y up, z south); none = south.
+    Vec3 d{s.dx, s.dz, s.dy};
+    if (std::abs(d.x) + std::abs(d.y) + std::abs(d.z) < 1e-3f) d = Vec3{0, 0, 1};
+    d = normalize(d);
+    auto hash = [](std::uint32_t x) {
+        x ^= x >> 16, x *= 0x7feb352du, x ^= x >> 15, x *= 0x846ca68bu, x ^= x >> 16;
+        return x;
+    };
+    switch (s.kind) {
+    case kLifeSnort: {
+        // A double puff of white steam out of the nostril (0 and 0.28 s after the unit is out), drifting with the wind
+        // and gone in ~1.2 s; now and then (8-15 s, the building's key: both nostrils together) a faint breath.
+        LifeEvt& e = lifeEvt_[s.key ^ (std::uint32_t(s.idx) << 24) ^ 0x51ed270bu];
+        if (s.trigger) e.t = -1e-4f;
+        if (dt <= 0) break;
+        const float t0 = e.t, t1 = e.t + dt;
+        e.t = t1;
+        float strength = 0;
+        if (t0 < 0.0f && t1 >= 0.0f) strength = 1.0f;
+        else if (t0 < 0.28f && t1 >= 0.28f) strength = 0.8f;
+        const std::uint32_t h = hash(s.key * 2654435761u ^ 0x9e3779b9u);
+        const double period = 8.0 + 7.0 * double(h & 0xFFFF) / 65536.0;
+        const double tt = lifeClock_ + double((h >> 16) & 0x3FF) * 0.0113;
+        if (std::floor(tt / period) != std::floor((tt - double(dt)) / period) && e.t > 2.0f) strength = std::max(strength, 0.3f);
+        if (strength <= 0) break;
+        const float k = std::clamp(s.k, 0.4f, 1.6f);
+        const int n = strength >= 0.5f ? 3 : 1;
+        for (int i = 0; i < n; ++i) {
+            Part q = puff();
+            const float sp = rnd(22, 34) * strength * k;
+            q.p = at + d * rnd(0.0f, 1.5f);
+            q.v = d * sp + Vec3{rnd(-2, 2), rnd(2, 5), rnd(-2, 2)};
+            q.life = rnd(1.0f, 1.35f);
+            q.size0 = rnd(1.8f, 2.6f) * k;
+            q.size1 = rnd(11, 15) * k * (0.6f + 0.4f * strength);
+            q.drag = 1.6f;
+            q.wind = 1;
+            q.buoy = 4;
+            q.r0 = 0.9f, q.g0 = 0.9f, q.b0 = 0.91f;
+            q.r1 = 0.95f, q.g1 = 0.95f, q.b1 = 0.95f;
+            q.a = 0.6f * (strength >= 0.5f ? 1.0f : 0.5f);
+            q.fadeIn = 0.05f;
+            q.fadeOut = 0.7f;
+            q.erode0 = 0.25f;
+            q.erode1 = 0.85f;
+            q.scale = 1.5f;
+            q.soft = 0.1f;
+            q.soot = 0;
+            lasting_ = true;  // (rare and small: never thinned out)
+            add(q);
+            lasting_ = false;
+        }
+        break;
+    }
+    case kLifeRoar: {
+        // A dust ripple ring on the ground ahead of the mouth and a faint shimmering puff rolling out of it.
+        LifeEvt& e = lifeEvt_[s.key ^ (std::uint32_t(s.idx) << 24) ^ 0x2545f491u];
+        if (s.trigger) e.t = -1e-4f;
+        if (dt <= 0) break;
+        const float t0 = e.t, t1 = e.t + dt;
+        e.t = t1;
+        const float k = std::clamp(s.k, 0.4f, 1.6f);
+        for (const float when : {0.0f, 0.12f, 0.24f}) {
+            if (!(t0 < when && t1 >= when)) continue;
+            Part q = puff();
+            const float sp = rnd(30, 40) * k;
+            q.p = at + d * rnd(0.5f, 2.0f);
+            q.v = d * sp + Vec3{0, rnd(1, 3), 0};
+            q.life = rnd(0.8f, 1.0f);
+            q.size0 = rnd(4, 5) * k;
+            q.size1 = rnd(20, 26) * k;
+            q.drag = 1.8f;
+            q.wind = 0.5f;
+            q.r0 = q.r1 = 0.92f, q.g0 = q.g1 = 0.86f, q.b0 = q.b1 = 0.76f;
+            q.a = 0.1f;
+            q.fadeIn = 0.15f;
+            q.fadeOut = 0.6f;
+            q.erode0 = 0.35f;
+            q.erode1 = 0.88f;
+            q.scale = 1.6f;
+            q.soft = 0.1f;
+            q.soot = 0;
+            lasting_ = true;
+            add(q);
+            lasting_ = false;
+        }
+        if (t0 < 0.05f && t1 >= 0.05f) {
+            Vec3 h{d.x, 0, d.z};
+            const float hl = std::sqrt(h.x * h.x + h.z * h.z);
+            h = hl > 0.1f ? h * (1.0f / hl) : Vec3{0, 0, 1};
+            const float cx = s.x + h.x * 10.0f * k, cy = s.y + h.z * 10.0f * k;
+            const DustTint dt2 = groundDust(cx, cy, true);
+            Part r;
+            r.mode = kRing;
+            r.p = {cx, terr.height(cx, cy), cy};
+            r.rot = rnd(0, 6.283f);
+            r.life = 1.0f;
+            r.size0 = 6.0f * k;
+            r.size1 = 40.0f * k;
+            r.r0 = r.r1 = dt2.r, r.g0 = r.g1 = dt2.g, r.b0 = r.b1 = dt2.b;
+            r.a = 0.3f;
+            r.fadeIn = 0.05f;
+            r.fadeOut = 0.75f;
+            r.seed = rnd();
+            groundMark(r, terr);
+            lasting_ = true;
+            add(r);
+            lasting_ = false;
+        }
+        break;
+    }
+    case kLifeFire: {
+        // A brazier: small flames licking up (the hulks' flames, smaller), a thin smoke and a warm flickering light
+        // (the ground round it glows orange at night). k: size x (dimmer below half health).
+        const float k = std::clamp(s.k, 0.2f, 1.6f);
+        const float fl = 0.72f + 0.28f * std::sin(float(lifeClock_) * 13.0f + s.x * 0.37f) * std::sin(float(lifeClock_) * 7.3f + s.y * 0.29f);
+        const float li = 0.75f * (0.22f + 0.78f * lamps) * fl * k;
+        beaconLights_.push_back({s.x, s.y, s.z + 3.0f, 18.0f + 14.0f * k, 1.5f * li, 0.6f * li, 0.18f * li});
+        if (dt <= 0) break;
+        const float rate = std::max(0.5f, budget_.columnRate()) * load();
+        float& acc = lifeAcc_[s.key ^ 0x7f4a7c15u];
+        acc += dt * 16.0f * k * rate;
+        while (acc >= 1) {
+            acc -= 1;
+            Part q = puff();
+            q.p = {s.x + rnd(-1.2f, 1.2f) * k, gy + s.z + rnd(0.0f, 0.8f), s.y + rnd(-1.2f, 1.2f) * k};
+            q.v = {rnd(-1.5f, 1.5f), rnd(9, 16), rnd(-1.5f, 1.5f)};
+            q.life = rnd(0.35f, 0.6f);
+            q.size0 = rnd(1.6f, 2.4f) * k;
+            q.size1 = rnd(3.0f, 4.4f) * k;
+            q.vrot = rnd(-1.5f, 1.5f);
+            q.drag = 1.5f;
+            q.buoy = 30;
+            q.wind = 0.35f;
+            sootColour(q, 1);
+            q.a = 0.85f;
+            q.fadeIn = 0.06f;
+            q.fadeOut = 0.5f;
+            q.er = q.eg = q.eb = rnd(0.9f, 1.2f);
+            q.heatLife = q.life * rnd(0.8f, 0.95f);
+            q.erode0 = 0.1f;
+            q.erode1 = 0.7f;
+            q.scale = 1.7f;
+            q.soft = 0.05f;
+            q.soot = 1;
+            lasting_ = true;
+            add(q);
+            lasting_ = false;
+        }
+        float& sacc = lifeAcc_[s.key ^ 0x1b873593u];
+        sacc += dt * 2.2f * k * rate;
+        while (sacc >= 1) {
+            sacc -= 1;
+            lasting_ = true;
+            Part& w = smokePuff(terr, s.x, s.y, s.z + 3.0f * k, std::max(0.35f, 0.5f * k), 0, 0.7f, kStackWisp);
+            w.r0 = 0.3f, w.g0 = 0.28f, w.b0 = 0.26f;  // (a little darker than a working stack's)
+            w.a = 0.4f;
+            lasting_ = false;
+        }
+        break;
+    }
+    case kLifeBeam: {
+        // The searchlight at night: a glow on the lens, faint motes along the beam and a pool of light where it
+        // meets the ground (the beam's own axis; sinking at most 140 px, else reaching 90 px over the ground).
+        if (s.str < 0.02f) break;
+        const float str = std::clamp(s.str, 0.0f, 1.0f);
+        // (a searchlight dipped only a little meets the ground far away: the pool then lies on the ground under the
+        // beam 60 px out, as if the beam had been dipped to it)
+        const float hd = std::sqrt(d.x * d.x + d.z * d.z);
+        float reach = 60.0f / std::max(0.3f, hd);
+        if (d.y < -0.05f) reach = std::min(reach, (s.z + 0.5f) / -d.y);
+        const Vec3 hit = at + d * reach;
+        const float hx = hit.x, hz = hit.z;
+        beaconLights_.push_back({hx, hz, 7.0f, 28.0f, 1.6f * str, 1.5f * str, 1.25f * str});
+        beaconLights_.push_back({s.x, s.y, s.z, 10.0f, 0.6f * str, 0.56f * str, 0.45f * str});
+        if (dt <= 0) break;
+        float& acc = lifeAcc_[s.key ^ 0x3c6ef372u];
+        acc += dt * 34.0f * str;
+        while (acc >= 1) {
+            acc -= 1;
+            const float u = rnd();
+            Part f;
+            f.mode = kFlash;
+            f.p = at + d * (reach * (0.08f + 0.92f * u * u));
+            f.life = 0.22f;
+            f.size0 = (3.0f + 14.0f * u) * std::clamp(s.k, 0.5f, 1.5f);
+            f.size1 = f.size0 * 1.1f;
+            const float in = 0.5f * str * (1.0f - 0.6f * u);
+            f.er = 1.0f * in, f.eg = 0.95f * in, f.eb = 0.8f * in;
+            f.fadeIn = 0.4f;
+            f.fadeOut = 0.6f;
+            f.rays = 0;
+            f.seed = rnd();
+            lasting_ = true;
+            add(f);
+            lasting_ = false;
+        }
+        float& lens = lifeAcc_[s.key ^ 0x9b05688cu];
+        lens -= dt;
+        if (lens <= 0) {  // a steady glow on the lens: overlapping flashes
+            lens = 0.12f;
+            Part f;
+            f.mode = kFlash;
+            f.p = at + d * 0.8f;
+            f.life = 0.24f;
+            f.size0 = f.size1 = 7.0f * std::clamp(s.k, 0.5f, 1.5f);
+            f.er = 2.2f * str, f.eg = 2.1f * str, f.eb = 1.8f * str;
+            f.fadeIn = 0.5f;
+            f.fadeOut = 0.5f;
+            f.rays = 0;
+            f.seed = rnd();
+            lasting_ = true;
+            add(f);
+            lasting_ = false;
+        }
+        break;
+    }
+    case kLifeHorn: {
+        // Lamps on the horns: dim at rest (their own emissive material), every 6-15 s (the building's key: the
+        // building's lamps together) a ~1.5 s swell to a bright red-orange glow with a small light.
+        constexpr double kSwell = 1.5;
+        const std::uint32_t h = hash(s.key * 2654435761u ^ 0x85ebca6bu);
+        const double period = 6.0 + 9.0 * double(h & 0xFFFF) / 65536.0;
+        const double tt = lifeClock_ + double((h >> 16) & 0x3FF) * 0.0097;
+        const double ph = tt - std::floor(tt / period) * period;
+        const float on = ph < kSwell ? float(std::sin(ph / kSwell * 3.14159265)) : 0.0f;
+        if (on > 0.02f) {
+            const float li = on * (0.35f + 0.65f * lamps) * std::clamp(s.k, 0.3f, 1.5f);
+            beaconLights_.push_back({s.x, s.y, s.z, 14.0f, 1.2f * li, 0.32f * li, 0.06f * li});
+        }
+        float& was = lifeAcc_[s.key ^ (std::uint32_t(s.idx) << 24) ^ 0xc2b2ae35u];
+        const bool lit = ph < 0.1;
+        if (lit && was == 0 && dt > 0) {
+            Part f;
+            f.mode = kFlash;
+            f.p = at + Vec3{0, 1.0f, 1.0f};  // (a little towards the camera: in front of the lamp bead)
+            f.life = float(kSwell);
+            f.size0 = 6.0f * std::clamp(s.k, 0.5f, 1.5f);
+            f.size1 = 8.0f * std::clamp(s.k, 0.5f, 1.5f);
+            f.er = 5.5f, f.eg = 1.5f, f.eb = 0.35f;
+            f.fadeIn = 0.45f;
+            f.fadeOut = 0.55f;
+            f.rays = 0;
+            f.seed = rnd();
+            lasting_ = true;
+            add(f);
+            lasting_ = false;
+        }
+        was = lit ? 1.0f : 0.0f;
+        break;
+    }
+    case kLifeSpark: {
+        // Torn wires: a short burst of sparks every 2-6 s (the RNG of the particles picks the next one).
+        if (dt <= 0) break;
+        LifeEvt& e = lifeEvt_[s.key ^ (std::uint32_t(s.idx) << 24) ^ 0x27d4eb2fu];
+        if (e.next < 0) e.next = lifeClock_ + double(rnd(0.5f, 3.0f));
+        if (lifeClock_ < e.next) break;
+        e.next = lifeClock_ + double(rnd(2.0f, 6.0f));
+        const int n = 5 + int(rnd() * 6.0f);
+        lasting_ = true;
+        for (int i = 0; i < n; ++i) {
+            Part p;
+            p.mode = kSpark;
+            const float a = rnd(0, 6.283f), el = rnd(-0.2f, 1.1f), sp = rnd(40, 110);
+            p.p = at;
+            p.v = {std::cos(a) * std::cos(el) * sp, std::sin(el) * sp, std::sin(a) * std::cos(el) * sp};
+            p.life = rnd(0.2f, 0.5f);
+            p.size0 = p.size1 = rnd(0.9f, 1.4f);
+            p.gravity = 320;
+            p.drag = 1.5f;
+            p.stretch = 0.045f;
+            p.er = 13, p.eg = 11, p.eb = 7;
+            p.fadeIn = 0;
+            p.seed = rnd();
+            add(p);
+        }
+        Part f;
+        f.mode = kFlash;
+        f.p = at;
+        f.life = 0.08f;
+        f.size0 = 5.0f;
+        f.size1 = 7.0f;
+        f.er = 6.0f, f.eg = 6.0f, f.eb = 7.0f;
+        f.fadeIn = 0.2f;
+        f.fadeOut = 0.6f;
+        f.rays = 0;
+        f.seed = rnd();
+        add(f);
+        lasting_ = false;
+        break;
+    }
+    default: break;
+    }
 }
 
 void CinematicFx::lights(std::vector<Light>& out) const {

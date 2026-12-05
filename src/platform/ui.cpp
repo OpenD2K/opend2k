@@ -2,6 +2,7 @@
 #include "platform/key_routing.hpp"
 static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mirrors these");
 #include "platform/pointer.hpp"
+#include "platform/option_clips.hpp"
 
 #include "formats/language.hpp"
 #include "render/ttf_font.hpp"
@@ -9,6 +10,8 @@ static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mi
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 namespace d2k::platform {
 
@@ -42,11 +45,13 @@ render::TtfFont* Ui::ttf() const {
 float Ui::ttfPx(float scale) const { return std::max(8.0f, std::round(kTtfPxPerScale * scale)); }
 
 float Ui::labelScaleFor(int w, int h) {
-    return std::max(1.0f, std::round(std::min(w / 640.0f, h / 400.0f) * 0.75f));
+    // Auto text size: proportional to the output (height-limited), in quarter steps rounded up (never the old coarse integer
+    // jumps: 1280x720 used to drop to half the 1280x800 size), crisp because the font is rasterised at this size. Issue #33.
+    return std::max(1.0f, std::ceil(std::min(w / 640.0f, h / 400.0f) * 0.8f * 4.0f - 0.001f) / 4.0f);
 }
 
 float Ui::bodyScaleFor(int w, int h) {
-    return std::max(1.0f, std::round(std::min(w / 640.0f, h / 400.0f) * 0.5f));
+    return std::max(1.0f, std::ceil(std::min(w / 640.0f, h / 400.0f) * 0.5f * 4.0f - 0.001f) / 4.0f);
 }
 
 // ---- input -------------------------------------------------------------------------------
@@ -157,6 +162,12 @@ void Ui::handleEvent(const SDL_Event& e) {
 void Ui::beginFrame() {
     count_ = 0;
     hoverId_ = -1;
+    // D2K_TEST_HOVER=x,y (output pixels): the pointer stays there (screenshots of hover descriptions, no events needed).
+    static const char* const testHover = std::getenv("D2K_TEST_HOVER");
+    if (testHover && *testHover) {
+        float hx = 0, hy = 0;
+        if (std::sscanf(testHover, "%f,%f", &hx, &hy) == 2) mx_ = hx, my_ = hy;
+    }
     // Touch scrolling this frame: the finger's travel since the last frame, or the flick's momentum.
     const Uint64 now = SDL_GetTicksNS();
     const float dt = lastFrameNs_ ? std::min(0.1f, float(double(now - lastFrameNs_) / 1e9)) : 0;
@@ -171,7 +182,126 @@ void Ui::beginFrame() {
     if (lastCount_ > 0 && skipClamp_ == 0) focus_ = std::clamp(focus_, 0, lastCount_ - 1);
 }
 
+// The small (i) mark right after a row's label: its place (the label as drawn, unshortened).
+SDL_FRect Ui::infoRect(const SDL_FRect& r, const std::string& label) const {
+    const float s = textScale, d = std::round(textHeight(s) * 0.62f);
+    return SDL_FRect{r.x + 10 * s + textWidth(label, s) + 6 * s, r.y + std::round((r.h - d) / 2), d, d};
+}
+
+// Over the label half of the row or the (i) mark (not the value: the tip would cover what is being chosen; owner
+// 2026-12-05).
+bool Ui::overDescribed(const SDL_FRect& r, const std::string& label) const {
+    if (hovered(SDL_FRect{r.x, r.y, r.w * 0.55f, r.h})) return true;
+    return !label.empty() && hovered(infoRect(r, label));
+}
+
+void Ui::autoDescribe(const SDL_FRect& r, const std::string& label) {
+    if (!overDescribed(r, label)) return;
+    if (const render::OptionHelp* h = render::optionHelp(label)) setTip(r, h->text, h->clip);
+}
+
+// Draws the (i) mark after the label of a row that has a description, when it fits before `maxX`.
+void Ui::infoMark(const SDL_FRect& r, const std::string& label, float maxX) {
+    if (!render::optionHelp(label)) return;
+    const SDL_FRect m = infoRect(r, label);
+    if (m.x + m.w > maxX) return;
+    const bool on = hovered(m) || (!tip_.empty() && tipRowTop_ == r.y && tipRowBottom_ == r.y + r.h);
+    const Colour c = on ? theme::kAccent : theme::kDim;
+    // A small ring (triangle strip between two circles) with an "i" in it.
+    const float cx = m.x + m.w / 2, cy = m.y + m.h / 2, ro = m.w / 2, ri = std::max(0.5f, ro - std::max(1.f, m.w * 0.11f));
+    constexpr int kSeg = 20;
+    SDL_Vertex v[(kSeg + 1) * 2];
+    int idx[kSeg * 6];
+    const SDL_FColor fc{c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f};
+    for (int k = 0; k <= kSeg; ++k) {
+        const float a = 6.2831853f * float(k) / kSeg, ca = std::cos(a), sa = std::sin(a);
+        v[k * 2] = SDL_Vertex{{cx + ca * ro, cy + sa * ro}, fc, {0, 0}};
+        v[k * 2 + 1] = SDL_Vertex{{cx + ca * ri, cy + sa * ri}, fc, {0, 0}};
+    }
+    for (int k = 0; k < kSeg; ++k) {
+        const int b = k * 2;
+        const int q[6] = {b, b + 1, b + 2, b + 1, b + 3, b + 2};
+        for (int j = 0; j < 6; ++j) idx[k * 6 + j] = q[j];
+    }
+    SDL_RenderGeometry(r_, nullptr, v, (kSeg + 1) * 2, idx, kSeg * 6);
+    const float w = std::max(1.f, std::round(m.w * 0.13f));
+    fill(SDL_FRect{std::round(cx - w / 2), std::round(m.y + m.h * 0.22f), w, w}, c);                 // the dot
+    fill(SDL_FRect{std::round(cx - w / 2), std::round(m.y + m.h * 0.42f), w, std::round(m.h * 0.36f)}, c);  // the stem
+}
+
+void Ui::describe(const SDL_FRect& r, const std::string& description, const char* clip) {
+    if (description.empty() || !hovered(SDL_FRect{r.x, r.y, r.w * 0.55f, r.h})) return;
+    setTip(r, description, clip);
+}
+
+void Ui::setTip(const SDL_FRect& r, const std::string& description, const char* clip) {
+    if (description.empty()) return;
+    tip_ = description;
+    tipClip_ = clip ? clip : "";
+    tipScale_ = textScale;
+    tipModern_ = modern_;
+    tipRowTop_ = r.y;
+    tipRowBottom_ = r.y + r.h;
+    // A row inside a scroll area (the options panel): the tip should stay inside that panel too, not cover the
+    // buttons under it (Back) - endFrame prefers the side of the row where it fits within the area.
+    tipAreaTop_ = scrolling_ ? scrollView_.y : 0;
+    tipAreaBottom_ = scrolling_ ? scrollView_.y + scrollView_.h : 0;
+}
+
+void Ui::rowNote(const SDL_FRect& r, const std::string& label, const std::string& note) {
+    if (note.empty()) return;
+    const float s = textScale, ns = s * 0.8f;
+    float x = r.x + 10 * s + textWidth(label, s) + 8 * s;
+    if (render::optionHelp(label)) x = infoRect(r, label).x + infoRect(r, label).w + 6 * s;  // after the (i) mark
+    const float w = textWidth(note, ns);
+    if (x + w > r.x + r.w * 0.47f) return;  // (a choice's value starts about half way along the row)
+    text(note, x, r.y + (r.h - textHeight(ns)) / 2, theme::kDim, ns);
+}
+
+void Ui::extendDescription(const SDL_FRect& r, const std::string& extra) {
+    if (tip_.empty() || extra.empty() || tipRowTop_ != r.y || tipRowBottom_ != r.y + r.h) return;
+    tip_ += " " + extra;  // (only the row described this frame, checked above)
+}
+
 void Ui::endFrame() {
+    if (!tip_.empty()) {  // the hover description, over everything drawn this frame
+        const bool prevModern = modern_;
+        modern_ = tipModern_;
+        int ow = 0, oh = 0;
+        SDL_GetCurrentRenderOutputSize(r_, &ow, &oh);
+        // The clip above the text (a looping sprite sheet; none when the file is missing): the box is as wide as the
+        // clip's frame (at most 360 units: assets/option-clips are 360 x 225) plus the padding, the text below it.
+        const OptionClipFrame clip = tipClip_.empty() ? OptionClipFrame{} : OptionClips::frame(r_, tipClip_, SDL_GetTicksNS());
+        const float s = tipScale_, pad = 8 * s;
+        const float clipUnits = clip.texture ? std::min(clip.width, 360.0f) : 0;
+        const float w = std::min(float(ow) - 16, std::max(340.0f, clipUnits + 16) * s);
+        const float th = wrapped(tip_, SDL_FRect{0, 0, w - 2 * pad, 4000}, theme::kText, s, 0, false);
+        const float cw = clip.texture ? std::min(w - 2 * pad, std::floor(clipUnits * s)) : 0, ch = clip.texture ? std::floor(cw / clip.aspect) : 0;
+        const float bh = th + 2 * pad + (clip.texture ? ch + pad : 0);
+        // Below the described row; above it when there is no room below (a row near the bottom), never over it. The
+        // height includes the clip. A row in a scroll area (the options panel) keeps its tip inside that area when one
+        // side has room (so a tip with a clip does not run over the Back button under the panel); else the output.
+        float by = tipRowBottom_ + 4 * s;
+        const float above = tipRowTop_ - 4 * s - bh;
+        const float areaTop = tipAreaBottom_ > 0 ? std::max(8.0f, tipAreaTop_) : 8.0f;
+        const float areaBottom = tipAreaBottom_ > 0 ? std::min(float(oh) - 8, tipAreaBottom_) : float(oh) - 8;
+        if (by + bh > areaBottom && above >= areaTop) by = above;
+        else if (by + bh > float(oh) - 8 && above >= 8) by = above;
+        const SDL_FRect box{std::clamp(mx_ + 14 * s, 8.0f, std::max(8.0f, float(ow) - w - 8)),
+                            std::clamp(by, 8.0f, std::max(8.0f, float(oh) - bh - 8)), w, bh};
+        panel(box, Colour{20, 14, 10, 240});
+        float ty = box.y + pad;
+        if (clip.texture) {
+            const SDL_FRect dst{box.x + (w - cw) / 2, ty, cw, ch};
+            SDL_RenderTexture(r_, clip.texture, &clip.src, &dst);
+            outline(dst, Colour{0, 0, 0, 220});
+            ty += ch + pad;
+        }
+        wrapped(tip_, SDL_FRect{box.x + pad, ty, w - 2 * pad, th + 2}, theme::kText, s);
+        modern_ = prevModern;
+        tip_.clear();
+        tipClip_.clear();
+    }
     const int n = count_;
     if (skipClamp_ > 0) --skipClamp_;
     keyFocusMoved_ = false;
@@ -463,7 +593,11 @@ bool Ui::button(const SDL_FRect& r, const std::string& label, ButtonStyle style,
     gradient(r, top, bottom);
     outline(r, Colour{0, 0, 0, 180});
     fill({r.x + 1, r.y + 1, r.w - 2, 1}, Colour{255, 230, 180, static_cast<unsigned char>(enabled ? 50 : 15)});
-    if (focused && enabled) focusRing(r);
+    if (focused && enabled) {
+        focusRing(r);
+        // A Primary (orange) button: the accent ring alone vanishes into its fill, so add a light outer ring.
+        if (style == ButtonStyle::Primary) outline({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, Colour{255, 240, 210, 200}, 1);
+    }
     const float scale = textScale * ts;
     const Colour tc = !enabled ? theme::kDisabled : (focused || hover) ? Colour{255, 240, 210, 255} : theme::kText;
     text(label, r.x + r.w / 2, r.y + (r.h - textHeight(scale)) / 2 + (down ? 1 : 0), tc, scale, Align::Centre);
@@ -489,6 +623,7 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const bool hover = hovered(r);
     bool hit = pressAndRelease(id, hover);
     const bool focused = focus_ == id;
+    if (hover) autoDescribe(r, label);
     if (focused && activate_) { hit = true; activate_ = false; }
     if (hover) hoverId_ = id, hoverDir_ = 1;
     if (focused && horiz_) { hit = true; horiz_ = 0; }
@@ -504,7 +639,11 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const SDL_FRect track{r.x + r.w - sw - 10 * s, r.y + (r.h - sh) / 2, sw, sh};
     const char* onText = modern_ ? render::tr("On") : "On";
     const char* offText = modern_ ? render::tr("Off") : "Off";
-    const float valueW = std::max(textWidth(onText, s), textWidth(offText, s));
+    // setNextToggleNote: a small dim note ("(pack not installed)") in place of the word.
+    const std::string note = std::move(nextToggleNote_);
+    nextToggleNote_.clear();
+    const float ns = s * 0.8f;
+    const float valueW = note.empty() ? std::max(textWidth(onText, s), textWidth(offText, s)) : textWidth(note, ns);
     // A label too long for the row next to the "On"/"Off" word drops the word (the switch shows the state)
     // and takes that width, so half-width rows are not cut to "Factory ral...".
     const float labelRoom = track.x - 16 * s - valueW - (r.x + 10 * s);
@@ -512,13 +651,17 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const float room = showWord ? labelRoom : track.x - 8 * s - (r.x + 10 * s);
     text(ellipsize(label, std::max(0.f, room), s), r.x + 10 * s,
          r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
+    infoMark(r, label, r.x + 10 * s + room);
     gradient(track, value ? Colour{190, 120, 40, 255} : Colour{50, 42, 36, 255},
              value ? Colour{130, 76, 22, 255} : Colour{34, 28, 24, 255});
     outline(track, Colour{0, 0, 0, 200});
     const SDL_FRect knob{value ? track.x + track.w - sh + 2 : track.x + 2, track.y + 2, sh - 4, sh - 4};
     gradient(knob, Colour{250, 236, 210, 255}, Colour{190, 170, 140, 255});
-    if (showWord) text(value ? onText : offText, track.x - 8 * s, r.y + (r.h - textHeight(s)) / 2, value ? theme::kAccent : theme::kDim, s,
-         Align::Right);
+    if (showWord && !note.empty())
+        text(note, track.x - 8 * s, r.y + (r.h - textHeight(ns)) / 2, theme::kDim, ns, Align::Right);
+    else if (showWord)
+        text(value ? onText : offText, track.x - 8 * s, r.y + (r.h - textHeight(s)) / 2, value ? theme::kAccent : theme::kDim, s,
+             Align::Right);
     return hit;
 }
 
@@ -540,6 +683,7 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);
+    if (hover) autoDescribe(r, label);
     const float s = textScale;
     const float valueW = std::max(54 * s, textWidth(valueText, s) + 16 * s);
     const SDL_FRect track{r.x + r.w * 0.48f, r.y + r.h / 2 - 3 * s, std::max(8 * s, r.w * 0.52f - 10 * s - valueW), 6 * s};
@@ -558,6 +702,7 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
     if (focused) focusRing(r);
     text(ellipsize(label, std::max(0.f, track.x - 12 * s - (r.x + 10 * s)), s), r.x + 10 * s,
          r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
+    infoMark(r, label, track.x - 12 * s);
     fill(track, Colour{30, 24, 20, 255});
     outline(track, Colour{0, 0, 0, 200});
     gradient({track.x, track.y, track.w * value, track.h}, Colour{230, 160, 60, 255}, Colour{160, 96, 30, 255});
@@ -573,6 +718,7 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);
+    if (hover) autoDescribe(r, label);
     const float s = textScale;
     const int n = int(options.size());
     if (n == 0) return false;
@@ -589,6 +735,10 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
             for (const auto& o : options) widest = std::max(widest, textWidth(o, s) + 10 * s);
             valueW = std::min({valueW, widest, std::max(room - labelW, room * 0.42f)});
         }
+        // A value that does not fit its column (e.g. "Original (no art pack)") may take the room the label leaves.
+        float widestAll = 0;
+        for (const auto& o : options) widestAll = std::max(widestAll, textWidth(o, s) + 10 * s);
+        if (widestAll > valueW) valueW = std::min(widestAll, std::max(valueW, room - labelW - 4 * s));
     }
     const SDL_FRect left{right.x - valueW - bw, r.y + 4, bw, r.h - 8};
     int delta = 0;
@@ -611,6 +761,7 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
     if (focused) focusRing(r);
     text(ellipsize(label, std::max(0.f, left.x - 8 * s - (r.x + 10 * s)), s), r.x + 10 * s,
          r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
+    infoMark(r, label, left.x - 8 * s);
     for (int k = 0; k < 2; ++k) {
         const SDL_FRect& b = k ? right : left;
         const bool bh = hovered(b);

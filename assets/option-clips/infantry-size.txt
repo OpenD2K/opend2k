@@ -1,0 +1,1 @@
+frames=48 cols=6 w=360 h=225 fps=8

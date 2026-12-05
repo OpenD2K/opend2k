@@ -140,6 +140,9 @@ public:
     virtual bool originalFallback() const { return false; }
     virtual bool hasUnitModel(int unitType) const = 0;
     virtual bool hasBuildingModel(int buildingType) const = 0;
+    // 0 = the type's own model; 1 = a house override drawn for this building instead (an Emperor-owned barracks:
+    // EMPEROR_BARRACKS, docs/3d-models.md "Emperor barracks") - per-type caches (life anchors) key on it too.
+    virtual int buildingModelVariant(const game::Building& /*b*/) const { return 0; }
     // The pick-up crate model (assets/models/prop/CRATE.glb; docs/3d-models.md "Crates"): crates (not blooms:
     // crateHasModel) are drawn by the model pass instead of the sprite decal.
     virtual bool hasCrateModel() const { return false; }
@@ -247,7 +250,7 @@ public:
         bool showShroud = true;
         bool shroudFade = false;  // Shroud = Soft: newly revealed cells fade in (render::SoftShroud::setFrame)
         int playerSide = 0;
-        int healthBars = 2;  // Settings::healthBars: 0 selected, 1 damaged buildings, 2 always
+        int healthBars = 3;  // Settings::healthBars: 0 selected, 1 damaged buildings, 2 + damaged units, 3 always
         int groupNumbers = 0;  // Settings::groupNumbers: 0 off, 1 selected units, 2 always (own units)
         render::TtfFont* groupFont = nullptr;  // the badges' font (UiSkin's Play bold)
         const render::ControlGroups* groups = nullptr;  // the local player's control groups (nullptr = Unit::groupId)
@@ -350,6 +353,10 @@ public:
     // pick() snaps to a unit drawn under the cursor (its position), else the terrain point.
     bool screenToGround(float sx, float sy, float& wx, float& wy) const;
     bool pick(const game::World& w, float sx, float sy, float& wx, float& wy) const;
+    // The World is replaced (Restart mission): drop every pointer to the old one (pick() read the last frame's
+    // world for the shroud test - freed memory after a restart, a crash on Windows) and build the terrain anew
+    // (the new World may even get the old one's address).
+    void forgetWorld() { world_ = nullptr; frameWorld_ = nullptr; }
     // World beyond the map: is it drawn (last render())? Does the view pixel show land outside the map - then
     // its point there (world px; for the red cross: picking and orders never use it).
     bool surroundActive() const { return surroundOn_; }
@@ -414,6 +421,19 @@ private:
     void addUnit(const game::World& w, const game::Unit& u, const Options& o);
     void addBuilding(const game::World& w, const game::Building& b);
     void addFlyers(const game::World& w);
+    // Shots and blasts at an aircraft (presentation only; docs/3d-mode.md "Flyers"): the simulation puts them at the
+    // aircraft's 2D altitude over the plain ground, the 3D flyer is drawn higher (render3d/flight.hpp: flight ground).
+    // noteAirborne() lists this frame's airborne flyers (and keeps the ones that just vanished for a moment, so a blast
+    // at a shot-down craft stays up there); airLift() is the extra height for a point (x, y, z) near one (0 = none).
+    struct AirPoint {
+        float x = 0, y = 0, alt = 0, lift = 0;
+        std::uint32_t key = 0;
+        int age = 0;  // frames since it was last seen
+    };
+    void noteAirborne(const game::World& w);
+    float airLift(float gx, float gy, float z, float reach = 48.0f) const;
+    float bulletAirLift(const game::World& w, const game::Bullet& b, float z) const;
+    std::vector<AirPoint> air_;
 
     // kEmit: straight alpha like kAlpha, but unlit (no sun shadow / time-of-day tint / point lights):
     // things that glow on their own (the Modern effects' flames, render::Effects::Blend::Glow).
@@ -687,7 +707,13 @@ private:
         return off;
     }
     void buildingLifeFx(const game::World& w, const Options& o);
-    std::vector<std::int8_t> lifeMask_;  // per building type: which life anchors its model has (-1 = not looked yet)
+    std::vector<std::int16_t> lifeMask_;  // per building type: which life anchors its model has (-1 = not looked yet)
+    // Unit-ready signal of the snort / roar (render-side): the unit slots seen (side x 1000 + slot -> type + 1);
+    // a slot newly holding a unit next to a building of its factory group = that building turned the unit out.
+    std::vector<std::uint16_t> lifeUnitSeen_;
+    bool lifeUnitPrimed_ = false;
+    std::uint32_t lifeUnitTick_ = 0;
+    std::vector<std::uint32_t> lifeReady_;  // this frame: side << 16 | building index
     const ModelHook* lifeMaskOf_ = nullptr;
     std::uint32_t lifeMaskTick_ = 0;
     std::vector<ModelHook::AnchorWorld> lifeAnchors_;

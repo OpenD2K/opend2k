@@ -380,7 +380,7 @@ bool Renderer3D::init() {
     if (!initShadows()) return false;
     shroud_ = std::make_unique<render::SoftShroud>(r_);
     SDL_Log("3D mode: SDL_gpu %s, %dx MSAA, anisotropy %dx, %s scene", SDL_GetGPUDeviceDriver(dev_),
-            samples_ == SDL_GPU_SAMPLECOUNT_4 ? 4 : samples_ == SDL_GPU_SAMPLECOUNT_2 ? 2 : 1, std::max(1, quality_.aniso),
+            samples_ == SDL_GPU_SAMPLECOUNT_4 ? 4 : samples_ == SDL_GPU_SAMPLECOUNT_2 ? 2 : 1, gpuAnisotropy() ? std::max(1, quality_.aniso) : 1,
             hdrScene() ? "half-float (HDR)" : "8-bit");
     return true;
 }
@@ -1212,6 +1212,7 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
             addUnit(w, u, o);
         }
     addFlyers(w);
+    noteAirborne(w);
     // Explosions (Blitexplosions 0x4282f0): billboards at their height; modes as the 2D blit.
     {
         using namespace game::explosion_flags;
@@ -1226,6 +1227,7 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
                 const int frame = t_.animationArtFirstFrame[e.type] + e.frame;
                 float gx = float(game::fixToPixel(e.posX)), gy = float(game::fixToPixel(e.posY));
                 float z = float(game::fixToPixel(e.posZ));
+                z += airLift(gx, gy, z);  // a blast at an aircraft: at its drawn height
                 // The Death Hand's trail puffs follow its drawn arc (render/death_hand_flight.hpp).
                 if (e.type == dhmTrail) render::deathHandTrailPoint(w, int(&side - w.sides().data()), gx, gy, z, gx, gy, z);
                 if (pointHidden(gx, gy)) continue;
@@ -1276,7 +1278,10 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
                     continue;
                 }
                 if (b.flags & kShadow) decal(sp, false, gx - sp->frame->x, gy - sp->frame->y, kAlpha, -1, 0.5f, 0, 0, 0, 0);
-                billboard(sp, gx, gy, float(game::fixToPixel(b.posZ)), -float(sp->frame->x), -float(sp->frame->y),
+                // An anti-air shot climbs to the aircraft's drawn height (it is higher than the sim's altitude over the relief).
+                float bz = float(game::fixToPixel(b.posZ));
+                bz += bulletAirLift(w, b, bz);
+                billboard(sp, gx, gy, bz, -float(sp->frame->x), -float(sp->frame->y),
                           (b.flags & kAdditive) ? kAdd : kAlpha, 1, 0, 14);
             }
     }
@@ -1288,6 +1293,22 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
         if (x > 0) addHeadlightBeams(*o.lamps, x * x * (3 - 2 * x), double(w.gameTicks()) / 20.0);
     }
     addWeldFlashes(w);
+    // Repairing (flag 1) buildings drawn as 3D models: the original's blinking wrench (BlitVehicles; addBuilding draws
+    // it for the sprite cards) over the art box's centre, a little above the model's top - the models (PS1 ones
+    // included) have no anchor for it.
+    if (models_ && models_->active())
+        if (const render::Sprite* icon = sprite(3, -1))
+            for (const auto& side : w.sides())
+                for (int i = side.firstBuilding; i >= 0; i = side.nextObject(i)) {
+                    const auto& b = side.buildings[std::size_t(i)];
+                    if (!b.alive || !(b.flags & 0x1) || !((static_cast<std::uint32_t>(b.index) + w.gameTicks()) & 0x20) ||
+                        buildingHidden(b) || !models_->hasBuildingModel(b.type))
+                        continue;
+                    const auto& t = t_.bin.buildings[b.type];
+                    const float cx = float(b.tileX * 32) + float(t.artWidth) * 0.5f, cy = float(b.tileY * 32) + float(t.artHeight) * 0.5f;
+                    const float h = std::max(16.0f, models_->buildingModelHeight(b.type)) + 10.0f;
+                    billboard(icon, cx, cy, h, -icon->frame->width / 2.0f, -icon->frame->height / 2.0f, kAlpha, 1, 0, 40);
+                }
     if (o.wildlife) {
         render::FrameProbe::Scope ps("3dWildlife");
         addWildlife(w, *o.wildlife, o.shadowMap);
@@ -1444,6 +1465,62 @@ void Renderer3D::addTrackMarks(const render::Effects& fx) {
     }
 }
 
+void Renderer3D::noteAirborne(const game::World& w) {
+    for (auto& a : air_) ++a.age;
+    for (const auto& side : w.sides())
+        for (int ui = side.firstUnit; ui >= 0; ui = side.nextObject(ui)) {
+            const auto& u = side.units[ui];
+            if (!u.alive || (u.flags & 0x140) != 0x40 || flyerAltitude(u) < 10.0f) continue;
+            const std::uint32_t key = std::uint32_t(u.side) << 16 | std::uint32_t(u.index);
+            AirPoint* a = nullptr;
+            for (auto& e : air_)
+                if (e.key == key) { a = &e; break; }
+            if (!a) a = &air_.emplace_back();
+            a->key = key;
+            a->x = float(u.posX) / 65536.0f, a->y = float(u.posY) / 65536.0f;
+            a->alt = flyerAltitude(u);
+            a->lift = flyerLift(terrain_, u);
+            a->age = 0;
+        }
+    air_.erase(std::remove_if(air_.begin(), air_.end(), [](const AirPoint& a) { return a.age > 24; }), air_.end());
+}
+
+// Extra height for something drawn at sim height z over (gx, gy) that belongs to an aircraft: a blast, smoke or spark
+// within `reach` px of one, at about its altitude. Fades with the distance so nothing pops when the craft leaves.
+float Renderer3D::airLift(float gx, float gy, float z, float reach) const {
+    if (z < 10.0f || air_.empty()) return 0;
+    float best = 0, bw = 0;
+    for (const auto& a : air_) {
+        const float d = std::hypot(a.x - gx, a.y - gy);
+        if (d >= reach || std::abs(a.alt - z) > 40.0f) continue;
+        const float k = std::clamp(1.0f - (d - reach * 0.5f) / (reach * 0.5f), 0.0f, 1.0f);
+        const float wgt = k * k * (3 - 2 * k) * std::clamp((z - 10.0f) / 40.0f, 0.0f, 1.0f);
+        if (wgt > bw) bw = wgt, best = a.lift;
+    }
+    return best * bw;
+}
+
+float Renderer3D::bulletAirLift(const game::World& w, const game::Bullet& b, float z) const {
+    // Aimed at an aircraft: its homing target, else a flyer standing at the target point.
+    const game::Unit* tu = nullptr;
+    if (b.homingIndex != game::kNoIndex && b.homingSide >= 0 && b.homingSide < game::kMaxSides) {
+        const auto& u = w.sides()[std::size_t(b.homingSide)].units[std::size_t(b.homingIndex)];
+        if (u.alive && (u.flags & 0x140) == 0x40) tu = &u;
+    }
+    float lift = 0;
+    const float k = std::clamp((z - 10.0f) / 40.0f, 0.0f, 1.0f), wgt = k * k * (3 - 2 * k);
+    if (tu) {
+        lift = flyerLift(terrain_, *tu);
+    } else {
+        float bd = 40.0f;
+        for (const auto& a : air_) {
+            const float d = std::hypot(a.x - float(b.targetX), a.y - float(b.targetY));
+            if (d < bd && a.alt >= 20.0f) bd = d, lift = a.lift;
+        }
+    }
+    return lift * wgt;
+}
+
 void Renderer3D::addEffects(const render::Effects& fx) {
     SDL_GPUTexture* at = tex(fx.atlasTexture());
     if (!at) return;
@@ -1468,7 +1545,7 @@ void Renderer3D::addEffects(const render::Effects& fx) {
         if (a <= 0.002f) return;
         FX::texRect(p.tex, u0, v0, u1, v1);
         const Pipe pipe = p.blend == FX::Blend::Add ? kAdd : p.blend == FX::Blend::Light ? kLight : p.blend == FX::Blend::Glow ? kEmit : kAlpha;
-        const Vec3 base{p.x, terrain_.height(p.x, p.y) + p.z, p.y};
+        const Vec3 base{p.x, terrain_.height(p.x, p.y) + p.z + airLift(p.x, p.y, p.z), p.y};
         float w = size, h = size, rot = p.rot * 180 / kPi;
         if (p.streak) {  // stretched along the on-screen velocity
             const Vec3 vel{p.vx, p.vz, p.vy};
@@ -3621,7 +3698,15 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         }
     } else {
         render::FrameProbe::Scope ps("3dSubmit");
-        gpuSubmit(cmd, "3D frame");
+        if (gpuSync3dFence()) {  // (gpuSync3d=fence: the composite below reads the 3D image only after the GPU finished it)
+            if (SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "3D frame (fenced)")) {
+                gpuBreadcrumb("SDL_WaitForGPUFences (3D frame)");
+                SDL_WaitForGPUFences(dev_, true, &fence, 1);
+                SDL_ReleaseGPUFence(dev_, fence);
+            }
+        } else {
+            gpuSubmit(cmd, "3D frame");
+        }
     }
 
     render::FrameProbe::Scope postScope("3dPost");
@@ -4002,7 +4087,7 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
             if (t.specialBehavior == game::building_behaviour::kConcrete || t.hitPoints == 0) continue;
             if (buildingHidden(b)) continue;
             const float frac = std::clamp(float(b.health) / float(t.hitPoints), 0.f, 1.f);
-            if (!b.selected && (o.healthBars == 0 || (o.healthBars == 1 && frac >= 1.0f))) continue;
+            if (!b.selected && (o.healthBars == 0 || (o.healthBars < 3 && frac >= 1.0f))) continue;  // 1/2 damaged, 3 always
             const int fw = std::max(1, int(t.artWidth) / 32), fh = std::max(1, int(t.artHeight) / 32);
             const float top = terrain_.maxHeight(b.tileX, b.tileY, b.tileX + fw - 1, b.tileY + fh - 1);
             // Billboard: the top edge of the art box. Model: above the model's top over the middle
@@ -4054,7 +4139,9 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
             const int grp = o.groups ? o.groups->groupOf(u) : u.groupId;
             const bool badge = own && o.groupNumbers > 0 && o.groupFont && grp >= 1 && grp <= 10 &&
                                (u.selected || o.groupNumbers == 2);
-            const bool showBar = u.selected || o.healthBars == 2;
+            const auto& ut = t_.bin.units[u.type];
+            const bool showBar = u.selected || o.healthBars == 3 ||
+                                 (o.healthBars == 2 && ut.hitPoints > 0 && u.health < ut.hitPoints);  // damaged units
             if (!showBar && !badge) continue;
             if ((u.flags & 0x4) && u.side != o.playerSide) continue;
             if (pointHidden(float(game::fixToPixel(u.posX)), float(game::fixToPixel(u.posY)))) continue;

@@ -150,6 +150,22 @@ public:
     // Text shortened with "..." to fit `maxW`.
     std::string ellipsize(const std::string& s, float maxW, float scale) const;
 
+    // Hover description (generic): call after the row's widget with its rect and a (translated) sentence; while the
+    // mouse is over the label half of `r` (or the row's (i) mark), endFrame() draws the sentence in a small panel under the pointer, above
+    // everything else. Used by the per-game rule rows so far (Starport retries, Build on the top row); any row can
+    // get one the same way.
+    // `clip`: the key of a short looping clip shown above the text (platform/option_clips.hpp; none = text only).
+    // Every choice / toggle / slider whose label has an entry in the option help table (render/ui_text.hpp
+    // optionHelp, ui_text_option_help.inc) describes itself the same way; an explicit call after the widget wins.
+    void describe(const SDL_FRect& r, const std::string& description, const char* clip = nullptr);
+    // A small dim note after the label of a row drawn with `label` (e.g. "(pack not installed)"); nothing when it
+    // does not fit before the row's value. Call after the widget.
+    void rowNote(const SDL_FRect& r, const std::string& label, const std::string& note);
+    // The next toggle() shows `note` (small, dim) in place of its "On"/"Off" word - the switch still shows the state.
+    void setNextToggleNote(const std::string& note) { nextToggleNote_ = note; }
+    // One more sentence for the hover description of row `r` (when that row is the one described this frame).
+    void extendDescription(const SDL_FRect& r, const std::string& extra);
+
     // Shapes.
     void fill(const SDL_FRect& r, Colour c);
     void outline(const SDL_FRect& r, Colour c, float t = 1);
@@ -214,6 +230,18 @@ private:
     bool activate_ = false, back_ = false, anyKey_ = false;
     int clicks_ = 0;
     int hoverId_ = -1, hoverDir_ = 1;
+    std::string tip_;  // describe(): this frame's hovered row description
+    std::string tipClip_;  // its clip key ("" = none)
+    void autoDescribe(const SDL_FRect& r, const std::string& label);  // the help table's description for a widget label
+    SDL_FRect infoRect(const SDL_FRect& r, const std::string& label) const;  // the (i) mark after the label
+    bool overDescribed(const SDL_FRect& r, const std::string& label) const;  // pointer over the label half or the mark
+    void infoMark(const SDL_FRect& r, const std::string& label, float maxX);  // draws the (i) mark (rows with a description)
+    void setTip(const SDL_FRect& r, const std::string& description, const char* clip);
+    float tipScale_ = 1;
+    bool tipModern_ = false;
+    float tipRowTop_ = 0, tipRowBottom_ = 0;  // the described row: the tip goes below it, or above when it does not fit
+    float tipAreaTop_ = 0, tipAreaBottom_ = 0;  // the scroll area the row was in (0, 0 = the whole output)
+    std::string nextToggleNote_;  // setNextToggleNote: for the next toggle() only
     int count_ = 0;
     // Scroll area (beginScroll .. endScroll).
     bool scrolling_ = false, scrollFocusSeen_ = false, keyFocusMoved_ = false, scrollDrag_ = false;

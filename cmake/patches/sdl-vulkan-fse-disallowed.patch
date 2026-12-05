@@ -1,0 +1,183 @@
+OpenD2K patch for SDL 3.4.20 (src/gpu/vulkan/SDL_gpu_vulkan.c), applied by cmake/FetchSDL.cmake. zlib-licensed like SDL.
+
+Why (issue #7): on AMD Windows + Vulkan the first present after a window covering the whole monitor goes
+fullscreen never returns. AMD's Vulkan driver promotes such a window to EXCLUSIVE fullscreen on its own unless the
+swapchain is created with VK_EXT_full_screen_exclusive and
+VkSurfaceFullScreenExclusiveInfoEXT{fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT}. mpv/libplacebo,
+Dolphin (e948b7ee) and other projects patching SDL 3.4 do the same; SDL 3.4.20 never sets it.
+What it does:
+ - Windows only: enables VK_KHR_get_surface_capabilities2 (instance) and VK_EXT_full_screen_exclusive (device) when
+   present, and chains the DISALLOWED info into vkCreateSwapchainKHR (no Win32 info struct: it is only needed for
+   APPLICATION_CONTROLLED). Env D2K_VK_FSE=default turns it off, =allow chains ALLOWED instead (disallowed is the default).
+ - VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT on present = swapchain recreate, like OUT_OF_DATE.
+ - Swapchain image count is at least 2 (AMD may report minImageCount 1 for fullscreen; acquire then hangs).
+ - Env D2K_VK_MIN_IMAGES=3 asks for at least 3 swapchain images (tests).
+ - SDL_Log once: "Vulkan full-screen exclusive: disallowed|allowed|default|unsupported".
+Nothing changes on other platforms / drivers without the extension.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -61,8 +61,24 @@
+     Uint8 MSFT_layered_driver;
+     // Only required for decoding HDR ASTC textures
+     Uint8 EXT_texture_compression_astc_hdr;
++    // OpenD2K: Windows only, to opt the swapchain out of exclusive full screen (see the patch header)
++    Uint8 EXT_full_screen_exclusive;
+ } VulkanExtensions;
+ 
++// OpenD2K: VkSurfaceFullScreenExclusiveInfoEXT declared here so that no platform header is needed.
++// Values are from vulkan_core.h / the VK_EXT_full_screen_exclusive spec.
++typedef struct D2KSurfaceFullScreenExclusiveInfo
++{
++    VkStructureType sType; // VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT
++    void *pNext;
++    Uint32 fullScreenExclusive; // 2 = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT
++} D2KSurfaceFullScreenExclusiveInfo;
++
++// Set by VULKAN_INTERNAL_CreateInstance: use the extension (Windows, supported, D2K_VK_FSE != default)
++static bool d2kFseWanted = false;
++// ... and with which value (D2K_VK_FSE=allow: ALLOWED = 1, otherwise DISALLOWED = 2)
++static Uint32 d2kFseValue = 2;
++
+ // Defines
+ 
+ #define SMALL_ALLOCATION_THRESHOLD    2097152  // 2   MiB
+@@ -4728,6 +4744,19 @@
+ 
+     if (requestedImageCount < swapchainSupportDetails.capabilities.minImageCount) {
+         requestedImageCount = swapchainSupportDetails.capabilities.minImageCount;
++    }
++
++    // OpenD2K: some AMD drivers report minImageCount 1 for full screen swapchains and then vkAcquireNextImageKHR never returns
++    if (requestedImageCount < 2 &&
++        (swapchainSupportDetails.capabilities.maxImageCount == 0 || swapchainSupportDetails.capabilities.maxImageCount >= 2)) {
++        requestedImageCount = 2;
++    }
++    {   // OpenD2K: D2K_VK_MIN_IMAGES=3 asks for at least 3 images (tests); anything else = the rule above
++        const char *minImg = SDL_getenv_unsafe("D2K_VK_MIN_IMAGES");
++        if (minImg && SDL_atoi(minImg) == 3 &&
++            (swapchainSupportDetails.capabilities.maxImageCount == 0 || swapchainSupportDetails.capabilities.maxImageCount >= 3)) {
++            requestedImageCount = SDL_max(requestedImageCount, 3);
++        }
+     }
+ 
+     if (windowData->presentMode == SDL_GPU_PRESENTMODE_MAILBOX) {
+@@ -4763,6 +4792,23 @@
+     swapchainCreateInfo.pNext = NULL;
+     swapchainCreateInfo.flags = 0;
+     swapchainCreateInfo.surface = windowData->surface;
++    // OpenD2K: tell the driver never to promote this window to exclusive full screen (valid without a Win32 info
++    // struct: that one is only required for APPLICATION_CONTROLLED)
++    D2KSurfaceFullScreenExclusiveInfo d2kFseInfo;
++    if (renderer->supports.EXT_full_screen_exclusive) {
++        d2kFseInfo.sType = VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT;
++        d2kFseInfo.pNext = NULL;
++        d2kFseInfo.fullScreenExclusive = d2kFseValue; // 2 = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT, 1 = ALLOWED
++        swapchainCreateInfo.pNext = &d2kFseInfo;
++    }
++    {
++        static bool d2kFseLogged = false;
++        if (!d2kFseLogged) {
++            d2kFseLogged = true;
++            SDL_Log("Vulkan full-screen exclusive: %s",
++                    renderer->supports.EXT_full_screen_exclusive ? (d2kFseValue == 1 ? "allowed" : "disallowed") : (d2kFseWanted ? "unsupported" : "default"));
++        }
++    }
+     swapchainCreateInfo.minImageCount = requestedImageCount;
+     swapchainCreateInfo.imageFormat = windowData->format;
+     swapchainCreateInfo.imageColorSpace = windowData->colorSpace;
+@@ -10877,7 +10923,8 @@
+             renderer->unifiedQueue,
+             &presentInfo);
+ 
+-        if (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR || presentResult == VK_ERROR_OUT_OF_DATE_KHR) {
++        if (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR || presentResult == VK_ERROR_OUT_OF_DATE_KHR ||
++            presentResult == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
+             // If presenting, the swapchain is using the in-flight fence
+             presentData->windowData->inFlightFences[presentData->windowData->frameCounter] = (SDL_GPUFence *)vulkanCommandBuffer->inFlightFence;
+             (void)SDL_AtomicIncRef(&vulkanCommandBuffer->inFlightFence->referenceCount);
+@@ -10888,7 +10935,7 @@
+                 presentData->windowData->needsSwapchainRecreate = true;
+             }
+ #endif
+-            if (presentResult == VK_ERROR_OUT_OF_DATE_KHR) {
++            if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
+                 presentData->windowData->needsSwapchainRecreate = true;
+             }
+         } else if (presentResult == VK_ERROR_SURFACE_LOST_KHR) {
+@@ -11237,8 +11284,12 @@
+         supports->ext = 1;                   \
+     }
+         CHECK(KHR_swapchain)
+-        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(MSFT_layered_driver) else CHECK(EXT_texture_compression_astc_hdr)
++        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(MSFT_layered_driver) else CHECK(EXT_texture_compression_astc_hdr) else CHECK(EXT_full_screen_exclusive)
+ #undef CHECK
++    }
++
++    if (!d2kFseWanted) {
++        supports->EXT_full_screen_exclusive = 0;
+     }
+ 
+     return (supports->KHR_swapchain &&
+@@ -11253,7 +11304,8 @@
+         supports->KHR_driver_properties +
+         supports->KHR_portability_subset +
+         supports->MSFT_layered_driver +
+-        supports->EXT_texture_compression_astc_hdr);
++        supports->EXT_texture_compression_astc_hdr +
++        supports->EXT_full_screen_exclusive);
+ }
+ 
+ static inline void CreateDeviceExtensionArray(
+@@ -11271,6 +11323,7 @@
+     CHECK(KHR_portability_subset)
+     CHECK(MSFT_layered_driver)
+     CHECK(EXT_texture_compression_astc_hdr)
++    CHECK(EXT_full_screen_exclusive)
+ #undef CHECK
+ }
+ 
+@@ -11962,7 +12015,7 @@
+      */
+     instanceExtensionNames = SDL_stack_alloc(
+         const char *,
+-        instanceExtensionCount + 4 + extraInstanceExtensionCount);
++        instanceExtensionCount + 5 + extraInstanceExtensionCount);
+     const char** nextInstanceExtensionNamePtr = instanceExtensionNames;
+     SDL_memcpy((void *)nextInstanceExtensionNamePtr, originalInstanceExtensionNames, instanceExtensionCount * sizeof(const char *));
+     nextInstanceExtensionNamePtr += instanceExtensionCount;
+@@ -12013,7 +12066,34 @@
+         // Append KHR_physical_device_properties2 extension
+         *nextInstanceExtensionNamePtr++ = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
+         instanceExtensionCount++;
++    }
++
++    // OpenD2K: VK_EXT_full_screen_exclusive needs VK_KHR_get_surface_capabilities2 and ..._properties2
++    d2kFseWanted = false;
++#ifdef SDL_PLATFORM_WINDOWS
++    {
++        const char *fseEnv = SDL_getenv_unsafe("D2K_VK_FSE");
++        d2kFseValue = (fseEnv && SDL_strcasecmp(fseEnv, "allow") == 0) ? 1 : 2;
++        if (renderer->supportsPhysicalDeviceProperties2 && !(fseEnv && SDL_strcasecmp(fseEnv, "default") == 0)) {
++            Uint32 n = 0, k;
++            vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
++            VkExtensionProperties *avail = (VkExtensionProperties *)SDL_malloc((n ? n : 1) * sizeof(VkExtensionProperties));
++            if (avail) {
++                vkEnumerateInstanceExtensionProperties(NULL, &n, avail);
++                for (k = 0; k < n; k += 1) {
++                    if (SDL_strcmp(avail[k].extensionName, "VK_KHR_get_surface_capabilities2") == 0) {
++                        d2kFseWanted = true;
++                    }
++                }
++                SDL_free(avail);
++            }
++        }
++        if (d2kFseWanted) {
++            *nextInstanceExtensionNamePtr++ = "VK_KHR_get_surface_capabilities2";
++            instanceExtensionCount++;
++        }
+     }
++#endif
+ 
+     if (renderer->supportsPortabilityEnumeration) {
+         *nextInstanceExtensionNamePtr++ = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;

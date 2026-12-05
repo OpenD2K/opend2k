@@ -18,7 +18,7 @@
 namespace d2k::game {
 
 // Version of the start description + order encoding; peers with another one cannot play together.
-inline constexpr std::uint32_t kMpProtocol = 12;  // 2: campaign co-op fields, pauses, leaver policy (Phase C); 3: co-op modes (own base);
+inline constexpr std::uint32_t kMpProtocol = 19;  // 2: campaign co-op fields, pauses, leaver policy (Phase C); 3: co-op modes (own base);
                                                 // 4: adaptive delay, pause configuration, resumed saves (startTick, absent players)
                                                 // 5: co-op briefing phase (LobbyState::briefPhase, LobbyPlayer::briefDone, LobbySettings::briefing)
                                                 // 6: content fingerprints in the lobby (LobbySettings::contentHash, LobbyPlayer::content / files), community maps and missions
@@ -30,6 +30,16 @@ inline constexpr std::uint32_t kMpProtocol = 12;  // 2: campaign co-op fields, p
                                                 //     world section (save v12), so the sync hashes of older builds differ
                                                 // 12: multiplayer-only units (Thumper, Grenadier, Stealth Raider, MP Sardaukar) are buildable in
                                                 //     skirmish / multiplayer (UpdateIcons 0x46c0b0), so what the AIs and players build differs
+                                                // 13: a Modern-movement MCV deploys where it stands instead of driving back to its stale
+                                                //     rememberX/Y (updateDeploying), so a Modern game's deploy tick differs
+                                                // 14: lobby rules "Starport: retry blocked deliveries" (mp_rules::kStarportRetry) and "Build on
+                                                //     the top row" (kBuildTopRow); save v13 (rules tail in the sync hash when on)
+                                                // 15: the extended unit queue in click order (issue #24): the same AutoAdd orders build in a
+                                                //     different order than in older builds
+                                                // 16: lobby rule "AI: Modern" (mp_rules::kModernAi, ai_modern.cpp; save v15)
+                                                // 17: AI: Modern v2 (forward staging, convoys, threat avoidance; save v16)
+                                                // 18: AI: Modern retreat sends damaged vehicles to a repair pad
+                                                // 19: AI: Modern assault starts on contact; idle members attack the nearest building
 
 // One player's order in the stream. Issued while the world shows gameTicks() == T, it runs in
 // tick T + 1 + inputDelay on every peer. `player` is the issuing person (co-op shared command:

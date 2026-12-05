@@ -149,6 +149,9 @@ void testReleaseInfo() {
     CHECK(compareSemver("0.1", "0.1.0") == 0 && compareSemver("1.0.0", "0.99.99") > 0 && compareSemver("0.0.1", "0.0.2") < 0);
     CHECK(compareSemver("0.1.0-beta", "0.1.0") < 0 && compareSemver("0.1.0", "0.1.0-rc.1") > 0);
     CHECK(compareSemver("0.1.0-alpha", "0.1.0-alpha.1") < 0 && compareSemver("0.1.0-alpha.2", "0.1.0-alpha.10") < 0);
+    // A four-part hotfix version (0.0.4.1): newer than 0.0.4, older than 0.0.5; "0.0.4.0" = "0.0.4"
+    CHECK(compareSemver("v0.0.4.1", "0.0.4") > 0 && compareSemver("0.0.4.1", "0.0.5") < 0 && compareSemver("0.0.4.0", "0.0.4") == 0);
+    CHECK(compareSemver("0.0.4.2", "0.0.4.1") > 0 && compareSemver("0.0.4.10", "0.0.4.9") > 0 && compareSemver("0.0.4.1-rc.1", "0.0.4.1") < 0);
     CHECK(compareSemver("0.1.0-1", "0.1.0-alpha") < 0 && compareSemver("0.1.0-beta", "0.1.0-alpha") > 0);
     CHECK(compareSemver("0.1.0+build.5", "0.1.0") == 0 && compareSemver("00012.0", "12") == 0);
     CHECK(compareSemver("99999999999999999999.0", "99999999999999999998.9") > 0);  // no overflow
@@ -1007,8 +1010,8 @@ void testPs1Models(const std::string& data) {
         std::string err;
         CHECK(loadModels(disc, models, err, &info));
         if (!err.empty()) std::printf("PS1 models: %s\n", err.c_str());
-        CHECK(models.size() == 35);
-        if (models.size() != 35) continue;
+        CHECK(models.size() == 35 + 16);  // + the PS1 wall pieces per link frame (wall_f0 .. wall_f15)
+        if (models.size() != 35 + 16) continue;
         CHECK(models[0].name == "trike" && models[10].name == "cmbtnk" && models[14].name == "wtrap" &&
               models[34].name == "wall");
         CHECK(models[0].texW == 32 && models[10].texW == 64 && models[10].texH == 64);
@@ -1017,12 +1020,12 @@ void testPs1Models(const std::string& data) {
         const auto& t = models[10];
         CHECK(t.house.tris.size() == 6 && !t.shadow.empty() && !t.turret.empty());
         CHECK(t.turretPivot[1] > 8 && t.turretPivot[1] < 12);  // 80 PS1 units up = 10 px
-        // Wind trap: anchored at the art box's bottom-left (z <= 0 = north of it), its 2 tiles of
-        // ground on the lower two rows of the 2x3 box (z -64..0 px); the curtains closing its
-        // back stay inside that box.
+        // Wind trap: anchored at the art box's bottom-left (z <= 0 = north of it) with no shift, as DUNE.EXE places
+        // it: its ground (PS1 z 256..764) on the upper two rows of the 2x3 box (z -96..-32 px); the curtains closing
+        // its back stay inside that box.
         float zmin = 1e9f, zmax = -1e9f;
         for (const auto& v : models[14].body.tris) zmin = std::min(zmin, v.pos[2]), zmax = std::max(zmax, v.pos[2]);
-        CHECK(zmin > -66 && zmax < 2);
+        CHECK(zmin > -98 && zmax < -30);
         CHECK(models[14].anchor == d2k::formats::Model3D::Anchor::ArtBottomLeft);
         // Not a mirror: the Atreides barracks' hawk faces the (south) camera: with faces wound
         // counter-clockwise seen from outside, nearly all its area faces south (+z), not north.
@@ -1042,6 +1045,20 @@ void testPs1Models(const std::string& data) {
         for (const auto& v : models[14].body.tris) curtains |= v.oneSided > 0.5f;
         CHECK(curtains);
         CHECK(modelForUnit("COMBAT_TANK") == "cmbtnk" && modelForBuilding("ORDOS BARRACKS", "BARRACKS") == "o_barrak");
+        // Marker colours: block 2 blue, block 3 red (Atreides, Harkonnen).
+        CHECK(t.ps1 && t.ps1Marker[0][2] > t.ps1Marker[0][0] && t.ps1Marker[1][0] > t.ps1Marker[1][2]);
+        // Wall pieces: every frame inside its cell (x 0..32, z -32..0 px); the arms reach the edges of the frame's
+        // links (frame 11 = N + E corner, 15 = E + S, 12 = W + N, 13 = W + S, 10 = T W + E + S, 7 = T W + N + E).
+        CHECK(models[35].name == "wall_f0" && models[50].name == "wall_f15");
+        for (int f = 0; f < 16; ++f) {
+            float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+            for (const auto& v : models[std::size_t(35 + f)].body.tris)
+                x0 = std::min(x0, v.pos[0]), x1 = std::max(x1, v.pos[0]), z0 = std::min(z0, v.pos[2]), z1 = std::max(z1, v.pos[2]);
+            CHECK(x0 > -1 && x1 < 33 && z0 > -33 && z1 < 1);
+            const bool w = x0 < 1, e = x1 > 31, n = z0 < -31, sth = z1 > -1;
+            static constexpr int kArms[16] = {5, 5, 5, 10, 10, 10, 5, 7, 14, 11, 13, 6, 3, 9, 15, 12};  // W1 N2 E4 S8
+            CHECK((w ? 1 : 0) + (n ? 2 : 0) + (e ? 4 : 0) + (sth ? 8 : 0) == kArms[f]);
+        }
     }
     if (!discs) std::puts("PS1 disc images not found, skipping PS1 model test");
 }

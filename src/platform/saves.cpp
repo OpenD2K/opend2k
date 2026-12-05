@@ -39,7 +39,8 @@ std::string slotPath(int slot) {
     const std::string dir = savesDir();
     if (dir.empty()) return {};
     char name[32];
-    std::snprintf(name, sizeof name, "SAVE%d.SAV", slot);
+    if (isAutoSaveSlot(slot)) std::snprintf(name, sizeof name, "AUTOSAVE%d.SAV", slot - kSaveSlots + 1);
+    else std::snprintf(name, sizeof name, "SAVE%d.SAV", slot);
     return (std::filesystem::path(dir) / name).string();
 }
 
@@ -55,9 +56,10 @@ std::vector<std::uint8_t> readSaveSlot(int slot, std::string& error) {
     return bytes;
 }
 
-std::vector<SaveSlot> listSaveSlots() {
-    std::vector<SaveSlot> out(kSaveSlots);
-    for (int i = 0; i < kSaveSlots; ++i) {
+std::vector<SaveSlot> listSaveSlots(bool withAutoSaves) {
+    const int n = kSaveSlots + (withAutoSaves ? kAutoSaveSlots : 0);
+    std::vector<SaveSlot> out(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
         SaveSlot& s = out[i];
         s.index = i;
         const std::string path = slotPath(i);
@@ -112,8 +114,26 @@ bool deleteSaveSlot(int slot, std::string& error) {
     return true;
 }
 
+int nextAutoSaveSlot() {
+    const std::vector<SaveSlot> all = listSaveSlots(true);
+    int best = kSaveSlots;
+    std::int64_t oldest = INT64_MAX;
+    for (int i = kSaveSlots; i < kSaveSlots + kAutoSaveSlots; ++i) {
+        const SaveSlot& s = all[static_cast<std::size_t>(i)];
+        if (!s.used || !s.valid) return i;
+        if (s.meta.savedAt < oldest) {
+            oldest = s.meta.savedAt;
+            best = i;
+        }
+    }
+    return best;
+}
+
 std::string slotTitle(const SaveSlot& s, bool translated) {
-    const std::string n = std::to_string(s.index + 1) + ". ";
+    const std::string n = isAutoSaveSlot(s.index)
+                              ? std::string(translated ? render::tr("Autosave") : "Autosave") + " " +
+                                    std::to_string(s.index - kSaveSlots + 1) + ". "
+                              : std::to_string(s.index + 1) + ". ";
     if (!s.used) return n + (translated ? render::tr("(empty)") : "(empty)");
     if (!s.valid) return n + (translated ? render::tr("(unreadable save)") : "(unreadable save)");
     return n + (s.meta.name.empty() ? s.meta.map : s.meta.name);
@@ -175,6 +195,9 @@ GameStart gameStartOf(const game::SaveMeta& m) {
     g.missionIndex = m.missionIndex;
     g.playAsSide = m.playAsSide;
     g.movement = m.modernMovement ? 1 : 0;
+    g.starportRetryRule = m.starportRetry ? 1 : 0;
+    g.buildTopRowRule = m.buildTopRow ? 1 : 0;
+    g.modernAiRule = m.modernAi ? 1 : 0;
     return g;
 }
 
@@ -196,6 +219,9 @@ game::SaveMeta saveMetaOf(const GameStart& start, int playerSide) {
     m.playerSide = playerSide;
     m.playAsSide = start.playAsSide;
     m.modernMovement = start.modernMovement();
+    m.starportRetry = start.starportRetry();
+    m.buildTopRow = start.buildTopRow();
+    m.modernAi = start.modernAi();
     return m;
 }
 

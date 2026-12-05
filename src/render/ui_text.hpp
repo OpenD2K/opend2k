@@ -16,6 +16,14 @@ const char* tr(const char* english);
 inline const char* tr(const std::string& english) { return tr(english.c_str()); }
 // printf-style: the translated pattern (same conversions, same order) formatted with the args.
 std::string trf(const char* englishFormat, ...);
+// The hover description of an option row (ui_text_option_help.inc), found by the row's label as shown (translated):
+// `text` in the current language, `clip` the key of its looping clip (platform/option_clips.hpp; "" = none).
+// nullptr when the row has no description.
+struct OptionHelp {
+    const char* text;
+    const char* clip;
+};
+const OptionHelp* optionHelp(const std::string& translatedLabel);
 // The current language index: 0 en, 1 fr, 2 de, 3 es, 4 ru.
 int uiLanguage();
 

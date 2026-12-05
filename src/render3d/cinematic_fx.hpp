@@ -97,12 +97,31 @@ public:
     // building models (Renderer3D finds them by their anchors and the buildings' state), spawned with this update's
     // effect time (call after update()). lamps = the time of day's lamp strength (the beacons light the ground at
     // night). Budgeted by the effects intensity like the other transient smoke.
-    enum LifeKind : std::uint8_t { kLifeStack, kLifeSteam, kLifeVent, kLifeBeacon };
+    // kLifeGlint: a gem catching the light (the eye twinkle): now and then (every 6-15 s per building) a small cyan
+    // four-pointed star flashes on one of the building's glint anchors (idx of count; key = the building's).
+    // Signature effects (2026-12-04; the anchors' own axis in dx / dy / dz, else south):
+    // kLifeSnort: a double puff of white steam blown out of a nostril when the building turns out a unit (trigger),
+    //   and a faint breath (30 %) every 8-15 s; kLifeRoar: a dust ripple ring and a faint heat puff out of a mouth on
+    //   the same signal; kLifeFire: a brazier's small flickering flame and thin smoke with a warm flickering light;
+    //   kLifeBeam: a searchlight's lens glow, motes along the beam and a pool of light where it meets the ground
+    //   (str = night 0..1); kLifeHorn: a lamp's glow swelling red-orange for ~1.5 s every 6-15 s (with a small
+    //   light; key = the building's: its lamps swell together); kLifeSpark: a burst of sparks every 2-6 s.
+    // Glints: tint = the gem's colour by the building's family (0 Ordos cyan, 1 Harkonnen deep red, 2 Emperor
+    //   red-gold, 3 Atreides warm amber).
+    enum LifeKind : std::uint8_t {
+        kLifeStack, kLifeSteam, kLifeVent, kLifeBeacon, kLifeGlint, kLifeSnort, kLifeRoar, kLifeFire, kLifeBeam, kLifeHorn,
+        kLifeSpark
+    };
     struct LifeSource {
         float x, y, z;      // ground point (world px, x east, y south) and height above the terrain there
         float k;            // the anchor's size x the building's strength (health)
         std::uint32_t key;  // stable per anchor (spawn accumulators, beacon phase)
         LifeKind kind;
+        std::uint8_t idx = 0, count = 1;  // glints: this anchor of the building's count
+        float dx = 0, dy = 0, dz = 0;     // the anchor's axis (ground x, ground y south, up; unit), 0 = south
+        bool trigger = false;             // snort / roar: the building turned out a unit this frame
+        std::uint8_t tint = 0;            // glints: colour (above)
+        float str = 1;                    // beams: the night's strength
     };
     void buildingLife(const Terrain& terr, const LifeSource* src, int n, float lamps);
 
@@ -272,7 +291,13 @@ private:
     std::vector<Glow> glows_;
     std::unordered_map<std::uint32_t, float> smokeAcc_;   // building fire points (Effects::smokeSources)
     std::unordered_map<std::uint32_t, float> lifeAcc_;    // building life: spawn accumulators per anchor
-    std::vector<Light> beaconLights_;                     // building life: the beacons lit this frame
+    std::vector<Light> beaconLights_;                     // building life: the beacons (fires, beams, horns) lit this frame
+    struct LifeEvt {
+        float t = 1e9f;     // s since the last trigger (snort / roar)
+        double next = -1;   // effect clock of the next spark burst
+    };
+    std::unordered_map<std::uint32_t, LifeEvt> lifeEvt_;  // building life: signature effects' state per anchor
+    void lifeSignature(const Terrain& terr, const LifeSource& s, float lamps);
     double lifeClock_ = 0;                                // building life: effect seconds (the beacons' blink)
     struct Track {
         float x, y, acc;

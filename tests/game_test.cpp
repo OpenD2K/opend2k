@@ -1694,6 +1694,36 @@ void testMcvDeploy() {
     CHECK(!w->canDeployMcv(0, m2) && !w->orderDeploy(0, m2));
 }
 
+// Regression (0.0.4 "MCV drives back to the heavy factory instead of deploying"): under Modern movement a vehicle's
+// posSteps is an "under way" flag, and the deploy state used to drive an MCV towards Unit::rememberX/Y (the cell it
+// was built / dropped at) whenever the flag was set. Drive away from the build cell, press Deploy, expect the yard
+// where the MCV stands, in Original and Modern movement.
+void testMcvDeployAfterDriving() {
+    for (const bool modern : {false, true})
+        for (int delay = 30; delay <= 400; delay += 10) {
+            EcoFixture fx;
+            auto w = fx.world(48, 24, kBuildRock);
+            w->setModernMovement(modern);
+            Side& s = w->sides()[0];
+            const int mi = w->addUnit(0, kMcv, 6, 12, 6, 12);  // rememberX/Y = (6,12), as at a factory exit
+            w->orderMove(0, mi, 40, 12);
+            for (int t = 0; t < delay; ++t) w->tick();
+            // The player presses Deploy; it is refused while the cells around are reserved mid-step, so retry.
+            int at = -1;
+            for (int t = 0; t < 120 && at < 0; ++t) {
+                if (w->canDeployMcv(0, mi) && w->orderDeploy(0, mi)) at = s.units[mi].blockFromX;
+                w->tick();
+            }
+            if (at < 0) continue;
+            for (int t = 0; t < 400; ++t) w->tick();
+            int bx = -100;
+            for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
+                if (s.buildings[i].type == kYard) bx = s.buildings[i].tileX;
+            CHECK(countUnits(s, kMcv) == 0);
+            CHECK(bx >= at - 2 && bx <= at + 1);  // deployed here (at most the step in progress further), not at x=5
+        }
+}
+
 // A selected Devastator deploys anywhere (self-destruct, state 31); a thumper only on sand; plain units never.
 void testDeployRules() {
     EcoFixture fx;
@@ -1856,6 +1886,90 @@ void testStarportPurchase() {
     CHECK(s.starportOrdered[kTrike] == 2);
     std::printf("starport: frigate after %d ticks, first unit after %d, done after %u\n", frigateAt, firstTank,
                 t);
+}
+
+// PR #44 (morfidon), rule "Starport: retry blocked deliveries" ON: a frigate keeps paid cargo and retries when the
+// drop tile is blocked or the unit pool is full. OFF: the original gives up (the delivery is cancelled).
+void testStarportBlockedDelivery() {
+    PortFixture fx;
+    auto w = fx.world(40, 40, kBuildRock);
+    w->setStarportRetry(true);
+    CHECK(w->starportRetry());
+    auto& s = w->sides()[0];
+    s.cash = 5000;
+    w->addBuilding(0, kPort, 20, 6, true);
+    WorldTestAccess::initStarport(*w, 0);
+    CHECK(w->addUnit(0, kTrike, 21, 7, 21, 7, 0, 0) >= 0);  // frigate's unloading tile
+    s.starportStock[kTank] = 2;
+    CHECK(w->orderStarportPick(0, kTank) && w->orderStarportPick(0, kTank));
+    w->tick();
+    CHECK(w->orderStarportPurchase(0));
+    w->tick();
+    auto slots = s.freeList;
+    s.freeList.clear();  // no slot for the frigate
+    const auto due = s.deliveries[0].time;
+    while (w->gameTicks() < due + 100) w->tick();
+    CHECK(s.deliveries[0].active && !s.deliveries[0].started);
+    s.deliveries[0].started = true;  // recover a pending order written by an older build
+    s.freeList.push_back(slots.back());  // frigate can spawn, cargo still cannot
+    slots.pop_back();
+    for (int i = 0; i < 2500; ++i) w->tick();
+    CHECK(countUnits(s, kFrigateU) == 1 && countUnits(s, kTank) == 0 && w->starportBusy(0));
+    s.freeList.insert(s.freeList.end(), slots.begin(), slots.end());
+    for (int i = 0; i < 6000 && w->starportBusy(0); ++i) w->tick();
+    CHECK(countUnits(s, kTank) == 2 && !s.deliveries[0].active && !w->starportBusy(0));
+}
+
+// The same blocked pad with the rule OFF: the original gives up and cancels the delivery.
+void testStarportBlockedDeliveryOriginal() {
+    PortFixture fx;
+    auto w = fx.world(40, 40, kBuildRock);
+    CHECK(!w->starportRetry());
+    auto& s = w->sides()[0];
+    s.cash = 5000;
+    w->addBuilding(0, kPort, 20, 6, true);
+    WorldTestAccess::initStarport(*w, 0);
+    CHECK(w->addUnit(0, kTrike, 21, 7, 21, 7, 0, 0) >= 0);
+    s.starportStock[kTank] = 2;
+    CHECK(w->orderStarportPick(0, kTank) && w->orderStarportPick(0, kTank));
+    w->tick();
+    CHECK(w->orderStarportPurchase(0));
+    for (int i = 0; i < 4000; ++i) w->tick();
+    CHECK(!s.deliveries[0].active && countUnits(s, kTank) == 0);
+}
+
+// "Build on the top row of the map" (issue #28): row 0 refused with the rule off, allowed with it on; the flags
+// (and the rules tail) survive save / load; with both rules off the tail is absent.
+void testBuildTopRowAndRuleSave() {
+    EcoFixture fx;
+    auto build = [&](bool top) {
+        auto w = fx.world(32, 32, kBuildRock);
+        w->setBuildTopRow(top);
+        w->sides()[0].cash = 5000;
+        w->addBuilding(0, kYard, 5, 2, false, true);  // 5..7 x 2..4
+        w->addUnit(0, kTank, 3, 2, 3, 2);  // blocks row 2 of a wind trap at (3,0 -> clamped 1)
+        w->addUnit(0, kTank, 4, 2, 4, 2);
+        return w;
+    };
+    auto off = build(false), on = build(true);
+    CHECK(!off->canPlaceBuilding(0, kWind, 3, 0));  // clamped to row 1: rows 1-2, blocked
+    CHECK(on->canPlaceBuilding(0, kWind, 3, 0));    // rows 0-1
+    std::array<bool, 16> tiles{};
+    CHECK(on->canPlaceBuilding(0, kWind, 3, 0, &tiles) && tiles[0] && tiles[1]);
+    // The flags round-trip; both off writes no rules tail.
+    const auto stateOff = saveWorldState(*off), stateOn = saveWorldState(*on);
+    CHECK(stateOn.size() > stateOff.size());
+    auto b = fx.world(32, 32, kBuildRock);
+    loadWorldState(*b, stateOn);
+    CHECK(b->buildTopRow() && !b->starportRetry() && worldStateHash(*b) == worldStateHash(*on));
+    on->setStarportRetry(true);
+    auto c = fx.world(32, 32, kBuildRock);
+    loadWorldState(*c, saveWorldState(*on));
+    CHECK(c->buildTopRow() && c->starportRetry() && worldStateHash(*c) == worldStateHash(*on));
+    auto d = fx.world(32, 32, kBuildRock);
+    d->setStarportRetry(true);
+    loadWorldState(*d, stateOff);  // a save without the tail turns both off
+    CHECK(!d->buildTopRow() && !d->starportRetry());
 }
 
 // Starport upkeep: prices cost - var .. cost - 1 (var = cost * CostVariationPercent / 100),
@@ -2638,6 +2752,109 @@ void testMcvReinforcementDeploys() {
 #endif
 }
 
+// Real data: H4V1 (Harkonnen mission 4). The player builds an MCV at the heavy factory, drives it to an open spot
+// and deploys. Variants: factory rally point set / not set, Deploy pressed at once / after the move.
+void testMcvFromFactoryH4() {
+#ifdef D2K_GAME_DATA_DIR
+    const std::string data = D2K_GAME_DATA_DIR, bin = data + "/bin";
+    if (formats::findFileNoCase(bin, "ARMOUR.BIN").empty()) return;
+    auto templates = std::make_unique<formats::Templates>(formats::loadTemplates(formats::findFileNoCase(bin, "Templates.bin")));
+    const auto speed = formats::loadSpeed(formats::findFileNoCase(bin, "SPEED.BIN"));
+    const auto armour = formats::loadArmour(formats::findFileNoCase(bin, "ARMOUR.BIN"));
+    const auto builexp = formats::readFile(formats::findFileNoCase(bin, "BUILEXP.BIN"));
+    const auto circles = formats::readFile(formats::findFileNoCase(bin, "CIRCLES.BIN"));
+    const auto vars = formats::loadVars(formats::findFileNoCase(bin, "VARS.BIN"));
+    const auto tileData = formats::loadTileData(formats::findFileNoCase(bin, "TILEDATA.BIN"));
+    Rules rules{templates.get(), &speed, &armour, nullptr, &builexp, &vars, &circles};
+    const std::string mapPath = formats::findFileNoCase(data + "/Missions", "H4V1.MAP");
+    const std::string misPath = formats::findFileNoCase(data + "/maps", "_H4V1.MIS");
+    if (mapPath.empty() || misPath.empty()) return;
+    const auto map = formats::loadMap(mapPath);
+    const auto mis = formats::loadMis(misPath);
+    const auto tileAtr = formats::loadTileAtr(formats::findFileNoCase(bin, mis.tileAttributes + ".BIN"));
+    int mcvType = -1;
+    for (int t = 0; t < 30; ++t)
+        if (templates->bin.units[t].specialBehavior == behaviour::kMcv) mcvType = t;
+    CHECK(mcvType >= 0);
+    {   // (the MCV needs more of a tech tree than this mission has built: lift its prerequisites)
+        auto& mt = templates->bin.units[mcvType];
+        mt.prereq1BuildingGroup = templates->bin.groupIds[group_ids::kHeavyFactoryQueue];
+        mt.prereq1OwnerHouse = 0xff;
+        mt.prereq2BuildingGroup = -1;
+        mt.ownerHouse = 0xff;
+        mt.techLevel = 0; mt.prereq1UpgradesNeeded = 0;
+    }
+    const int me = 1;
+    for (int variant = 0; variant < 4; ++variant) {
+        const bool rally = variant & 1, modern = variant & 2;
+        World w(map, mis, tileAtr, tileData, rules, me);
+        w.setModernMovement(modern);
+        Side& S = w.sides()[me];
+        S.cash = 9000;
+        int fac = -1;
+        for (int i = S.firstBuilding; i != -1; i = S.nextObject(i))
+            if (w.canHaveRallyPoint(me, i) && w.buildingTemplate(S.buildings[i]).specialBehavior == building_behaviour::kHeavyFactory) fac = i;
+        if (fac < 0) {  // the mission starts without one: add a heavy factory next to the construction yard
+            int ht = -1, yx = 0, yy = 0;
+            const std::uint8_t bit = static_cast<std::uint8_t>(1u << (S.house & 7));
+            for (int t = 0; t <= templates->bin.buildingCount; ++t)
+                if (templates->bin.buildings[t].specialBehavior == building_behaviour::kHeavyFactory && (templates->bin.buildings[t].ownerHouse & bit)) ht = t;
+            for (int i = S.firstBuilding; i != -1; i = S.nextObject(i))
+                if (w.buildingTemplate(S.buildings[i]).specialBehavior == building_behaviour::kConstructionYard) { yx = S.buildings[i].tileX; yy = S.buildings[i].tileY; }
+            for (int r = 3; r < 14 && fac < 0 && ht >= 0; ++r)
+                for (int dy = -r; dy <= r && fac < 0; ++dy)
+                    for (int dx = -r; dx <= r && fac < 0; ++dx) {
+                        if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+                        fac = w.addBuilding(me, ht, yx + dx, yy + dy, true);
+                    }
+        }
+        if (fac < 0) { std::printf("H4V1: no heavy factory could be placed (house %d bit %d)\n", (int)S.house, 0); for (int t = 0; t <= templates->bin.buildingCount; ++t) if (templates->bin.buildings[t].specialBehavior == building_behaviour::kHeavyFactory) std::printf("  heavy type %d owners %x\n", t, (unsigned)templates->bin.buildings[t].ownerHouse); int n=0; for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) { std::printf(" b type %d beh %d at %d,%d\n", S.buildings[i].type, w.buildingTemplate(S.buildings[i]).specialBehavior, S.buildings[i].tileX, S.buildings[i].tileY); ++n; } std::printf("%d buildings\n", n); }
+        CHECK(fac >= 0);
+        if (fac < 0) return;
+        if (rally) w.orderSetRallyPoint(me, fac, S.buildings[fac].tileX + 8, S.buildings[fac].tileY + 2);
+        const bool ok = w.orderBuildUnit(me, mcvType);
+        if (!ok) { std::printf("H4V1: MCV not buildable here\n"); return; }
+        int idx = -1;
+        for (int k = 0; k < 6000 && idx < 0; ++k) {
+            w.tick();
+            for (int i = S.firstUnit; i != -1; i = S.nextObject(i))
+                if (S.units[i].type == mcvType) idx = i;
+        }
+        CHECK(idx >= 0);
+        if (idx < 0) continue;
+        // The player presses Deploy / right-clicks every 20 ticks until it deploys (refused orders are retried).
+        for (int k = 0; k < 400; ++k) w.tick();
+        const Unit& u0 = S.units[idx];
+        std::printf("H4V1 variant %d (rally %d modern %d): MCV after 400 ticks at (%d,%d) state %d\n", variant, rally, modern,
+                    u0.blockFromX, u0.blockFromY, static_cast<int>(u0.state));
+        int bx = -1, by = -1, bd = 1 << 30;
+        for (int y = 2; y < w.height() - 2; ++y)
+            for (int x = 2; x < w.width() - 2; ++x) {
+                bool free3 = true;
+                for (int yy = y - 1; yy <= y + 1 && free3; ++yy)
+                    for (int xx = x - 1; xx <= x + 1 && free3; ++xx) {
+                        const std::uint32_t f = w.cell(xx, yy).flags;
+                        if (!(f & cell_flags::kBuildOn) || (f & cell_flags::kOccupied)) free3 = false;
+                    }
+                const int d = std::abs(x - u0.blockFromX) + std::abs(y - u0.blockFromY);
+                if (free3 && d < bd && d > 2) { bd = d; bx = x; by = y; }
+            }
+        CHECK(bx >= 0);
+        w.orderMove(me, idx, bx, by);
+        for (int k = 0; k < 1500 && !(S.units[idx].blockFromX == bx && S.units[idx].blockFromY == by); ++k) w.tick();
+        for (int k = 0; k < 10; ++k) w.tick();
+        CHECK(S.units[idx].blockFromX == bx && S.units[idx].blockFromY == by);
+        CHECK(w.orderDeploy(me, idx));
+        for (int k = 0; k < 300; ++k) w.tick();
+        int yardsAt = -1;
+        for (int i = S.firstBuilding; i != -1; i = S.nextObject(i))
+            if (w.buildingTemplate(S.buildings[i]).specialBehavior == building_behaviour::kConstructionYard) yardsAt = (S.buildings[i].tileX == bx - 1 && S.buildings[i].tileY == by - 1) ? bx - 1 : yardsAt;
+        std::printf("  target (%d,%d) -> yard at x=%d (expect %d)\n", bx, by, yardsAt, bx - 1);
+        CHECK(yardsAt == bx - 1);
+    }
+#endif
+}
+
 // Data-backed AI soak: campaign missions with computer players, N thousand ticks; logs what
 // the AIs build and how often they attack the player; checks object lists and occupancy.
 void testAiSoak() {
@@ -3101,6 +3318,308 @@ void reportRoundTrip(const char* name, const RoundTripReport& r) {
                 static_cast<unsigned long long>(r.hashAtSave), static_cast<unsigned long long>(r.hashAtEnd));
 }
 
+// "AI: Modern" (ai_modern.cpp, re/notes/ai.md "Modern AI"): a 4PLAY1 skirmish, three computer players (the human
+// side 0 idles). D2K_TEST_AI_ONLY runs these alone; D2K_AI_SOAK_TICKS sets the soak length (default 30000).
+#ifdef D2K_GAME_DATA_DIR
+struct ModernAiFixture {
+    std::string data = D2K_GAME_DATA_DIR, bin = data + "/bin";
+    bool ok = false;
+    std::unique_ptr<formats::Templates> templates;
+    formats::SpeedTable speed{};
+    formats::ArmourTable armour{};
+    formats::TileData tileData{};
+    formats::TechPos techPos{};
+    formats::MapFile map{};
+    formats::MisFile mis{};
+    formats::TileAtr tileAtr{};
+    ModernAiFixture() {
+        const std::string mapPath = formats::findFileNoCase(data + "/maps", "4PLAY1.MAP");
+        const std::string misPath = formats::findFileNoCase(data + "/maps", "_SPAWN.MIS");
+        const std::string tpPath = formats::findFileNoCase(bin, "TECHPOS.BIN");
+        if (mapPath.empty() || misPath.empty() || tpPath.empty()) return;
+        templates = std::make_unique<formats::Templates>(formats::loadTemplates(formats::findFileNoCase(bin, "Templates.bin")));
+        speed = formats::loadSpeed(formats::findFileNoCase(bin, "SPEED.BIN"));
+        armour = formats::loadArmour(formats::findFileNoCase(bin, "ARMOUR.BIN"));
+        tileData = formats::loadTileData(formats::findFileNoCase(bin, "TILEDATA.BIN"));
+        techPos = formats::loadTechPos(tpPath);
+        map = formats::loadMap(mapPath);
+        mis = formats::loadMis(misPath);
+        tileAtr = formats::loadTileAtr(formats::findFileNoCase(bin, mis.tileAttributes + ".BIN"));
+        ok = true;
+    }
+    // modernSides: bit per side that gets the rule (the rule is per game, so "Modern vs Original" means two worlds;
+    // here all or nothing). difficulty 0..2.
+    std::unique_ptr<World> world(bool modern, int difficulty = 0, std::uint32_t seed = 11) {
+        SkirmishSetup setup;
+        setup.techPos = &techPos;
+        setup.aiPlayers = 3;
+        setup.techLevel = 7;
+        setup.unitCount = 10;
+        setup.difficulty = difficulty;
+        setup.seed = seed;
+        auto w = std::make_unique<World>(map, mis, tileAtr, tileData, Rules{templates.get(), &speed, &armour}, setup);
+        w->setModernAi(modern);
+        return w;
+    }
+};
+#endif
+
+void testModernAiDeterminismAndSave() {
+#ifdef D2K_GAME_DATA_DIR
+    ModernAiFixture fx;
+    if (!fx.ok) return;
+    // Two identical runs give identical states; the rule is on and the armies exist.
+    auto a = fx.world(true), b = fx.world(true);
+    CHECK(a->modernAi() && worldStateHash(*a) == worldStateHash(*b));
+    for (int t = 0; t < 6000; ++t) {
+        a->tick();
+        b->tick();
+    }
+    CHECK(worldStateHash(*a) == worldStateHash(*b));
+    int armies = 0, gathering = 0;
+    for (int s = 1; s < 4; ++s) {
+        if (a->modernArmy(s).group >= 0) ++armies;
+        if (a->modernArmy(s).phase == 1) ++gathering;
+    }
+    CHECK(armies == 3);
+    std::printf("modern AI: 6000 ticks twice: identical (hash %016llx), %d armies, %d gathering, sizes %d %d %d\n",
+                static_cast<unsigned long long>(worldStateHash(*a)), armies, gathering, a->modernArmySize(1),
+                a->modernArmySize(2), a->modernArmySize(3));
+    // Save / load mid-staging (the armies are gathering at their staging points): identical continuation.
+    std::uint32_t seed = 11;
+    auto make = [&]() { return fx.world(true, 0, seed); };
+    const auto r = saveRoundTrip(make, 6000, 4000, [](World&, std::uint32_t) {}, 250);
+    reportRoundTrip("4PLAY1 skirmish, AI: Modern (mid-staging)", r);
+    // The rule and the armies survive the save; a game without the rule writes no army state.
+    auto c = fx.world(false);
+    loadWorldState(*c, saveWorldState(*a));
+    CHECK(c->modernAi() && c->modernArmy(1).group == a->modernArmy(1).group &&
+          c->modernArmy(2).stageX == a->modernArmy(2).stageX && worldStateHash(*c) == worldStateHash(*a));
+    auto off = fx.world(false), off2 = fx.world(false);
+    for (int t = 0; t < 3000; ++t) off->tick();
+    CHECK(!off->modernAi() && off->modernArmy(1).group == -1 && off->modernArmy(2).phase == 0);
+    auto d = fx.world(true);
+    loadWorldState(*d, saveWorldState(*off));
+    CHECK(!d->modernAi());
+    // Rule off = the original AI: an Original world never touches the Modern state, and the state hash does not
+    // depend on the (unset) Modern fields - the same as a world constructed without ever calling setModernAi.
+    off2->setModernAi(false);
+    for (int t = 0; t < 3000; ++t) off2->tick();
+    CHECK(worldStateHash(*off) == worldStateHash(*off2));
+#endif
+}
+
+// Threat avoidance (owner 2026-12-05): a player army parked on an AI's staging point, stronger than the AI's army,
+// makes that AI move its staging point away (another spot, or home) instead of feeding its units in one by one.
+void testModernAiAvoidsArmy() {
+#ifdef D2K_GAME_DATA_DIR
+    ModernAiFixture fx;
+    if (!fx.ok) return;
+    auto w = fx.world(true, 1);
+    const auto& T = fx.templates->bin;
+    int tank = -1;
+    for (int i = 0; i < T.unitCount; ++i)
+        if (std::string(T.unitNames[i]) == "SIEGE TANK") tank = i;
+    CHECK(tank >= 0);
+    if (tank < 0) return;
+    for (int t = 0; t < 2500; ++t) w->tick();
+    const int s = 3;
+    CHECK(w->modernArmy(s).phase == 1);
+    const int ox = w->modernArmy(s).stageX, oy = w->modernArmy(s).stageY;
+    int placed = 0;
+    for (int dy = -2; dy <= 2 && placed < 20; ++dy)
+        for (int dx = -2; dx <= 2 && placed < 20; ++dx)
+            if (w->addUnit(0, tank, ox + dx, oy + dy, ox + dx, oy + dy) >= 0) ++placed;
+    for (int t = 0; t < 400; ++t) w->tick();
+    const ModernAiArmy& a = w->modernArmy(s);
+    const int moved = std::max(std::abs(a.stageX - ox), std::abs(a.stageY - oy));
+    std::printf("modern AI avoids an army: %d siege tanks on side %d's staging point (%d,%d) -> it moved to (%d,%d), "
+                "%d tiles away (rally (%d,%d))\n", placed, s, ox, oy, a.stageX, a.stageY, moved, a.rallyX, a.rallyY);
+    CHECK(placed >= 10 && moved > 9);
+#endif
+}
+
+// Retreat to repair (owner 2026-12-05): a wave that falls back sends its damaged vehicles to a repair pad.
+void testModernAiRetreatRepairs() {
+#ifdef D2K_GAME_DATA_DIR
+    ModernAiFixture fx;
+    if (!fx.ok) return;
+    auto w = fx.world(true, 1);
+    const auto& T = fx.templates->bin;
+    int tank = -1, pad = -1;
+    for (int i = 0; i < T.unitCount; ++i)
+        if (std::string(T.unitNames[i]) == "SIEGE TANK") tank = i;
+    for (int i = 0; i < T.buildingCount; ++i)
+        if (T.buildings[i].specialBehavior == building_behaviour::kRepairPad && pad < 0) pad = i;
+    CHECK(tank >= 0 && pad >= 0);
+    if (tank < 0 || pad < 0) return;
+    const int s = 3;
+    int t = 0;
+    for (; t < 30000 && w->modernArmy(s).phase != 2; ++t) w->tick();
+    CHECK(w->modernArmy(s).phase == 2);
+    if (w->modernArmy(s).phase != 2) return;
+    const ModernAiArmy& a = w->modernArmy(s);
+    // A repair pad at home (the first free spot near the rally point), the wave damaged to 40 %.
+    int padIndex = -1;
+    for (int r = 3; r < 14 && padIndex < 0; ++r)
+        for (int dy = -r; dy <= r && padIndex < 0; ++dy)
+            for (int dx = -r; dx <= r && padIndex < 0; ++dx)
+                if (w->canPlaceBuilding(s, pad, a.rallyX + dx, a.rallyY + dy))
+                    padIndex = w->addBuilding(s, pad, a.rallyX + dx, a.rallyY + dy, false);
+    CHECK(padIndex >= 0);
+    Side& S = w->sides()[s];
+    int cx = 0, cy = 0, n = 0;
+    for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) {
+        Unit& u = S.units[i];
+        if (u.groupId != static_cast<std::uint8_t>(a.group) || u.state == UnitState::Dead) continue;
+        u.health = std::int32_t(T.units[u.type].hitPoints) * 2 / 5;
+        cx += u.blockFromX; cy += u.blockFromY; ++n;
+    }
+    CHECK(n > 0);
+    if (n == 0) return;
+    cx /= n; cy /= n;
+    int placed = 0;  // a much stronger army just ahead of the wave: it falls back
+    for (int dy = -3; dy <= 3 && placed < 30; ++dy)
+        for (int dx = -3; dx <= 3 && placed < 30; ++dx)
+            if (w->addUnit(0, tank, cx + dx, cy + 6 + dy, cx + dx, cy + 6 + dy) >= 0) ++placed;
+    int repairing = 0, maxRepairing = 0;
+    for (int k = 0; k < 600; ++k) {
+        w->tick();
+        repairing = 0;
+        for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) {
+            const UnitState st = S.units[i].state;
+            if (st == UnitState::MovingToRepairPad || st == UnitState::Repairing) ++repairing;
+        }
+        maxRepairing = std::max(maxRepairing, repairing);
+    }
+    std::printf("modern AI retreat repairs: wave of %d damaged, %d enemy siege tanks -> up to %d vehicles going to / on "
+                "the repair pad (phase %d)\n", n, placed, maxRepairing, a.phase);
+    CHECK(maxRepairing > 0);
+#endif
+}
+
+// The assault (owner 2026-12-05, from the video): once a wave attacks the base, its members fight - none stands on
+// guard next to the base while the target still has buildings.
+void testModernAiAssaultAllFight() {
+#ifdef D2K_GAME_DATA_DIR
+    ModernAiFixture fx;
+    if (!fx.ok) return;
+    auto w = fx.world(true, 1);
+    const auto& T = fx.templates->bin;
+    long samples = 0, idle = 0;
+    std::array<long, 32> states{};
+    int diff = 1;
+    if (const char* e = std::getenv("D2K_AI_ASSAULT_DIFF")) diff = std::atoi(e);
+    w = fx.world(true, diff);
+    for (int t = 0; t < 30000; ++t) {
+        w->tick();
+        if (t % 25) continue;
+        for (int s = 1; s < 4; ++s) {
+            const ModernAiArmy& a = w->modernArmy(s);
+            if (a.phase != 3 || a.targetSide < 0 || w->gameTicks() - a.phaseTick < 150) continue;
+            const Side& O = w->sides()[a.targetSide & 7];
+            bool buildings = false;
+            for (int i = O.firstBuilding; i != -1 && !buildings; i = O.nextObject(i))
+                buildings = O.buildings[i].state != 17 && T.buildings[O.buildings[i].type].specialBehavior != building_behaviour::kWall;
+            if (!buildings) continue;
+            const Side& S = w->sides()[s];
+            for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) {
+                const Unit& u = S.units[i];
+                if (u.groupId != static_cast<std::uint8_t>(a.group) || u.state == UnitState::Dead ||
+                    T.units[u.type].primaryWeapon == -1)
+                    continue;
+                if (std::max(std::abs(u.blockFromX - a.targetX), std::abs(u.blockFromY - a.targetY)) > 10) continue;
+                ++samples;
+                if (u.state != UnitState::AttackingUnit && u.state != UnitState::AttackingBuilding) ++idle;
+                ++states[std::min(31, static_cast<int>(u.state))];
+            }
+        }
+    }
+    std::printf("modern AI assault: %ld member samples near the target base, %ld not fighting (%.1f %%); by state:", samples,
+                idle, samples ? 100.0 * double(idle) / double(samples) : 0.0);
+    for (int k = 0; k < 32; ++k)
+        if (states[k]) std::printf(" %d:%ld", k, states[k]);
+    std::printf("\n");
+    // (before the contact rule, waves stalled on the last stretch: 94 samples on this seed; with it ~1100)
+    CHECK(samples >= 300 && idle * 4 <= samples);  // at most 25 % not fighting (walking in / repositioning counts too)
+#endif
+}
+
+// Headless soak: three Modern AIs on 4PLAY1 (and the same map with the Original AI for comparison). Logs every
+// wave: units at launch, units within 10 tiles of the target when the assault began. Waves must arrive as groups.
+void testModernAiSoak() {
+#ifdef D2K_GAME_DATA_DIR
+    ModernAiFixture fx;
+    if (!fx.ok) return;
+    int ticks = 30000;
+    if (const char* e = std::getenv("D2K_AI_SOAK_TICKS")) ticks = std::max(1000, std::atoi(e));
+    for (int diff = 0; diff <= 1; ++diff) {
+        auto w = fx.world(true, diff);
+        std::array<int, kMaxSides> lastPhase{};
+        int waves = 0, arrivals = 0, sumLaunched = 0, sumArrived = 0, sumAlive = 0, minArrived = 1 << 30;
+        for (int t = 0; t < ticks; ++t) {
+            w->tick();
+            for (int s = 1; s < 4; ++s) {
+                const ModernAiArmy& a = w->modernArmy(s);
+                if (a.phase == 2 && lastPhase[s] != 2) {
+                    ++waves;
+                    std::printf("  modern AI (diff %d) tick %u: side %d wave %d launched with %d units -> side %d\n", diff,
+                                w->gameTicks(), s, a.waves, a.launched, a.targetSide);
+                }
+                if (a.phase == 3 && lastPhase[s] != 3) {
+                    ++arrivals;
+                    sumLaunched += a.launched;
+                    sumArrived += a.arrived;
+                    minArrived = std::min(minArrived, a.arrived * 100 / std::max(1, a.launched));
+                    sumAlive += w->modernArmySize(s);
+                    std::printf("  modern AI (diff %d) tick %u: side %d wave %d arrived: %d within 10 tiles of the target, "
+                                "%d alive, %d launched\n", diff, w->gameTicks(), s, a.waves, a.arrived, w->modernArmySize(s),
+                                a.launched);
+                }
+                lastPhase[s] = a.phase;
+                if (std::getenv("D2K_AI_DEBUG") && (t % 2000) == 1999) {
+                    const Side& S = w->sides()[s];
+                    int u = 0, nu = 0, dg = 0;
+                    const int nuG = w->ai(s).raw[0x1d3c], dgG = w->ai(s).raw[0x1d07];
+                    for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) {
+                        ++u;
+                        if (S.units[i].groupId == nuG) ++nu;
+                        if (S.units[i].groupId == dgG) ++dg;
+                    }
+                    std::printf("    t%u side %d: units %d newgrp %d defgrp %d army %d phase %d target %d (%d,%d) stage (%d,%d) "
+                                "built %d\n", w->gameTicks(), s, u, nu, dg, w->modernArmySize(s), a.phase, a.targetSide,
+                                a.targetX, a.targetY, a.stageX, a.stageY, S.unitsBuilt);
+                }
+            }
+        }
+        CHECK(phantomVehicleCells(*w) == 0);
+        std::printf("modern AI soak (difficulty %d, %d ticks): %d waves launched, %d reached the target: %d units launched, "
+                    "%d alive on arrival, %d of them within 10 tiles together (worst wave %d%% of its launch)\n",
+                    diff, ticks, waves, arrivals, sumLaunched, sumAlive, sumArrived, arrivals ? minArrived : 0);
+        for (int s = 0; s < 4; ++s) {
+            const Side& S = w->sides()[s];
+            int b = 0, u = 0;
+            for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) ++b;
+            for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) ++u;
+            std::printf("    side %d: %d buildings, %d units, army %d (phase %d)\n", s, b, u, w->modernArmySize(s),
+                        w->modernArmy(s).phase);
+        }
+        if (ticks >= 20000) CHECK(waves > 0 && arrivals > 0);
+        if (arrivals) CHECK(sumArrived * 4 >= sumAlive * 3);  // of the survivors, 3/4 arrive as one group
+    }
+    // Original AI on the same start, for comparison (attack groups sizes are not tracked; buildings / units only).
+    auto o = fx.world(false);
+    for (int t = 0; t < ticks; ++t) o->tick();
+    for (int s = 0; s < 4; ++s) {
+        const Side& S = o->sides()[s];
+        int b = 0, u = 0;
+        for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) ++b;
+        for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) ++u;
+        std::printf("    original AI side %d: %d buildings, %d units\n", s, b, u);
+    }
+#endif
+}
+
 // Tactical pause (platform/session.cpp, Settings::tacticalPause): while paused the session does not
 // tick and every order goes into World::orders_; the first tick after the resume runs them. The same
 // orders given in several "paused frames", with a save / load in the middle of the pause, must give
@@ -3250,8 +3769,8 @@ void testSaveRoundTrip() {
             SaveWriter v6;
             v6.bytes(kSaveMagic, 8);
             v6.u32(6);
-            v6.u32(metaLen - 6);  // u8 kind + i32 missionNumber (v7) + u8 modernMovement (v10)
-            v6.bytes(meta.data(), metaLen - 6);
+            v6.u32(metaLen - 7);  // u8 kind + i32 missionNumber (v7) + u8 modernMovement (v10) + u8 rule bits (v13)
+            v6.bytes(meta.data(), metaLen - 7);
             v6.u32(worldLen);
             v6.bytes(world.data(), world.size());
             v6.u64(fnv1a64(v6.data()));
@@ -3272,7 +3791,7 @@ void testSaveRoundTrip() {
             const std::uint32_t worldLen = r.u32();
             const auto world = r.take(worldLen);
             std::vector<std::uint8_t> metaBytes(meta.begin(), meta.end());
-            metaBytes[metaLen - 6] = 1;  // kind = CampaignMap (then missionNumber, modernMovement)
+            metaBytes[metaLen - 7] = 1;  // kind = CampaignMap (then missionNumber, modernMovement, rules bits v13)
             SaveWriter f;
             f.bytes(kSaveMagic, 8);
             f.u32(kSaveVersion);
@@ -4562,17 +5081,30 @@ void testAutoQueueOrder() {
         for (int t : v) r += t == kTank ? 'K' : t == kTrike ? 'T' : '?';
         return r;
     };
-    {  // FIFO across types: 2 tanks chosen first, then 2 trikes (then one more tank click)
+    {  // click order (issue #24): tank, trike, trike, tank -> K T T K (the last tank click is a run of its own)
         int fi = 0;
         auto w = fx.base(fi);
         w->orderAutoAdd(0, kTank);
         w->orderAutoAdd(0, kTrike);
         w->orderAutoAdd(0, kTrike);
-        w->orderAutoAdd(0, kTank);  // adds to the tank entry (keeps its place)
+        w->orderAutoAdd(0, kTank);
+        w->tick();
+        CHECK(w->sides()[0].autoQueue.size() == 2);  // the first tank started at once; T:2 and K:1 wait
         const std::string r = seq(autoBuilt(*w, 2000, 4));
-        CHECK(r == "KKTT");
+        CHECK(r == "KTTK");
         CHECK(w->sides()[0].autoQueue.empty());
-        std::printf("auto queue: FIFO %s\n", r.c_str());
+        std::printf("auto queue: click order %s\n", r.c_str());
+    }
+    {  // a b a b a b -> exactly that order (not a, b b b, a a)
+        int fi = 0;
+        auto w = fx.base(fi);
+        for (int k = 0; k < 3; ++k) {
+            w->orderAutoAdd(0, kTank);
+            w->orderAutoAdd(0, kTrike);
+        }
+        const std::string r = seq(autoBuilt(*w, 4000, 6));
+        CHECK(r == "KTKTKT");
+        std::printf("auto queue: alternating clicks %s\n", r.c_str());
     }
     {  // two infinite types alternate
         int fi = 0;
@@ -4600,6 +5132,83 @@ void testAutoQueueOrder() {
         const std::string r = seq(autoBuilt(*w, 3000, 5));
         CHECK(r == "TTTKK");
         std::printf("auto queue: finite then infinite %s\n", r.c_str());
+    }
+}
+
+// Removing one unit takes the type's LAST queued one; the icon counts are totals; the click-order list survives
+// a save / load round trip (and builds the same order afterwards).
+void testAutoQueueClickOrder() {
+    AutoQueueFixture fx;
+    auto seq = [](const std::vector<int>& v) {
+        std::string r;
+        for (int t : v) r += t == kTank ? 'K' : t == kTrike ? 'T' : '?';
+        return r;
+    };
+    {  // K T K T K: Ctrl+right on the tank removes the last tank -> K T K T
+        int fi = 0;
+        auto w = fx.base(fi);
+        for (int k = 0; k < 2; ++k) {
+            w->orderAutoAdd(0, kTank);
+            w->orderAutoAdd(0, kTrike);
+        }
+        w->orderAutoAdd(0, kTank);
+        w->tick();
+        CHECK(w->autoQueueFor(0, kTank).count == 3 && w->autoQueueFor(0, kTrike).count == 2);  // totals per icon
+        CHECK(w->autoQueueFor(0, kTrike).position == 0);  // the trike run is next for the factory
+        w->orderAutoRemove(0, kTank);
+        w->tick();
+        CHECK(w->autoQueueFor(0, kTank).count == 2);
+        const auto& q = w->sides()[0].autoQueue;
+        CHECK(!q.empty() && q.back().type == kTrike);  // the trailing tank run is gone
+        const std::string r = seq(autoBuilt(*w, 4000, 4));
+        CHECK(r == "KTKT");
+        std::printf("auto queue: remove takes the last one, %s\n", r.c_str());
+    }
+    {  // T K K T, remove a trike -> the last trike goes: T K K
+        int fi = 0;
+        auto w = fx.base(fi);
+        w->orderAutoAdd(0, kTrike);
+        w->orderAutoAdd(0, kTank, 2);
+        w->orderAutoAdd(0, kTrike);
+        w->orderAutoRemove(0, kTrike);
+        const std::string r = seq(autoBuilt(*w, 4000, 3));
+        CHECK(r == "TKK");
+        CHECK(w->sides()[0].autoQueue.empty());
+    }
+    {  // infinite takes the place of the type's first run: K T K, then infinite tank -> K(inf) T: K T K K ...
+        int fi = 0;
+        auto w = fx.base(fi);
+        w->orderAutoAdd(0, kTank);
+        w->orderAutoAdd(0, kTrike);
+        w->orderAutoAdd(0, kTank);
+        w->orderAutoInfinite(0, kTank);
+        w->tick();
+        int tankRuns = 0;
+        for (const auto& e : w->sides()[0].autoQueue) tankRuns += e.type == kTank;
+        CHECK(tankRuns <= 1 && w->autoQueueFor(0, kTank).infinite);
+        const std::string r = seq(autoBuilt(*w, 4000, 4));
+        CHECK(r == "KTKK");
+        std::printf("auto queue: infinite folds the type's runs, %s\n", r.c_str());
+    }
+    {  // save / load round trip of the list: both worlds then build the same order
+        int fa = 0, fb = 0;
+        auto a = fx.base(fa);
+        for (int k = 0; k < 3; ++k) {
+            a->orderAutoAdd(0, kTrike);
+            a->orderAutoAdd(0, kTank);
+        }
+        for (int k = 0; k < 5; ++k) a->tick();
+        CHECK(a->sides()[0].autoQueue.size() >= 4);
+        auto b = fx.base(fb);
+        loadWorldState(*b, saveWorldState(*a));
+        CHECK(b->sides()[0].autoQueue.size() == a->sides()[0].autoQueue.size());
+        for (std::size_t i = 0; i < a->sides()[0].autoQueue.size(); ++i)
+            CHECK(a->sides()[0].autoQueue[i].type == b->sides()[0].autoQueue[i].type &&
+                  a->sides()[0].autoQueue[i].remaining == b->sides()[0].autoQueue[i].remaining);
+        const std::string ra = seq(autoBuilt(*a, 5000, 6)), rb = seq(autoBuilt(*b, 5000, 6));
+        CHECK(ra == "TKTKTK" && ra == rb);
+        CHECK(worldStateHash(*a) == worldStateHash(*b));
+        std::printf("auto queue: save/load keeps the click order (%s / %s)\n", ra.c_str(), rb.c_str());
     }
 }
 
@@ -8891,6 +9500,10 @@ void testMultiplayerSynthetic() {
         CHECK((w->shroudOf(0, 22, 24) & 0xF) == 1 && w->shroudOf(1, 22, 24) == 0);
         Side& s1 = w->sides()[1];
         for (int i = s1.firstUnit; i != -1; i = s1.nextObject(i)) s1.units[i].selected = true;
+        SaveWriter canonical, snapshot;
+        writeSyncAndSnapshot(*w, canonical, snapshot);
+        CHECK(snapshot.data() == saveWorldState(*w));
+        CHECK(fnv1a64(canonical.data()) == worldSyncHash(*w));
         render::CursorQuery cq;
         cq.side = 1;
         cq.overBattlefield = true;
@@ -11839,8 +12452,11 @@ void testUserDataAndPackLayout() {
 }
 
 int main() {
+    if (std::getenv("D2K_TEST_AI_ONLY")) { testModernAiDeterminismAndSave(); testModernAiAvoidsArmy(); testModernAiRetreatRepairs(); testModernAiAssaultAllFight(); testModernAiSoak(); std::printf("%s\n", failures ? "FAILED" : "ai ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_RULES_ONLY")) { testStarportBlockedDelivery(); testStarportBlockedDeliveryOriginal(); testBuildTopRowAndRuleSave(); std::printf("%s\n", failures ? "FAILED" : "rules ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_PANSLIDE_ONLY")) { testPanSlide(); std::printf("%s\n", failures ? "FAILED" : "panslide ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_MPUNITS_ONLY")) { testMultiplayerOnlyUnits(); std::printf("%s\n", failures ? "FAILED" : "mpunits ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_MCV2_ONLY")) { testMcvFromFactoryH4(); testMcvDeployAfterDriving(); std::printf("%s\n", failures ? "FAILED" : "mcv2 ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_MCV_ONLY")) { testMcvReinforcementDeploys(); std::printf("%s\n", failures ? "FAILED" : "mcv ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_ENTER_ONLY")) { testEnterOrders(); testRepairPad(); std::printf("%s\n", failures ? "FAILED" : "enter ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_SCROLL_ONLY")) {
@@ -12013,6 +12629,14 @@ int main() {
     testDeployRules();
     testFreeHarvesterDelivery();
     testStarportPurchase();
+    testStarportBlockedDelivery();
+    testStarportBlockedDeliveryOriginal();
+    testBuildTopRowAndRuleSave();
+    testModernAiDeterminismAndSave();
+    testModernAiAvoidsArmy();
+    testModernAiRetreatRepairs();
+    testModernAiAssaultAllFight();
+    testModernAiSoak();
     testStarportPrices();
     testStarportLost();
     testAirStrike();
@@ -12066,11 +12690,14 @@ int main() {
     testCheatSaveRoundTrip();
     testCheatReinforcements();
     testRallyPoint();
+    testMcvDeployAfterDriving();
+    testMcvFromFactoryH4();
     testReinforcementSaveRoundTrip();
     testAttackMove();
     testAttackMoveSaveRoundTrip();
     testAutoQueueCounts();
     testAutoQueueOrder();
+    testAutoQueueClickOrder();
     testAutoQueueCancel();
     testAutoQueueSaveRoundTrip();
     testExtendedEvents();

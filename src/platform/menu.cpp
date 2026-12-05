@@ -12,6 +12,7 @@
 #include "platform/app_update.hpp"
 #include "platform/artpack_download.hpp"
 #include "platform/game_options.hpp"
+#include "platform/option_clips.hpp"
 #include "platform/language.hpp"
 #include "platform/movies.hpp"
 #include "platform/preset_previews.hpp"
@@ -35,7 +36,16 @@ namespace d2k::platform {
 
 namespace {
 
-const std::vector<int> kCredits = {1000, 2500, 5000, 7500, 10000, 15000, 20000};
+// Starting credits: the original lobbies' slider (UI_DATA Skirmish.uil / hostMP2.uil ... VALUEBAR creditBar
+// "2500 7000 500") = 2500..7000 in steps of 500; 1000 and 10000 / 15000 / 20000 are our extras (not original;
+// CTLN7, Discord 2026-12-02). A saved amount not in the list (0.0.4 offered 7500) picks the nearest entry.
+const std::vector<int> kCredits = {1000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 10000, 15000, 20000};
+int nearestCreditIndex(const std::vector<int>& v, int value) {
+    int best = 0;
+    for (int i = 1; i < int(v.size()); ++i)
+        if (std::abs(v[size_t(i)] - value) < std::abs(v[size_t(best)] - value)) best = i;
+    return best;
+}
 const std::vector<int> kUnits = {0, 3, 5, 10};
 
 using render::tr;
@@ -173,6 +183,8 @@ void Menu::open(MenuPage p) {
         ArtPackDownloader::instance().autoCheck(settings_.artPackUpdateCheck);
     if (p == MenuPage::Options || p == MenuPage::Updates) AppUpdateChecker::instance().autoCheck(settings_.artPackUpdateCheck);
     page_ = p;
+    // The option hover clips stay loaded while Options / Graphics / the skirmish lobby are open.
+    if (p != MenuPage::Options && p != MenuPage::Graphics && p != MenuPage::Skirmish) OptionClips::release();
     if (p != MenuPage::Missions && p != MenuPage::Briefing) emperorTab_ = false;
     loadFromGlobe_ = false;
     ui_.resetFocus(p == MenuPage::Briefing ? 1 : 0);  // briefing: the Start button
@@ -182,11 +194,12 @@ void Menu::open(MenuPage p) {
     listScroll_ = 0;
     briefScroll_ = 0;
     if (p == MenuPage::Graphics) {
+        ui_.resetFocus(static_cast<int>(OptionsTab::Graphics));  // the Graphics tab of the Options strip
         graphicsTab_ = static_cast<int>(settings_.activePreset());
         graphicsScroll_ = 0;
     }
     if (p == MenuPage::Load) {
-        slots_ = listSaveSlots();
+        slots_ = listSaveSlots(true);  // (with the autosaves)
         slotScroll_ = 0;
         slotSel_ = 0;  // the newest save
         std::int64_t newest = INT64_MIN;
@@ -298,7 +311,9 @@ bool Menu::openByName(const std::string& name) {
         }
     }
     else if (name == "skirmish") open(MenuPage::Skirmish);
-    else if (name == "options") open(MenuPage::Options);
+    else if (name == "options" || name == "options-general") { optionsTab_ = 0; open(MenuPage::Options); }
+    else if (name == "options-controls") { optionsTab_ = 1; open(MenuPage::Options); }
+    else if (name == "options-rules") { optionsTab_ = 2; open(MenuPage::Options); }
     else if (name == "graphics") open(MenuPage::Graphics);
     else if (name.rfind("artpack", 0) == 0) return openArtPackPreview(name);
     else if (name.rfind("welcome", 0) == 0) return openWelcomePreview(name);
@@ -578,7 +593,7 @@ const MissionInfo* Menu::selectedMission() const {
 GameStart Menu::startFor(const MissionInfo& m, int house, int index) const {
     GameStart s;
     s.map = m.map;
-    s.title = house >= kCustomMissionsHouse ? m.name : std::string(kHouseNames[house]) + " - " + m.shortName;
+    s.title = house >= kCustomMissionsHouse ? m.name : std::string(tr(kHouseNames[house])) + " - " + missionLabel(m.shortName);
     s.campaignHouse = house;
     s.missionIndex = index;
     s.briefing = m.briefing;
@@ -612,9 +627,8 @@ MenuResult Menu::frame() {
             else if (top != "CREDITS" && top != "SCORE") open(MenuPage::Main);
         }
     }
-    // The modern pages draw their text in the TrueType UI font (Cyrillic, matches the in-game
-    // panel); the original .uil pages (campaign flow, Graphics: Original) keep the bitmap font.
-    Ui::ModernScope modern(ui_, page_ != MenuPage::Original && page_ != MenuPage::Campaign);
+    // Use the TrueType UI font on campaign pages in Enhanced and 3D.
+    Ui::ModernScope modern(ui_, page_ != MenuPage::Original && (page_ != MenuPage::Campaign || settings_.enhanced()));
     const bool modal = !notice_.empty();  // the page below a notice gets no input
     if (modal) ui_.holdInput();
     switch (page_) {
@@ -723,6 +737,10 @@ MenuResult Menu::pageMain() {
     float y = 169;
     const SDL_FRect frame = st_.r(232, 167, 175, 151);
     ui_.fill(frame, Colour{0, 0, 0, 120});
+    // The rows are fixed by the picture's frame, so the label is sized to the row (about 80 % of its height, in quarter steps,
+    // rasterised at that size: crisp at 4K) instead of the page-wide label size. Issue #33.
+    struct ScaleBack { Ui& u; float v; ~ScaleBack() { u.textScale = v; } } scaleBack{ui_, ui_.textScale};
+    ui_.textScale = std::max(ui_.textScale, std::floor(0.8f * h * st_.s / 12.5f * 4.0f) / 4.0f);
     if (ui_.button(st_.r(x, y, w, h), tr("Campaign"), ButtonStyle::Primary)) {
         // The original's Campaign -> DIFFICULTY -> MVE_INTRO2 (Intro2.uil) -> HOUSESELECTION.
         open(hasData() ? MenuPage::Difficulty : MenuPage::Campaign);
@@ -1246,9 +1264,10 @@ MenuResult Menu::pageSkirmish() {
     backdrop(multi_);
     // Rectangles: the 640x400 stage, or (phoneUi) a phone layout in pixels: map list on the left, the
     // preview and two columns of 48 dp choices on the right, Back / Start along the bottom.
-    SDL_FRect listR = st_.r(28, 56, 282, 296), pv = st_.r(326, 56, 286, 84), backR = st_.r(84, 367, 82, 22),
+    SDL_FRect listR = st_.r(28, 56, 282, 296), pv = st_.r(326, 56, 286, 60), backR = st_.r(84, 367, 82, 22),
               goR = st_.r(470, 367, 82, 22);
-    std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 146 + i * 21.5f, 286, 19); };
+    // (13 rows since "AI": a slightly tighter pitch keeps the last one above Back / Start.)
+    std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 125 + i * 18.2f, 286, 17); };
     const bool phone = phoneUi();
     if (phone) {
         int w = 0, h = 0;
@@ -1262,7 +1281,7 @@ MenuResult Menu::pageSkirmish() {
         const float lw = std::round(w * 0.36f);
         listR = {m, top, lw, bottom - top};
         const float rx = m + lw + 2 * gap, rw = w - m - rx, cw = (rw - gap) / 2;
-        const float choicesY = bottom - 5 * bh - 4 * gap;
+        const float choicesY = bottom - 7 * bh - 6 * gap;  // 13 choices in two columns
         pv = {rx, top, rw, std::max(40 * d, choicesY - gap - top)};
         choiceR = [=](int i) { return SDL_FRect{rx + (i % 2) * (cw + gap), choicesY + (i / 2) * (bh + gap), cw, bh}; };
     } else {
@@ -1299,10 +1318,9 @@ MenuResult Menu::pageSkirmish() {
     ui_.choice(choiceR(1), tr("Opponents"), aiIndex, ais);
     settings_.skirmishAi = aiIndex + 1;
     std::vector<std::string> credits;
-    int creditIndex = 2;
+    int creditIndex = nearestCreditIndex(kCredits, settings_.skirmishCredits);
     for (std::size_t i = 0; i < kCredits.size(); ++i) {
         credits.push_back(std::to_string(kCredits[i]));
-        if (kCredits[i] == settings_.skirmishCredits) creditIndex = int(i);
     }
     ui_.choice(choiceR(2), tr("Starting credits"), creditIndex, credits);
     settings_.skirmishCredits = kCredits[creditIndex];
@@ -1317,6 +1335,15 @@ MenuResult Menu::pageSkirmish() {
     // Not original: the game's movement rule (game/modern_move.cpp); remembered as the default.
     int movement = settings_.modernMovement ? 1 : 0;
     if (ui_.choice(choiceR(6), tr("Unit movement"), movement, {tr("Original"), tr("Modern")})) settings_.modernMovement = movement == 1;
+    // Not original: the starport and top-row rules (remembered as the defaults; hover descriptions).
+    {
+        int sr = settings_.starportRetry ? 1 : 0, tr0 = settings_.buildTopRow ? 1 : 0;
+        const SDL_FRect r10 = choiceR(10), r11 = choiceR(11);
+        if (ui_.choice(r10, tr("Starport retries"), sr, {tr("Off"), tr("On")})) settings_.starportRetry = sr == 1;
+        if (ui_.choice(r11, tr("Build on top row"), tr0, {tr("Off"), tr("On")})) settings_.buildTopRow = tr0 == 1;
+        int ai = settings_.modernAi ? 1 : 0;  // the computer players' attack logic (game/ai_modern.cpp)
+        if (ui_.choice(choiceR(12), tr("AI"), ai, {tr("Original"), tr("Modern")})) settings_.modernAi = ai == 1;
+    }
     // The original page's Crates / Worms (gNetCrates / gNetWorms, Skirmish.uil): the same Settings values as
     // original_menus.cpp, so both menu sets share them (defaults: crates off, worms Low = 1).
     {
@@ -1359,9 +1386,19 @@ MenuResult Menu::pageSkirmish() {
         s.sk.worms = std::clamp(settings_.skirmishWorms, 0, 3);
         s.sk.crates = settings_.skirmishCrates;
         s.movement = settings_.modernMovement ? 1 : 0;
+        s.starportRetryRule = settings_.starportRetry ? 1 : 0;
+        s.buildTopRowRule = settings_.buildTopRow ? 1 : 0;
+        s.modernAiRule = settings_.modernAi ? 1 : 0;
     }
     return res;
 }
+
+namespace {
+// The Options tab strip (General | Controls | Game rules | Graphics) in 640x400 stage units: the same rectangle on
+// the Options page and on the Graphics page, so the strip does not move when switching tabs.
+constexpr float kOptTabsX = 104, kOptTabsY = 60, kOptTabsW = 426, kOptTabsH = 22;
+constexpr float optionsTabW() { return (kOptTabsW - 3 * 2) / 4.0f; }
+}  // namespace
 
 MenuResult Menu::pageOptions() {
     MenuResult res;
@@ -1394,80 +1431,107 @@ MenuResult Menu::pageOptions() {
     }
     ui_.panel(box);
     const float x = 116, w = 408, h = 20, gap = 1;
+    // The tabs (General | Controls | Game rules | Graphics; the same set as the in-game options): inside the panel,
+    // above the rows. Graphics is its own page.
+    const float tabH = kOptTabsH;
+    SDL_FRect view = R(104, 59 + tabH + 4, 426, 312 - tabH - 4);
+    std::function<SDL_FRect(int)> tabRect = [&](int i) {
+        return R(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), tabH);
+    };
+    if (phone) {  // from under the title to above Back; touch-size tabs
+        const float th = std::round(40 * dp());
+        tabRect = [&, th](int i) {
+            const float vw = box.w - 14 * sx, tw = (vw - 3 * 4 * dp()) / 4.0f;
+            return SDL_FRect{box.x + 4 * sx + i * (tw + 4 * dp()), box.y + 3 * sy, tw, th};
+        };
+        view = {box.x + 4 * sx, box.y + 3 * sy + th + 6 * dp(), box.w - 14 * sx, box.h - 6 * sy - th - 6 * dp()};
+    }
+    const int tabTapped = optionsTabStrip(ui_, optionsTab_, tabRect);
+    if (tabTapped == static_cast<int>(OptionsTab::Graphics)) {
+        open(MenuPage::Graphics);
+        return res;
+    }
+    if (tabTapped >= 0 && tabTapped != optionsTab_) {
+        optionsTab_ = tabTapped;
+        optionsScroll_ = 0;
+        optionsListH_ = 0;
+        ui_.resetFocus(tabTapped);
+    }
     // The rows scroll inside the panel (Back stays below it): wheel, scroll bar, keyboard focus.
-    const int optionRows = 6 + kLanguageOptionRows + kGameplayOptionRows;
-    const float contentH = std::max(2 + optionRows * (h + gap) + 4 + 30 + 22 + 4 + (kTouchPlatform ? 0 : 8 + 30 + 22 + 4),
+    const int tab = optionsTab_;
+    const int tabRows = tab == 0 ? kLanguageOptionRows + 4 + kGeneralGameRows : tab == 1 ? kControlsOptionRows : kRulesOptionRows;
+    const float contentH = std::max(2 + tabRows * (h + gap) + 4 + (tab == 0 ? 2 * (h + gap) + 30 + 22 + 4 + (kTouchPlatform ? 0 : 8 + 30 + 22 + 4) : 0),
                                     optionsListH_);
-    SDL_FRect view = R(104, 59, 426, 312);
-    if (phone) view = {box.x + 4 * sx, box.y + 3 * sy, box.w - 14 * sx, box.h - 6 * sy};
     float y = (ui_.beginScroll(view, optionsScroll_, contentH * sy, std::max(4.f, 5 * sy)) - oy) / sy + 2;
     const float optionsTop = y;
-    {
-        // Graphics: its own page (presets Original / Enhanced / 3D / 3D Classic + Custom); the button
-        // names the active preset.
-        static const char* const kPreset[] = {"Original", "Enhanced", "3D", "3D Classic", "Custom"};
-        const int p = std::clamp(static_cast<int>(settings_.activePreset()), 0, 4);
-        if (ui_.button(R(x, y, w, h), std::string(tr("Graphics")) + ": " + tr(kPreset[p]) + "  >"))
-            open(MenuPage::Graphics);
-    }
-    y += h + gap;
-    // The downloadable art pack: installed version / update / not installed (menu_artpack.cpp).
-    if (ui_.button(R(x, y, w, h), artPackRowLabel() + "  >")) {
-        artPackBack_.clear();
-        open(MenuPage::ArtPack);
-    }
-    y += h + gap;
-    // Is a newer OpenD2K out? (menu_update.cpp; checked when Options opens, never at startup).
-    if (ui_.button(R(x, y, w, h), updatesRowLabel() + "  >")) open(MenuPage::Updates);
-    y += h + gap;
-    {
-        // Cutscenes (Off / On / On + the intro at startup).
-        int cut = !settings_.cutscenes ? 0 : settings_.introOnStartup ? 2 : 1;
-        if (ui_.choice(R(x, y, w, h), tr("Cutscenes"), cut, {tr("Off"), tr("On"), tr("On + intro")})) {
-            settings_.cutscenes = cut > 0;
-            settings_.introOnStartup = cut == 2;
+    if (tab == static_cast<int>(OptionsTab::General)) {
+        {
+            const float langY = y;
+            y += languageOptionRows(ui_, settings_, [&](int i) { return R(x, langY + i * (h + gap), w, h); }) * (h + gap);
         }
-    }
-    y += h + gap;
-    ui_.slider(R(x, y, w, h), tr("Music volume"), settings_.musicVolume);
-    y += h + gap;
-    {
-        int shuffle = settings_.musicShuffle ? 1 : 0;
-        if (ui_.choice(R(x, y, w, h), tr("Skirmish music"), shuffle, {tr("Original (one track)"), tr("Shuffle")}))
-            settings_.musicShuffle = shuffle == 1;
-    }
-    y += h + gap;
-    ui_.slider(R(x, y, w, h), tr("Sound volume"), settings_.soundVolume);
-    y += h + gap;
-    {
-        const float langY = y;
-        y += languageOptionRows(ui_, settings_, [&](int i) { return R(x, langY + i * (h + gap), w, h); }) * (h + gap);
-    }
-    const float rowsY = y;
-    y += gameplayOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
-    y += 4;
-    const SDL_FRect lab = R(x + 5, y, 0, 0);
-    ui_.text(tr("Game data folder"), lab.x, lab.y, theme::kText, ui_.textScale);
-    ui_.text(ui_.ellipsize(dataDir_, R(0, 0, w - 10, 0).w, ts_), lab.x, lab.y + ui_.textHeight(ui_.textScale) + 4 * ts_,
-             theme::kDim, ts_);
-    y += 30;
-    if (ui_.button(R(x + 5, y, 150, 22), tr("Change..."))) open(MenuPage::DataDir);  // folder or installer
-    if (!dataDirError.empty()) {
-        const SDL_FRect e = R(x + 165, y + 5, 0, 0);
-        ui_.text(ui_.ellipsize(tr(dataDirError), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
-    }
-    if constexpr (!kTouchPlatform) {  // the per-user folder (settings.ini, saves, imported data): user_data.hpp
-        y += 22 + 8;
-        const SDL_FRect ul = R(x + 5, y, 0, 0);
-        ui_.text(tr("Settings and saves:"), ul.x, ul.y, theme::kText, ui_.textScale);
-        ui_.text(ui_.ellipsize(userDataFolderForDisplay(), R(0, 0, w - 10, 0).w, ts_), ul.x,
-                 ul.y + ui_.textHeight(ui_.textScale) + 4 * ts_, theme::kDim, ts_);
+        {
+            // Cutscenes (Off / On / On + the intro at startup).
+            int cut = !settings_.cutscenes ? 0 : settings_.introOnStartup ? 2 : 1;
+            if (ui_.choice(R(x, y, w, h), tr("Cutscenes"), cut, {tr("Off"), tr("On"), tr("On + intro")})) {
+                settings_.cutscenes = cut > 0;
+                settings_.introOnStartup = cut == 2;
+            }
+        }
+        y += h + gap;
+        ui_.slider(R(x, y, w, h), tr("Music volume"), settings_.musicVolume);
+        y += h + gap;
+        {
+            int shuffle = settings_.musicShuffle ? 1 : 0;
+            if (ui_.choice(R(x, y, w, h), tr("Skirmish music"), shuffle, {tr("Original (one track)"), tr("Shuffle")}))
+                settings_.musicShuffle = shuffle == 1;
+        }
+        y += h + gap;
+        ui_.slider(R(x, y, w, h), tr("Sound volume"), settings_.soundVolume);
+        y += h + gap;
+        {
+            const float rowsY = y;
+            y += generalGameRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
+        }
+        // The downloadable art pack: installed version / update / not installed (menu_artpack.cpp).
+        if (ui_.button(R(x, y, w, h), artPackRowLabel() + "  >")) {
+            artPackBack_.clear();
+            open(MenuPage::ArtPack);
+        }
+        y += h + gap;
+        // Is a newer OpenD2K out? (menu_update.cpp; checked when Options opens, never at startup).
+        if (ui_.button(R(x, y, w, h), updatesRowLabel() + "  >")) open(MenuPage::Updates);
+        y += h + gap;
+        y += 4;
+        const SDL_FRect lab = R(x + 5, y, 0, 0);
+        ui_.text(tr("Game data folder"), lab.x, lab.y, theme::kText, ui_.textScale);
+        ui_.text(ui_.ellipsize(dataDir_, R(0, 0, w - 10, 0).w, ts_), lab.x, lab.y + ui_.textHeight(ui_.textScale) + 4 * ts_,
+                 theme::kDim, ts_);
         y += 30;
-        if (ui_.button(R(x + 5, y, 150, 22), ui_.ellipsize(tr("Open data folder"), R(0, 0, 140, 0).w, ts_), ButtonStyle::Normal,
-                       !prefPath().empty()))
-            openUserDataFolder();
+        if (ui_.button(R(x + 5, y, 150, 22), tr("Change..."))) open(MenuPage::DataDir);  // folder or installer
+        if (!dataDirError.empty()) {
+            const SDL_FRect e = R(x + 165, y + 5, 0, 0);
+            ui_.text(ui_.ellipsize(tr(dataDirError), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
+        }
+        if constexpr (!kTouchPlatform) {  // the per-user folder (settings.ini, saves, imported data): user_data.hpp
+            y += 22 + 8;
+            const SDL_FRect ul = R(x + 5, y, 0, 0);
+            ui_.text(tr("Settings and saves:"), ul.x, ul.y, theme::kText, ui_.textScale);
+            ui_.text(ui_.ellipsize(userDataFolderForDisplay(), R(0, 0, w - 10, 0).w, ts_), ul.x,
+                     ul.y + ui_.textHeight(ui_.textScale) + 4 * ts_, theme::kDim, ts_);
+            y += 30;
+            if (ui_.button(R(x + 5, y, 150, 22), ui_.ellipsize(tr("Open data folder"), R(0, 0, 140, 0).w, ts_), ButtonStyle::Normal,
+                           !prefPath().empty()))
+                openUserDataFolder();
+        }
+        y += 22;
+    } else if (tab == static_cast<int>(OptionsTab::Controls)) {
+        const float rowsY = y;
+        y += controlsOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
+    } else {
+        const float rowsY = y;
+        y += rulesOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
     }
-    optionsListH_ = y + 22 + 6 - optionsTop;  // what was really drawn (the next frame scrolls that far)
+    optionsListH_ = y + 6 - optionsTop;  // what was really drawn (the next frame scrolls that far)
     ui_.endScroll();
     if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
     std::lock_guard lock(folderMutex_);
@@ -1488,9 +1552,24 @@ MenuResult Menu::pageGraphics() {
     using GP = Settings::GraphicsPreset;
     MenuResult res;
     backdrop(back_, 0.25f);
-    title(tr("Graphics"), 50, 30);
+    title(tr("Options"), 50, 30);
     const float px = 40, pw = 560;  // the panel (wide: the Custom tab has a preview column)
     ui_.panel(st_.r(px, 56, pw, 318));
+    // The Options tabs (General | Controls | Game rules | Graphics) on top, Graphics being this page.
+    const float stripH = kOptTabsH, dy = stripH + 4;  // everything below moves down by dy
+    {
+        const int t = optionsTabStrip(ui_, static_cast<int>(OptionsTab::Graphics), [&](int i) {
+            return st_.r(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), kOptTabsH);
+        });
+        if (t >= 0 && t != static_cast<int>(OptionsTab::Graphics)) {
+            optionsTab_ = t;
+            optionsScroll_ = 0;
+            optionsListH_ = 0;
+            open(MenuPage::Options);
+            ui_.resetFocus(t);
+            return res;
+        }
+    }
     static const char* const kNames[] = {"Original", "Enhanced", "3D", "3D Classic", "Custom"};
     constexpr int kTabs = 5, kCustomTab = static_cast<int>(GP::Custom);
     static_assert(static_cast<int>(GP::Custom) == kTabs - 1, "the tabs follow Settings::GraphicsPreset");
@@ -1503,7 +1582,7 @@ MenuResult Menu::pageGraphics() {
         const float tx = px + 8, tw = pw - 16, th = 24, tgap = 6;
         const float each = (tw - (kTabs - 1) * tgap) / kTabs;
         for (int i = 0; i < kTabs; ++i) {
-            const SDL_FRect r = st_.r(tx + i * (each + tgap), 63, each, th);
+            const SDL_FRect r = st_.r(tx + i * (each + tgap), 63 + dy, each, th);
             Ui::BoldScope bold(ui_, i == graphicsTab_);
             const ButtonStyle style = i == graphicsTab_ ? ButtonStyle::Primary : is3dTab(i) && !can3d ? ButtonStyle::Subtle : ButtonStyle::Normal;
             if (ui_.button(r, tr(kNames[i]), style)) {
@@ -1512,7 +1591,7 @@ MenuResult Menu::pageGraphics() {
                 if (i < kCustomTab && (!is3dTab(i) || can3d)) settings_.applyPreset(static_cast<GP>(i));  // one tap applies the preset
             }
             if (static_cast<int>(active) == i)  // the preset in use
-                ui_.fill(st_.r(tx + i * (each + tgap) + 10, 63 + th + 1.5f, each - 20, 2), theme::kAccent);
+                ui_.fill(st_.r(tx + i * (each + tgap) + 10, 63 + dy + th + 1.5f, each - 20, 2), theme::kAccent);
         }
     }
     const bool custom = graphicsTab_ == kCustomTab;
@@ -1522,7 +1601,7 @@ MenuResult Menu::pageGraphics() {
     const float bodyTs = ui_.textScale * 0.85f;  // running text of the preset tabs
     OptionListLayout layout{[&](float yy, float hh) { return st_.r(x, yy, w, hh); }, h, gap, 18, {}};
     layout.getArtPack = [this] { openArtPackFrom("graphics"); };  // the Custom tab's "Art" header
-    const SDL_FRect view = st_.r(px + 4, 94, custom ? 368 : pw - 14, 277);
+    const SDL_FRect view = st_.r(px + 4, 94 + dy, custom ? 368 : pw - 14, 277 - dy);
     const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)
     const float promptH = tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;  // "download the 3D art pack?"
     // (Custom: the height the rows took when last drawn - the estimate fell behind as rows were added.)
@@ -1621,7 +1700,7 @@ MenuResult Menu::pageGraphics() {
     ui_.endScroll();
     if (custom && previews_) {
         if (!forcedProbe_.empty()) probe.option = static_cast<PictureOption>(std::atoi(forcedProbe_.c_str()));  // screenshots
-        customPreviewColumn(ui_, *previews_, settings_, probe, st_.r(px + 380, 96, pw - 392, 272), bodyTs);
+        customPreviewColumn(ui_, *previews_, settings_, probe, st_.r(px + 380, 96 + dy, pw - 392, 272 - dy), bodyTs);
     }
     // After the presets: the common Custom comparisons in the background (once per setup).
     if (previews_) prefetchPreviews(*previews_, settings_);
@@ -1666,9 +1745,9 @@ void Menu::requestInstaller() {
             SDL_Log("File dialog failed: %s", SDL_GetError());
         }
     };
-    static const SDL_DialogFileFilter kFilters[] = {{"Gruntmods installer (*.exe)", "exe"}};
+    folderFilters_[0] = {tr("Gruntmods installer (*.exe)"), "exe"};
     // Android maps filters to MIME types; an .exe's type varies by provider, so no filter there.
-    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : kFilters, kAndroid ? 0 : 1, nullptr, false);
+    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : folderFilters_, kAndroid ? 0 : 1, nullptr, false);
 }
 
 void Menu::requestCd() {
@@ -1690,9 +1769,9 @@ void Menu::requestCd() {
         }
     };
     // A CD image, or SETUP.EXE / AUTORUN.EXE on a mounted CD (its folder is the CD).
-    static const SDL_DialogFileFilter kFilters[] = {{"Dune 2000 CD image (*.iso, *.cue, *.bin)", "iso;cue;bin;img"},
-                                                    {"SETUP.EXE on the CD", "exe"}};
-    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : kFilters, kAndroid ? 0 : 2, nullptr, false);
+    folderFilters_[0] = {tr("Dune 2000 CD image (*.iso, *.cue, *.bin)"), "iso;cue;bin;img"};
+    folderFilters_[1] = {tr("SETUP.EXE on the CD"), "exe"};
+    SDL_ShowOpenFileDialog(cb, this, window_, kAndroid ? nullptr : folderFilters_, kAndroid ? 0 : 2, nullptr, false);
 }
 
 void Menu::requestTranslation() {
@@ -1732,8 +1811,8 @@ void Menu::requestPs1Image() {
             SDL_Log("File dialog failed: %s", SDL_GetError());
         }
     };
-    static const SDL_DialogFileFilter kFilters[] = {{"PS1 disc image (*.cue, *.bin)", "cue;bin"}};
-    SDL_ShowOpenFileDialog(cb, this, window_, kFilters, 1, nullptr, false);
+    folderFilters_[0] = {tr("PS1 disc image (*.cue, *.bin)"), "cue;bin"};
+    SDL_ShowOpenFileDialog(cb, this, window_, folderFilters_, 1, nullptr, false);
 }
 
 // iPad: how to get the data in (Files app / Finder file sharing) and one button per usable item

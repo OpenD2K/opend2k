@@ -78,7 +78,7 @@ bool parseFrameName(const std::string& file, int& n, int& kind) {
     if (stem.size() > 6 && stem.compare(stem.size() - 6, 6, ".house") == 0) { kind = 1; stem.resize(stem.size() - 6); }
     else if (stem.size() > 7 && stem.compare(stem.size() - 7, 7, ".shadow") == 0) { kind = 2; stem.resize(stem.size() - 7); }
     else if (stem.size() > 5 && stem.compare(stem.size() - 5, 5, ".glow") == 0) { kind = 3; stem.resize(stem.size() - 5); }
-    if (stem.empty() || stem.size() > 6 || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    if (stem.empty() || stem.size() > 7 || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; }))
         return false;
     n = std::stoi(stem);
     return true;
@@ -289,6 +289,10 @@ std::unique_ptr<ArtPack> ArtPack::open(const std::string& name) {
 
 int ArtPack::packFrame(int frame) const {
     if (!mod_) return frame;
+    if (frame >= kHouseVariantBase) {  // a house variant: follows the template's frame
+        const int m = packFrame(frame - kHouseVariantBase);
+        return m < 0 ? -1 : houseVariantFrame(m);
+    }
     if (frame >= kLifeFrameBase) {  // a life overlay: follows its main frame
         const int rel = frame - kLifeFrameBase, m = mod_->packFrame(rel / kLifeFramesMax);
         return m < 0 ? -1 : lifeFrame(m, rel % kLifeFramesMax);
@@ -296,10 +300,10 @@ int ArtPack::packFrame(int frame) const {
     return mod_->packFrame(frame);
 }
 
-int ArtPack::lifeFrames(int mainFrame) const {
+int ArtPack::lifeFrames(int mainFrame, int variantBase) const {
     if (mainFrame < 0 || mainFrame >= kLifeFrameBase / kLifeFramesMax) return 0;
     int k = 1;
-    while (k < kLifeFramesMax && hasFrame(lifeFrame(mainFrame, k))) ++k;
+    while (k < kLifeFramesMax && hasFrame(variantBase + lifeFrame(mainFrame, k))) ++k;
     return k > 1 ? k : 0;
 }
 

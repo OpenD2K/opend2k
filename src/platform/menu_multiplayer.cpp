@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <map>
@@ -38,7 +39,10 @@ namespace {
 using render::tr;
 using render::trf;
 
-const std::vector<int> kMpCredits = {1000, 2500, 5000, 7500, 10000, 15000, 20000};
+// Starting credits: the original lobbies' slider (UI_DATA Skirmish.uil / hostMP2.uil ... VALUEBAR creditBar
+// "2500 7000 500") = 2500..7000 in steps of 500; 1000 and 10000 / 15000 / 20000 are our extras (not original;
+// CTLN7, Discord 2026-12-02). A saved amount not in the list (0.0.4 offered 7500) picks the nearest entry.
+const std::vector<int> kMpCredits = {1000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500, 7000, 10000, 15000, 20000};
 const std::vector<int> kMpUnits = {0, 3, 5, 10};
 const std::vector<int> kMpSpeeds = {40, 60, 80, 100};
 const std::vector<int> kMpPauses = {0, 1, 3, 5, game::kUnlimitedPauses};
@@ -140,6 +144,9 @@ std::vector<std::pair<std::string, std::string>> mpRulesRows(const game::MpStart
     static const char* const kSpeedNames[] = {"Slow", "Normal", "Fast", "Fastest"};
     out.emplace_back(tr("Game speed"), speed >= 0 ? std::string(tr(kSpeedNames[speed])) : std::to_string(m.gameSpeed));
     onOff("Unit movement", r::kModernMovement, "Original", "Modern");
+    onOff("Starport retries", r::kStarportRetry, "Off", "On");
+    onOff("Build on top row", r::kBuildTopRow, "Off", "On");
+    onOff("AI", r::kModernAi, "Original", "Modern");
     onOff("Rally points", r::kRallyPoints, "Off", "On");
     onOff("Extended queue", r::kExtendedQueue, "Off", "On");
     onOff("Attack-move", r::kAttackMove, "Off", "On");
@@ -1630,7 +1637,11 @@ MenuResult Menu::pageLobby() {
             }
             std::vector<std::string> credits;
             for (int c : kMpCredits) credits.push_back(std::to_string(c));
-            int ci = indexOf(kMpCredits, static_cast<int>(edit.credits), 2);
+            int ci = 0;  // the nearest entry (a 7500 saved by 0.0.4 -> 7000)
+            for (int i = 1; i < static_cast<int>(kMpCredits.size()); ++i)
+                if (std::abs(kMpCredits[static_cast<std::size_t>(i)] - static_cast<int>(edit.credits)) <
+                    std::abs(kMpCredits[static_cast<std::size_t>(ci)] - static_cast<int>(edit.credits)))
+                    ci = i;
             row("Starting credits", ci, credits);
             edit.credits = static_cast<std::uint32_t>(kMpCredits[static_cast<std::size_t>(ci)]);
             int tech = std::clamp(edit.techLevel, 1, 7) - 1;
@@ -1653,6 +1664,9 @@ MenuResult Menu::pageLobby() {
         row("Game speed", speed, {tr("Slow"), tr("Normal"), tr("Fast"), tr("Fastest")});
         edit.gameSpeed = kMpSpeeds[static_cast<std::size_t>(speed)];
         flag("Unit movement", game::mp_rules::kModernMovement, "Original", "Modern");
+        flag("Starport retries", game::mp_rules::kStarportRetry, "Off", "On");
+        flag("Build on top row", game::mp_rules::kBuildTopRow, "Off", "On");
+        flag("AI", game::mp_rules::kModernAi, "Original", "Modern");
         flag("Rally points", game::mp_rules::kRallyPoints, "Off", "On");
         flag("Extended queue", game::mp_rules::kExtendedQueue, "Off", "On");
         flag("Attack-move", game::mp_rules::kAttackMove, "Off", "On");

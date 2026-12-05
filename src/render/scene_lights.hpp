@@ -156,7 +156,7 @@ private:
     void addModelUnit(const game::World& w, int side, int index, float facing, float lampK, double time,
                       const EffectAnchors* anchors);
     void addBuilding(const game::World& w, int side, int index, float lampK, double time, const EffectAnchors* anchors,
-                     int redesigned, const SceneLight& light);  // redesigned: 1 = art-pack frame, 2 = 3D model
+                     int redesigned, const SceneLight& light);  // redesigned: 1 = art-pack frame, 2 = 3D model, 3 = PS1 disc model (none)
     void pool(float x, float y, float z, float reach, std::uint32_t rgb, float a, float prio = 1);
     void cone(float x, float y, float z, float len, float dx, float dy, float spread, std::uint32_t rgb, float a,
               float prio = 2, float width = 0, float dz = 0);

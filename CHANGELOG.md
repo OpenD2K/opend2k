@@ -3,6 +3,130 @@
 All notable changes to OpenD2K. Versions follow `MAJOR.MINOR.PATCH`; while the major version is 0,
 any release may change settings or save games (old saves keep loading where possible).
 
+## 0.0.5 — 2026-12-06
+
+### Added
+- **New barracks for the Atreides, Harkonnen and Ordos** (3D Reimagined and Enhanced 2D; TAK02 and Qbert on Discord,
+  darthskarr8975 on YouTube asked for barracks that show the house animal): rebuilt from scratch as sculptures - the
+  Atreides white eagle with spread wings on a domed ivory hall, the Harkonnen ram's skull with glowing horn veins on an
+  armoured hall, the Ordos golden serpent on a teal enamel hall. 3D Building life: glowing eyes (`eye*`), waving
+  house-colour flags (`flag*`), the ram's nostril steam when a soldier is ready, braziers, lamps and searchlights at
+  night; a damaged model below half health (`KEY_damaged.glb`, also the Enhanced 2D damaged frame); in Enhanced 2D the
+  door and path are drawn under units, so a trained soldier is seen leaving the door. The Emperor's lion barracks is
+  still in design; Emperor-owned barracks keep the Harkonnen model until then.
+- **Cursor size** (Options → Controls; GitHub #20 by l-c-l, also X3M and MusicHavenSG on 4K / ultrawide screens): Auto /
+  100 / 150 / 200 / 300 % for the pointer in Enhanced / 3D (battlefield, menus, system cursor); Auto keeps today's size
+  but makes it at least 150 % from 1440p and 200 % above 1600 px of screen height. Graphics: Original is unchanged.
+- **Shift + group number adds the group** (Modern controls; GitHub #21 by 3DMasterNL, C&C style): Shift+1..0 adds that
+  control group to the current selection (Options → Controls can turn it off).
+- **Auto save** (Options → General; GitHub #16 by IlfirinPL): Off / 5 / 10 / 15 minutes (10 in Enhanced / 3D, Off in
+  Original) into three rotating autosave slots beside the ten manual ones ("Autosave 1-3" in the Load pages, with the
+  mission and time), plus one save when you win a mission ("<mission> - won"). Not in multiplayer, never during the
+  end of a game; the normal save format.
+- **AI: Modern** (new optional per-game rule; owner idea, KobraThor1 on YouTube asked for a modern AI): the computer
+  players stop sending their army in a trickle. Each wave gathers at their base in rows (infantry in front, then light
+  and heavy tanks, rocket and siege tanks at the back, so an attack on the rows meets a wall) until it has 15 / 30 / 50
+  units (Easy / Normal / Hard; less if they cannot field that many), marches together to a spot near your base just
+  outside your turrets, waits there until every unit has arrived, then attacks all at once, fighting whatever it meets
+  on the way (each wave decides at random whether to hunt harvesters). They keep away
+  from a stronger army you park at their gathering spot (they pick another spot, or gather at home) and fall back
+  when outmatched; survivors regroup for the next wave, damaged vehicles via the repair pad. The assault starts as soon as the wave
+  meets the base, and every unit that is not fighting attacks the building nearest to it. Base building and economy stay the original AI.
+  Skirmish and multiplayer lobby row "AI", Options -> Game rules "AI (new games)" for campaigns; off by default (the
+  original AI). Save games version 16, multiplayer protocol 19.
+- **Tilt with zoom** (3D option, on in the 3D presets; suggested by TAK02, Discord): zoomed out the camera looks down
+  steeply and lowers towards the horizon as you zoom in, as in Emperor: Battle for Dune. Your own tilt (Ctrl + wheel,
+  middle drag, Page Up / Down) still works on top; Home resets it.
+- **Clips in the option descriptions**: hovering an option row now shows a short looping clip of what it does above the
+  description (36 options: effects, wrecks, health bars, time of day, lighting, terrain, art, shroud, the 3D options...;
+  Off / On and the other values one after the other, about 3 seconds each, 360 x 225). Made by the game itself from its
+  demo scenes, which place buildings only on buildable ground and units only where they can be
+  (`tools/release/render_option_clips.py`, docs/option-clips.md). Rows with a description show a small (i) mark after their
+  name; the description appears over the name or the mark (not over the value being chosen).
+- **Starport: retry blocked deliveries** (new optional per-game rule; PR #44 by morfidon): when the landing pad is blocked
+  or the unit limit is reached, the starport frigate keeps your paid units and delivers them as soon as it can, instead
+  of cancelling the order (a frigate that cannot spawn also tries again). Off in the Original preset (original rules),
+  on in Enhanced / 3D; Options, skirmish and multiplayer lobby (new lobby rule, multiplayer protocol 14). Options rows
+  now show a hover description for these rules.
+- **Build on the top row of the map** (new optional per-game rule, as the community patch; report by atesin, issue #28):
+  buildings and concrete can be placed on the northern edge of the map. Off in the Original preset (the top row stays
+  empty), on in Enhanced / 3D; Options, skirmish and multiplayer lobby. The computer player and MCV deployment keep the
+  original row-0 limit, as in the patch. Save games version 13.
+- **Double-click selects units of the same type** (Modern controls; PR #42 by morfidon, idea by LongJohnNova on
+  Discord): double-click one of your units to select every unit of that type on screen; **Shift + double-click** selects
+  every one on the map, added to the selection. The unit is picked like a single click picks it (a near miss counts).
+  Original controls are unchanged.
+- **Building names on hover** (Enhanced / 3D HUD; PR #43 by morfidon): hovering a visible building on the battlefield
+  shows its name.
+- **Health bars for damaged units** (Enhanced / 3D; Options → Health, in-game options → Health): the new choice
+  **Damaged** shows the bar on every damaged building *and* unit; the old "Damaged" (buildings only) is now called
+  **Buildings**. Feedback by h01d-and-m0dify (YouTube).
+
+### Changed
+- **Barracks are not welded when built** (Assemble build-up in 3D): no cutting / seating sparks or weld flash, dust only.
+- **Extended unit queue in click order** (GitHub issue #24 by Brakker643): with Production queue: Extended, units now come
+  out exactly in the order you click them - tank, trike, tank, trike builds tank, trike, tank, trike (before, each type
+  had one counter, so it came out as tank, trike, trike, tank). Ctrl+right (one fewer) removes the last one of that type
+  you queued; Shift+click (+10) adds ten at that place; build forever (∞) sits where you first clicked the type and still
+  takes turns with other ∞ types. Icon counts still show the totals. Production queue: Original is unchanged. Save
+  games version 14 (older saves load), multiplayer protocol 15.
+- **Options say when an optional 3D pack is missing**: Ground detail, Photo terrain and the Reimagined look show
+  "(pack not installed)" / "(no pack)" on their row when their pack (ground clutter, photo terrain, Reimagined models)
+  is not installed, and their hover description adds where to get it (Options > Art pack). The rows stay usable. The
+  hover description with a clip also stays inside the options panel instead of covering the Back button.
+- **Options in tabs, with a hover description on every row** (the Discord request for clearer options): Options (main menu
+  and in game, Enhanced / 3D front end) are now four tabs - **General** (language, cutscenes, volumes, game speed, announcer,
+  frame time, art pack / updates / folders), **Controls** (mouse, scrolling, camera, queues, rally points, minimap),
+  **Game rules** (unit movement, unit and order limits, starport retries, building on the top row, cheats) and
+  **Graphics** (the Graphics page with its presets, unchanged). Every option row has a one- or two-sentence description
+  in English, French, German, Spanish and Russian while the pointer is over its name; it says "Not in the original game."
+  for our own features and "Off = original rules." for rules. The description can also show a short looping clip above the
+  text (`assets/option-clips`, none shipped yet). Every setting behaves exactly as before.
+- **Multiplayer: smoother sync checks** (PR #46 by morfidon): on the ticks that also keep a desync snapshot, the world is
+  serialized once for both; the worst sync-check frame fell from about 30 ms to 9 ms in his test. No protocol change.
+- **Modern movement: faster route search in crowded passages** (PR #45 by morfidon): each tile's cost is computed once
+  per search and hopeless detours stop early; the routes are exactly the same (about 23 % less time on the slowest
+  ticks with 256 tanks in a narrow passage).
+- **Russian localization completed** (PR #39 by akiamuradev / Artem): the Russian campaign briefings and unit and
+  building descriptions, more of the interface (options, cheats, art pack, multiplayer, file dialogs, Original-mode
+  menu labels), translated stock map names in the lists, and the credits / spice terms "Солярисы" / "Пряность".
+  Enhanced and 3D campaign screens (house select, territory map, briefing) now draw their text in the Play font, so
+  Russian shows there; Graphics: Original is unchanged.
+
+### Fixed
+- **Restart mission crashed to the desktop in the 3D presets** (the 3D renderer's picking still used the old world).
+- **UI text size "Auto" is proportional to the screen at every size** (issue #33 by sanox1, Windows tester): the
+  menu / options / pause text scale was rounded to whole steps, so 1280x720 dropped to half the size of 1280x800
+  (11 px vs 18 px text). It now follows the output height in quarter steps (rounded up), so 720p stays readable and
+  a 4K desktop-resolution fullscreen gets large text, drawn at native resolution (the font is rasterised at that size,
+  not upscaled). Graphics: Original and explicit UI scale choices are unchanged.
+- **3D: anti-air rockets and their blasts reach the aircraft** (report by X3M on Discord): in 3D the aircraft are drawn
+  above the relief (flight ground) while the simulation keeps the 2D altitude over plain ground, so shots, blasts and
+  smoke aimed at an ornithopter or carryall showed on the ground below it. Presentation only: they are now lifted to
+  the aircraft's drawn height (simulation bit-exact).
+- **PS1 disc 3D models as on the PlayStation** (reverse engineered from the PS1 game; reports by darkside1989 on
+  Discord and the owner): the house colour is the PS1's per-house ambient glow (shaded sides glow in the house colour:
+  Atreides blue-violet, Harkonnen red, Ordos olive, Emperor purple, Fremen, Smugglers, Mercenaries with the PS1's own
+  values; units stronger than buildings; damaged buildings darker), lit from the PS1's own light direction; buildings
+  stand where the PS1 puts them (the wind trap, refinery, factories, barracks, outpost, IX and high-tech factory were one
+  tile too far south); the **PS1 walls** are used (they were never imported) and join turrets as on the PS1; the repair
+  wrench shows over 3D-modelled buildings. The art pack's night lamps / glow rules are not applied to PS1 models.
+- **AMD graphics on Windows** (issue #7, also #3 and X3M on Discord; tested by JacksonAllan, Jaypers and X3M): the
+  game no longer freezes when switching to fullscreen with Vulkan (exclusive fullscreen is disallowed, at least two
+  swapchain images), the 3D battlefield shows on Direct3D 12 (shader buffer access that AMD accepts), and large
+  textures upload in bands on Direct3D 11. Advanced switches for testing live in settings.ini (docs/3d-mode.md "AMD").
+- **Android: Faithful and Reimagined 3D terrain loaded no textures** (issue #40; PR #47 by rodion-dolin): the terrain
+  materials and models are now packed into the APK and read from it.
+- **Linux: GCC 12 could not compile the game** (PR #49 by fritzone): the Metal shader sources are joined at compile time
+  without the raw-string macro GCC 12 mishandles; the shaders are byte-identical.
+- **MCV drove back to the factory instead of deploying** (DamianWozniak-g2s on YouTube, LongJohnNova and X3M on Discord;
+  Harkonnen mission 4 and elsewhere): with Unit movement: Modern the deploying MCV treated its "under way" flag as a
+  step in progress and drove to the cell it was built at (the factory exit, or the rally point) and never deployed.
+  It now deploys where it stands. Original movement is unchanged. Multiplayer protocol 13.
+- **Starting credits as in the original** (CTLN7, Discord): the Enhanced skirmish and multiplayer lobbies offer the
+  original 2,500-7,000 in steps of 500 (0.0.4 offered 7,500); 1,000 and 10,000 / 15,000 / 20,000 stay as extras.
+  A saved amount that is no longer listed picks the nearest one. Graphics: Original already used the original slider.
+
 ## 0.0.4 — 2026-11-29
 
 Highlights: **multiplayer** over the internet and LAN (versus, co-op skirmish and **co-op campaign**), OpenD2K's own

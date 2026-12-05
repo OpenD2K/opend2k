@@ -8,6 +8,10 @@ Thank you to everyone who helps make OpenD2K better. Public handles only (as on 
 |---|---|---|---|
 | petik3 | macOS startup crash fix: directory scans that stop cleanly on errors (PR #8) | 0.0.4 | `Co-authored-by: petik3 <689936+petik3@users.noreply.github.com>` |
 | aurimasAPG | macOS App Translocation crash: analysis and fix (issue #22, PR #23) | 0.0.4 | `Co-authored-by: aurimasAPG <187844014+aurimasAPG@users.noreply.github.com>` |
+| akiamuradev (Artem) | Russian localization: briefings, descriptions, UI coverage, localized map names, Play font for Russian on Enhanced campaign screens (PR #39) | 0.0.5 | `Co-authored-by: akiamuradev <106972261+akiamuradev@users.noreply.github.com>` |
+| morfidon | Double-click selects units of the same type (PR #42); building names on hover in the Enhanced HUD (PR #43); Starport retries blocked deliveries (PR #44); faster Modern-movement route search (PR #45); one serialization for the multiplayer sync hash and desync snapshot (PR #46) | 0.0.5 | `Co-authored-by: morfidon <57798071+morfidon@users.noreply.github.com>` |
+| rodion-dolin | Android: 3D terrain assets packed into the APK and loaded from it (PR #47, issue #40) | 0.0.5 | `Co-authored-by: rodion-dolin <1239394+rodion-dolin@users.noreply.github.com>` |
+| fritzone | GCC 12 build fix: compile-time joined Metal shader sources (PR #49) | 0.0.5 | `Co-authored-by: fritzone <736764+fritzone@users.noreply.github.com>` |
 
 Every public release snapshot commit carries the co-author lines of that release's code contributors, so GitHub
 links their profiles (docs: the release checklist, export step).

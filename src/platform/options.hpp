@@ -89,6 +89,7 @@ struct Options {
     int gameSpeed = -1;         // --game-speed 0..100 (the GameSpeed of this run; -1 = the setting's)
     std::string mapSurroundings;  // --map-surroundings off|band|full (on = band) (Reimagined; docs/3d-mode.md "World beyond the map")
     std::string sandDrift;     // --sand-drift on|off (Reimagined; docs/3d-mode.md "Sand drift")
+    std::string tiltWithZoom;  // --tilt-with-zoom on|off (3D; docs/3d-mode.md "Tilt with zoom"; screenshot modes)
     std::string aerialHaze;    // --aerial-haze on|off (Reimagined; docs/3d-mode.md "Aerial haze": depth haze + bloom)
     std::string timeOfDay;  // --time-of-day day|dawn|dusk|night|cycle (Enhanced / 3D; docs/enhanced-graphics.md "Lighting")
     std::string lighting;   // --lighting classic|modern (Enhanced / 3D; docs/enhanced-graphics.md "Lighting")
@@ -121,6 +122,9 @@ struct Options {
     std::string shroud;    // --shroud classic|soft (Enhanced shroud edge; empty = the saved setting)
     std::string shroudLook;  // --shroud-look black|sandstorm (Enhanced / 3D; docs/enhanced-graphics.md "Sandstorm shroud")
     std::string stormLightning;  // --storm-lightning on|off (the Sandstorm shroud's lightning; docs/enhanced-graphics.md)
+    // Option clips / screenshots only (ignored in a normal run, never saved): --health-bars selected|damaged|damaged-all|always,
+    // --smooth-motion on|off, --group-numbers off|selected|always (tools/release/render_option_clips.py).
+    std::string healthBars, smoothMotion, groupNumbers;
     bool reveal = false;   // --reveal: draw without shroud
     bool classicPeek = false;  // --classic-peek: the classic view key held (Enhanced / 3D screenshots)
     bool tacticalPause = false;  // --tactical-pause: the setting on and the game starts tactically paused (screenshots)

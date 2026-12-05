@@ -18,6 +18,8 @@
 #include "render3d/model_gltf.hpp"
 #include "render3d/renderer3d.hpp"
 
+#include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <SDL3/SDL.h>
 
@@ -33,7 +35,7 @@ class ModelRenderer final : public ModelHook, public render::DropInSource, publi
 public:
     enum class Source { Sprites, Ps1, Pack };
     // Building life (docs/3d-mode.md "Building life"): how a named node moves (models_life.cpp lifeKind).
-    enum LifeKind : std::uint8_t { kLifePower, kLifeWind, kLifeVane, kLifeDish };
+    enum LifeKind : std::uint8_t { kLifePower, kLifeWind, kLifeVane, kLifeDish, kLifeFlag, kLifeSearch };
     ModelRenderer(const formats::Templates& t, const formats::HouseColours& colours);
     ~ModelRenderer() override;
     ModelRenderer(const ModelRenderer&) = delete;
@@ -93,6 +95,7 @@ public:
     }
     bool hasUnitModel(int unitType) const override;
     bool hasBuildingModel(int buildingType) const override;
+    int buildingModelVariant(const game::Building& b) const override { return usesEmperorBarracks(b) ? 1 : 0; }
     bool hasCrateModel() const override { return crateModel_ >= 0 && std::size_t(crateModel_) < gpu_.size(); }
     int buildingGlowBlink(int buildingType) const override;
     bool unitTrackContact(int unitType, TrackContact& out) const override;
@@ -192,6 +195,7 @@ private:
         Mat4 bodyM, turretM, shadowM;
         float plane[4] = {0, 1, 0, 0};  // ground plane for projected shadows (normal, dot(normal, point))
         float house[3] = {1, 1, 1};
+        float ps1Amb[4] = {};  // PS1 disc models: the house ambient (rgb, GTE back colour / 4096), [3] = 1 on (ps1Light)
         float flash = 0, alpha = 1;
         float emit = 0;     // emission strength (render::buildingGlow), 0 = the texture alpha is not emission
         // Build-up / selling (render/buildup_fx.hpp): cut height (world y), glow band (px; 0 = complete),
@@ -288,8 +292,9 @@ private:
     std::vector<Wheels> wheels_;  // per model (built on first use)
     // Building life (docs/3d-mode.md "Building life"; models_life.cpp): building nodes named turbine* / fan* /
     // rotor* / propeller* (spun by the building's power and health), anemometer* (spun by the wind), vane* (turned
-    // into the wind, swinging gently) and dish* / radar* (turning while the radar works) turn about their own axis
-    // (node local +Y by convention). Prepared at the upload (reads the body's vertices: the axis check, the vane's
+    // into the wind, swinging gently), dish* / radar* (turning while the radar works), searchlight* (sweeping at night) and flag* (cloth strips chained
+    // parent -> child, each hinged at its origin: a wave runs along the chain, the root leans downwind) turn about
+    // their own axis (node local +Y by convention). Prepared at the upload (reads the body's vertices: the axis check, the vane's
     // tail); posed per frame through the joint palette, as the wheels.
     struct Spinner {
         int node = -1;
@@ -297,7 +302,9 @@ private:
         LifeKind kind = kLifePower;
         int axis = 1;       // node local axis 0 x, 1 y, 2 z
         float rate = 0;     // rad/s at full speed
-        float phase = 0;    // rad (spinners of one building do not line up)
+        float phase = 0;    // rad (spinners of one building do not line up; a vane / root flag strip: its downwind turn)
+        int depth = 0;      // flag strips: the position in its chain (0 = the root strip on the pole)
+        float chain = 0;    // flag strips: the chain's wave phase (rad; shared by its strips)
         float rest[16] = {}, restInv[16] = {};  // node space -> model space (rest) and back
     };
     struct Life {
@@ -317,11 +324,17 @@ private:
         float speed = 0, speedW = 0, speedD = 0;  // 0..1
         float turret = 0, idle = 0;   // turret scan offset (rad), seconds its game facing has not changed
         int facing = -1;
+        // searchlight* (docs/3d-mode.md "Building life"): 0..1 sweeping (night), and its pose this frame in model
+        // space (the palette entry; the anchors under it - fx_beam - move with it: buildingAnchors).
+        float speedS = 0;
+        bool searchValid = false;
+        float searchM[16] = {};
     };
     std::vector<LifeState> lifeState_;
     bool lifeOff_ = false;    // D2K_BUILDING_LIFE_OFF=1
     double lifeClock_ = 0;    // real seconds of building life (frozen while paused)
     float lifeDt_ = 0;        // this frame's step
+    float lifeNight_ = 0;     // 0 by day .. 1 at night (the time of day's lamp strength: the searchlights)
     std::uint32_t lifeTick_ = 0;
     float lifeStall_ = 0;
     void lifeFrame(const ModelFrame& f);
@@ -336,7 +349,9 @@ private:
     bool isOverlay(const std::string& file) const;
     GltfAdjust adjustFor(const std::string& file, const std::string& key) const;
     void readAhead(const std::vector<std::pair<std::string, std::string>>& want);
-    int getModel(const char* kind, const std::string& key);
+    void addDamaged(std::vector<std::pair<std::string, std::string>>& want) const;
+    // adjustKey: the models.ini section (default: key; a damaged variant takes its intact model's).
+    int getModel(const char* kind, const std::string& key, const std::string& adjustKey = {});
     void resolveUnit(int type);
     void resolveBuilding(int type);
     void finishModels(std::size_t first);
@@ -357,6 +372,7 @@ private:
     std::vector<std::uint8_t> unitPending_, bldPending_;  // in the pack, not read yet
     bool anyPending_ = false;
     std::vector<bool> fitted_;
+    std::vector<std::array<float, 3>> fit_;  // per model: the footprint fit applied (scale, tx, tz)
     bool wantSet_ = false;
     std::vector<std::uint8_t> wantUnit_, wantBld_;
     std::size_t uploadedModels_ = 0;  // models_ [0, this) are on the GPU
@@ -464,6 +480,28 @@ private:
     std::vector<formats::Model3D> models_;   // CPU copies until uploaded
     std::vector<float> modelTop_;            // per model: highest vertex (world px above its ground)
     std::vector<int> unitModel_, buildingModel_;  // template -> model index, -1 none
+    // Damaged models (docs/3d-models.md "Damaged models"): per building template, the Reimagined pack's
+    // KEY_damaged.glb (-1 none); modelOf = the model drawn for a building now (damaged below half health).
+    std::vector<int> buildingDamaged_;
+    int modelOf(const game::Building& b) const;
+    // House model overrides (docs/3d-models.md "Emperor barracks"): a barracks owned by an Emperor side (house 3)
+    // draws the Reimagined pack's EMPEROR_BARRACKS (+ _damaged) when the pack has it - render only. Read the first
+    // time such a barracks is seen (loadPending); houseOf_ = the sides' houses as of the last frame.
+    std::array<int, 2> empBarracks_{-1, -1};  // intact, damaged (-1 none)
+    // PS1 walls: the model per link frame (wall_f0 .. wall_f15; -1 none) and the world the frame is read from
+    // (set by collect; re/notes/ps1-house-colour.md "Walls").
+    std::array<int, 16> ps1Wall_{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    const game::World* frameWorld_ = nullptr;
+    bool empTried_ = false;
+    std::array<int, 8> houseOf_{-1, -1, -1, -1, -1, -1, -1, -1};
+    bool isBarracksType(int type) const;
+    bool usesEmperorBarracks(const game::Building& b) const;
+    bool resolveEmperorBarracks(int type);
+    bool isBuildingModel(int mi) const {
+        return mi >= 0 && (std::find(buildingModel_.begin(), buildingModel_.end(), mi) != buildingModel_.end() ||
+                           std::find(buildingDamaged_.begin(), buildingDamaged_.end(), mi) != buildingDamaged_.end() ||
+                           mi == empBarracks_[0] || mi == empBarracks_[1]);
+    }
     std::vector<std::string> keyUnitName_, keyUnitGroup_, keyBldName_, keyBldGroup_;  // setModelKeys
     // GPU.
     SDL_GPUDevice* dev_ = nullptr;

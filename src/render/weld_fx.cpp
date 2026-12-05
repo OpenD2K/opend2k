@@ -126,6 +126,7 @@ SDL_Texture* makeWeldGlowTexture(SDL_Renderer* r) {
 
 void PackAnchors::load(const ArtPack* pack, const formats::Templates& t) {
     types_.clear();
+    emperorTypes_.clear();
     unitTypes_.clear();
     if (!pack) return;
     struct Section {
@@ -228,28 +229,37 @@ void PackAnchors::load(const ArtPack* pack, const formats::Templates& t) {
         glowBlink_[std::size_t(i)] = it->second.glow;
         overlayKeep_[std::size_t(i)] = it->second.overlayKeep;
         anyFlag |= it->second.overlayOff || it->second.glow || it->second.overlayKeep;
-        if (it->second.pts.empty()) continue;
         // The glb origin: the occupied cells' centre on the ground (render_pack.py, footprint()).
         int n = 0, sx = 0, sy = 0;
         for (int q = 0; q < 16; ++q)
             if (bt.tilesOccupiedAll & (1u << q)) ++n, sx += q % 4, sy += q / 4;
         const float ox = n ? (float(sx) / float(n) + 0.5f) * 32 : float(bt.artWidth) * 0.5f;
         const float oz = n ? (float(sy) / float(n) + 0.5f) * 32 : float(bt.artHeight) * 0.5f;
-        const Section& s = it->second;
-        const float yr = s.yawDeg * 3.14159265f / 180.0f, cy = std::cos(yr), sn = std::sin(yr);
-        for (Point p : s.pts) {
-            // models.ini adjust: scale, yaw (clockwise from above: east -> south), lift.
-            const float X = p.dx * s.scale, Y = p.z * s.scale + s.y, Z = p.dy * s.scale;
-            const float x = X * cy - Z * sn, z = X * sn + Z * cy;
-            // Orthographic, looking north 45 degrees down: screen y = ground y * sin - height * cos.
-            p.dx = ox + 32.0f * x;
-            p.dy = oz + 32.0f * z * se;
-            p.z = 32.0f * Y * ce;
-            types_[std::size_t(i)].push_back(p);
-            any = true;
+        auto place = [&](const Section& s, std::vector<Point>& dst) {
+            const float yr = s.yawDeg * 3.14159265f / 180.0f, cy = std::cos(yr), sn = std::sin(yr);
+            for (Point p : s.pts) {
+                // models.ini adjust: scale, yaw (clockwise from above: east -> south), lift.
+                const float X = p.dx * s.scale, Y = p.z * s.scale + s.y, Z = p.dy * s.scale;
+                const float x = X * cy - Z * sn, z = X * sn + Z * cy;
+                // Orthographic, looking north 45 degrees down: screen y = ground y * sin - height * cos.
+                p.dx = ox + 32.0f * x;
+                p.dy = oz + 32.0f * z * se;
+                p.z = 32.0f * Y * ce;
+                dst.push_back(p);
+                any = true;
+            }
+            std::sort(dst.begin(), dst.end(), [](const Point& a, const Point& b) { return a.name < b.name; });
+        };
+        place(it->second, types_[std::size_t(i)]);
+        // Emperor barracks (docs/3d-models.md "Emperor barracks"): the [EMPEROR_BARRACKS] section's anchors on every
+        // barracks type whose pack has the house-variant frames (MapRenderer draws them for an Emperor-owned one).
+        static constexpr std::string_view kBarracks = "_BARRACKS";
+        if (const auto ie = secs.find("EMPEROR_BARRACKS"); ie != secs.end() && key.size() > kBarracks.size() &&
+                                                            std::string_view(key).substr(key.size() - kBarracks.size()) == kBarracks &&
+                                                            pack->hasFrame(ArtPack::houseVariantFrame(first + 1))) {
+            emperorTypes_.resize(std::size_t(formats::kMaxBuildingTypes));
+            place(ie->second, emperorTypes_[std::size_t(i)]);
         }
-        std::sort(types_[std::size_t(i)].begin(), types_[std::size_t(i)].end(),
-                  [](const Point& a, const Point& b) { return a.name < b.name; });
     }
     if (!any) types_.clear();
     else SDL_Log("Art pack: building anchors (fx_weld, fx_landing, fx_work, fx_launch) from models.ini");
@@ -367,7 +377,10 @@ bool PackAnchors::buildingAnchors(const game::World& w, int side, int building, 
     if (building < 0 || building >= int(sd.buildings.size())) return false;
     const game::Building& b = sd.buildings[std::size_t(building)];
     if (b.type < 0 || b.type >= int(types_.size())) return false;
-    for (const Point& p : types_[std::size_t(b.type)])
+    // An Emperor-owned barracks drawn with the pack's EMPEROR_BARRACKS frames: that model's anchors.
+    const bool emp = sd.house == ArtPack::kEmperorHouse && std::size_t(b.type) < emperorTypes_.size() &&
+                     !emperorTypes_[std::size_t(b.type)].empty();
+    for (const Point& p : (emp ? emperorTypes_ : types_)[std::size_t(b.type)])
         if (p.name.compare(0, prefix.size(), prefix) == 0)
             out.push_back(EffectAnchor{float(b.tileX * 32) + p.dx, float(b.tileY * 32) + p.dy, p.z, p.size});
     return !out.empty();

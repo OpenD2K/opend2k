@@ -109,7 +109,7 @@ Settings Settings::load() {
     }
     formats::skipUtf8Bom(in);  // Notepad / PowerShell 5 "UTF-8" (formats/utf8_bom.hpp)
     std::string line;
-    bool sawGraphics = false, legacyHq = false, sawShroud = false, sawLighting = false, sawQuality = false, sawCycleDefault = false, sawLimits = false, sawAttackMove = false, sawTacticalPause = false, sawAnnouncer = false, sawSmoothCamera = false, sawUpgradeReminder = false, sawSmoothDriving = false, sawPlacement = false, sawPlacementRev = false, sawReimagined = false, sawMovement = false, sawWildlife = false, sawWildlifeRev = false, sawInfantryRev = false, sawFpsRev = false, sawMinimapRev = false;
+    bool sawGraphics = false, legacyHq = false, sawShroud = false, sawLighting = false, sawQuality = false, sawCycleDefault = false, sawLimits = false, sawAttackMove = false, sawTacticalPause = false, sawAnnouncer = false, sawSmoothCamera = false, sawUpgradeReminder = false, sawSmoothDriving = false, sawPlacement = false, sawPlacementRev = false, sawReimagined = false, sawMovement = false, sawStarportRetry = false, sawBuildTopRow = false, sawWildlife = false, sawWildlifeRev = false, sawInfantryRev = false, sawFpsRev = false, sawMinimapRev = false, sawAutoSave = false;
     auto toF = [](const std::string& v, float def) {
         try { return std::clamp(std::stof(v), 0.0f, 1.0f); } catch (...) { return def; }
     };
@@ -121,6 +121,10 @@ Settings Settings::load() {
         const auto eq = line.find('=');
         if (eq == std::string::npos || line[0] == '#') continue;
         const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        // (Own checks, not in the long chain below: MSVC stops at 128 nested blocks.)
+        if (k == "cursorSize") { s.cursorSize = v == "100" || v == "150" || v == "200" || v == "300" ? v : std::string("auto"); continue; }
+        if (k == "shiftAddsGroup") { s.shiftAddsGroup = v != "0"; continue; }
+        if (k == "autoSave") { const int m = toI(v, 0); s.autoSave = m == 5 || m == 10 || m == 15 ? m : 0; sawAutoSave = true; continue; }
         bool rest = false;
         if (k == "dataDir") s.dataDir = expandPortablePath(v);
         else if (k == "graphics") { s.graphics = parseGraphics(v); sawGraphics = true; }
@@ -142,6 +146,7 @@ Settings Settings::load() {
         else if (k == "groundDetail") s.groundDetail = groundDetailFrom(v);
         else if (k == "dustHaze") s.dustHaze = v == "on" || v == "1";
         else if (k == "groundDust") s.groundDust = v == "on" || v == "1";
+        else if (k == "tiltWithZoom") s.tiltWithZoom = v == "on" || v == "1";
         else if (k == "aerialHaze") s.aerialHaze = v == "on" || v == "1";
         else if (k == "sandDrift") s.sandDrift = v == "on" || v == "1";
         else if (k == "mapSurroundings") s.mapSurroundings = v == "on" || v == "1";
@@ -162,7 +167,18 @@ Settings Settings::load() {
         else if (k == "resolution3d") s.resolution3d = resolution3dFrom(v);
         else if (k == "aniso") { const int a = toI(v, 1); s.aniso = a >= 16 ? 16 : a >= 4 ? 4 : 1; }
         else if (k == "vsync") s.vsync = vsyncFrom(v);
-        else if (k == "gpuDriver") s.gpuDriver = v == "vulkan" || v == "direct3d12" ? v : std::string("auto");
+        else if (k == "gpuDriver") s.gpuDriver = v == "vulkan" || v == "direct3d12" || v == "direct3d11" ? v : std::string("auto");
+        else if (k == "fullscreenStyle") s.fullscreenStyle = v == "desktop" || v == "window" ? v : std::string("auto");
+        else if (k == "resizeFlush") s.resizeFlush = v == "blank" || v == "idle" || v == "skip" || v == "wait" || v == "rebuild" || v == "hide" ? v : std::string("auto");
+        else if (k == "presentMode") s.presentMode = v == "vsync" || v == "immediate" ? v : std::string("auto");
+        else if (k == "fullscreenGap") s.fullscreenGap = v == "-1" || v == "0" || v == "1" || v == "2" ? v : std::string("auto");
+        else if (k == "vkExclusiveFullscreen") s.vkExclusiveFullscreen = v == "disallow" || v == "allow" || v == "default" ? v : std::string("auto");
+        else if (k == "vkMinImages") s.vkMinImages = v == "2" || v == "3" ? v : std::string("auto");
+        else if (k == "fullscreenTopmost") s.fullscreenTopmost = v == "on" || v == "off" ? v : std::string("auto");
+        else if (k == "uploadBands") s.uploadBands = v == "on" || v == "off" ? v : std::string("auto");
+        else if (k == "msaaAmdD3d12") s.msaaAmdD3d12 = v == "on" || v == "off" ? v : std::string("auto");
+        else if (k == "gpuSync3d") s.gpuSync3d = v == "off" || v == "fence" ? v : std::string("auto");
+        else if (k == "cursorStyle") s.cursorStyle = v == "system" || v == "game" ? v : std::string("auto");
         else if (k == "fpsLimit") { const int f = toI(v, -1); s.fpsLimit = f < 0 ? -1 : f >= 240 ? 240 : f >= 144 ? 144 : f >= 120 ? 120 : f >= 60 ? 60 : f >= 30 ? 30 : 0; }
         else if (k == "fpsLimitRev") sawFpsRev = true;
         else if (k == "minimapRev") sawMinimapRev = true;
@@ -177,7 +193,7 @@ Settings Settings::load() {
         else if (k == "stormLightning") s.stormLightning = v == "on" || v == "1";
         else if (k == "shroud") { s.shroud = v == "classic" ? Shroud::Classic : Shroud::Soft; sawShroud = true; }
         else if (k == "panelTransparency") s.panelTransparency = panelTransparencyFrom(v);
-        else if (k == "healthBars") s.healthBars = v == "always" ? HealthBars::Always : v == "damaged" ? HealthBars::Damaged : HealthBars::Selected;
+        else if (k == "healthBars") s.healthBars = v == "always" ? HealthBars::Always : v == "damaged-all" ? HealthBars::DamagedAll : v == "damaged" ? HealthBars::Damaged : HealthBars::Selected;
         else if (k == "groupNumbers") s.groupNumbers = groupNumbersFrom(v);
         else if (k == "infantryScale") s.infantryScale = infantryScaleFrom(v);
         else if (k == "infantryRev") sawInfantryRev = true;
@@ -199,6 +215,9 @@ Settings Settings::load() {
             else if (k == "cheats") s.cheats = v != "0";
             else if (k == "rallyPoints") s.rallyPoints = v != "0";
             else if (k == "unitMovement") { s.modernMovement = v == "modern"; sawMovement = true; }
+            else if (k == "starportRetry") { s.starportRetry = v != "0"; sawStarportRetry = true; }
+            else if (k == "buildTopRow") { s.buildTopRow = v != "0"; sawBuildTopRow = true; }
+            else if (k == "modernAi") s.modernAi = v != "0";
             else if (k == "scrollDevice") s.scrollDevice = scrollDeviceFrom(v);
             else if (k == "rightDragKeepsSelection") s.rightDragKeepsSelection = v != "0";
             else if (k == "attackMove") { s.attackMove = v != "0"; sawAttackMove = true; }
@@ -299,6 +318,7 @@ Settings Settings::load() {
     if (!sawSmoothCamera && (s.graphicsPreset == GraphicsPreset::Enhanced || s.graphicsPreset == GraphicsPreset::ThreeD))
         s.smoothCamera = true;
     // Upgrade reminder: on in the Enhanced / 3D presets; a file from before follows its preset.
+    if (!sawAutoSave && s.graphics != Graphics::Original) s.autoSave = 10;  // (new setting: 10 min unless Original)
     if (!sawUpgradeReminder && (s.graphicsPreset == GraphicsPreset::Enhanced || s.graphicsPreset == GraphicsPreset::ThreeD))
         s.upgradeReminder = true;
     // Smooth driving (2026-11-15): the same.
@@ -308,6 +328,11 @@ Settings Settings::load() {
     // (owner 2026-11-16); a file from before those keys follows its preset.
     if (!sawMovement && (s.graphicsPreset == GraphicsPreset::Enhanced || s.graphicsPreset == GraphicsPreset::ThreeD))
         s.modernMovement = true;
+    // "Starport: retry blocked deliveries" / "Build on the top row of the map": on in the Enhanced / 3D presets.
+    if (s.graphicsPreset == GraphicsPreset::Enhanced || isThreeDPreset(s.graphicsPreset)) {
+        if (!sawStarportRetry) s.starportRetry = true;
+        if (!sawBuildTopRow) s.buildTopRow = true;
+    }
     if (!sawReimagined && s.graphicsPreset == GraphicsPreset::ThreeD && s.deviceProfile != "lite") s.reimagined = true;
     // Building placement: Drop-in was the Enhanced / 3D presets' default 2026-11-15, Assemble since 2026-11-16
     // (owner: Drop-in "doesn't look good"). A file from before follows its preset: no key, or the old preset
@@ -386,9 +411,13 @@ void Settings::applyPreset(GraphicsPreset p) {
         wildlife = false;  // nor animals on the battlefield (render/wildlife.*)
         smoothCamera = false;  // the original scrolling / zoom steps
         upgradeReminder = false;  // the original UPGRADE button does not pulse
+        autoSave = 0;  // the original saves only when asked
         smoothDriving = false;  // the original 8-direction steps and turns in place
         buildingPlacement = BuildingPlacement::Rise;
         reimagined = false;
+        tiltWithZoom = false;  // (3D only)
+        starportRetry = buildTopRow = false;  // the original rules (blocked deliveries give up; row 0 stays empty)
+        modernAi = false;  // the original computer player
         modernMovement = false;  // the original tile-by-tile movement (a per-game rule, new games)
     } else if (p == GraphicsPreset::Enhanced || isThreeDPreset(p)) {
         graphics = isThreeDPreset(p) ? Graphics::ThreeD : Graphics::Enhanced;
@@ -412,14 +441,17 @@ void Settings::applyPreset(GraphicsPreset p) {
         tacticalPause = true;  // Space: pause and keep giving orders (platform/session.cpp)
         wildlife = true;  // mice, hawks, bats, scorpions (render only; render/wildlife.*)
         upgradeReminder = true;  // the UPGRADE button pulses softly while an upgrade waits
+        autoSave = 10;  // an autosave every 10 minutes (three rotating slots)
         smoothCamera = true;  // camera inertia, eased zoom (platform/camera_smooth.hpp)
         smoothDriving = true;  // vehicles drive round corners (render/smooth_drive.hpp)
         buildingPlacement = BuildingPlacement::Assemble;  // 3D models are built up part by part (render/building_assemble.hpp)
         lighting = Lighting::Modern;
         vehicleAnimation = VehicleAnimation::Modern;
         applyQuality(Quality::High);
+        starportRetry = buildTopRow = true;  // not original (PR #44; issue #28)
         modernMovement = true;  // Unit movement: Modern for new games (game/modern_move.cpp; owner 2026-11-16)
         reimagined = false;
+        tiltWithZoom = isThreeDPreset(p);  // Emperor-style camera in the 3D presets (owner 2026-12-03)
         if (p == GraphicsPreset::ThreeD) {
             terrain3d = Terrain3D::Faithful;
             shadows3d = true;
@@ -524,6 +556,7 @@ void Settings::write(std::ostream& out) const {
         << "groundDetail=" << groundDetailName(groundDetail) << "\n"
         << "dustHaze=" << (dustHaze ? "on" : "off") << "\n"
         << "groundDust=" << (groundDust ? "on" : "off") << "\n"
+        << "tiltWithZoom=" << (tiltWithZoom ? "on" : "off") << "\n"
         << "aerialHaze=" << (aerialHaze ? "on" : "off") << "\n"
         << "sandDrift=" << (sandDrift ? "on" : "off") << "\n"
         << "mapSurroundings=" << (mapSurroundings ? "on" : "off") << "\n"
@@ -545,6 +578,17 @@ void Settings::write(std::ostream& out) const {
         << "resolution3d=" << (resolution3d > 0 ? std::to_string(resolution3d) : std::string("auto")) << "\n"
         << "vsync=" << vsyncName(vsync) << "\n"
         << "gpuDriver=" << gpuDriver << "\n"
+        << "fullscreenStyle=" << fullscreenStyle << "\n"
+        << "cursorStyle=" << cursorStyle << "\n"
+        << "resizeFlush=" << resizeFlush << "\n"
+        << "presentMode=" << presentMode << "\n"
+        << "fullscreenGap=" << fullscreenGap << "\n"
+        << "gpuSync3d=" << gpuSync3d << "\n"
+        << "vkExclusiveFullscreen=" << vkExclusiveFullscreen << "\n"
+        << "vkMinImages=" << vkMinImages << "\n"
+        << "fullscreenTopmost=" << fullscreenTopmost << "\n"
+        << "msaaAmdD3d12=" << msaaAmdD3d12 << "\n"
+        << "uploadBands=" << uploadBands << "\n"
         << "fpsLimit=" << fpsLimit << "\n"
         << "fpsLimitRev=1\n"
         << "minimapRev=1\n"
@@ -579,6 +623,9 @@ void Settings::write(std::ostream& out) const {
         << "cheats=" << (cheats ? 1 : 0) << "\n"
         << "rallyPoints=" << (rallyPoints ? 1 : 0) << "\n"
         << "unitMovement=" << (modernMovement ? "modern" : "original") << "\n"
+        << "starportRetry=" << (starportRetry ? 1 : 0) << "\n"
+        << "buildTopRow=" << (buildTopRow ? 1 : 0) << "\n"
+        << "modernAi=" << (modernAi ? 1 : 0) << "\n"
         << "attackMove=" << (attackMove ? 1 : 0) << "\n"
         << "scrollDevice=" << scrollDeviceName(scrollDevice) << "\n"
         << "rightDragKeepsSelection=" << (rightDragKeepsSelection ? 1 : 0) << "\n"
@@ -589,6 +636,9 @@ void Settings::write(std::ostream& out) const {
         << "wildlifeRev=2\n"
         << "smoothCamera=" << (smoothCamera ? 1 : 0) << "\n"
         << "upgradeReminder=" << (upgradeReminder ? 1 : 0) << "\n"
+        << "cursorSize=" << cursorSize << "\n"
+        << "shiftAddsGroup=" << (shiftAddsGroup ? 1 : 0) << "\n"
+        << "autoSave=" << autoSave << "\n"
         << "smoothDriving=" << (smoothDriving ? 1 : 0) << "\n"
         << "buildingPlacement=" << buildingPlacementName(buildingPlacement) << "\n"
         << "buildingPlacementRev=3\n"

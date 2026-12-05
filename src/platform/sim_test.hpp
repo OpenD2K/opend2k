@@ -57,5 +57,14 @@ void orderBattle(game::World& world);
 // sonic, bombs) and explosions (vehicle deaths with their wreck flash, Death Hand). Changes the
 // world (debug / render checks only).
 void vfxDemoTick(game::World& world, int cx, int cy);
+// The demo scenes' placement checks (sim_test.cpp): a building only on free buildable ground (else moved to the
+// nearest spot within 4 tiles that is, or skipped; a warning in the log), a unit only on a cell it can stand on,
+// a move goal only on open ground. Dev / recording scenes only (--vfx-demo, D2K_BUILDUP).
+bool demoBuildingFits(const game::World& w, int type, int x, int y);
+bool demoUnitFits(const game::World& w, int type, int x, int y);
+int demoAddBuilding(game::World& w, int side, int type, int x, int y, bool concrete, bool noFreeHarvester = true,
+                    bool noConyardAnim = false);
+int demoAddUnit(game::World& w, int side, int type, int x, int y);
+void demoMove(game::World& w, int side, int index, int x, int y);
 
 }  // namespace d2k::platform

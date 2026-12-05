@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 
@@ -45,13 +46,13 @@ constexpr Row kRows[] = {
     {"Upgrades", "Améliorations", "Aufrüstung", "Mejoras", "Улучшения"},
     {"Starport", "Astroport", "Raumhafen", "Astropuerto", "Космопорт"},
     {"Options", "Options", "Optionen", "Opciones", "Настройки"},
-    {"Credits", "Crédits", "Credits", "Créditos", "Кредиты"},
+    {"Credits", "Crédits", "Credits", "Créditos", "Солярисы"},
     {"Power", "Énergie", "Energie", "Energía", "Энергия"},
     {"Mission timer", "Minuteur", "Missionszeit", "Tiempo de misión", "Таймер миссии"},
     {"Output", "Production", "Leistung", "Producción", "Выработка"},
     {"Demand", "Demande", "Bedarf", "Demanda", "Расход"},
     {"Cash", "Argent", "Bargeld", "Dinero", "Деньги"},
-    {"Spice", "Épice", "Spice", "Especia", "Спайс"},
+    {"Spice", "Épice", "Spice", "Especia", "Пряность"},
     {"Then click a building (or a damaged vehicle)", "Puis cliquez un bâtiment (ou un véhicule)",
      "Dann ein Gebäude (oder Fahrzeug) klicken", "Luego clic en un edificio (o vehículo)", "Затем щёлкните здание (или технику)"},
     {"Then click one of your buildings", "Puis cliquez un de vos bâtiments", "Dann eines Ihrer Gebäude klicken",
@@ -70,7 +71,7 @@ constexpr Row kRows[] = {
     {"Below 100%: slower building, no radar", "Sous 100 % : construction lente, pas de radar", "Unter 100 %: langsamer Bau, kein Radar",
      "Bajo 100 %: obras lentas, sin radar", "Ниже 100%: медленная стройка, нет радара"},
     {"Refineries and silos store the spice", "Raffineries et silos stockent l'épice", "Raffinerien und Silos lagern Spice",
-     "Refinerías y silos guardan la especia", "Спайс хранят заводы и хранилища"},
+     "Refinerías y silos guardan la especia", "Пряность хранится на заводах и в хранилищах"},
     {"Click to show this tab", "Cliquez pour afficher", "Klicken zum Anzeigen", "Clic para mostrar", "Щёлкните, чтобы открыть"},
     {"Nothing to build here yet", "Rien à construire ici", "Hier noch nichts zu bauen", "Aún nada que construir", "Пока нечего строить"},
     {"Scroll", "Défiler", "Blättern", "Desplazar", "Прокрутка"},
@@ -118,6 +119,20 @@ constexpr Row kRows[] = {
 
 int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru
 
+// Hover descriptions of the option rows (ui_text_option_help.inc).
+struct HelpRow {
+    const char* label;
+    const char* clip;
+    const char* en;
+    const char* fr;
+    const char* de;
+    const char* es;
+    const char* ru;
+};
+constexpr HelpRow kHelp[] = {
+#include "render/ui_text_option_help.inc"
+};
+
 const std::unordered_map<std::string_view, const Row*>& table() {
     static const std::unordered_map<std::string_view, const Row*> t = [] {
         std::unordered_map<std::string_view, const Row*> m;
@@ -143,6 +158,40 @@ std::string trf(const char* englishFormat, ...) {
     std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
     return buf;
+}
+
+namespace {
+// A label with a number in brackets ("Game speed (60 ticks/s)") without it.
+std::string stripNumberBracket(const std::string& s) {
+    const auto p = s.rfind(" (");
+    if (p != std::string::npos && p + 2 < s.size() && s[p + 2] >= '0' && s[p + 2] <= '9') return s.substr(0, p);
+    return s;
+}
+}  // namespace
+
+const OptionHelp* optionHelp(const std::string& label) {
+    // Keyed by the label in the current language (and the English one): rebuilt when the language changes.
+    static std::unordered_map<std::string, OptionHelp> map;
+    static int builtFor = -1;
+    if (builtFor != lang) {
+        map.clear();
+        builtFor = lang;
+        for (const HelpRow& h : kHelp) {
+            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : h.en;
+            if (!text || !*text) text = h.en;
+            const OptionHelp v{text, h.clip};
+            // "Game speed (%d ticks/s)": matched without the bracket, in English and in the current language.
+            auto key = [](std::string k) {
+                if (k.find('%') != std::string::npos && k.rfind(" (") != std::string::npos) k.resize(k.rfind(" ("));
+                return k;
+            };
+            map.emplace(key(h.label), v);
+            map.emplace(key(tr(h.label)), v);
+        }
+    }
+    auto it = map.find(label);
+    if (it == map.end()) it = map.find(stripNumberBracket(label));
+    return it == map.end() ? nullptr : &it->second;
 }
 
 const char* tr(const char* english) {

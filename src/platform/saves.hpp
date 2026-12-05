@@ -15,6 +15,10 @@
 namespace d2k::platform {
 
 constexpr int kSaveSlots = 10;
+// Auto save (not original; GitHub #16): three rotating slots after the manual ones, slot indices kSaveSlots ..
+// kSaveSlots + kAutoSaveSlots - 1, files AUTOSAVE1..3.SAV. Load lists show them ("Autosave 1" ...); save pages never.
+constexpr int kAutoSaveSlots = 3;
+inline bool isAutoSaveSlot(int slot) { return slot >= kSaveSlots && slot < kSaveSlots + kAutoSaveSlots; }
 
 struct SaveSlot {
     int index = 0;
@@ -28,7 +32,9 @@ struct SaveSlot {
 void setSavesDirOverride(const std::string& dir);
 std::string savesDir();
 std::string slotPath(int slot);
-std::vector<SaveSlot> listSaveSlots();
+std::vector<SaveSlot> listSaveSlots(bool withAutoSaves = false);  // withAutoSaves: the 3 autosave slots after the 10
+// The autosave slot to write next: an empty one, else the oldest.
+int nextAutoSaveSlot();
 
 // Writes the bytes atomically (temporary file + rename). False + `error` on failure.
 bool writeSaveSlot(int slot, const std::vector<std::uint8_t>& bytes, std::string& error);

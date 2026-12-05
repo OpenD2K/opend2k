@@ -482,7 +482,7 @@ void World::addConcrete(int side, int type, int x, int y, std::uint32_t mask) {
             if (isHuman(side)) revealBuildingType(side, type, cx, cy);  // FUN_0044e330
             Cell& cl = cell(cx, cy);
             const std::uint32_t f = cl.flags;
-            if ((f & 0x13F8) == 0 && (f & kBuildOn) && !(f & kConcrete) && cy != 0) {
+            if ((f & 0x13F8) == 0 && (f & kBuildOn) && !(f & kConcrete) && (cy != 0 || buildTopRow_)) {
                 cl.damage = 0;
                 cl.tile = kConcreteTiles[static_cast<std::uint32_t>(rng_.next()) % 3];
                 cl.flags = (static_cast<std::uint32_t>(side & 0xFF) << kConcreteOwnerShift) | (f & 0xFFF1FFFFu) |

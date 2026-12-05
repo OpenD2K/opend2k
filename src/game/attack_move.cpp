@@ -104,7 +104,8 @@ bool World::attackMoveAcquire(Unit& u, AttackMove& r) {
     int x = 0, y = 0, es = 0, ei = kNoIndex;
     if (findNearestEnemy(cx, cy, u.side, range, x, y, es, ei, t.primaryWeapon, t.secondaryWeapon, false, false, false)) {
         const Unit* e = unit(es, ei);
-        if (e && !(e->flags & kExcluded) && unitTemplate(*e).specialBehavior != behaviour::kSandworm)
+        if (e && !(e->flags & kExcluded) && unitTemplate(*e).specialBehavior != behaviour::kSandworm &&
+            !modernAiSkipsHarvester(u, *e))  // "AI: Modern" waves may walk past harvesters (ai_modern.cpp)
             return engage(UnitState::AttackingUnit, es, ei);
     }
     // 2. Whoever just hit it (LastAttacked counts ticks/8 since the last hit), within the leash.

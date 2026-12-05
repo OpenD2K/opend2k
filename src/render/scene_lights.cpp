@@ -657,7 +657,7 @@ void SceneLights::addBuilding(const game::World& w, int s, int i, float k, doubl
     const auto& b = side.buildings[std::size_t(i)];
     if (!b.alive || b.state == 17 || (b.flags & 0x100000) || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return;
     const std::uint8_t kind = buildingKind_[std::size_t(b.type)];
-    if (kind == kBnone) return;
+    if (kind == kBnone || redesigned == 3) return;  // 3: a PS1 disc model (no lamps / glow of its own; session.cpp)
     const auto& t = t_.bin.buildings[b.type];
     const std::uint32_t m = t.tilesOccupiedAll ? t.tilesOccupiedAll : t.tilesOccupiedSolid;
     int c0 = 4, c1 = -1, r0 = 4, r1 = -1;

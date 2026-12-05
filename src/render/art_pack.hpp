@@ -102,9 +102,20 @@ public:
     // hotspot in hotspots.txt). Numbers above every DATA.R16 frame, so no other code ever asks for them.
     static constexpr int kLifeFrameBase = 500000, kLifeFramesMax = 16;
     static int lifeFrame(int mainFrame, int k) { return kLifeFrameBase + mainFrame * kLifeFramesMax + k; }
+    // The damaged picture of a pack's base frame (a redesigned barracks' doorway cut out of the main frame:
+    // tools/render_sprites/redesign_v2.py DOOR_CUTS): the last life slot of the BASE frame, which never has a life
+    // loop of its own. MapRenderer::drawBuildingBase draws it below half health when the pack has it.
+    static int damagedBaseFrame(int baseFrame) { return lifeFrame(baseFrame, kLifeFramesMax - 1); }
+    // House variants (docs/3d-models.md "Emperor barracks"): a pack may hold another design of a building for one
+    // house - the Emperor's barracks (house kEmperorHouse; Templates.bin has no barracks of its own, the Emperor builds
+    // the Harkonnen one). Each of its frames is stored as the template's frame number (main, damaged, base, the life
+    // overlays, the damaged base) + kHouseVariantBase (tools/render_sprites/redesign_v2.py HOUSE_VARIANTS);
+    // MapRenderer draws them for an Emperor-owned barracks when the pack has them. Above every life frame.
+    static constexpr int kHouseVariantBase = 1000000, kEmperorHouse = 3;
+    static int houseVariantFrame(int frame) { return kHouseVariantBase + frame; }
     // Frames in the life loop of `mainFrame` (the main frame + the overlays k = 1.. present without a gap);
-    // 0 = the pack has no loop for it.
-    int lifeFrames(int mainFrame) const;
+    // 0 = the pack has no loop for it. `variantBase` (0 or kHouseVariantBase): the loop of a house variant's frames.
+    int lifeFrames(int mainFrame, int variantBase = 0) const;
     // The frame's own hotspot from hotspots.txt in texels (x right, y down from the image's
     // top-left); false = use the original frame's hotspot.
     bool hotspot(int frame, int& x, int& y) const;

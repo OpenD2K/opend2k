@@ -33,7 +33,7 @@ public:
     // Ctrl+N: the side's selected units join group `grp` (1..10); its other units leave it.
     void assign(game::World& w, int side, int grp);
     // N: selects exactly the side's units in group `grp` (other selections are the caller's).
-    void select(game::World& w, int side, int grp) const;
+    void select(game::World& w, int side, int grp, bool add = false) const;  // add: keep the current selection
     // Any live unit of the side in group `grp`.
     bool used(const game::World& w, int side, int grp) const;
 

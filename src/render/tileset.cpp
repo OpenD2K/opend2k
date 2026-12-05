@@ -1,4 +1,5 @@
 #include "render/tileset.hpp"
+#include "render/tex_upload.hpp"
 
 #include "render/art_pack.hpp"
 #include "render/upscale.hpp"
@@ -81,7 +82,7 @@ TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool
     }
     texture_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, tw, th);
     if (!texture_) throw std::runtime_error(std::string("atlas texture: ") + SDL_GetError());
-    SDL_UpdateTexture(texture_, nullptr, atlas.data(), tw * 4);
+    uploadTextureLogged(texture_, atlas.data(), tw, th, "tile atlas");
     SDL_SetTextureScaleMode(texture_, scale_ > 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     if (scale_ >= 4) {
         // One mip level: zoomed-out views sample a 2x box-filtered copy instead of skipping texels.
@@ -89,7 +90,7 @@ TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool
         const auto small = downsample2(atlas, tw, th, hw, hh);
         half_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, hw, hh);
         if (half_) {
-            SDL_UpdateTexture(half_, nullptr, small.data(), hw * 4);
+            uploadTextureLogged(half_, small.data(), hw, hh, "tile atlas (half)");
             SDL_SetTextureScaleMode(half_, SDL_SCALEMODE_LINEAR);
         }
     }

@@ -380,15 +380,17 @@ void World::unitCancel(int side, int type) {
 }
 
 // =======================================================================================
-// Extended unit queue (NOT ORIGINAL; re/notes/economy.md §10). Side::autoQueue holds
-// {type, remaining} entries in selection order; per factory group (prereq1BuildingGroup, the
-// original's one-unit-per-group rule of w_CanUnitBeBuilt) the first entry feeds the group's
-// ProductionSlot whenever it is free. Finite entries keep their place until their count is used
-// up (so finite types are built in the order they were chosen); an infinite entry goes to the
-// back after each unit it starts, so infinite types alternate round-robin (and any finite type
-// chosen after them gets its turn when it comes up, then stays until done). Starting a slot is
-// free; the cost is paid progressively by updateProduction as in the original, which stalls
-// while the side cannot pay. The AI never queues these orders.
+// Extended unit queue (NOT ORIGINAL; re/notes/economy.md §10). Side::autoQueue is the queue in click
+// order (GitHub issue #24): runs of {type, remaining}, one run per stretch of clicks on the same type
+// (clicking a, b, c, a, b, c gives six runs of 1 and builds a, b, c, a, b, c; a, a, b gives a:2, b:1).
+// A type may appear in several runs. Per factory group (prereq1BuildingGroup, the original's
+// one-unit-per-group rule of w_CanUnitBeBuilt) the first run feeds the group's ProductionSlot whenever
+// it is free. An infinite run (a type set to build forever) stands for all of that type: it takes the
+// place of the type's first run, and goes to the back after each unit it starts, so infinite types
+// alternate round-robin and a finite run chosen after them gets its turn when it comes up. Removing one
+// unit takes it from the type's LAST run. Starting a slot is free; the cost is paid progressively by
+// updateProduction as in the original, which stalls while the side cannot pay. The AI never queues
+// these orders.
 
 namespace {
 ProductionSlot* slotOfType(Side& s, int type) {
@@ -404,6 +406,34 @@ const ProductionSlot* slotOfType(const Side& s, int type) {
 std::vector<AutoBuildEntry>::iterator autoEntry(Side& s, int type) {
     return std::find_if(s.autoQueue.begin(), s.autoQueue.end(), [&](const AutoBuildEntry& e) { return e.type == type; });
 }
+// The type's last run (removals take from the end of the click order).
+std::vector<AutoBuildEntry>::iterator autoLastEntry(Side& s, int type) {
+    for (auto it = s.autoQueue.end(); it != s.autoQueue.begin();)
+        if ((--it)->type == type) return it;
+    return s.autoQueue.end();
+}
+bool autoIsInfinite(const Side& s, int type) {
+    return std::any_of(s.autoQueue.begin(), s.autoQueue.end(),
+                       [&](const AutoBuildEntry& e) { return e.type == type && e.remaining == kAutoInfinite; });
+}
+int autoQueued(const Side& s, int type) {  // finite units of the type not yet started, over all its runs
+    int n = 0;
+    for (const auto& e : s.autoQueue)
+        if (e.type == type && e.remaining != kAutoInfinite) n += e.remaining;
+    return n;
+}
+// Neighbouring finite runs of one type become one (after a run between them was used up).
+void autoMergeRuns(std::vector<AutoBuildEntry>& q) {
+    std::vector<AutoBuildEntry> out;
+    out.reserve(q.size());
+    for (const AutoBuildEntry& e : q) {
+        if (!out.empty() && out.back().type == e.type && out.back().remaining != kAutoInfinite && e.remaining != kAutoInfinite)
+            out.back().remaining += e.remaining;
+        else
+            out.push_back(e);
+    }
+    q = std::move(out);
+}
 }  // namespace
 
 void World::autoAdd(int side, int type, int n) {
@@ -414,14 +444,15 @@ void World::autoAdd(int side, int type, int n) {
     ProductionSlot* q = slotOfType(s, type);
     if (q && q->onHold) q->onHold = false;  // (a unit put on hold in Original queue mode)
     const int running = q ? 1 : 0;
-    auto it = autoEntry(s, type);
-    if (it != s.autoQueue.end()) {
-        if (it->remaining == kAutoInfinite) return;
-        it->remaining = std::min(it->remaining + n, kAutoMaxCount - running);
-    } else {
-        const int add = std::min(n, kAutoMaxCount - running);
-        if (add <= 0) return;
-        s.autoQueue.push_back({type, add});
+    if (autoIsInfinite(s, type)) return;
+    // Click order: a click on the type of the queue's last run adds to that run, any other starts a new run at the
+    // end. The cap (kAutoMaxCount) is per type, over all its runs and the unit in production.
+    const int add = std::min(n, kAutoMaxCount - running - autoQueued(s, type));
+    if (add > 0) {
+        if (!s.autoQueue.empty() && s.autoQueue.back().type == type) s.autoQueue.back().remaining += add;
+        else s.autoQueue.push_back({type, add});
+    } else if (autoEntry(s, type) == s.autoQueue.end()) {
+        return;
     }
     mentat(side, T.units[type].isInfantry ? "TRAINING" : "BUILDING", false);
 }
@@ -430,17 +461,25 @@ void World::autoInfinite(int side, int type) {
     const auto& T = rules_.templates->bin;
     Side& s = sides_[side];
     if (type < 0 || type >= formats::kMaxUnitTypes || isSpecialWeapon(T.units[type].specialBehavior)) return;
-    auto it = autoEntry(s, type);
-    if (it != s.autoQueue.end() && it->remaining == kAutoInfinite) {
-        s.autoQueue.erase(it);
+    const auto ofType = [&](const AutoBuildEntry& e) { return e.type == type; };
+    if (autoIsInfinite(s, type)) {  // off again: the type leaves the queue, its unit in production is cancelled
+        s.autoQueue.erase(std::remove_if(s.autoQueue.begin(), s.autoQueue.end(), ofType), s.autoQueue.end());
         autoCancelSlot(side, type);
         mentat(side, "CANCELLED", false);
         return;
     }
     if (std::find(s.unitIcons.begin(), s.unitIcons.end(), type) == s.unitIcons.end()) return;
     if (ProductionSlot* q = slotOfType(s, type); q && q->onHold) q->onHold = false;
-    if (it != s.autoQueue.end()) it->remaining = kAutoInfinite;
-    else s.autoQueue.push_back({type, kAutoInfinite});
+    // The infinite run takes the place of the type's first run (its other runs are folded into it), else the end.
+    auto it = autoEntry(s, type);
+    if (it != s.autoQueue.end()) {
+        it->remaining = kAutoInfinite;
+        const auto first = it - s.autoQueue.begin();
+        s.autoQueue.erase(std::remove_if(s.autoQueue.begin() + first + 1, s.autoQueue.end(), ofType), s.autoQueue.end());
+        autoMergeRuns(s.autoQueue);
+    } else {
+        s.autoQueue.push_back({type, kAutoInfinite});
+    }
     mentat(side, T.units[type].isInfantry ? "TRAINING" : "BUILDING", false);
 }
 
@@ -448,10 +487,13 @@ void World::autoRemove(int side, int type) {
     const auto& T = rules_.templates->bin;
     Side& s = sides_[side];
     if (type < 0 || type >= formats::kMaxUnitTypes || isSpecialWeapon(T.units[type].specialBehavior)) return;
-    auto it = autoEntry(s, type);
+    auto it = autoLastEntry(s, type);  // the last queued unit of the type (click order)
     if (it != s.autoQueue.end()) {
         // Infinite: the unit in production is finished, nothing more is started.
-        if (it->remaining == kAutoInfinite || --it->remaining <= 0) s.autoQueue.erase(it);
+        if (it->remaining == kAutoInfinite || --it->remaining <= 0) {
+            s.autoQueue.erase(it);
+            autoMergeRuns(s.autoQueue);
+        }
         return;
     }
     if (slotOfType(s, type)) {  // only the unit in production is left: cancel it
@@ -500,6 +542,7 @@ void World::updateAutoQueue(int side) {
         keep.push_back(e);
     }
     keep.insert(keep.end(), back.begin(), back.end());
+    autoMergeRuns(keep);
     s.autoQueue = std::move(keep);
 }
 
@@ -824,8 +867,19 @@ bool World::canDeployMcv(int side, int unitIndex) const {
 // side's construction yard (top-left one tile up-left), keeping the health ratio.
 void World::updateDeploying(Unit& u) {
     if (u.posSteps != 0) {
-        u.targetX = u.rememberX;
-        u.targetY = u.rememberY;
+        if (modernMovement_ && isModernVehicle(u)) {
+            // Not original: a Modern vehicle's posSteps is only an "under way" flag (modern_move.cpp), it is set
+            // for as long as the MCV rolls or settles, and rememberX/Y is not a destination (it still holds the
+            // factory exit cell the MCV was built at, or the last guard point). The original's "finish the step
+            // towards rememberX" sent a deployed MCV back to the factory and it never deployed (0.0.4: "MCV drives
+            // back to the heavy factory", DamianWozniak-g2s, LongJohnNova, X3M). Finish rolling to the centre of
+            // the cell it stands on instead.
+            u.targetX = u.blockFromX;
+            u.targetY = u.blockFromY;
+        } else {
+            u.targetX = u.rememberX;  // (original, 0x497b90 case 0x1c: the step in progress is finished first)
+            u.targetY = u.rememberY;
+        }
         moveUnit(u);
         return;
     }
@@ -970,7 +1024,8 @@ QueueState World::upgradeQueue(int side) const {
 bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 16>* tileOk) const {
     if (tileOk) tileOk->fill(false);
     if (type < 0 || type >= formats::kMaxBuildingTypes || x < 0) return false;
-    if (y < 1) y = 1;  // the cursor row is clamped to 1 (top row never buildable)
+    if (y < 1 && !buildTopRow_) y = 1;  // the cursor row is clamped to 1 (top row never buildable; community patch: rule on)
+    if (y < 0) y = 0;
     const auto& t = rules_.templates->bin.buildings[type];
     const bool concrete = t.specialBehavior == building_behaviour::kConcrete;
     const std::uint32_t mask = concrete ? t.tilesOccupiedSolid : t.tilesOccupiedAll;
@@ -989,7 +1044,7 @@ bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 
             const int x0 = std::max(cx - 2, 0), x1 = std::min(cx + 3, width_);
             for (int yy = y0; yy < y1; ++yy)
                 for (int xx = x0; xx < x1; ++xx) {  // GetOwnershipStatusOfCell 0x428c30
-                    if (yy <= 0) continue;
+                    if (yy <= 0 && !buildTopRow_) continue;
                     const std::uint32_t f = cell(xx, yy).flags;
                     if ((f & kBuilding) && static_cast<int>(f & kOwnerMask) == side) status |= 1;
                     if ((f & kConcrete) && static_cast<int>((f >> kConcreteOwnerShift) & 7) == side) status |= 2;
@@ -1005,7 +1060,7 @@ bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 
             bool ok = false;
             if (cx < width_ && cy < height_) {
                 const std::uint32_t f = cell(cx, cy).flags;
-                ok = (f & (kOccupied | kCrate)) == 0 && (f & kBuildOn) && near && cy >= 1 && (!concrete || !(f & kConcrete));
+                ok = (f & (kOccupied | kCrate)) == 0 && (f & kBuildOn) && near && (cy >= 1 || buildTopRow_) && (!concrete || !(f & kConcrete));
             }
             if (tileOk) (*tileOk)[static_cast<std::size_t>(r * 4 + c)] = ok;
             all = all && ok;
@@ -1076,19 +1131,20 @@ AutoQueueState World::autoQueueFor(int side, int unitType) const {
     const auto& T = rules_.templates->bin;
     const bool running = slotOfType(s, unitType) != nullptr;
     const int g = T.units[unitType].prereq1BuildingGroup;
+    // The icon's totals over all runs of the type; position = its first run among its factory's runs.
     int pos = 0;
     for (const auto& e : s.autoQueue) {
         if (e.type == unitType) {
-            st.infinite = e.remaining == kAutoInfinite;
-            st.count = (st.infinite ? 0 : e.remaining) + (running ? 1 : 0);
-            st.position = pos;
-            return st;
+            if (st.position < 0) st.position = pos;
+            if (e.remaining == kAutoInfinite) st.infinite = true;
+            else st.count += e.remaining;
         }
         if (T.units[e.type].prereq1BuildingGroup == g) ++pos;
     }
+    if (st.infinite) st.count = 0;
     if (running) {
-        st.count = 1;
-        st.position = 0;
+        ++st.count;
+        if (st.position < 0) st.position = 0;
     }
     return st;
 }
@@ -1109,7 +1165,7 @@ bool World::orderPlaceBuilding(int side, int type, int tileX, int tileY) {
     const ProductionSlot& q = sides_[side & 7].buildingQueue;
     if (q.type != type || q.progress != kBuildDone) return false;
     if (!canPlaceBuilding(side, type, tileX, tileY)) return false;  // "CANTBUILD"
-    if (tileY < 1) tileY = 1;
+    if (tileY < 1 && !buildTopRow_) tileY = 1;
     orders_.push_back({Order::PlaceBuilding, side, kNoIndex, tileX, tileY, 0, type});
     return true;
 }

@@ -1,0 +1,1 @@
+frames=60 cols=7 w=360 h=225 fps=10

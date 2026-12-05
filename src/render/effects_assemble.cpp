@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace d2k::render {
 
@@ -71,6 +72,11 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                 a->lastP = p;
                 if (dt <= 0 || !a->visible) continue;
                 const bool building = (b.flags & game::building_flags::kBuildup) != 0;
+                // Barracks are not welded together (owner, 2026-12-03): their parts seat with dust only - no sparks
+                // along the cut, no seat sparks, no weld flash (docs/3d-mode.md "Assemble build-up").
+                const int grp = t_.bin.buildings[b.type].buildingGroup;
+                const bool welded = !(grp < formats::kMaxBuildingTypes &&
+                                      std::strstr(t_.bin.buildingGroupNames[grp], "BARRACKS") != nullptr);
                 const float W = a->x1 - a->x0, H = a->y1 - a->y0;
                 const float k = std::clamp((W + H) / 192.0f, 0.5f, 1.4f);  // 3 x 3 cells = 1
                 const std::uint32_t dust = lerpColour(a->sand, rgba(246, 222, 184, 255), 0.35f);
@@ -167,7 +173,8 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                         }
                     }
                     // Sparks along the glowing cut of a growing part / round the ring a part telescopes out of.
-                    if ((pt.motion == AssembleMotion::Extrude || pt.motion == AssembleMotion::Telescope) && p > pt.t0 &&
+                    if (welded && (pt.motion == AssembleMotion::Extrude || pt.motion == AssembleMotion::Telescope) &&
+                        p > pt.t0 &&
                         p < pt.t1) {
                         const float s01 = (p - pt.t0) / span;
                         const float z = pt.motion == AssembleMotion::Extrude
@@ -186,12 +193,12 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                     if (crossed(pt.t1)) {
                         const float big = std::clamp((sw + sd + pt.h) / 48.0f, 0.4f, 1.5f);
                         const int n = int(std::round(10 + 16 * big));
-                        for (int j = 0; j < n; ++j) {
+                        for (int j = 0; welded && j < n; ++j) {
                             float x, y;
                             rim(x, y);
                             spark(x, y, pt.z + rnd(0, 1.5f), 60 * big + 20, 45);
                         }
-                        addFlash(pt.x, pt.y, pt.z + 2, 26 * big + 10, rgba(255, 214, 160, 255), 0.22f);
+                        if (welded) addFlash(pt.x, pt.y, pt.z + 2, 26 * big + 10, rgba(255, 214, 160, 255), 0.22f);
                         if (onGround && pt.motion != AssembleMotion::Extrude) {
                             for (int j = 0; j < 3; ++j) {
                                 float x, y;

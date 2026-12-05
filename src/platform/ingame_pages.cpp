@@ -90,10 +90,10 @@ bool InGamePages::special(const std::string& menu) {
     return false;
 }
 
-void InGamePages::listSaves(UilList& l, bool all) {
+void InGamePages::listSaves(UilList& l, bool all, bool withAutoSaves) {
     slots_.clear();
     std::int64_t newest = INT64_MIN;
-    for (const SaveSlot& sl : listSaveSlots()) {
+    for (const SaveSlot& sl : listSaveSlots(withAutoSaves)) {
         if (!all && !sl.used) continue;
         if (sl.valid && sl.meta.savedAt > newest && !all) {
             newest = sl.meta.savedAt;
@@ -111,7 +111,7 @@ std::vector<std::string> InGamePages::wrap(const std::string& s, float w) const 
 
 void InGamePages::enter(const std::string& menu, UilState& s) {
     if (menu == "LOAD") {
-        listSaves(s.lists["loadListBox"], false);
+        listSaves(s.lists["loadListBox"], false, true);  // (with the autosaves)
     } else if (menu == "DELETEGAME") {
         listSaves(s.lists["deleteListBox"], false);
     } else if (menu == "SAVE") {

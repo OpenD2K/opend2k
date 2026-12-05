@@ -4,6 +4,7 @@
 #include "render/side_colour.hpp"
 #include "platform/pointer.hpp"
 #include "render/map_renderer.hpp"
+#include "render/tex_upload.hpp"
 #include "render/target_log.hpp"
 
 #include "render/art_pack.hpp"
@@ -33,6 +34,8 @@
 #include <cfenv>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <string_view>
 #include <vector>
 
 namespace d2k::render {
@@ -657,7 +660,7 @@ SDL_Texture* MapRenderer::shroudTexture(int shroudByte) {
     }
     SDL_Texture* t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, f->width, f->height);
     if (!t) return nullptr;
-    SDL_UpdateTexture(t, nullptr, px.data(), f->width * 4);
+    uploadTextureLogged(t, px.data(), f->width, f->height, "shroud frame");
     SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
     static const SDL_BlendMode kSubtract = SDL_ComposeCustomBlendMode(
         SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT, SDL_BLENDFACTOR_ZERO,
@@ -665,7 +668,7 @@ SDL_Texture* MapRenderer::shroudTexture(int shroudByte) {
     if (!SDL_SetTextureBlendMode(t, kSubtract)) {
         // Fallback if the backend lacks custom blending: approximate with alpha darkening.
         for (auto& p : px) p = (p & 0xFF) << 24;
-        SDL_UpdateTexture(t, nullptr, px.data(), f->width * 4);
+        uploadTextureLogged(t, px.data(), f->width, f->height, "shroud frame (fallback)");
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     }
     shroudTex_[shroudByte] = t;
@@ -1578,6 +1581,24 @@ static void buildingFootprint(const formats::BuildingTemplate& t, const game::Bu
     hh = float((y1 - y0 + 1) * 16) - 4;
 }
 
+// Emperor barracks (docs/3d-models.md "Emperor barracks"; ArtPack::houseVariantFrame): a barracks (template name
+// "... BARRACKS") owned by an Emperor side (house 3) is drawn with the pack's house-variant frames (template frame +
+// kHouseVariantBase) when the pack has its main frame; returns that base, 0 = the template's own frames. Pack frames
+// only, so Graphics: Original (no pack) never changes. Render only.
+int MapRenderer::houseVariant(const game::World& w, const game::Building& bld) const {
+    const ArtPack* pack = sprites_.artPack();
+    if (!pack || bld.side < 0 || bld.side >= int(w.sides().size()) || w.sides()[std::size_t(bld.side)].house != ArtPack::kEmperorHouse)
+        return 0;
+    const auto& t = templates_.bin.buildings[bld.type];
+    if (t.buildingArt < 0 || t.buildingArt >= formats::kMaxBuildingArt) return 0;
+    const char* name = templates_.bin.buildingNames[bld.type];
+    const std::string_view n(name, strnlen(name, sizeof templates_.bin.buildingNames[bld.type]));
+    static constexpr std::string_view kSuffix = " BARRACKS";
+    if (n.size() <= kSuffix.size() || n.substr(n.size() - kSuffix.size()) != kSuffix) return 0;
+    const int first = templates_.buildingArtFirstFrame[t.buildingArt];
+    return pack->hasFrame(ArtPack::houseVariantFrame(first + 1)) ? ArtPack::kHouseVariantBase : 0;
+}
+
 // Building art layout (FUN_004606d0): [base][normal 0..N-1][damaged 0..N-1].
 // Anchor = bottom-left of the art box: (tileX*32, tileY*32 + artHeight). See re/notes/rendering.md §3.
 void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& bld, const Camera& cam) {
@@ -1600,15 +1621,25 @@ void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& b
     const int house = sideColour(w, bld.side);
     const int first = templates_.buildingArtFirstFrame[t.buildingArt];
     const int n = templates_.bin.buildingArtDirections[t.buildingArt];
-    int frame = first;
+    const int hv = houseVariant(w, bld);  // an Emperor-owned barracks: the house-variant frames (base, damaged base)
+    int frame = hv + first;
     // Base-only arts show their damaged frame below half health.
     const bool baseOnly = !sprites_.get(first + 1, house);
-    if (baseOnly && bld.health * 2 < static_cast<std::int32_t>(t.hitPoints) && n > 0) frame = first + 1 + n;
+    const bool belowHalf = bld.health * 2 < static_cast<std::int32_t>(t.hitPoints);
+    if (baseOnly && belowHalf && n > 0) frame = first + 1 + n;
+    // A pack base frame with its own damaged picture (ArtPack::damagedBaseFrame: a barracks' doorway cut).
+    if (!baseOnly && belowHalf && sprites_.artPack() && sprites_.artPack()->hasFrame(hv + ArtPack::damagedBaseFrame(first)))
+        frame = hv + ArtPack::damagedBaseFrame(first);
     if (const Sprite* sp = sprites_.get(frame, house)) {
         const float wx = float(bld.tileX * 32 - sp->frame->x), wy = float(bld.tileY * 32 + t.artHeight - sp->frame->y);
         if (modern) {  // it rises with the main art (base-only arts: the star port, the repair pad)
             const float p = buildupProgress(templates_, bld, buildupTickFrac(w));
-            const float cut = buildupCut(*sp, wy, float(bld.tileY * 32 + t.artHeight), cam, p);
+            // The cut line follows the main art (a pack base under a main frame, e.g. a barracks' doorway cut, rises
+            // on the same line as the main frame; base-only arts on their own).
+            const Sprite* lineSp = baseOnly ? sp : sprites_.get(hv + first + 1, house);
+            if (!lineSp) lineSp = sp;
+            const float lineY = float(bld.tileY * 32 + t.artHeight - lineSp->frame->y);
+            const float cut = buildupCut(*lineSp, lineY, float(bld.tileY * 32 + t.artHeight), cam, p);
             prepareBuildup(w, bld, p);
             const float bx0 = float(bld.tileX * 32), bx1 = float(bld.tileX * 32 + t.artWidth);
             if (baseOnly) drawBuildupRubble(bld, bx0, bx1, cut, cam, p, 0);
@@ -1641,7 +1672,7 @@ bool MapRenderer::packBuildup(const game::World& w, const game::Building& bld) {
     if (t.buildingArt < 0 || t.buildingArt >= formats::kMaxBuildingArt) return false;
     const int house = sideColour(w, bld.side);
     const int first = templates_.buildingArtFirstFrame[t.buildingArt];
-    const Sprite* main = sprites_.get(first + 1, house);
+    const Sprite* main = sprites_.get(houseVariant(w, bld) + first + 1, house);
     if (!main) main = sprites_.get(first, house);  // base-only arts
     if (!main || !main->fromPack) return false;
     if (t.buildupArt >= formats::kMaxBuildingTypes) return true;
@@ -1942,7 +1973,9 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
         }
     }
     int mainFrame = first + 1 + f;
-    if (bld.health * 2 < static_cast<std::int32_t>(b.hitPoints) && sprites_.get(first + 1 + n + wallFrame, house))
+    // An Emperor-owned barracks: the pack's house-variant frames (main, damaged, life; houseVariant).
+    const int hv = houseVariant(w, bld);
+    if (bld.health * 2 < static_cast<std::int32_t>(b.hitPoints) && sprites_.get(hv + first + 1 + n + wallFrame, house))
         mainFrame = first + 1 + n + wallFrame;  // damaged
 
     const bool hasBarrel = b.barrelArt >= 0 && b.barrelArt < formats::kMaxBuildingArt;
@@ -1957,7 +1990,8 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     buildingFootprint(b, bld, fcx, fcy, fhw, fhh);
     const ShadowPivotScope pivot(shadowPivot_, cam, fcx, fcy, fhw, fhh);
 
-    const Sprite* mainSp = sprites_.get(mainFrame, house, greyFlash);
+    const Sprite* mainSp = sprites_.get(hv + mainFrame, house, greyFlash);
+    if (!mainSp && hv) mainSp = sprites_.get(mainFrame, house, greyFlash);
     const Sprite* barrelSp = nullptr;
     if (hasBarrel)
         barrelSp = sprites_.get(templates_.buildingArtFirstFrame[b.barrelArt] + 1 + b.directionFrames[bld.facing & 31], house,
@@ -2049,13 +2083,13 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     // turbines turn in a loop of overlay frames over the intact main frame while the base has power (a power plant
     // always); render only - the clock is the effect clock (game ticks), 2 ticks per frame.
     if (mainSp && mainFrame == first + 1 + f && !(bld.flags & kBuildupOrSelling) && sprites_.artPack()) {
-        const int n = sprites_.artPack()->lifeFrames(mainFrame);
+        const int n = sprites_.artPack()->lifeFrames(mainFrame, hv);
         const auto& sd = w.sides()[bld.side];
         const bool powered = b.powerConsumption < 0 || sd.powerDemand <= 0 || sd.powerPercent >= 100;
         if (n > 1 && powered) {
             const double clock = effectClock_ >= 0 ? effectClock_ : double(w.gameTicks());
             const int k = int((static_cast<long long>(clock / 2.0) + bld.index * 3) % n);
-            if (const Sprite* lsp = k > 0 ? sprites_.get(ArtPack::lifeFrame(mainFrame, k), house, greyFlash) : nullptr)
+            if (const Sprite* lsp = k > 0 ? sprites_.get(hv + ArtPack::lifeFrame(mainFrame, k), house, greyFlash) : nullptr)
                 blit(*lsp, float(anchorX + shiftX - lsp->frame->x), float(anchorY + shiftY - lsp->frame->y), cam, flash);
         }
     }
@@ -2452,7 +2486,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             const auto& t = templates_.bin.buildings[b.type];
             if (t.specialBehavior == game::building_behaviour::kConcrete || t.hitPoints == 0) continue;
             const float frac = std::clamp(float(b.health) / float(t.hitPoints), 0.f, 1.f);
-            if (!b.selected && (healthBars == 0 || (healthBars == 1 && frac >= 1.0f))) continue;
+            if (!b.selected && (healthBars == 0 || (healthBars < 3 && frac >= 1.0f))) continue;  // 1/2 damaged, 3 always
             // The whole footprint (tilesOccupiedAll: the art including its skirt rows), the same
             // box for every building type; the bar centred over it at the top of the drawn art
             // (the original anchors its box there too: Y - main.yoff, rendering.md §3).
@@ -2532,13 +2566,14 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
                 const float h = std::round(half * zoom);
                 drawGroupBadge(r_, groupFont, grp, cx - h - std::round(2 * z), cy - h - std::round(5 * z) + std::round(1.5f * z), z);
             }
-        if (healthBars != 2) continue;
+        if (healthBars < 2) continue;  // units: 2 = damaged ones, 3 = all
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const auto& u = side.units[i];
             if (!u.alive || u.selected || (u.flags & 0x1200100) || u.state == game::UnitState::Dead) continue;
             if ((u.flags & 0x4) && u.side != playerSide) continue;  // cloaked enemies
             const auto& t = templates_.bin.units[u.type];
             if (t.hitPoints == 0) continue;
+            if (healthBars == 2 && u.health >= t.hitPoints) continue;
             float bx = unitPx(u.posX), by = unitPx(u.posY - u.posZ), half = t.isInfantry ? 9.0f : 14.0f;
             if (t.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
             const float cx = std::round(bx * zoom - ox);
@@ -2710,6 +2745,10 @@ void MapRenderer::drawMarker(const game::MapObject& o, const Camera& cam) {
     SDL_RenderRect(r_, &rc);
     const SDL_FRect inner{rc.x + 2, rc.y + 2, rc.w - 4, rc.h - 4};
     SDL_RenderRect(r_, &inner);
+}
+
+void MapRenderer::forgetWorld() {
+    if (soft_) soft_->forgetWorld();
 }
 
 }  // namespace d2k::render

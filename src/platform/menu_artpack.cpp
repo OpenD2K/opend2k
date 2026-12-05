@@ -34,6 +34,15 @@ using State = ArtPackDownloader::State;
 
 namespace {
 
+std::string packInstallHint(const InstalledArtPack& pack) {
+    if (pack.filesAtRoot)
+        return render::trf("The files of \"%s\" lie directly in %s. Create a folder named \"%s\" there and move them into it "
+                           "(the zip contains that folder: extract it with its folder).",
+                           pack.name.c_str(), pack.misplacedDir.c_str(), pack.name.c_str());
+    return render::trf("The folder %s has no %s: the zip was not extracted completely, or into the wrong place.",
+                       pack.misplacedDir.c_str(), pack.name == kArtPackName ? "pack.ini" : tr("pack content"));
+}
+
 // Screenshot runs (--menu-page artpack-*): the installed state to show (-1 = the real one).
 int gPreviewInstalled = -1;
 
@@ -349,8 +358,8 @@ MenuResult Menu::pageArtPack() {
                           : std::string(tr("not installed")),
            y, inst.installed ? theme::kText : theme::kDim, ts, vx);
     y += lineH;
-    if (!inst.installed && !inst.hint.empty())  // a hand install in the wrong folder: what to fix
-        y += ui_.wrapped(inst.hint, st_.r(x, y, w, 60), Colour{230, 190, 110, 255}, small) / st_.s + 6;
+    if (!inst.installed && !inst.misplacedDir.empty())  // a hand install in the wrong folder: what to fix
+        y += ui_.wrapped(packInstallHint(inst), st_.r(x, y, w, 60), Colour{230, 190, 110, 255}, small) / st_.s + 6;
     textAt(tr("Latest"), y, theme::kDim, ts);
     std::string latest;
     if (s.haveManifest) {
@@ -484,9 +493,9 @@ MenuResult Menu::pageArtPack() {
             std::string what = e.title + ", " + formatBytes(e.size);
             if (!e.licence.empty()) what += ", " + licenceLabel(e.licence);
             textAt(ui_.ellipsize(what, st_.r(0, 0, w - 190, 0).w, small), y + 2, theme::kText, small);
-            if (const SDL_FRect hr = st_.r(x, y, w - 90, rowH); !ei.installed && !ei.hint.empty() && ui_.mouseX() >= hr.x &&
+            if (const SDL_FRect hr = st_.r(x, y, w - 90, rowH); !ei.installed && !ei.misplacedDir.empty() && ui_.mouseX() >= hr.x &&
                 ui_.mouseX() < hr.x + hr.w && ui_.mouseY() >= hr.y && ui_.mouseY() < hr.y + hr.h)
-                hoverDesc = ei.hint;
+                hoverDesc = packInstallHint(ei);
             else if (const SDL_FRect hr = st_.r(x, y, w - 90, rowH); !e.description.empty() && ui_.mouseX() >= hr.x && ui_.mouseX() < hr.x + hr.w &&
                                                                   ui_.mouseY() >= hr.y && ui_.mouseY() < hr.y + hr.h)
                 hoverDesc = tr(e.description);

@@ -45,6 +45,7 @@ public:
     ~SoftShroud();
     SoftShroud(const SoftShroud&) = delete;
     SoftShroud& operator=(const SoftShroud&) = delete;
+    void forgetWorld() { world_ = nullptr; }  // a new World (Restart mission): rebuilt at the next draw
 
     // Draws the mask over the map view (same origin rounding as the terrain). haze + look: as the Sandstorm
     // shroud's dust haze (render/shroud_haze.hpp; black when neither its shader nor its texture twin is available).

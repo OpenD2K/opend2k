@@ -69,6 +69,109 @@ shaders. **A start that does not finish** (`starting.marker` left over; the mark
 start a safe-mode start on the *other* API, for that start only (`App::decideSafeMode`; issue #7: an AMD driver crashed
 in Vulkan fullscreen). On Direct3D 12 anisotropic filtering and HDR stay off (below).
 
+### AMD GPUs on Windows (issues #3 / #7, 0.0.4; unverified - no AMD hardware in the lab)
+
+Reports: Vulkan + fullscreen froze at the first click and crashed (Ryzen 7 5800H iGPU, RX 580, Renoir iGPU; a maximized
+window at the same resolution works, so it is the fullscreen state, not the swapchain size); Direct3D 12 drew the UI and
+the shroud but no battlefield (terrain triangles flashing for single frames). What the code does about it
+(`render3d/gpu.cpp` `describeDevice`, `platform/window_mode.*`, `platform/watchdog.*`):
+- **Diagnostics in opend2k.log**: `GPU:` (name, driver name / version / info), `GPU formats:` (every depth / colour /
+  MSAA / BC format we pick from), `GPU swapchain:` (compositions, present modes), `Window (...)` lines at creation and on
+  every fullscreen change (flags, display bounds, the fullscreen *mode* - we never set one: SDL's desktop fullscreen is
+  borderless, not exclusive), `Pointer:` (system or game cursor), and `WATCHDOG: no frame finished for N s - main thread
+  phase: ...; last GPU call: ...` every 4, 8, 16 ... s of a hang (the log is flushed per line, so it survives the crash).
+- **Fullscreen style** (`fullscreenStyle=auto|desktop|window` in settings.ini, env `D2K_FULLSCREEN_STYLE`): `window` =
+  a borderless window over the display's bounds, SDL's fullscreen state never set (no OS fullscreen transition). Auto =
+  `window` on Windows with an AMD GPU, else SDL's fullscreen. On Windows the window is always created windowed and goes
+  fullscreen after the renderer exists (`D2K_FULLSCREEN_AT_CREATE=1`: as before).
+- **Pointer** (`cursorStyle=auto|system|game`, env `D2K_CURSOR_STYLE`): `game` = drawn by the game, no animated OS
+  cursor (SDL_CreateAnimatedCursor). Auto = `game` on Windows + AMD in fullscreen.
+- **Graphics API Direct3D 11** (`gpuDriver=direct3d11`): SDL's plain renderer, 2D only (the 3D mode falls back to
+  Enhanced). The safe start after a start that did not finish rotates Vulkan -> Direct3D 12 -> Direct3D 11 -> Vulkan.
+- **Test build 2: the hang in the blank present after a window size change** (logs of issue #7, RX 580 and Ryzen 5800H on
+  Vulkan: after `Window: resized ... fullscreen 1` the watchdog shows the main thread in `SDL_RenderPresent (blank, after a
+  window size change)` for good; present modes there: vsync + immediate, no mailbox). `App::flushAfterResize` (the first thing
+  after a size change; render/platform only, no simulation / save / protocol change) now has modes:
+  `resizeFlush=auto|blank|idle|skip|wait` in settings.ini (env `D2K_RESIZE_FLUSH` wins):
+  - `blank` = the old behaviour: one cleared frame is presented at once;
+  - `idle` = `SDL_SyncWindow` + `SDL_WaitForGPUIdle`, then the blank present;
+  - `skip` = no blank present; the next 2 frames draw nothing (events are pumped, 16 ms each), then drawing goes on - the
+    renderer re-makes its backbuffer at its own next present;
+  - `wait` = `SDL_SyncWindow` + `SDL_WaitForGPUIdle` + the 2 skipped frames, no blank present;
+  - `auto` = `wait` on Windows with an AMD GPU, `blank` elsewhere (`D2K_FORCE_AMD=1` selects `wait` on any OS, for tests).
+  `presentMode=auto|vsync|immediate` (env `D2K_PRESENT_MODE=vsync|mailbox|immediate` wins): auto = the renderer's choice (vsync);
+  `immediate` makes presents not wait for the display, so the frame cap (Options > fps limit) paces the frames; the mode is set
+  again after every swapchain re-make (size change). Every step logs a breadcrumb before its GPU call (`SDL_SyncWindow`,
+  `SDL_WaitForGPUIdle`, `SDL_SetGPUSwapchainParameters`, the blank present), the log says `Window: size changed to WxH -
+  resizeFlush=<mode>`, and a `WATCHDOG:` line ends with `resizeFlush=..., presentMode=...`. `D2K_TEST_FULLSCREEN=F[,F..]`
+  toggles fullscreen (and resizes a windowed window) in main-loop iteration F (tests).
+  **What AMD testers try, in order** (each needs a fullscreen switch in a battle, then a minute of play): 1. the default
+  (auto = `wait`); 2. `resizeFlush=skip`; 3. `presentMode=immediate` (with the default resizeFlush); 4. `resizeFlush=blank`
+  (the old build, for comparison). Send opend2k.log of each (the `WATCHDOG:` lines name the last GPU call).
+- **Test build 3** (logs of issue #7, Ryzen 5800H iGPU, Vulkan, 2880x1800: the blank present is gone, but the FIRST normal
+  present after the switch to fullscreen hangs - vsync and immediate alike; the emulated window is exactly 2880x1800 at 0,0).
+  Hypothesis: the driver promotes a borderless window that exactly covers the monitor to independent-flip / exclusive
+  fullscreen and its Vulkan present hangs in that transition. Render / platform only (no simulation / save / protocol change):
+  - `fullscreenGap=auto|0|1|2` (settings.ini, env `D2K_FULLSCREEN_GAP` wins): the emulated fullscreen window is that many pixels
+    SHORTER than the display (height - gap, at 0,0; the missing row stays the desktop / black), so it no longer equals the
+    monitor. auto = 1 on Windows + AMD (`D2K_FORCE_AMD=1` too, for tests), else 0. Logged in the `Window (fullscreen requested)`
+    line (`fullscreenGap N`). The game uses the renderer's output size everywhere, never the display's.
+  - `resizeFlush=hide` (and `rebuild`, an alias): after a size change the window is hidden, `SDL_SyncWindow`, the GPU drained
+    (`SDL_WaitForGPUIdle`), shown again, then 2 undrawn frames. A real swapchain release / re-claim
+    (`SDL_ReleaseWindowFromGPUDevice` + `SDL_ClaimWindowForGPUDevice`) was NOT done: SDL's GPU renderer keeps its own
+    backbuffer and swapchain state and would be left pointing at a window that is no longer claimed.
+  - `gpuSync3d=auto|off|fence` (env `D2K_3D_SYNC` wins): `fence` submits the 3D command buffer with
+    `SDL_SubmitGPUCommandBufferAndAcquireFence` and waits (`SDL_WaitForGPUFences`) before SDL's renderer composites the 3D image
+    (for the D3D12 "no battlefield, terrain flashes for single frames" report). auto = fence on Windows + AMD + Direct3D 12.
+    The log has a `3D sync:` line.
+  - Diagnostics: `Renderer info:` (name + max texture size) for every renderer, `Direct3D 11 adapter:` (description, VRAM,
+    feature level), `Sprite texture failed:` lines (frame, level, size, layer, SDL error; a failed level falls back to the next
+    smaller one instead of drawing nothing), and the sprite cache total in the log about every 60 s.
+  **What AMD testers try, in order** (fullscreen switch in a battle, then a minute of play; send opend2k.log of each):
+  1. the default (gap 1); 2. `fullscreenGap=2`; 3. `resizeFlush=hide` (or `rebuild`); 4. `gpuDriver=direct3d12` (2D works there;
+  3D with the default fence sync, `gpuSync3d=off` to compare).
+- **Test build 4: the fix for the fullscreen present hang** (established cause: AMD's Vulkan driver promotes a window that
+  covers the whole monitor to EXCLUSIVE fullscreen unless the swapchain says otherwise; test build 3's one-pixel gap was a
+  workaround). Windows / Linux builds fetch SDL 3.4.20 (`cmake/FetchSDL.cmake`) and now apply
+  `cmake/patches/sdl-vulkan-fse-disallowed.patch` (idempotent, `cmake/ApplySdlPatch.cmake`; the patch header has the
+  reasoning): on Windows SDL's Vulkan backend enables `VK_KHR_get_surface_capabilities2` + `VK_EXT_full_screen_exclusive` when
+  the driver has them and creates the swapchain with `VkSurfaceFullScreenExclusiveInfoEXT{DISALLOWED}` (the same thing
+  mpv/libplacebo and Dolphin do), treats `VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT` like out-of-date (swapchain
+  re-make) and asks for at least 2 swapchain images (AMD may report `minImageCount` 1 for fullscreen, which makes
+  `vkAcquireNextImageKHR` wait forever). opend2k.log says `Vulkan full-screen exclusive: disallowed|default|unsupported`
+  once at the first swapchain. **`D2K_VK_FSE=default`** (env) turns the patch's behaviour off (A/B comparison); the default
+  is `disallowed`. `fullscreenGap` auto is back to **0** (the window is exactly the monitor, the taskbar hides normally);
+  1 / 2 stay for testers. Metal / Direct3D are untouched. Direct3D 12 3D: the 3D renderer uses no R11G11B10 / typed UAV
+  (storage) textures (formats: RGBA8, RGBA16F, R32F, R16F, D32S8 / D24S8 / D32 depth, BC1/3/5), so the "no battlefield" suspect
+  is not a format problem; testers on D3D12 3D may also try `msaa=0` in settings.ini (not changed by default).
+  Test build 4 switches (settings.ini; the startup line `AMD test switches:` in opend2k.log lists every one with its effective
+  value; build 4 is a broad diagnostic build, test build 3 is not to be used any more):
+  - `vkExclusiveFullscreen=auto|disallow|allow|default` (passed to the patched SDL as env `D2K_VK_FSE` = disallowed | allow |
+    default, a variable set by hand wins): auto = disallow wherever the extension exists (Windows); `allow` chains
+    `ALLOWED` (to compare); `default` leaves the swapchain as SDL 3.4.20 makes it. With allow / default on Windows + AMD,
+    `fullscreenGap` auto is 1 again (the test-build-3 workaround), otherwise 0.
+  - `vkMinImages=auto|2|3` (env `D2K_VK_MIN_IMAGES`): auto = max(2, minImageCount); 3 = at least 3 images.
+  - `fullscreenGap=-1|0|1|2`: -1 = the emulated fullscreen window is ONE pixel TALLER than the display (the Legion: the taskbar
+    hides, Alt+Tab works).
+  - `fullscreenTopmost=auto|off|on` (env `D2K_FULLSCREEN_TOPMOST`): on = `SDL_SetWindowAlwaysOnTop` while the gapped emulated
+    fullscreen window has focus, dropped on focus loss and when leaving fullscreen; auto = off.
+  - `msaaAmdD3d12=auto|on|off` (env `D2K_MSAA_AMD_D3D12`): off = 1x MSAA for the 3D mode on Windows + AMD + Direct3D 12; auto =
+    on = unchanged. The log has a `3D MSAA:` line and the renderer's own line with the samples it got.
+  - `uploadBands=auto|off|on` (env `D2K_UPLOAD_BANDS`): SDL 3.4.20's Direct3D 11 renderer makes a full-size STAGING texture
+    on every `SDL_UpdateTexture` (~15 MB per layer per level for a 1944x1944 building frame); if that fails on AMD the sprite
+    stayed empty and nothing was logged (large buildings missing). Uploads are now checked (`render/tex_upload.hpp`): a failed
+    one is retried in 256-row bands, then logged (`Sprite texture upload failed: frame, level, WxH, layer: error`; also
+    `Texture upload failed:` for the tile / shroud / wildlife atlases) and the sprite falls back to the next smaller level.
+    `on` = textures over 1024 px tall always go up in bands; auto = on for direct3d11 only.
+  **What AMD testers try, in order** (fullscreen switch in a battle, then a minute of play; send opend2k.log of each):
+  1. the default; 2. `vkExclusiveFullscreen=allow` (to compare); 3. `fullscreenGap=1`, then `-1`; 4. `fullscreenTopmost=on`
+  (with a gap); 5. `resizeFlush=hide`; 6. `msaaAmdD3d12=off` (3D on Direct3D 12); 7. `gpuDriver=direct3d12`.
+- `D2K_FORCE_AMD=1` runs the AMD defaults on any GPU (`0` turns them off); `D2K_PRESENT_MODE=vsync|mailbox|immediate`.
+- Direct3D 12 suspects (not changed, to test): the 2D map draws thousands of distinct textures per frame at 2880x1800 and
+  SDL's D3D12 backend switches its shader-visible descriptor heap (2048 samplers per command buffer) mid-frame - tables bound
+  before the switch are not re-bound; NVIDIA tolerates that, AMD may not (also see the sampler heap note below). 3D:
+  the depth buffer (`D32_FLOAT_S8_UINT`, MSAA 4, `store_op DONT_CARE`) and the sun shadow map are logged by `GPU formats:`.
+
 **Anisotropic filtering is off on Direct3D 12** (`createWindowAndRenderer`): with SDL 3.4.20 an anisotropic
 sampler in the 3D mode broke the device - right after the tile array every texture / buffer creation failed
 with `DXGI_ERROR_INVALID_CALL` and the game crashed (all terrain styles; 2D was fine). Bisected on an RTX 3080
@@ -1398,6 +1501,8 @@ and pose variants do (`model_vs`, no shader change). The CPU mesh is read once a
 | `anemometer*` | spin, 4.5 rad/s with slow gusts | the wind: always, except during build-up |
 | `vane*` | turned so its tail (area-weighted centre of its triangles) points downwind (13, -6) | swings about ±9° with the gusts |
 | `dish*`, `radar*` | turn, 0.9 rad/s | while the original animates it (animation flags permanent/once + HAS_ANIMATION, at least half health: the outpost's radar). It replaces the original's stepped pose variants (smooth instead of 10 steps) |
+| `searchlight*` | sweeps ±70° about its rest angle (sine, ~10 s a period, slot-hash phase); anchors under it (`fx_beam_0`) turn with it (`ModelRenderer::buildingAnchors` applies its pose, `LifeState::searchM`) | at night only: eased in (tau 1.5 s) when the time of day's lamp strength gives night = clamp((lamps - 0.35) / 0.45) > 0.05 (Night, Dusk; not Day / Dawn), back to rest by day and while built up. Harkonnen barracks v2 (2026-12-04) |
+| `flag*` (not `*pole*`) | cloth strips chained parent -> child (`flag_0_0` -> `flag_0_1` -> ...), each hinged at its origin about local +Y, the strip running along its local +X. Each strip turns relative to the one before it by amp x sin(w t - 0.9 depth + phase) (+ a 0.35 x harmonic), so a wave runs out along the cloth; the root strip's mean angle points the chain downwind (13, -6), as a vane. amp = 0.10 rad at the root, 0.16 + 0.03 x depth further out | the wind clock (as `anemometer*`: w = 7.5 rad/s x the gusts); the amplitude follows the gust (x 0.4..1.6); no wave while built up / sold / dropping in (the lean stays). Ordos barracks v3 (2026-12-03) |
 
 A `turbine` / `fan` / `rotor` / `propeller` part may be modelled with another thin axis (a fan disc thin along local X).
 It then spins about its thinnest local axis if that axis is clearly thinner than local Y (< 0.5x). If its vertices are
@@ -1419,14 +1524,40 @@ Per building type, the anchor set is looked up once.
 | same | a power plant (`powerConsumption < 0`) standing | faint white steam (`kSteam`: 5/s, ~2 s) |
 | `fx_vent*` | works / produces power | a barely visible warm puff (`kVentHeat`, alpha 0.07) |
 | `fx_beacon*` | standing | a red blink every 1.9 s (0.16 s), each beacon in its own phase: a small HDR flash point. At night it also gives a small red point light (x the time of day's lamp strength) |
+| `fx_glint*`, and every `eye*` node (the loader adds `fx_glint_<name>` at the node's origin) | standing, at least half health | a gem catching the light (the eye twinkle, owner 2026-12-03): one flash per cycle of 6-15 s (period and offset from the building's key), on one of its glint anchors picked per cycle; a 0.35 s rise and fall of a small additive four-pointed star (`kFlash` with `rays = -4`: fx_fs draws thin straight rays and a white-hot core, no muzzle tongue; cyan 0.45 / 0.95 / 1.0 x 7, 9 -> 11 px, turning ~0.9 rad/s), placed 3 px up / 3 px south of the anchor so the head round the gem does not cut it; its colour by family (below). Effect seconds: none while paused. `D2K_LIFE_LOG=1` logs each glint. 2D Enhanced: not yet (the redesign pack's models.ini has no glint anchors and its Ordos barracks frames are still the previous model) |
 | `fx_light*` | (unchanged) | the night lamps of `SceneLights` |
+| `fx_snort*` | the building turns out a unit (below) | a double puff of white steam (0 and 0.28 s) out along the anchor's axis, drifting downwind, gone in ~1.2 s; every 8-15 s a faint breath (30 %, both nostrils together) |
+| `fx_roar*` | the same signal | a faint pale heat puff rolling out along the axis (three, 0.12 s apart) and a dust ripple ring on the ground ~10 px ahead (the ground's dust colour, 6 -> 40 px, 1 s). For the Emperor barracks' lion (model to come) |
+| `fx_brazier*` | standing (not dropping in / assembling) | a small flickering flame (the hulk flames, smaller: 16 puffs/s) and a thin darker wisp, plus a warm flickering point light (x (0.22 + 0.78 x lamps): the ground glows orange at night). x 0.6 below half health. (`fx_fire*` stays the damage fires' place, render/effects_fire.cpp) |
+| `fx_beam*` | at night (night > 0.02, as `searchlight*`) | a steady glow on the lens, faint motes along the beam (34/s x night) and a pale pool of light on the ground under the beam 60 px out (or where it meets the ground, if nearer) |
+| `fx_hornglow_<name>` (every `horn_light*` node: the loader adds it at the node's origin) | standing | rest = the node's own emissive material; every 6-15 s (the building's key: its horns together) a 1.5 s sine swell: a red-orange glow sprite (`kFlash`, round) and a small red-orange light (x (0.35 + 0.65 x lamps)). Glow sprites + light, no per-node emission multiplier in the shader (no shader change) |
+| `fx_spark*` | below half health (the damaged model has them) | a burst of 5-10 sparks and a tiny white flash every 2-6 s (the particles' RNG) |
+
+**Anchor axis.** A glTF anchor node now carries its own axis: its local **+Y** in the glb (Blender local +Z) through its
+world transform (`AnchorPoint::dir`, `AnchorWorld::fwd`; models.ini anchors have none). `fx_snort` / `fx_roar` /
+`fx_beam` leave along it; without one they go south.
+
+**Unit-ready signal** (snort, roar; render-side, `Renderer3D::buildingLifeFx`): the unit slots are watched per tick
+(side x 1000 + slot -> type); a slot newly holding a ground unit on or next to the footprint of a building of that
+unit's factory group (`prereq1BuildingGroup`) whose model has `fx_snort` / `fx_roar` = that building turned it out.
+Primed on a new world and after a gap of > 20 ticks (no puffs for the units already there). `D2K_LIFE_LOG=1` logs it.
+
+**Glint colour** by the building's family (its template name): Ordos cyan (as before), Harkonnen deep red, Emperor /
+Imperial / Sardaukar red-gold, Atreides warm amber.
+
+All signature effects: nothing while built up / sold / dropping in / assembling; effect seconds (none while paused);
+no game RNG. Check: `D2K_VFX_DEMO=exits D2K_VFX_DEMO_HOUSE=HARKONNEN D2K_VFX_DEMO_DX=11 D2K_VFX_DEMO_DY=2 ./build/d2k
+--map H5V1.MAP --graphics-preset 3d --reimagined on --reveal --vfx-demo --ticks 138 --at 40 40 --zoom 6 --frames 45
+--screenshot OUT.bmp` (a snort: the second soldier comes out at tick ~143); `--time-of-day night` (braziers,
+searchlight); `D2K_VFX_DEMO_HEALTH=40:BARRACKS` (now also in the exits demo: sparks, the damaged model).
 
 The refinery's flues are left to the Modern effects' refinery vent: flames and smoke while it unloads, already placed
 on `fx_flue*`. Strength = the anchor's size x (0.5 + 0.5 x health). Life puffs are spawned as lasting smoke, so the
 transient-smoke cap (1 s at the busier intensities) does not cut a wisp before it rises. Their rate follows the effects
 intensity's column rate (at least 0.5) x the particle load.
 
-**What got something** (pack models of 2026-11-18):
+**What got something** (pack models of 2026-11-18; Harkonnen barracks v2 2026-12-04: `fan_0`, `searchlight_0` +
+`fx_beam_0`, `fx_snort_0/1`, `fx_brazier_0/1`, `horn_light_0/1`, `eye_0/1` (red glint), damaged `fx_spark_0/1`):
 - Reimagined ATREIDES_WIND_TRAP: `turbine_s`, `turbine_n`, `fan_0`, `anemometer`, `vane`; steam from `fx_smoke_0`; heat
   from `fx_vent_0..2`; beacon `fx_beacon_0`. The turbines sit behind the louvres and are hard to see from the default
   view; the cooler fan is plainly visible.
@@ -2482,7 +2613,8 @@ ticks): the duration is exact, the pose a pure function of the counter; selling 
   `Effects::setAssembly`): a glowing amber survey outline with bright corners on the footprint (fades by 0.24),
   dust rising along the footprint when the work starts and drifting round the base while it goes on, a darker
   worked-ground patch; sparks along the rising cuts / telescope rings; where each part seats a weld flash
-  (light), a spark burst and (ground pieces) dust. The lamps (`fx_light`, emission) fade in from 0.84 (the
+  (light), a spark burst and (ground pieces) dust. Barracks (any house: building group name contains `BARRACKS`)
+  are not welded (owner, 2026-12-03): no cut sparks, no seat sparks, no weld flash, only the dust. The lamps (`fx_light`, emission) fade in from 0.84 (the
   scene lights read it through `DropInSource::buildingDropIn`).
 - **No animation for buildings that already stand**: the model renderer settles every building in build-up when
   it first sees a world and after `ModelRenderer::settle()` (Session: a new world, a loaded save), so a mission's
@@ -2519,6 +2651,16 @@ are skipped by the sprite path (billboard, shadow, base) and left to the model p
 `yawUnlocked()` = `active()`.
 
 ## Camera and input
+
+**Tilt with zoom** (Settings::tiltWithZoom, Options -> Graphics -> 3D, settings.ini `tiltWithZoom`, `--tilt-with-zoom on|off`
+in screenshot runs; on in 3D (Reimagined) / 3D Classic, off in Original / Enhanced; TAK02, Discord, as in Emperor: Battle for
+Dune): zoomed out the camera looks down steeply, zooming in lowers it towards the horizon. `Camera3D::tiltForZoom(zoom)`
+(zoom in points) is a smoothstep over log(zoom) from 0.5x (0.52 rad, 30 degrees from vertical) to 6x (1.08 rad, 62 degrees);
+1x gives 0.63 rad, about the old default 0.61. The session shows `camTilt_ + (curve - kDefaultTilt)`: the manual tilt (Ctrl +
+wheel, middle drag, Page Up / Down) is an offset on top, Home resets the offset, the manual clamps leave room so the shown
+tilt stays within kMinTilt..kMaxTilt (0..66 degrees) and the Camera3D tilt easing smooths the changes. Everything (picking,
+minimap footprint, scroll clamp) uses the camera's shown pose, so they match. An explicit `--camera-tilt`, `previewCamera` and
+camera-move scripts (`tilt=`) are absolute (no curve), so demo screenshots and clips stay reproducible. Render only.
 
 The session keeps its 2D camera (`cam_`: top-left + zoom) as the source of truth for the look-at
 point (the view centre) and zoom, so the minimap, `--at`, mission "change viewport" events, saves,

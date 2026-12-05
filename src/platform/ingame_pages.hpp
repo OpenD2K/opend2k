@@ -53,7 +53,7 @@ protected:
     void stackEmpty() override { action_.kind = InGameAction::Resume; }
 
 private:
-    void listSaves(UilList& l, bool all);
+    void listSaves(UilList& l, bool all, bool withAutoSaves = false);
     void doSave();
     std::vector<std::string> wrap(const std::string& s, float w) const;
 

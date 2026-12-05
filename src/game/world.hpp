@@ -377,10 +377,12 @@ struct ProductionSlot {
     bool placing = false;             // building slot +0x11 (0x2652d), cleared on pick/place
 };
 
-// Extended unit queue entry (NOT ORIGINAL; re/notes/economy.md §10). Side::autoQueue lists them in
-// selection order; the entries of one factory group (unit prereq1BuildingGroup, the original's
+// Extended unit queue entry (NOT ORIGINAL; re/notes/economy.md §10): a run of clicks on one type.
+// Side::autoQueue lists the runs in click order (a type may have several runs: a, b, a builds a, b, a;
+// GitHub issue #24); the runs of one factory group (unit prereq1BuildingGroup, the original's
 // one-unit-per-group rule) form that factory's queue. `remaining` counts units not yet started
-// (the one in the group's ProductionSlot is not included); kAutoInfinite = build forever.
+// (the one in the group's ProductionSlot is not included); kAutoInfinite = build forever (then the
+// type's only run).
 inline constexpr int kAutoInfinite = -1;
 inline constexpr int kAutoMaxCount = 99;
 struct AutoBuildEntry {
@@ -719,6 +721,9 @@ inline constexpr std::uint32_t kExtendedQueue = 1u << 3;    // extended unit que
 inline constexpr std::uint32_t kAttackMove = 1u << 4;       // attack-move orders
 inline constexpr std::uint32_t kUnlimitedOrders = 1u << 5;  // "Order limit": all selected units (else 64 as the original)
 inline constexpr std::uint32_t kTacticalPause = 1u << 6;    // pause requests (frontend / network layer)
+inline constexpr std::uint32_t kBuildTopRow = 1u << 8;     // "Build on the top row of the map" (issue #28)
+inline constexpr std::uint32_t kStarportRetry = 1u << 7;    // "Starport: retry blocked deliveries" (PR #44)
+inline constexpr std::uint32_t kModernAi = 1u << 9;         // "AI: Modern" (staged massed attacks, ai_modern.cpp)
 // (Cheats have no bit: always off in multiplayer - cheat orders are dropped.)
 }  // namespace mp_rules
 
@@ -807,6 +812,32 @@ struct AttackMove {
     int destX = 0, destY = 0;
     int phase = 0;
     int leashX = 0, leashY = 0;
+};
+
+// "AI: Modern" (not original; ai_modern.cpp, re/notes/ai.md "Modern AI"): the attack army of one computer side.
+// Its units sit in one CAI group (`group`, task 0, skipped by MonitorGroups). Phases: 0 none (no target), 1 gather
+// in rows at the home rally point, 2 march in legs (rally -> staging point outside the target's turret range, where
+// the rows re-form -> target base), 3 assault (attack-move on the target's buildings). Pure integers; saved in the
+// rules tail (v15) only when the rule is on.
+struct ModernAiArmy {
+    std::int32_t phase = 0;                   // 0 idle, 1 gather at home, 2 march to the stage, 4 hold there, 5 march to the target, 3 assault
+    std::int32_t group = -1;                  // CAI group of the army (-1 = none yet)
+    std::int32_t targetSide = -1;
+    std::int32_t targetX = 0, targetY = 0;    // target base centre (tile)
+    std::int32_t stageX = 0, stageY = 0;      // staging point (tile) outside the target's defences: the wave re-forms here
+    std::int32_t rallyX = 0, rallyY = 0;      // home rally point (tile): the wave gathers here first
+    std::int32_t leg = 0, legs = 0;           // march waypoint index / count (phase 2)
+    std::int32_t legsToStage = 0;             // legs from the rally point to the staging point (the rest: to the target)
+    std::uint32_t phaseTick = 0;              // gameTicks when the phase began
+    std::uint32_t legTick = 0;                // gameTicks when the current leg began
+    std::int32_t peak = 0;                    // largest assembled count in this gather
+    std::uint32_t peakTick = 0;               // when the peak last grew
+    std::int32_t launched = 0;                // members when the wave left the staging point
+    std::int32_t arrived = 0;                 // members within 10 tiles of the army centre when the assault began
+    std::int32_t waves = 0;                   // waves launched so far
+    std::uint8_t ignoreHarvesters = 0;        // this wave walks past harvesters (game RNG at launch)
+    std::int32_t wpX = 0, wpY = 0;            // (v16) current march waypoint (tile), phases 2 / 5
+    std::uint32_t stageTick = 0;              // (v16) when the staging point last moved (threat avoidance cool-down)
 };
 
 // What a smart order (World::smartOrder) did.
@@ -1059,6 +1090,26 @@ public:
     // ===================================================================================
     bool modernMovement() const { return modernMovement_; }
     void setModernMovement(bool on) { modernMovement_ = mp_.active ? (mp_.rules & mp_rules::kModernMovement) != 0 : on; }
+    // "Starport: retry blocked deliveries" (not original; economy.cpp, PR #44 by morfidon): a frigate keeps the
+    // paid cargo and retries when the drop tile is blocked or the unit pool is full (the original gives up after
+    // 0x51 tries and cancels the delivery). Off = the original rules, bit-exact. Saved in its own tail (v13).
+    bool starportRetry() const { return starportRetry_; }
+    void setStarportRetry(bool on) { starportRetry_ = mp_.active ? (mp_.rules & mp_rules::kStarportRetry) != 0 : on; }
+    // "Build on the top row of the map" (not original; production.cpp / spawn.cpp, issue #28 by atesin): the
+    // original refuses building placement and concrete on map row 0; the community patch (FunkyFr3sh,
+    // buildable-top-row-of-map) removes that for the player's placement and ModelAddConcrete. The AI's own
+    // placement search (canAIPlaceBuilding) and MCV deployment keep the row-0 refusal in the patch too.
+    bool buildTopRow() const { return buildTopRow_; }
+    void setBuildTopRow(bool on) { buildTopRow_ = mp_.active ? (mp_.rules & mp_rules::kBuildTopRow) != 0 : on; }
+    // "AI: Modern" (not original; ai_modern.cpp, re/notes/ai.md "Modern AI"): the computer players gather their attack
+    // units at a staging point outside the target's defences, in rows (infantry in front, siege at the back), wait for
+    // a wave size per difficulty, then attack together with attack-move; survivors regroup. Base building, economy
+    // and defence stay the original AI. Off = the original AI, bit-exact. Saved in the rules tail (v14).
+    bool modernAi() const { return modernAi_; }
+    void setModernAi(bool on) { modernAi_ = mp_.active ? (mp_.rules & mp_rules::kModernAi) != 0 : on; }
+    const ModernAiArmy& modernArmy(int side) const { return modernArmies_[side & 7]; }
+    int modernArmySize(int side) const;  // living units in the side's army group
+    static int modernWaveSize(int difficulty);  // Easy 15, Normal 30, Hard 50
     bool isModernVehicle(const Unit& u) const;  // a unit the modern mover drives (Modern only)
     // The body heading in 65536ths of a turn (0 = north, clockwise): the modern heading, else
     // the 32-step facing. The modern heading only follows the facing while the modern mover
@@ -1748,6 +1799,7 @@ private:
 
     // ai.cpp (computer player)
     friend struct AiController;                    // one method per original CAI function
+    friend struct ModernAiController;              // ai_modern.cpp ("AI: Modern", not original)
     void aiInit(const formats::MisFile* mission);  // InitAI FUN_0041af50 + .MIS AI segment copy
     void aiDefaults(int side);                     // InitAI FUN_0041af50 for one side
     // Play as any side (not original; mission.cpp).
@@ -1758,6 +1810,12 @@ private:
     void aiActivate(int side);                     // ActivateAI FUN_0041b250
     void aiUpdate(int side);                       // DoAI FUN_0041b610
     void aiDeliveryDone(int side, int delivery);   // UpdateUnit case 0x13: CAI__FindGroupForDelivery + group flags
+    int aiBestSideToAttack(int side);              // CAI__GetBestSideToAttack 0x41cdf0 (used by the Modern AI)
+    // ai_modern.cpp ("AI: Modern", not original): replaces DoAttackBuildings in DoAI while the rule is on.
+    void modernAiUpdate(int side);
+    void modernAiRelease(int side);                // berserk: hand the army back to the original AI
+    bool modernAiSkipsHarvester(const Unit& attacker, const Unit& target) const;  // attack-move filter
+    bool retargetAttackMove(int side, int unitIndex, int tileX, int tileY);       // move an attack-move's goal
 
     int width_ = 0, height_ = 0;
     std::vector<Cell> cells_;
@@ -1842,10 +1900,18 @@ private:
     // Modern movement (not original; modern_move.cpp): the switch is saved (v10: the world
     // section's modern tail); the rest is scratch rebuilt every tick, not saved.
     bool modernMovement_ = false;
+    bool buildTopRow_ = false;               // not original (production.cpp); saved from v13 in the rules tail
+    bool starportRetry_ = false;             // not original (economy.cpp); saved from v13 in its own tail
+    bool modernAi_ = false;                  // not original (ai_modern.cpp); saved from v14 in the rules tail
+    std::array<ModernAiArmy, kMaxSides> modernArmies_{};
     std::vector<std::int32_t> vehicleAt_;    // per cell: (side << 16 | index) + 1 of the vehicle there, 0 = none
     std::uint32_t vehicleAtTick_ = 0xFFFFFFFFu;
     std::vector<std::int32_t> astarG_, astarFrom_;  // A* scratch (per cell)
-    std::vector<std::uint32_t> astarSeen_;
+    struct RouteCell {
+        std::uint32_t seen = 0, terrainStamp = 0;
+        int cost = 0;  // entry surcharge, or -1 if this vehicle cannot enter in this search
+    };
+    std::vector<RouteCell> astarSeen_;
     std::uint32_t astarStamp_ = 0;
     std::vector<FormationEntry> formationBatch_;  // move orders of this tick (consumed in the same tick)
     ExtMission ext_;

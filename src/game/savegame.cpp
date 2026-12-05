@@ -26,6 +26,7 @@ namespace d2k::game {
 
 void SaveWriter::f32(float v) { u32(std::bit_cast<std::uint32_t>(v)); }
 void SaveWriter::bytes(const void* p, std::size_t n) {
+    if (!n) return;
     const auto* b = static_cast<const std::uint8_t*>(p);
     buf_.insert(buf_.end(), b, b + n);
 }
@@ -73,6 +74,7 @@ template <class T, class A> struct IsStdVector<std::vector<T, A>> : std::true_ty
 // Upper bound for element counts read from a file (cells of a 128x128 map are 16384).
 constexpr std::uint32_t kMaxElements = 1u << 20;
 constexpr std::uint32_t kModernTailMagic = 0x4E444F4D;  // "MODN"
+constexpr std::uint32_t kRulesTailMagic = 0x4C555352;   // "RSUL": optional rules (v13)
 constexpr std::uint32_t kMpTailMagic = 0x4D4C5550;      // "PULM": several human sides (v11)
 
 
@@ -131,7 +133,27 @@ struct OutAr {
     // response, the message queue): saved as usual, but the multiplayer sync hash
     // (worldSyncHash) writes its default instead, so peers that differ only there agree.
     bool sync = false;
+    // A snapshot shares ordinary bytes with the canonical sync stream. Copy runs
+    // of identical bytes and re-encode only local fields (or their compressed slot).
+    SaveWriter* snapshot = nullptr;
+    std::size_t copied = 0;
+    bool differentLocal = false;
+    void copyShared() {
+        if (snapshot && copied < w.data().size())
+            snapshot->bytes(w.data().data() + copied, w.data().size() - copied);
+        copied = w.data().size();
+    }
     template <class T> void local(T& v) {
+        if (snapshot) {
+            copyShared();
+            OutAr raw{*snapshot};
+            raw.one(v);
+            T z{};
+            one(z);
+            copied = w.data().size();
+            return;
+        }
+        if constexpr (std::is_arithmetic_v<T>) differentLocal |= v != T{};
         if (sync) {
             T z{};
             one(z);
@@ -342,7 +364,7 @@ struct SaveAccess {
             w.unlimitedObjects_ = false;  // older saves: the original 1000-slot pools
         }
         // (Always written when a later tail follows, so the reader knows where it ends.)
-        if (ar.version >= 9) ar.optionalTail(w.attackMoves_, w.modernMovement_ || w.mp_.active);  // absent when empty (Original)
+        if (ar.version >= 9) ar.optionalTail(w.attackMoves_, w.modernMovement_ || w.mp_.active || w.starportRetry_ || w.buildTopRow_ || w.modernAi_);  // absent when empty (Original)
         else w.attackMoves_.clear();
         // v10: Modern movement (not original): present only in Modern games, so an Original
         // game saves and hashes exactly as before.
@@ -361,16 +383,34 @@ struct SaveAccess {
         } else {
             w.mp_ = World::MpState{};
         }
+        // v13: the optional per-game rules (starport retry, top-row building): a marker and a bit mask, only
+        // when one is on, so a game with both off saves and hashes exactly as before.
+        // v15: "AI: Modern" (bit 4) and then its armies (World::modernArmies_), only when it is on.
+        std::uint8_t ruleBits = (w.starportRetry_ ? 1 : 0) | (w.buildTopRow_ ? 2 : 0) | (w.modernAi_ ? 4 : 0);
+        if (ar.version >= 13 && ar.markedTail(kRulesTailMagic, ruleBits != 0)) ar(ruleBits);
+        else ruleBits = 0;
+        w.starportRetry_ = (ruleBits & 1) != 0;
+        w.buildTopRow_ = (ruleBits & 2) != 0;
+        w.modernAi_ = ar.version >= 15 && (ruleBits & 4) != 0;
+        if (w.modernAi_) ar(w.modernArmies_);
+        else w.modernArmies_ = {};
+    }
+    template <class Ar> static constexpr void io(Ar& ar, ModernAiArmy& a) {
+        ar(a.phase, a.group, a.targetSide, a.targetX, a.targetY, a.stageX, a.stageY, a.rallyX, a.rallyY, a.leg, a.legs, a.legsToStage, a.phaseTick,
+           a.legTick, a.peak, a.peakTick, a.launched, a.arrived, a.waves, a.ignoreHarvesters);
+        if (ar.version >= 16) ar(a.wpX, a.wpY, a.stageTick);  // v16: two-step march + threat avoidance
     }
     template <class Ar> static constexpr void io(Ar& ar, World::MpState& m) {
         ar(m.active, m.humans, m.shroud, m.lowMoneyWarned, m.radarOnline, m.outcome, m.endHandled, m.rules, m.coopPartner);
     }
 
-    static void save(const World& cw, SaveWriter& out, bool sync = false) {
+    static void save(const World& cw, SaveWriter& out, bool sync = false, SaveWriter* snapshot = nullptr) {
         World& w = const_cast<World&>(cw);  // OutAr only reads
         OutAr ar{out};
         ar.sync = sync;
+        ar.snapshot = snapshot;
         io(ar, w);
+        if (snapshot) ar.copyShared();
     }
     static void load(World& w, SaveReader& in, std::uint32_t version) {
         const int width = w.width_, height = w.height_;
@@ -421,18 +461,40 @@ template <class T> void OutAr::one(T& v) {
 
 template <class T, class F> void OutAr::slots(std::vector<T>& v, F makeDefault) {
     w.u32(static_cast<std::uint32_t>(v.size()));
+    SaveWriter a, b;
+    OutAr oa{a}, ob{b};
+    oa.sync = ob.sync = sync;
     for (std::size_t i = 0; i < v.size(); ++i) {
-        SaveWriter a, b;
-        OutAr oa{a}, ob{b};
-        oa.sync = ob.sync = sync;
-        oa.one(v[i]);
+        a.data().clear();
+        b.data().clear();
         T d = makeDefault(static_cast<int>(i));
+        // Equal object representations imply equal fields. Padding differences
+        // fall through to the portable serialized comparison below.
+        if constexpr (std::is_trivially_copyable_v<T>) {
+            if (std::memcmp(&v[i], &d, sizeof(T)) == 0) {
+                w.u8(0);
+                continue;
+            }
+        }
+        oa.differentLocal = false;
+        oa.one(v[i]);
         ob.one(d);
+        const bool separate = snapshot && oa.differentLocal;
+        if (separate) copyShared();
         if (a.data() == b.data()) {
             w.u8(0);
         } else {
             w.u8(1);
             w.bytes(a.data().data(), a.data().size());
+        }
+        if (separate) {
+            a.data().clear();
+            OutAr raw{a};
+            raw.one(v[i]);
+            const bool present = a.data() != b.data();
+            snapshot->u8(present);
+            if (present) snapshot->bytes(a.data().data(), a.data().size());
+            copied = w.data().size();
         }
     }
 }
@@ -550,6 +612,7 @@ D2K_SAVE_FIELDS(ScheduledReinforcement);
 D2K_SAVE_FIELDS(RallyPoint);
 D2K_SAVE_FIELDS(RallyPending);
 D2K_SAVE_FIELDS(AttackMove);
+D2K_SAVE_FIELDS(ModernAiArmy);
 D2K_SAVE_FIELDS(ExtVariable);
 D2K_SAVE_FIELDS(ExtMission);
 D2K_SAVE_FIELDS(SaveAccess::MpState);
@@ -567,7 +630,7 @@ D2K_SAVE_SIZE(Bullet, 92);
 D2K_SAVE_SIZE(Explosion, 56);
 D2K_SAVE_SIZE(Side, 5120);  // (links: a vector since v8)
 D2K_SAVE_SIZE(PathFinder, 24068);
-D2K_SAVE_SIZE(World, 132208);  // (+8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
+D2K_SAVE_SIZE(World, 132944);  // (+736: modernAi_ + modernArmies_, saved in the rules tail (v15); +8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
 #undef D2K_SAVE_SIZE
 #endif
 
@@ -602,6 +665,8 @@ void writeMeta(SaveWriter& w, const SaveMeta& m) {
     w.i32(m.missionNumber);
     // Version 10.
     w.u8(m.modernMovement ? 1 : 0);
+    // Version 13.
+    w.u8((m.starportRetry ? 1 : 0) | (m.buildTopRow ? 2 : 0) | (m.modernAi ? 4 : 0));  // (bit 4: v15)
 }
 
 SaveMeta readMeta(SaveReader& r, std::uint32_t version) {
@@ -641,6 +706,12 @@ SaveMeta readMeta(SaveReader& r, std::uint32_t version) {
         m.missionNumber = r.i32();
     }
     if (version >= 10) m.modernMovement = r.u8() != 0;
+    if (version >= 13) {
+        const std::uint8_t bits = r.u8();
+        m.starportRetry = (bits & 1) != 0;
+        m.buildTopRow = (bits & 2) != 0;
+        m.modernAi = version >= 15 && (bits & 4) != 0;
+    }
     return m;
 }
 
@@ -702,8 +773,19 @@ World::Order readOrder(SaveReader& r) {
 
 std::uint64_t worldSyncHash(const World& w) {
     SaveWriter out;
+    return worldSyncHash(w, out);
+}
+
+std::uint64_t worldSyncHash(const World& w, SaveWriter& out) {
+    out.data().clear();
     SaveAccess::save(w, out, true);
     return fnv1a64(out.data());
+}
+
+void writeSyncAndSnapshot(const World& w, SaveWriter& canonical, SaveWriter& snapshot) {
+    canonical.data().clear();
+    snapshot.data().clear();
+    SaveAccess::save(w, canonical, true, &snapshot);
 }
 
 std::vector<std::uint8_t> writeSaveFile(const SaveMeta& meta, const World& w) {

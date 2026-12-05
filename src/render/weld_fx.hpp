@@ -115,6 +115,8 @@ private:
         float pivotX = 0, pivotZ = 0;
     };
     std::vector<std::vector<Point>> types_;  // per building type (empty: none)
+    // [EMPEROR_BARRACKS] anchors per barracks type with house-variant frames (an Emperor-owned one; empty: none)
+    std::vector<std::vector<Point>> emperorTypes_;
     std::vector<std::vector<UnitPoint>> unitTypes_;  // per unit type (empty: none)
     std::vector<std::uint8_t> overlayOff_, glowBlink_, overlayKeep_;  // per building type (empty: none); glow: 1 blink, 2 pulse
     const Effects* fx_ = nullptr;

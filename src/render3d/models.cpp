@@ -44,6 +44,36 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// DUNE.EXE's per-object light (re/notes/ps1-house-colour.md): the GTE back colour (ambient) per colour index, set before
+// each object is drawn - buildings 0x80055dc0.. (minus 2000 per channel below half health; ours: at least 40 % kept), units 0x80057650.. (the
+// building values x 1.6, no damage dimming); index 7 and other values: the default 512 (GsSetAmbient). The marker
+// polygons drawn are the model's marker block of that index (6 -> 5). Custom colours (rows 8+, not on the PS1): an
+// ambient from their COLOURS.BIN colour; their markers keep that colour.
+void ps1Light(const formats::Model3D& m, int colour, bool building, bool damaged, float house[3], float amb[4]) {
+    static constexpr int kBuildingBk[7][3] = {{1200, 800, 2300}, {1610, 600, 600},   {2000, 1700, 750}, {1600, 600, 1200},
+                                              {1720, 890, 560},  {1930, 1600, 280},  {1000, 1000, 1000}};
+    static constexpr int kUnitBk[7][3] = {{1920, 1280, 3680}, {2576, 960, 960},   {3200, 2720, 1200}, {2560, 960, 1920},
+                                          {2752, 1424, 896},  {3088, 2560, 448},  {1600, 1600, 1600}};
+    amb[3] = 1;
+    if (colour >= 0 && colour < 7) {
+        for (int k = 0; k < 3; ++k) {
+            int v = building ? kBuildingBk[colour][k] : kUnitBk[colour][k];
+            // DUNE.EXE: minus 2000 (to 0 for most houses: the shade went black). Ours keeps at least 40 % (owner:
+            // "darker, never black").
+            if (building && damaged) v = std::max(v * 2 / 5, v - 2000);
+            amb[k] = float(v) / 4096.0f;
+            house[k] = m.ps1Marker[std::min(colour, 5)][k];
+        }
+    } else if (colour >= 8) {
+        for (int k = 0; k < 3; ++k) {
+            amb[k] = (0.2f + 0.7f * house[k]) / (building ? 1.6f : 1.0f);
+            if (building && damaged) amb[k] = std::max(amb[k] * 0.4f, amb[k] - 2000.0f / 4096.0f);
+        }
+    } else {
+        amb[0] = amb[1] = amb[2] = 512.0f / 4096.0f;
+    }
+}
+
 // pos3 nrm3 uv2 rgba4 params4 pbr2 + joints (4 bytes) + weights (4 bytes) in the next two floats
 // + the Assemble part (render3d/model_assembly.hpp): pivot xyz + param (4 floats) and 4 bytes (t0, dur,
 // motion, direction; all 0 = not a part).
@@ -90,6 +120,7 @@ struct ModelFU {
     float walkMode[4];  // x: 0 everything, 1 all but the walkable cells' parts, 2 only them
     float gplane[4];    // the model's ground plane (Realistic grade: the sand dust over its foot)
     float dust[4];      // x = 1 / the foot band's height (px; 0 = none), y = the dust's share
+    float ps1amb[4];    // PS1 disc models: rgb = the house ambient (GTE back colour / 4096), w = 1 on
 };
 
 std::string trim(std::string s) {
@@ -196,8 +227,33 @@ void footprintOrigin(const formats::BuildingTemplate& t, float& ox, float& oz, i
 // stand ~0.4 tiles north of its cells). Contain / Centre also scale a model down that would still
 // reach past the cells' box or into one of its unoccupied cells (GltfAdjust::shrink), so adjacent
 // buildings never intersect. Returns the shift (px, of the plan centre) and the scale.
+// The plan similarity p' = (s x + tx, s y, s z + tz) applied to every vertex, pose, the skeleton's place matrix, the
+// turret pivot and the anchors.
+void applyFit(formats::Model3D& m, float s, float tx, float tz) {
+    if (s == 1 && tx == 0 && tz == 0) return;
+    auto apply = [&](float* p) {
+        p[0] = s * p[0] + tx;
+        p[1] = s * p[1];
+        p[2] = s * p[2] + tz;
+    };
+    for (auto* part : {&m.body, &m.turret, &m.shadow, &m.house, &m.lodBody, &m.lodTurret, &m.lodHouse})
+        for (auto& v : part->tris) apply(v.pos);
+    for (auto& part : m.bodyPoses)
+        for (auto& v : part.tris) apply(v.pos);
+    float* pl = m.skeleton.place;  // place = S * place (column-major: rows 0..2 of every column)
+    for (int c = 0; c < 4; ++c) {
+        pl[c * 4 + 0] = s * pl[c * 4 + 0] + tx * pl[c * 4 + 3];
+        pl[c * 4 + 1] = s * pl[c * 4 + 1];
+        pl[c * 4 + 2] = s * pl[c * 4 + 2] + tz * pl[c * 4 + 3];
+    }
+    apply(m.turretPivot);
+    for (auto& an : m.anchors) apply(an.pos);
+}
+
+// fit[3] (optional) = the similarity applied (scale, tx, tz): a damaged variant takes the same one.
 void fitToFootprint(formats::Model3D& m, const formats::BuildingTemplate& t, const GltfAdjust& a, float& dx, float& dz,
-                    float& scale) {
+                    float& scale, float* fit = nullptr) {
+    if (fit) fit[0] = 1, fit[1] = 0, fit[2] = 0;
     dx = a.x * 32;
     dz = a.z * 32;
     scale = 1;
@@ -256,23 +312,8 @@ void fitToFootprint(formats::Model3D& m, const formats::BuildingTemplate& t, con
     // p' = c + s (p - c) + d in plan, y' = s y: one similarity for the vertices, the poses, the
     // skeleton's place matrix (the palette follows the moved vertices), the turret pivot and anchors.
     const float s = scale, tx = cx * (1 - s) + dx, tz = cz * (1 - s) + dz;
-    auto apply = [&](float* p) {
-        p[0] = s * p[0] + tx;
-        p[1] = s * p[1];
-        p[2] = s * p[2] + tz;
-    };
-    for (auto* part : {&m.body, &m.turret, &m.shadow, &m.house, &m.lodBody, &m.lodTurret, &m.lodHouse})
-        for (auto& v : part->tris) apply(v.pos);
-    for (auto& part : m.bodyPoses)
-        for (auto& v : part.tris) apply(v.pos);
-    float* pl = m.skeleton.place;  // place = S * place (column-major: rows 0..2 of every column)
-    for (int c = 0; c < 4; ++c) {
-        pl[c * 4 + 0] = s * pl[c * 4 + 0] + tx * pl[c * 4 + 3];
-        pl[c * 4 + 1] = s * pl[c * 4 + 1];
-        pl[c * 4 + 2] = s * pl[c * 4 + 2] + tz * pl[c * 4 + 3];
-    }
-    apply(m.turretPivot);
-    for (auto& an : m.anchors) apply(an.pos);
+    if (fit) fit[0] = s, fit[1] = tx, fit[2] = tz;
+    applyFit(m, s, tx, tz);
 }
 
 // D2K_MODEL_FIT_REPORT=1: per building model, how far its geometry reaches past its occupied cells
@@ -405,7 +446,7 @@ float facingAngle(float facing) { return facing * (kTwoPi / 32); }
 }  // namespace
 
 ModelRenderer::ModelRenderer(const formats::Templates& t, const formats::HouseColours& colours)
-    : t_(t), colours_(colours), unitModel_(formats::kMaxUnitTypes, -1), buildingModel_(formats::kMaxBuildingTypes, -1) {
+    : t_(t), colours_(colours), unitModel_(formats::kMaxUnitTypes, -1), buildingModel_(formats::kMaxBuildingTypes, -1), buildingDamaged_(formats::kMaxBuildingTypes, -1) {
     // Infantry poses blend between the original frames (models.hpp smoothAnim_); D2K_MODERN_ANIM=0 = the
     // original's steps (one pose per 2D frame).
     if (const char* e = std::getenv("D2K_MODERN_ANIM")) smoothAnim_ = e[0] != '0';
@@ -594,11 +635,15 @@ bool ModelRenderer::load(Source s, const std::string& ps1Image, const std::strin
     wheels_.clear();
     pickBoxes_.clear();
     fitted_.clear();
+    fit_.clear();
     crateModel_ = -1;
     loadedFiles_.clear();
     pre_.clear();
     std::fill(unitModel_.begin(), unitModel_.end(), -1);
     std::fill(buildingModel_.begin(), buildingModel_.end(), -1);
+    std::fill(buildingDamaged_.begin(), buildingDamaged_.end(), -1);
+    empBarracks_ = {-1, -1};
+    empTried_ = false;
     unitPending_.assign(formats::kMaxUnitTypes, 0);
     bldPending_.assign(formats::kMaxBuildingTypes, 0);
     source_ = s;
@@ -656,6 +701,7 @@ bool ModelRenderer::load(Source s, const std::string& ps1Image, const std::strin
         for (int i = 0; i < formats::kMaxBuildingTypes; ++i)
             if (!bldGroup[std::size_t(i)].empty())
                 buildingModel_[std::size_t(i)] = find(formats::ps1::modelForBuilding(bldName[std::size_t(i)], bldGroup[std::size_t(i)]));
+        for (int f = 0; f < 16; ++f) ps1Wall_[std::size_t(f)] = find("wall_f" + std::to_string(f));
     } else {
         // glTF pack: the files are resolved now, read only for the types this game wants (setWanted: the
         // types on the map and the houses in play; everything without it); the others are read the
@@ -697,6 +743,7 @@ bool ModelRenderer::load(Source s, const std::string& ps1Image, const std::strin
                 add("building", underscored(bldName[std::size_t(i)]));
                 add("building", bldGroup[std::size_t(i)]);
             }
+        addDamaged(want);
         readAhead(want);
         for (int i = 0; i < formats::kMaxUnitTypes; ++i) {
             if (wantedUnit(i)) resolveUnit(i);
@@ -780,6 +827,20 @@ GltfAdjust ModelRenderer::adjustFor(const std::string& file, const std::string& 
     return b != baseAdjust_.end() ? b->second : GltfAdjust{};
 }
 
+// The damaged variants (KEY_damaged.glb of the Reimagined pack) of the building files about to be read ahead, read
+// with KEY's adjust.
+void ModelRenderer::addDamaged(std::vector<std::pair<std::string, std::string>>& want) const {
+    if (overlayRoot_.empty()) return;
+    std::error_code ec;
+    const std::size_t n = want.size();
+    for (std::size_t k = 0; k < n; ++k) {
+        const std::string& f = want[k].first;
+        if (!isOverlay(f) || fs::path(f).parent_path().filename() != "building") continue;
+        const std::string d = fileFor("building", want[k].second + "_damaged");
+        if (isOverlay(d) && fs::exists(d, ec)) want.emplace_back(d, want[k].second);
+    }
+}
+
 void ModelRenderer::readAhead(const std::vector<std::pair<std::string, std::string>>& want) {
     std::vector<std::pair<std::string, std::string>> todo;
     for (const auto& w : want)
@@ -805,7 +866,7 @@ void ModelRenderer::readAhead(const std::vector<std::pair<std::string, std::stri
     for (auto& t : pool) t.join();
 }
 
-int ModelRenderer::getModel(const char* kind, const std::string& key) {
+int ModelRenderer::getModel(const char* kind, const std::string& key, const std::string& adjustKey) {
     if (key.empty()) return -1;
     const std::string f = fileFor(kind, key);
     std::error_code ec;
@@ -813,7 +874,7 @@ int ModelRenderer::getModel(const char* kind, const std::string& key) {
     if (auto it = loadedFiles_.find(f); it != loadedFiles_.end()) return it->second;
     formats::Model3D m;
     std::string err;
-    GltfAdjust adj = adjustFor(f, key);
+    GltfAdjust adj = adjustFor(f, adjustKey.empty() ? key : adjustKey);
     adj.prepareTextures = true;
     adj.texCaps = texCaps_;
     const bool overlay = isOverlay(f);
@@ -891,19 +952,133 @@ void ModelRenderer::resolveBuilding(int i) {
     int m = getModel("building", key);
     if (m < 0) m = getModel("building", key = rBldGroup_[std::size_t(i)]);
     buildingModel_[std::size_t(i)] = m;
+    buildingDamaged_[std::size_t(i)] = -1;
     // On its cells: fitted once per model, to the first template that uses it (house variants share the
     // footprint).
     if (m < 0) return;
     if (fitted_.size() <= std::size_t(m)) fitted_.resize(std::size_t(m) + 1, false);
-    if (fitted_[std::size_t(m)]) return;
-    fitted_[std::size_t(m)] = true;
-    float dx = 0, dz = 0, sc = 1;
-    fitToFootprint(models_[std::size_t(m)], t_.bin.buildings[i], adjustFor(fileFor("building", key), key), dx, dz, sc);
-    if (dx != 0 || dz != 0 || sc != 1)
-        SDL_Log("3D models: %s placed on its cells: moved %.1f px east, %.1f px south, scaled %.3f", key.c_str(), double(dx),
-                double(dz), double(sc));
-    if (const char* e = std::getenv("D2K_MODEL_FIT_REPORT"); e && e[0] == '1')
-        footprintReport(models_[std::size_t(m)], t_.bin.buildings[i], key);
+    if (fit_.size() < models_.size()) fit_.resize(models_.size(), {1.0f, 0.0f, 0.0f});
+    if (!fitted_[std::size_t(m)]) {
+        fitted_[std::size_t(m)] = true;
+        float dx = 0, dz = 0, sc = 1;
+        fitToFootprint(models_[std::size_t(m)], t_.bin.buildings[i], adjustFor(fileFor("building", key), key), dx, dz, sc,
+                       fit_[std::size_t(m)].data());
+        if (dx != 0 || dz != 0 || sc != 1)
+            SDL_Log("3D models: %s placed on its cells: moved %.1f px east, %.1f px south, scaled %.3f", key.c_str(), double(dx),
+                    double(dz), double(sc));
+        if (const char* e = std::getenv("D2K_MODEL_FIT_REPORT"); e && e[0] == '1')
+            footprintReport(models_[std::size_t(m)], t_.bin.buildings[i], key);
+    }
+    // Damaged models (docs/3d-models.md "Damaged models"): the Reimagined pack's KEY_damaged.glb (+ its lod1), read
+    // like KEY (KEY's models.ini adjust) and placed exactly as KEY, drawn below half health (modelOf).
+    const std::string mainFile = fileFor("building", key);
+    if (!isOverlay(mainFile)) return;
+    const std::string dkey = key + "_damaged";
+    if (!isOverlay(fileFor("building", dkey))) return;
+    const int dm = getModel("building", dkey, key);
+    if (dm < 0 || dm == m) return;
+    buildingDamaged_[std::size_t(i)] = dm;
+    if (fitted_.size() <= std::size_t(dm)) fitted_.resize(std::size_t(dm) + 1, false);
+    if (fit_.size() < models_.size()) fit_.resize(models_.size(), {1.0f, 0.0f, 0.0f});
+    if (fitted_[std::size_t(dm)]) return;
+    fitted_[std::size_t(dm)] = true;
+    const auto& fm = fit_[std::size_t(m)];
+    fit_[std::size_t(dm)] = fm;
+    applyFit(models_[std::size_t(dm)], fm[0], fm[1], fm[2]);
+}
+
+// Emperor barracks (docs/3d-models.md "Emperor barracks"): Templates.bin has no Imperial barracks - an Emperor side
+// builds the Harkonnen-style one (owner mask Harkonnen + Emperor). Any barracks (template name "... BARRACKS")
+// owned by a house-3 side draws EMPEROR_BARRACKS when the Reimagined pack has it; render only.
+constexpr int kEmperorHouse = 3;
+bool ModelRenderer::isBarracksType(int type) const {
+    if (type < 0 || type >= int(rBldName_.size())) return false;
+    const std::string& n = rBldName_[std::size_t(type)];
+    static constexpr std::string_view kSuffix = " BARRACKS";
+    return n.size() >= kSuffix.size() && std::string_view(n).substr(n.size() - kSuffix.size()) == kSuffix;
+}
+
+bool ModelRenderer::usesEmperorBarracks(const game::Building& b) const {
+    return empBarracks_[0] >= 0 && b.side >= 0 && b.side < int(houseOf_.size()) && houseOf_[std::size_t(b.side)] == kEmperorHouse &&
+           b.type >= 0 && b.type < int(buildingModel_.size()) && buildingModel_[std::size_t(b.type)] >= 0 && isBarracksType(b.type);
+}
+
+// Reads EMPEROR_BARRACKS (+ _damaged, each with its _lod1) from the Reimagined pack, fitted to barracks template
+// `type`'s footprint (all barracks share it); false when the pack has no such file.
+bool ModelRenderer::resolveEmperorBarracks(int type) {
+    empTried_ = true;
+    static const std::string kKey = "EMPEROR_BARRACKS";
+    const std::string file = fileFor("building", kKey);
+    std::error_code ec;
+    if (!isOverlay(file) || !fs::exists(file, ec)) return false;
+    std::vector<std::pair<std::string, std::string>> want{{file, kKey}};
+    addDamaged(want);
+    readAhead(want);
+    const int m = getModel("building", kKey);
+    if (m < 0) return false;
+    if (fitted_.size() < models_.size()) fitted_.resize(models_.size(), false);
+    if (fit_.size() < models_.size()) fit_.resize(models_.size(), {1.0f, 0.0f, 0.0f});
+    if (!fitted_[std::size_t(m)]) {
+        fitted_[std::size_t(m)] = true;
+        float dx = 0, dz = 0, sc = 1;
+        fitToFootprint(models_[std::size_t(m)], t_.bin.buildings[type], adjustFor(file, kKey), dx, dz, sc, fit_[std::size_t(m)].data());
+        SDL_Log("3D models: %s (Emperor-owned barracks) placed on its cells: moved %.1f px east, %.1f px south, scaled %.3f",
+                kKey.c_str(), double(dx), double(dz), double(sc));
+    }
+    empBarracks_ = {m, -1};
+    const std::string dkey = kKey + "_damaged";
+    if (isOverlay(fileFor("building", dkey))) {
+        const int dm = getModel("building", dkey, kKey);
+        if (dm >= 0 && dm != m) {
+            empBarracks_[1] = dm;
+            if (fitted_.size() < models_.size()) fitted_.resize(models_.size(), false);
+            if (fit_.size() < models_.size()) fit_.resize(models_.size(), {1.0f, 0.0f, 0.0f});
+            if (!fitted_[std::size_t(dm)]) {
+                fitted_[std::size_t(dm)] = true;
+                const auto fm = fit_[std::size_t(m)];
+                fit_[std::size_t(dm)] = fm;
+                applyFit(models_[std::size_t(dm)], fm[0], fm[1], fm[2]);
+            }
+        }
+    }
+    pre_.clear();
+    return true;
+}
+
+// The wall-link frame of a wall / wall-linking turret: the PC rule (MapRenderer::drawBuilding: the walls and linking
+// turrets on the four neighbouring cells, kWallFrameMapping), which the PS1 uses too (its piece table 0x80056ccc).
+int wallLinkFrame(const game::World& w, const formats::Templates& tp, const game::Building& b) {
+    auto links = [&](int x, int y) {
+        if (!w.inBounds(x, y)) return false;
+        const auto& c = w.cell(x, y);
+        if (c.buildingSide < 0) return false;
+        const auto& o = w.sides()[std::size_t(c.buildingSide)].buildings[std::size_t(c.buildingIndex)];
+        if (o.tileX != x || o.tileY != y || o.type < 0 || o.type >= formats::kMaxBuildingTypes) return false;
+        const int sb = tp.bin.buildings[o.type].specialBehavior;
+        return sb == 14 || sb == 16;
+    };
+    static constexpr int kWallFrameMapping[16] = {0, 2, 3, 12, 1, 6, 11, 7, 4, 13, 5, 9, 15, 10, 8, 14};
+    const int m = (links(b.tileX - 1, b.tileY) ? 1 : 0) | (links(b.tileX, b.tileY - 1) ? 2 : 0) |
+                  (links(b.tileX + 1, b.tileY) ? 4 : 0) | (links(b.tileX, b.tileY + 1) ? 8 : 0);
+    return kWallFrameMapping[m];
+}
+
+int ModelRenderer::modelOf(const game::Building& b) const {
+    if (b.type < 0 || b.type >= int(buildingModel_.size())) return -1;
+    // PS1 walls: the piece of the wall's link frame (DUNE.EXE 0x80056ccc).
+    if (source_ == Source::Ps1 && ps1Wall_[0] >= 0 && t_.bin.buildings[b.type].specialBehavior == 14 &&
+        buildingModel_[std::size_t(b.type)] >= 0) {
+        const int f = frameWorld_ ? wallLinkFrame(*frameWorld_, t_, b) : 0;
+        return ps1Wall_[std::size_t(f)] >= 0 ? ps1Wall_[std::size_t(f)] : buildingModel_[std::size_t(b.type)];
+    }
+    const bool emp = usesEmperorBarracks(b);
+    const int mi = emp ? empBarracks_[0] : buildingModel_[std::size_t(b.type)];
+    const int dm = emp ? empBarracks_[1] : buildingDamaged_[std::size_t(b.type)];
+    // The original's damaged frame rule (health below half), not while it dies (state 17), is built up or sold.
+    if (dm >= 0 && dm < int(models_.size()) && b.state != 17 && !(b.flags & 0x6) &&
+        b.health * 2 < std::int32_t(t_.bin.buildings[b.type].hitPoints))
+        return dm;
+    return mi;
 }
 
 // What every model read since `first` needs besides its geometry: docking tips, decks, heights.
@@ -933,8 +1108,10 @@ void ModelRenderer::finishModels(std::size_t first) {
             if (n) d = DockTip{true, float(sx / n), float(sy / n), best};  // the centre of the pipe's mouth
         }
     }
-    for (const int m : buildingModel_)
-        if (m >= int(first) && (std::size_t(m) >= decks_.size() || decks_[std::size_t(m)].w == 0)) buildDeck(m);
+    std::vector<int> emp(empBarracks_.begin(), empBarracks_.end());
+    for (const std::vector<int>* list : {&buildingModel_, &buildingDamaged_, &emp})
+        for (const int m : *list)
+            if (m >= int(first) && (std::size_t(m) >= decks_.size() || decks_[std::size_t(m)].w == 0)) buildDeck(m);
     for (std::size_t mi = modelTop_.size(); mi < models_.size(); ++mi) {
         const auto& m = models_[mi];
         float top = 0;
@@ -972,9 +1149,14 @@ ModelRenderer::Wanted ModelRenderer::wantedFor(const formats::Templates& t, cons
 }
 
 bool ModelRenderer::loadPending(const game::World& w) {
+    for (std::size_t si = 0; si < houseOf_.size(); ++si) houseOf_[si] = si < w.sides().size() ? w.sides()[si].house : -1;
     if (source_ != Source::Pack) return false;
     std::vector<int> units, buildings;
+    int empType = -1;  // a barracks owned by an Emperor side, before EMPEROR_BARRACKS was looked for
     for (const auto& side : w.sides()) {
+        if (!empTried_ && empType < 0 && side.house == kEmperorHouse && !overlayRoot_.empty())
+            for (int bi = side.firstBuilding; bi >= 0 && empType < 0; bi = side.nextObject(bi))
+                if (isBarracksType(side.buildings[std::size_t(bi)].type)) empType = side.buildings[std::size_t(bi)].type;
         for (int ui = side.firstUnit; ui >= 0; ui = side.nextObject(ui)) {
             const int t = side.units[std::size_t(ui)].type;
             if (t >= 0 && t < formats::kMaxUnitTypes && unitPending_[std::size_t(t)] &&
@@ -988,9 +1170,10 @@ bool ModelRenderer::loadPending(const game::World& w) {
                 buildings.push_back(t);
         }
     }
-    if (units.empty() && buildings.empty()) return false;
+    if (units.empty() && buildings.empty() && empType < 0) return false;
     const Uint64 t0 = SDL_GetTicks();
     const std::size_t first = models_.size();
+    if (empType >= 0) resolveEmperorBarracks(empType);
     std::vector<std::pair<std::string, std::string>> want;
     for (const int i : units)
         for (const std::string& k : {underscored(rUnitName_[std::size_t(i)]), rUnitKey_[std::size_t(i)]})
@@ -1000,6 +1183,7 @@ bool ModelRenderer::loadPending(const game::World& w) {
             if (!k.empty()) want.emplace_back(fileFor("building", k), k);
     std::error_code ec;
     want.erase(std::remove_if(want.begin(), want.end(), [&](const auto& p) { return !fs::exists(p.first, ec); }), want.end());
+    addDamaged(want);
     readAhead(want);
     for (const int i : units) resolveUnit(i);
     for (const int i : buildings) resolveBuilding(i);
@@ -1323,19 +1507,7 @@ int ModelRenderer::buildingPose(const game::World& w, const game::Building& b, i
         // Walls and wall-linking turrets: the wall-link frame of MapRenderer::drawBuilding (the walls / linking
         // turrets on the four neighbouring cells), through the spec's "levels" (frame -> pose; the wall model
         // tools/models/wall.py: the arms shown, the turrets' wall stubs).
-        auto links = [&](int x, int y) {
-            if (!w.inBounds(x, y)) return false;
-            const auto& c = w.cell(x, y);
-            if (c.buildingSide < 0) return false;
-            const auto& o = w.sides()[std::size_t(c.buildingSide)].buildings[std::size_t(c.buildingIndex)];
-            if (o.tileX != x || o.tileY != y || o.type < 0 || o.type >= formats::kMaxBuildingTypes) return false;
-            const int sb = t_.bin.buildings[o.type].specialBehavior;
-            return sb == 14 || sb == 16;
-        };
-        static constexpr int kWallFrameMapping[16] = {0, 2, 3, 12, 1, 6, 11, 7, 4, 13, 5, 9, 15, 10, 8, 14};
-        const int m = (links(b.tileX - 1, b.tileY) ? 1 : 0) | (links(b.tileX, b.tileY - 1) ? 2 : 0) |
-                      (links(b.tileX + 1, b.tileY) ? 4 : 0) | (links(b.tileX, b.tileY + 1) ? 8 : 0);
-        return ai.levels.empty() ? -1 : pick(ai.levels, kWallFrameMapping[m]);
+        return ai.levels.empty() ? -1 : pick(ai.levels, wallLinkFrame(w, t_, b));
     }
     if (t.specialBehavior == 5) {  // silo: min(spice * 4500 / capacity / 1500, N - 1), as the 2D main frame
         const auto& sd = w.sides()[std::size_t(b.side)];
@@ -1747,9 +1919,11 @@ void ModelRenderer::upload(SDL_GPUDevice* dev) {
     if (!white_) white_ = addRaw(kWhite, 1, 1);
     // Assemble build-up (render/building_assemble.hpp): the parts of every building model.
     assembly_.resize(models_.size());
-    for (const int mi : buildingModel_)
-        if (mi >= int(firstModel) && std::size_t(mi) < models_.size() && assembly_[std::size_t(mi)].empty())
-            assembly_[std::size_t(mi)] = planAssembly(models_[std::size_t(mi)]);
+    std::vector<int> emp(empBarracks_.begin(), empBarracks_.end());
+    for (const std::vector<int>* list : {&buildingModel_, &buildingDamaged_, &emp})
+        for (const int mi : *list)
+            if (mi >= int(firstModel) && std::size_t(mi) < models_.size() && assembly_[std::size_t(mi)].empty())
+                assembly_[std::size_t(mi)] = planAssembly(models_[std::size_t(mi)]);
     {
         int plans = 0, parts = 0;
         for (std::size_t k = firstModel; k < assembly_.size(); ++k)
@@ -2466,6 +2640,7 @@ void ModelRenderer::addUnit(const ModelFrame& f, const game::World& w, int sideI
     d.house[0] = float(c & 0xFF) / 255.0f;
     d.house[1] = float((c >> 8) & 0xFF) / 255.0f;
     d.house[2] = float((c >> 16) & 0xFF) / 255.0f;
+    if (models_[std::size_t(d.model)].ps1) ps1Light(models_[std::size_t(d.model)], house, false, false, d.house, d.ps1Amb);
     d.lod = d.bodyPose < 0 && smallOnScreen(f, g, at);
     draws_.push_back(d);
     if (beat)  // the faint wings at both stroke ends: the beat reads as a blur at 60 fps instead of strobing
@@ -2541,7 +2716,7 @@ void ModelRenderer::updateSettled(const game::World& w) {
 
 float ModelRenderer::assembleProgress(int side, int index, const game::Building& b) const {
     if (!assemble_ || !active() || b.type < 0 || b.type >= int(buildingModel_.size())) return -1;
-    const int mi = buildingModel_[std::size_t(b.type)];
+    const int mi = modelOf(b);
     if (mi < 0 || std::size_t(mi) >= assembly_.size() || assembly_[std::size_t(mi)].empty()) return -1;
     if (!render::dropInType(t_.bin.buildings[b.type])) return -1;  // walls / concrete keep the rising cut
     const float p = render::buildupProgress(t_, b, tickFrac_);
@@ -2569,7 +2744,7 @@ float ModelRenderer::buildingAssembly(const game::World& w, int side, int buildi
         return Vec3{m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12], m[1] * q[0] + m[5] * q[1] + m[9] * q[2] + m[13],
                     m[2] * q[0] + m[6] * q[1] + m[10] * q[2] + m[14]};
     };
-    for (const AssemblyPart& a : assembly_[std::size_t(buildingModel_[std::size_t(b.type)])].parts) {
+    for (const AssemblyPart& a : assembly_[std::size_t(modelOf(b))].parts) {
         render::AssemblyPartWorld o;
         const Vec3 foot = xf(a.pivot);
         o.x = foot.x;
@@ -2594,7 +2769,7 @@ float ModelRenderer::buildingAssembly(const game::World& w, int side, int buildi
 bool ModelRenderer::buildingPlacement(const Terrain& terr, const game::Building& b, Mat4& body, Mat4& turret,
                                       float& groundY) const {
     if (!b.alive || b.type < 0 || b.type >= int(buildingModel_.size())) return false;
-    const int mi = buildingModel_[std::size_t(b.type)];
+    const int mi = modelOf(b);
     if (mi < 0 || mi >= int(models_.size())) return false;
     const formats::Model3D& m = models_[std::size_t(mi)];
     const auto& t = t_.bin.buildings[b.type];
@@ -2683,7 +2858,7 @@ float ModelRenderer::deckAt(const game::World& w, float wx, float wy, int cx, in
                               (bt.specialBehavior == bb::kHeavyFactory && dx == 0 && dy == 2) ||
                               (bt.specialBehavior == bb::kLightFactory && dx == 2 && dy == 1);
             if (!deck) return 0;
-            const int mi = buildingModel_[std::size_t(b.type)];
+            const int mi = modelOf(b);
             if (mi < 0 || mi >= int(decks_.size()) || decks_[std::size_t(mi)].y.empty()) return 0;
             const Deck& dk = decks_[std::size_t(mi)];
             Mat4 body, turret;
@@ -2723,7 +2898,7 @@ bool ModelRenderer::dockOffset(const game::World& w, const game::Unit& u, int mi
     const auto& bt = t_.bin.buildings[b.type];
     if (bt.specialBehavior != game::building_behaviour::kRefinery) return false;
     if (u.blockFromX != b.tileX + bt.exitPoint1X || u.blockFromY != b.tileY + bt.exitPoint1Y) return false;
-    const int bm = buildingModel_[std::size_t(b.type)];
+    const int bm = modelOf(b);
     if (bm < 0) return false;
     const formats::Model3D* rm = &models_[std::size_t(bm)];
     const formats::Model3D::AnchorPoint* inlet = nullptr;
@@ -2857,7 +3032,7 @@ bool ModelRenderer::buildingSurface(const game::World& w, const Terrain& terr, i
     Mat4 body, turret;
     float groundY = 0;
     if (!buildingPlacement(terr, b, body, turret, groundY)) return false;
-    const int mi = buildingModel_[std::size_t(b.type)];
+    const int mi = modelOf(b);
     const Roof& rf = roof(mi);
     if (rf.w == 0 || rf.maxY <= 1) return false;
     const float mx = gx - body.m[12], mz = gy - body.m[14];
@@ -3001,7 +3176,7 @@ float ModelRenderer::rayBuilding(const game::World& w, const Terrain& terr, int 
     Mat4 body, turret;
     float groundY = 0;
     if (!buildingPlacement(terr, b, body, turret, groundY)) return -1;
-    const int mi = buildingModel_[std::size_t(b.type)];
+    const int mi = modelOf(b);
     const formats::Model3D& m = models_[std::size_t(mi)];
     const PickBox& pb = pickBox(mi);
     const bool houseTurret = m.houseOnTurret && !m.turret.empty();
@@ -3064,11 +3239,37 @@ bool ModelRenderer::buildingAnchors(const game::World& w, const Terrain& terr, i
     Mat4 body, turret;
     float groundY = 0;
     if (!buildingPlacement(terr, b, body, turret, groundY)) return false;
-    const formats::Model3D& m = models_[std::size_t(buildingModel_[std::size_t(b.type)])];
+    const int mi = modelOf(b);
+    const formats::Model3D& m = models_[std::size_t(mi)];
+    // An anchor under a searchlight (fx_beam) turns with it (Building life: its pose this frame, models_life.cpp).
+    const Life* L = std::size_t(mi) < life_.size() && !life_[std::size_t(mi)].spin.empty() ? &life_[std::size_t(mi)] : nullptr;
+    const std::size_t slot = std::size_t(side) * std::size_t(kLifePool) + std::size_t(building);
+    const LifeState* st = L && slot < lifeState_.size() && lifeState_[slot].searchValid && lifeState_[slot].type == b.type &&
+                                  lifeState_[slot].timeAdded == b.timeAdded
+                              ? &lifeState_[slot]
+                              : nullptr;
     for (const auto& a : m.anchors)
         if (a.name.compare(0, prefix.size(), prefix) == 0) {
-            const Vec4 p = (a.onTurret ? turret : body) * Vec4{a.pos[0], a.pos[1], a.pos[2], 1};
-            out.push_back(AnchorWorld{Vec3{p.x, p.y, p.z}, a.size});
+            Vec4 lp{a.pos[0], a.pos[1], a.pos[2], 1}, ld{a.dir[0], a.dir[1], a.dir[2], 0};
+            if (st && a.node >= 0 && std::size_t(a.node) < L->owner.size())
+                for (int k = L->owner[std::size_t(a.node)]; k >= 0; k = L->spin[std::size_t(k)].outer)
+                    if (L->spin[std::size_t(k)].kind == kLifeSearch) {
+                        const float* M = st->searchM;
+                        auto mul = [M](const Vec4& v) {
+                            return Vec4{M[0] * v.x + M[4] * v.y + M[8] * v.z + M[12] * v.w, M[1] * v.x + M[5] * v.y + M[9] * v.z + M[13] * v.w,
+                                        M[2] * v.x + M[6] * v.y + M[10] * v.z + M[14] * v.w, v.w};
+                        };
+                        lp = mul(lp), ld = mul(ld);
+                        break;
+                    }
+            const Mat4& T = a.onTurret ? turret : body;
+            const Vec4 p = T * lp;
+            Vec3 fwd{};
+            if (a.dir[0] != 0 || a.dir[1] != 0 || a.dir[2] != 0) {  // the node's own axis (fx_snort, fx_beam, ...)
+                const Vec4 f = T * ld;
+                fwd = normalize(Vec3{f.x, f.y, f.z});
+            }
+            out.push_back(AnchorWorld{Vec3{p.x, p.y, p.z}, a.size, fwd});
         }
     return !out.empty();
 }
@@ -3099,6 +3300,7 @@ bool ModelRenderer::unitAnchors(const game::World& w, const Terrain& terr, int s
 
 void ModelRenderer::collect(const ModelFrame& f) {
     const game::World& w = *f.world;
+    frameWorld_ = &w;  // (modelOf: the PS1 walls' link frames)
     auto hidden = [&](int cx, int cy) {
         if (!w.inBounds(cx, cy)) return true;
         return f.shroudOn && (w.cell(cx, cy).shroud & 0xF) == 1;
@@ -3129,7 +3331,7 @@ void ModelRenderer::collect(const ModelFrame& f) {
         for (int bi = side.firstBuilding; bi >= 0; bi = side.nextObject(bi)) {
             const auto& b = side.buildings[std::size_t(bi)];
             if (!b.alive || b.type < 0 || b.type >= int(buildingModel_.size())) continue;
-            const int mi = buildingModel_[std::size_t(b.type)];
+            const int mi = modelOf(b);  // (damaged models: below half health)
             if (mi < 0 || mi >= int(gpu_.size())) continue;
             const auto& t = t_.bin.buildings[b.type];
             const int fw = std::max(1, int(t.artWidth) / 32), fh = std::max(1, int(t.artHeight) / 32);
@@ -3222,10 +3424,13 @@ void ModelRenderer::collect(const ModelFrame& f) {
                                 translate(-m.turretPivot[0], -m.turretPivot[1], -m.turretPivot[2]);
                 }
             }
-            const formats::Rgba c = colours_[std::size_t(std::clamp(render::sideColour(w, side.id), 0, formats::kColourRows - 1))][8];
+            const int colour = render::sideColour(w, side.id);
+            const formats::Rgba c = colours_[std::size_t(std::clamp(colour, 0, formats::kColourRows - 1))][8];
             d.house[0] = float(c & 0xFF) / 255.0f;
             d.house[1] = float((c >> 8) & 0xFF) / 255.0f;
             d.house[2] = float((c >> 16) & 0xFF) / 255.0f;
+            if (models_[std::size_t(mi)].ps1)
+                ps1Light(models_[std::size_t(mi)], colour, true, b.health * 2 < std::int32_t(t.hitPoints), d.house, d.ps1Amb);
             d.lod = d.bodyPose < 0 && smallOnScreen(f, g, Vec3{d.bodyM.m[12], groundY, d.bodyM.m[14]});
             if (walkPipe_)
                 if (const std::uint32_t m = walkMask(b.type); m) {
@@ -3713,6 +3918,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
             for (int k = 0; k < 3; ++k) fu.house[k] = std::clamp(hl + (d.house[k] - hl) * 1.35f, 0.0f, 1.0f);
         }
         fu.house[3] = d.flash;
+        std::memcpy(fu.ps1amb, d.ps1Amb, sizeof fu.ps1amb);
         fu.sunDir[3] = d.alpha;
         fu.map[3] = d.emit;
         std::memcpy(fu.walk, d.walk, sizeof fu.walk);

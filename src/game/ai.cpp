@@ -117,6 +117,8 @@ struct AiController {
     void gSW(int g, int f, int v) { SW(go(g) + f, v); }
 
     std::uint8_t side() const { return static_cast<std::uint8_t>(s); }
+    // The Modern AI's army group (not original; never true with the rule off): MonitorGroups leaves it alone.
+    bool modernArmyGroup(int g) const { return w.modernAi_ && w.modernArmies_[s & 7].group == g; }
     std::uint32_t credits() const { return static_cast<std::uint32_t>(S.spice + S.cash); }
     std::uint8_t dipl(int other) const { return w.diplomacy_[s & 7][other & 7]; }
     const formats::UnitTemplate& ut(const Unit& u) const { return T.units[u.type]; }
@@ -1040,9 +1042,9 @@ void AiController::monitorGroups(int phase) {
         std::array<int, 32> cnt{};
         forUnits([&](Unit& u) { if (u.groupId != 0xff) ++cnt[u.groupId & 0x1f]; });
         for (int g = 0; g < 32; ++g)
-            if (cnt[g] == 0 && gB(g, gUsed) && g != B(0x1d3c) && g != B(0x1d07)) gSB(g, gUsed, 0);
+            if (cnt[g] == 0 && gB(g, gUsed) && g != B(0x1d3c) && g != B(0x1d07) && !modernArmyGroup(g)) gSB(g, gUsed, 0);
         for (int g = 0; g < 32; ++g) {
-            if (kMaxGroupSize[std::min<int>(gB(g, gTask), 18)] < cnt[g]) {
+            if (kMaxGroupSize[std::min<int>(gB(g, gTask), 18)] < cnt[g] && !modernArmyGroup(g)) {
                 const int ng = firstFreeGroup();
                 if (ng) {
                     createSplinterGroup(g, ng, percentage(g, 0x32));
@@ -1055,7 +1057,7 @@ void AiController::monitorGroups(int phase) {
         }
     }
     for (int g = 0; g < 32; ++g) {
-        if (!gB(g, gUsed)) continue;
+        if (!gB(g, gUsed) || modernArmyGroup(g)) continue;
         validateTarget(gsel);  // (the original validates the monitored group here, not g)
         if (gW(g, gTargetIndex) == 0xffff) continue;
         const int ts = gB(g, gTargetSide), ti = gW(g, gTargetIndex);
@@ -1074,7 +1076,7 @@ void AiController::monitorGroups(int phase) {
         if (sub4) gSB(g, gSub, 4);
         gSW(g, gTargetIndex, 0xffff);
     }
-    if (gsel == 0) return;
+    if (gsel == 0 || modernArmyGroup(gsel)) return;
     const int g = gsel;
     if (B(0x1e) == 1 && g == B(0x1d3c)) {
         huntMode(g, false);
@@ -2623,7 +2625,13 @@ void AiController::update() {
     doOverrides();
     if (B(0xf56) != 0) doAttackApproachers();
     if (B(0x1d14) != 0 && B(0x1d46) != 0xff && groupCount(B(0x1d46)) != 0) doRepairUnits(B(0x1d3c), B(0x1d3d));
-    doAttackBuildings();
+    // "AI: Modern" (not original, ai_modern.cpp) replaces the attack splits while the side is not berserk.
+    if (w.modernAi_ && B(0x1e) == 0) {
+        w.modernAiUpdate(s);
+    } else {
+        if (w.modernAi_) w.modernAiRelease(s);
+        doAttackBuildings();
+    }
     doProtection();
     doSpecialWeapons();
     doDefence();
@@ -2783,5 +2791,7 @@ void World::aiDeliveryDone(int side, int delivery) {
 }
 
 void World::aiUpdate(int side) { AiController(*this, side).update(); }
+
+int World::aiBestSideToAttack(int side) { return AiController(*this, side).bestSideToAttack(); }
 
 }  // namespace d2k::game

@@ -91,6 +91,9 @@ std::uint32_t parseMpRules(const std::string& list) {
         else if (k == "queue") v |= r::kExtendedQueue;
         else if (k == "attack-move") v |= r::kAttackMove;
         else if (k == "unlimited-orders") v |= r::kUnlimitedOrders;
+        else if (k == "starport-retry") v |= r::kStarportRetry;
+        else if (k == "top-row") v |= r::kBuildTopRow;
+        else if (k == "modern-ai") v |= r::kModernAi;
         else if (k == "pause" || k == "tactical-pause") v |= r::kTacticalPause;
         else if (!k.empty() && k != "none") SDL_Log("--mp-rules: unknown rule '%s'", k.c_str());
         p = q + 1;
@@ -114,6 +117,9 @@ GameStart gameStartOf(const game::MpStart& m) {
     g.sk.difficulty = m.difficulty;
     g.sk.crates = m.crates;
     g.movement = (m.rules & game::mp_rules::kModernMovement) ? 1 : 0;
+    g.starportRetryRule = (m.rules & game::mp_rules::kStarportRetry) ? 1 : 0;
+    g.buildTopRowRule = (m.rules & game::mp_rules::kBuildTopRow) ? 1 : 0;
+    g.modernAiRule = (m.rules & game::mp_rules::kModernAi) ? 1 : 0;
     g.mp = m;
     g.contentOverlay = mpDownloadDir(m.dataHash);  // community files received in the lobby (verified for this fingerprint)
     return g;
@@ -1041,7 +1047,7 @@ int runMpHeadless(const Options& o, const Settings& s, const std::string& dataDi
                 const std::string rp = writeReplay();
                 std::printf("MP-RESULT role=%s status=ok player=%d side=%d ticks=%u hash=%016llx checks=%d last_sync=%u sync_hash=%016llx "
                             "pauses=%d paused_at=%u takeovers=%d takeover_at=%u mode=%s partner_buildings=%d delay=%u delay_changes=%d "
-                            "declined=%d saved_at=%u save_hash=%016llx start_tick=%u replay=\"%s\" path=%s relayed=%llu direct=%llu\n",
+                            "declined=%d saved_at=%u save_hash=%016llx start_tick=%u replay=\"%s\" path=\"%s\" relayed=%llu direct=%llu\n",
                             role, ns.localPlayer(), side, w.gameTicks(), static_cast<unsigned long long>(game::worldSyncHash(w)), ns.syncChecks(),
                             lastSync, static_cast<unsigned long long>(ns.hashAt(lastSync)), pauses, pausedAtTick, takeovers, takeoverAt,
                             start.campaign() ? (partner >= 0 ? "campaign-own" : "campaign")

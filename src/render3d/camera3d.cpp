@@ -5,6 +5,12 @@
 
 namespace d2k::render3d {
 
+float Camera3D::tiltForZoom(float zoom) {
+    const float u = std::clamp(std::log(std::max(zoom, 1e-3f) / kTiltFarZoom) / std::log(kTiltNearZoom / kTiltFarZoom), 0.0f, 1.0f);
+    const float s = u * u * (3.0f - 2.0f * u);
+    return kTiltFar + (kTiltNear - kTiltFar) * s;
+}
+
 void Camera3D::update(const CameraPose& want, float groundY, float dt, bool snap) {
     if (!init_ || snap) {
         cur_ = want;

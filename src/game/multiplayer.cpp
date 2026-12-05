@@ -42,6 +42,9 @@ void World::applyMpRules() {
     if (!mp_.active) return;
     rallyPointsEnabled = (mp_.rules & mp_rules::kRallyPoints) != 0;
     modernMovement_ = (mp_.rules & mp_rules::kModernMovement) != 0;
+    starportRetry_ = (mp_.rules & mp_rules::kStarportRetry) != 0;
+    buildTopRow_ = (mp_.rules & mp_rules::kBuildTopRow) != 0;
+    modernAi_ = (mp_.rules & mp_rules::kModernAi) != 0;
     orderUnitLimit_ = (mp_.rules & mp_rules::kUnlimitedOrders) ? 0 : kOrderUnitsOriginal;
 }
 
@@ -64,7 +67,8 @@ bool World::orderAllowed(const Order& o) const {
     case Order::AutoAdd:
     case Order::AutoInfinite:
     case Order::AutoRemove: return (mp_.rules & mp_rules::kExtendedQueue) != 0;
-    case Order::AttackMove: return (mp_.rules & mp_rules::kAttackMove) != 0;
+    case Order::AttackMove:  // (the "AI: Modern" computer players attack-move whatever the players may do)
+        return (mp_.rules & mp_rules::kAttackMove) != 0 || ((mp_.rules & mp_rules::kModernAi) && !isHuman(o.side));
     case Order::SetRallyPoint: return (mp_.rules & mp_rules::kRallyPoints) != 0;
     default: return true;
     }

@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(CMAKE_CONFIGURATION_TYPES "RelWithDebInfo;Release;Debug" CACHE STRING "Xcode configurations (first = default)" FORCE)
 endif()
-project(d2k VERSION 0.0.4 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
+project(d2k VERSION 0.0.5 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
 # Apple: Objective-C++ (platform/http_client_apple.mm) enabled here, before the fetched SDL3 subdirectory is added:
 # enabled only further down, the generate step fails with D2K_FETCH_SDL=ON ("CMAKE_OBJCXX_COMPILE_OBJECT" not set).
 if(APPLE)
@@ -127,6 +127,7 @@ add_library(d2k_core STATIC
     src/game/mission.cpp
     src/game/mission_ext.cpp
     src/game/ai.cpp
+    src/game/ai_modern.cpp
     src/game/sound_system.cpp
     src/game/savegame.cpp
     src/game/save_check.cpp
@@ -202,6 +203,8 @@ d2k_deterministic_fp(d2k_core)
 # Native executable: SDL3 platform layer + renderer.
 set(D2K_APP_SOURCES
     src/platform/app.cpp
+    src/platform/window_mode.cpp
+    src/platform/watchdog.cpp
     src/platform/artpack_download.cpp
     src/platform/app_update.cpp
     src/platform/http_client.cpp
@@ -235,6 +238,7 @@ set(D2K_APP_SOURCES
     src/platform/keybindings.cpp
     src/platform/input_check.cpp
     src/platform/preset_previews.cpp
+    src/platform/option_clips.cpp
     src/platform/cheat_menu.cpp
     src/platform/rally_ui.cpp
     src/platform/saves.cpp
@@ -449,7 +453,11 @@ if(APPLE AND D2K_APP_BUNDLE)
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/previews"  # (no pictures of an older set)
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/previews"
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/previews"
-        COMMENT "Copying the built-in 3D models, terrain assets and previews into ${D2K_APP_NAME}.app")
+        # The looping clips of the option descriptions (platform/option_clips.hpp).
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/option-clips"
+            "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
+        COMMENT "Copying the built-in 3D models, terrain assets, previews and option clips into ${D2K_APP_NAME}.app")
     # OpenD2K's own missions (campaigns/: our mission scripts and text, no maps; platform/data_dir.hpp
     # builtinCampaignsDir, docs/emperor-campaign.md): Contents/Resources/campaigns.
     # A step of its own that follows the mission files, not a POST_BUILD step of the app: a commit that
@@ -524,6 +532,13 @@ if(Python3_Interpreter_FOUND)
                  COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/mp/localhost_test.py" $<TARGET_FILE:d2k>
                          --data "${D2K_TEST_DATA_DIR}" --port 47150 --ticks 1000 --mp-mode all)
         set_tests_properties(mp_localhost PROPERTIES TIMEOUT 600)
+        # "Restart mission" (Discord #bug-reports, Cartman_, 0.0.4): the pause menu's restart twice in a 3D game,
+        # the picking probed right after each (Session::update, D2K_TEST_RESTART; the 3D picking read the freed World).
+        add_test(NAME restart_check
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map H1V1.MAP --graphics-preset 3d --frames 90
+                         --screenshot "${CMAKE_BINARY_DIR}/restart_check.bmp")
+        set_tests_properties(restart_check PROPERTIES TIMEOUT 300 ENVIRONMENT "D2K_TEST_RESTART=4,40"
+                             FAIL_REGULAR_EXPRESSION "AddressSanitizer|The game stopped")
         # The co-op table (assets/coop/missions.ini): deterministic and still what the analysis gives.
         add_test(NAME coop_table
                  COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/mission/coop_table_check.py" $<TARGET_FILE:d2k>

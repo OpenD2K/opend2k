@@ -49,6 +49,8 @@ A part builder appends its objects to `main` (everything that does not move), fu
 (parts, node name, origin px, axis) - a spinning part built about its local origin with the spin axis = +Z, or with
 axis None a second still node (the refinery's `base`), with axis "fixed" a node whose parts stand where they are in
 the footprint's px and whose origin is put at `origin px` (a pose node: the yard's crane about its post) - and effect points to `anchors` as (name, (x, y, z) px, size).
+A fifth element is a dict of options: `parent` = the name of a node handed over earlier (a chain: the Ordos barracks'
+flag strips; origin px stays the point in the footprint), `yaw` = degrees about the node's own axis in the rest pose.
 
 Everything is in ORIGINAL SPRITE PIXELS (1 px = 1/32 tile; x east, y north of the footprint centre, z up) on the
 helpers of atreides_kit.py and the Reimagined bake (reimagined_kit.py). Nothing is copied from the original art.
@@ -61,7 +63,7 @@ import time
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -838,11 +840,21 @@ def build(tris=False):
     node = V3.finish_node(main, "main", (0, 0, 0))
     node.parent = root
     nodes["main"] = node
-    for parts, name, origin, axis in moving:
+    for mv in moving:                                  # (parts, name, origin px, axis[, options])
+        parts, name, origin, axis = mv[:4]
+        opt = mv[4] if len(mv) > 4 else {}
         if tris:
             log(f"  node {name}: {V2.tri_count(parts)} triangles")
         nd = V3.finish_node(parts, name, origin) if axis == "fixed" else moving_node(parts, name, origin, axis)
-        nd.parent = root
+        if opt.get("yaw"):                             # the rest pose: turned about its own axis (local +Z)
+            q = nd.rotation_quaternion.copy() if nd.rotation_mode == "QUATERNION" else nd.rotation_euler.to_quaternion()
+            nd.rotation_mode = "QUATERNION"
+            nd.rotation_quaternion = q @ Quaternion((0.0, 0.0, 1.0), math.radians(opt["yaw"]))
+        par = nodes[opt["parent"]] if opt.get("parent") else root
+        nd.parent = par
+        if par is not root:                            # a chain (a flag's strips): origin px stays the world point
+            bpy.context.view_layer.update()
+            nd.matrix_parent_inverse = par.matrix_world.inverted()
         nodes[name] = nd
     bpy.context.view_layer.update()
     for a in anchors:                                  # (name, p, size[, node]): on a node (a turret's muzzle turns with it)

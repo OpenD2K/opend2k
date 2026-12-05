@@ -13,6 +13,12 @@ namespace d2k::formats::ps1 {
 namespace {
 
 constexpr float kScale = 1.0f / 8.0f;  // 256 PS1 units per tile -> 32 px
+// The PS1 shows a model's whole body (not only the marker polygons) in the owner's colour. DUNE.EXE does it with
+// the light, not the texture: per object it sets the GTE back colour (ambient) to a per-house colour (0x80055dc0 units,
+// 0x80057650 buildings; re/notes/ps1-house-colour.md), so the house colour fills the faces the white flat light does
+// not reach. The renderer reproduces that (ModelRenderer: the PS1 ambient of the draw), so the vertices carry no
+// luminance tint (MeshVertex::house 0); the marker blocks stay house = 2 (their colour per draw).
+constexpr float kBodyHouseTint = 0.0f;
 
 struct Exe {
     std::span<const std::uint8_t> d;
@@ -198,8 +204,10 @@ bool isBuildingName(std::string_view n) {
 // frame: the GTE camera looks from the south, so z grows into the screen); ours is x east, y up,
 // z south, so the map is (x, -y, -z): a rotation, not a mirror (an earlier reading kept z and
 // mirrored every model north-south, which showed the open backs to the default camera).
-// Buildings: `zShift` (whole tiles, PS1 units) moves the model's front ground row onto the art
-// box's bottom edge; the renderer adds the art box bottom (Anchor::ArtBottomLeft).
+// Buildings: DUNE.EXE puts a building model's origin at the building's position, (tileX * 32, tileY * 32 +
+// template ArtHeight) px (0x8004c70c; the PS1 template.bin is byte-identical to the PC Templates.bin) = the art
+// box's bottom-left corner (Anchor::ArtBottomLeft), with no further shift (zShift stays 0; an earlier version moved
+// each model's front ground row onto that edge, which drew e.g. the wind trap a tile too low).
 struct Xform {
     float zShift = 0;
     void pos(const float in[3], float out[3]) const {
@@ -246,7 +254,12 @@ void addBlock(const Exe& x, const Hmd& h, const Model3D& m, int bi, const Xform&
             v.rgba[1] = float((c >> 8) & 0xff) * k;
             v.rgba[2] = float((c >> 16) & 0xff) * k;
         }
-        v.lit = p.coloured ? 0.0f : 1.0f;
+        // Lit unless the record says "no light calculation" (0x00200000: the shadow polygons). The buildings'
+        // coloured polygons are lit too: the PS1 runs them through the GTE (colour x (ambient + light . normal);
+        // DUNE.EXE 0x800552c0: GsSetFlatLight 207/255 from (100, 100, 100), GsSetAmbient 512/4096), so their
+        // vertex colours (0x80 = x1, mean ~x1.35, up to x2) are a material, not the final colour. Drawn unlit
+        // (the first port), texel x colour went past white: the buildings looked washed-out grey-white.
+        v.lit = p.noLight ? 0.0f : 1.0f;
         v.house = house;
         return v;
     };
@@ -350,6 +363,7 @@ void addCurtains(const Exe& x, const Hmd& h, const Model3D& m, const Xform& xf, 
                 for (int ch = 0; ch < 3; ++ch) v[i].rgba[ch] = col[ch] * 0.9f;
                 v[i].lit = 1;
                 v[i].oneSided = 1;
+                v[i].house = kBodyHouseTint;
             }
             // Counter-clockwise seen from outside (the normal's side).
             const float ux = v[1].pos[0] - v[0].pos[0], uy = v[1].pos[1] - v[0].pos[1], uz = v[1].pos[2] - v[0].pos[2];
@@ -412,26 +426,12 @@ bool parseModels(std::span<const std::uint8_t> data, std::vector<Model3D>& out, 
         }
         const int nb = int(h.blocks.size());
         Xform xf;
-        if (building && nb >= 2) {
-            // The front (south) row of the ground polygons onto the art box's bottom edge, in whole
-            // tiles: most 3x3 models start one tile north of their origin (z 256), pads and
-            // palaces at 0.
-            float zmin = 1e9f;
-            const float none[3] = {0, 0, 0};
-            for (const Poly& p : h.blocks[1])
-                for (int j = 0; j < p.nv; ++j) {
-                    float v[3];
-                    psVertex(x, h, p, j, none, v);
-                    if (v[1] > -24) zmin = std::min(zmin, v[2]);
-                }
-            if (zmin < 1e8f) xf.zShift = 256.0f * std::max(0.0f, std::round(zmin / 256.0f));
-        }
         if (nb >= 10) {
-            addBlock(x, h, m, 1, xf, m.body, 0);
+            addBlock(x, h, m, 1, xf, m.body, kBodyHouseTint);
             addBlock(x, h, m, 2, xf, m.house, 2);
             addBlock(x, h, m, 8, xf, m.shadow, 0);
             if (nb >= 11) {
-                addBlock(x, h, m, 9, xf, m.turret, 0);
+                addBlock(x, h, m, 9, xf, m.turret, kBodyHouseTint);
                 float p[3];
                 chainOffset(h, 8, p);
                 xf.pos(p, m.turretPivot);
@@ -446,7 +446,7 @@ bool parseModels(std::span<const std::uint8_t> data, std::vector<Model3D>& out, 
             for (int bi = 1; bi < nb; ++bi) {
                 if (h.blocks[std::size_t(bi)].empty()) continue;
                 const bool shadow = h.blocks[std::size_t(bi)].front().noLight;
-                addBlock(x, h, m, bi, xf, shadow ? m.shadow : m.body, 0);
+                addBlock(x, h, m, bi, xf, shadow ? m.shadow : m.body, shadow ? 0.0f : kBodyHouseTint);
             }
         }
         // The PS1 shadow polygons fall north-east (its light comes from the south-west); ours
@@ -460,6 +460,60 @@ bool parseModels(std::span<const std::uint8_t> data, std::vector<Model3D>& out, 
                 for (auto& v : m.shadow.tris) v.pos[2] = z0 + z1 - v.pos[2];
         }
         if (building && nb >= 10) addCurtains(x, h, m, xf, m.body);
+        m.ps1 = true;
+        // The six marker blocks' drawn colours (blue, red, green, purple, brown, yellow): DUNE.EXE draws marker block
+        // colourIndex + 1 (index 6 -> 6) after the body (0x800564b8 / 0x80057bd0).
+        for (int k = 0; k < 6; ++k) {
+            const int bi = 2 + k;
+            float sum[3] = {0, 0, 0};
+            int n = 0;
+            if (nb >= 10 && bi < nb)
+                for (const Poly& p : h.blocks[std::size_t(bi)]) {
+                    float c[3];
+                    polyColour(m, p, c);
+                    for (int ch = 0; ch < 3; ++ch) sum[ch] += c[ch];
+                    ++n;
+                }
+            for (int ch = 0; ch < 3; ++ch) m.ps1Marker[k][ch] = n ? std::min(1.0f, sum[ch] / float(n)) : 0.5f;
+        }
+        // Walls: DUNE.EXE draws one of five pieces per wall cell, picked by the wall's link frame (the PC frame:
+        // kWallFrameMapping[W 1 | N 2 | E 4 | S 8 neighbours]), turned about the cell's south-west corner and shifted
+        // back into the cell (0x80056ccc; re/notes/ps1-house-colour.md "Walls"). Pieces (HMD blocks): 1 north-south,
+        // 2 corner N+E, 3 cross, 4 east-west, 5 T W+E+S. One extra model per frame: wall_f0 .. wall_f15.
+        std::vector<Model3D> wallFrames;
+        if (m.name == "wall" && nb >= 6) {
+            struct Piece { int block, quarter; bool dx, dz; };  // quarter: PS1 yaw in 90-degree steps (0x400)
+            static constexpr Piece kFrame[16] = {
+                {4, 0, false, false}, {4, 0, false, false}, {4, 0, false, false}, {1, 0, false, false},  // 0 1 2 3
+                {1, 0, false, false}, {1, 0, false, false}, {4, 0, false, false}, {5, 2, true, true},    // 4 5 6 7
+                {5, -1, true, false}, {5, 1, false, true},  {5, 0, false, false}, {2, 0, false, false},  // 8 9 10 11
+                {2, -1, true, false}, {2, 2, true, true},   {3, 0, false, false}, {2, 1, false, true}}; // 12 13 14 15
+            for (int f = 0; f < 16; ++f) {
+                const Piece& pc = kFrame[f];
+                Model3D w;
+                w.name = "wall_f" + std::to_string(f);
+                w.anchor = m.anchor;
+                w.pointSample = true;
+                w.texW = m.texW;
+                w.texH = m.texH;
+                w.texture = m.texture;
+                w.ps1 = true;
+                std::memcpy(w.ps1Marker, m.ps1Marker, sizeof w.ps1Marker);
+                addBlock(x, h, w, pc.block, xf, w.body, kBodyHouseTint);
+                // libgs RotMatrixY (x' = c x + s z, z' = -s x + c z) in our axes (X = x, Z = -z): X' = c X - s Z,
+                // Z' = s X + c Z; then x + 256 -> X + 32, z + 256 -> Z - 32.
+                const int q = (pc.quarter + 4) % 4;
+                const float c = q == 0 ? 1.0f : q == 2 ? -1.0f : 0.0f, s = q == 1 ? 1.0f : q == 3 ? -1.0f : 0.0f;
+                for (auto& v : w.body.tris) {
+                    const float X = v.pos[0], Z = v.pos[2], NX = v.nrm[0], NZ = v.nrm[2];
+                    v.pos[0] = c * X - s * Z + (pc.dx ? 32.0f : 0.0f);
+                    v.pos[2] = s * X + c * Z - (pc.dz ? 32.0f : 0.0f);
+                    v.nrm[0] = c * NX - s * NZ;
+                    v.nrm[2] = s * NX + c * NZ;
+                }
+                wallFrames.push_back(std::move(w));
+            }
+        }
         if (info) {
             ModelInfo mi;
             mi.name = m.name;
@@ -471,6 +525,7 @@ bool parseModels(std::span<const std::uint8_t> data, std::vector<Model3D>& out, 
             info->push_back(mi);
         }
         out.push_back(std::move(m));
+        for (auto& w : wallFrames) out.push_back(std::move(w));
     }
     if (out.empty()) {
         err = "no models in the table";
@@ -521,7 +576,7 @@ std::string modelForBuilding(std::string_view name, std::string_view g) {
         {"LIGHT_FACTORY", "lfac"},         {"SILO", "silo"},                {"HEAVY_FACTORY", "hfac"},
         {"STAR_PORT", "starpt"},           {"REPAIR_PAD", "repair"},        {"RESEARCH_CENTRE", "ix"},
         {"ATREIDES_PALACE", "a_palace"},   {"HARKONNEN_PALACE", "h_palace"}, {"ORDOS_PALACE", "o_palace"},
-        {"IMPERIAL_PALACE", "i_palace"},
+        {"IMPERIAL_PALACE", "i_palace"},   {"WALL", "wall_f0"},  // walls: the renderer picks wall_f<link frame>
     };
     for (const auto& m : kMap)
         if (m.group == g) return std::string(m.model);

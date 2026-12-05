@@ -123,6 +123,10 @@ struct Settings {
     // a warm desert-sky haze - and a gentle bloom on the brightest sand (render only, not part of a preset).
     // settings.ini "aerialHaze" on|off.
     bool aerialHaze = true;
+    // 3D (docs/3d-mode.md "Tilt with zoom", Emperor: Battle for Dune; TAK02): the camera looks down steeply zoomed out and
+    // lowers towards the horizon zoomed in; the manual tilt (Ctrl + wheel, middle drag, Page Up / Down) is an offset on
+    // top. Render only. On in the 3D presets, off in Original / Enhanced (no effect there). settings.ini "tiltWithZoom".
+    bool tiltWithZoom = true;
     // With Reimagined (docs/3d-mode.md "Sand drift"): soft wind-driven sand drifting low over the open sand in passing
     // gusts (render only, not part of a preset). Enhanced 2D: the same rare gusts over the open sand cells
     // (render/wind_layer.*). settings.ini "sandDrift" on|off.
@@ -316,14 +320,48 @@ struct Settings {
     static constexpr int kMinDisplayAdjust = -50, kMaxDisplayAdjust = 50, kMinGamma = 80, kMaxGamma = 140;
     bool displayAdjusted() const { return brightness != 0 || contrast != 0 || gamma != 100 || saturation != 0; }
     void resetDisplayAdjust() { brightness = contrast = saturation = 0, gamma = 100; }
-    // Windows: the GPU backend for the next start ("gpuDriver" auto | vulkan | direct3d12; Auto = Vulkan first,
+    // Windows: the GPU backend for the next start ("gpuDriver" auto | vulkan | direct3d12 | direct3d11 (SDL's plain renderer: 2D only, no 3D mode); Auto = Vulkan first,
     // Direct3D 12 when no Vulkan device can be made - render3d/gpu.cpp; a start that did not finish makes the next
     // one try the other, App::decideSafeMode). The SDL_GPU_DRIVER variable wins.
     std::string gpuDriver = "auto";
-    enum class HealthBars { Selected, Damaged, Always };
+    // Windows, issues #3 / #7 (AMD GPUs froze in Vulkan fullscreen): "fullscreenStyle" auto | desktop | window - how
+    // Fullscreen is made (platform/window_mode.hpp; auto = a borderless display-sized window on AMD, SDL's
+    // fullscreen elsewhere) - and "cursorStyle" auto | system | game - who draws the mouse pointer (auto = the
+    // game on AMD in fullscreen: no animated OS cursor). settings.ini only; no UI.
+    std::string fullscreenStyle = "auto";
+    std::string cursorStyle = "auto";
+    // AMD test build 2 (issue #7: AMD + Vulkan hung in the blank present after a window size change): "resizeFlush"
+    // auto | blank | idle | skip | wait | rebuild | hide - what App::flushAfterResize does after a size change (docs/3d-mode.md "AMD");
+    // "presentMode" auto | vsync | immediate - the GPU swapchain's present mode (auto = vsync). settings.ini only; the
+    // D2K_RESIZE_FLUSH / D2K_PRESENT_MODE variables win.
+    std::string resizeFlush = "auto";
+    std::string presentMode = "auto";
+    // AMD test build 3 (issue #7: the first present after the switch to the emulated fullscreen hung): "fullscreenGap"
+    // auto | 0 | 1 | 2 - the emulated fullscreen window is that many pixels shorter than the display (auto = 0 since test
+    // build 4: the patched SDL disallows Vulkan exclusive fullscreen); "gpuSync3d" auto | off | fence - wait for the 3D command buffer's fence before the renderer composites it
+    // (auto = fence on Windows + AMD + Direct3D 12). settings.ini only; D2K_FULLSCREEN_GAP / D2K_3D_SYNC win.
+    std::string fullscreenGap = "auto";
+    std::string gpuSync3d = "auto";
+    // AMD test build 4 (all settings.ini only, logged in the "AMD test switches:" line): "vkExclusiveFullscreen"
+    // auto | disallow | allow | default (the patched SDL's Vulkan full-screen-exclusive choice, env D2K_VK_FSE wins; auto =
+    // disallow wherever VK_EXT_full_screen_exclusive exists), "vkMinImages" auto | 2 | 3 (swapchain images; auto =
+    // max(2, minImageCount); env D2K_VK_MIN_IMAGES wins), "fullscreenTopmost" auto | off | on (always-on-top while the gapped
+    // emulated fullscreen window has focus; auto = off; env D2K_FULLSCREEN_TOPMOST), "msaaAmdD3d12" auto | on | off (off =
+    // 1x MSAA in 3D on Windows + AMD + Direct3D 12; auto = on, unchanged; env D2K_MSAA_AMD_D3D12). fullscreenGap also takes -1.
+    std::string vkExclusiveFullscreen = "auto";
+    std::string vkMinImages = "auto";
+    std::string fullscreenTopmost = "auto";
+    std::string msaaAmdD3d12 = "auto";
+    // "uploadBands" auto | off | on (env D2K_UPLOAD_BANDS): on = textures over 1024 px tall are uploaded in 256-row bands (SDL's
+    // Direct3D 11 makes a full-size staging copy per SDL_UpdateTexture); auto = on for direct3d11, off elsewhere. A failed
+    // whole upload is always retried in bands (render/tex_upload.hpp).
+    std::string uploadBands = "auto";
+    // Damaged = damaged buildings (shown as "Buildings"); DamagedAll = damaged buildings AND units ("Damaged") (owner 2026-12-02, after
+    // h01d-and-m0dify's co-op feedback); saved by name, so the numbers may change.
+    enum class HealthBars { Selected, Damaged, DamagedAll, Always };
     HealthBars healthBars = HealthBars::Selected;  // like the original
     static const char* healthBarsName(HealthBars h) {
-        return h == HealthBars::Always ? "always" : h == HealthBars::Damaged ? "damaged" : "selected";
+        return h == HealthBars::Always ? "always" : h == HealthBars::DamagedAll ? "damaged-all" : h == HealthBars::Damaged ? "damaged" : "selected";
     }
     // Enhanced / 3D only (not original): the control-group number (1..9, 0) as a small badge left of
     // an own unit's health bar (settings.ini "groupNumbers"). Selected = only on selected units.
@@ -541,6 +579,14 @@ struct Settings {
     // game (GameStart / SaveMeta). Original everywhere by default (not part of any preset).
     // settings.ini "unitMovement" (original|modern).
     bool modernMovement = false;
+    // "Starport: retry blocked deliveries" (PR #44) and "Build on the top row of the map" (issue #28): per-game rules
+    // like modernMovement (GameStart / SaveMeta / mp_rules). On in the Enhanced / 3D presets, off in Original.
+    // settings.ini "starportRetry" / "buildTopRow" (0|1).
+    bool starportRetry = false, buildTopRow = false;
+    // "AI: Modern" (not original; game/ai_modern.cpp): the computer players gather their armies and attack in
+    // massed waves. A per-game rule (GameStart / SaveMeta / mp_rules::kModernAi). Off in every preset for now.
+    // settings.ini "modernAi" (0|1).
+    bool modernAi = false;
     // Smooth camera (not original; docs/STATUS.md "Smooth camera", platform/camera_smooth.hpp):
     // keyboard / edge scrolling accelerates and decelerates, a right-drag pan keeps a little
     // momentum when released, the wheel zoom glides to its target around the cursor, minimap jumps
@@ -552,6 +598,18 @@ struct Settings {
     // upgrade can be started. On in the Enhanced / 3D presets, off in Original (the classic sidebar shows no pulse
     // unless it is turned on there). Presentation only. settings.ini "upgradeReminder".
     bool upgradeReminder = false;
+    // Cursor size (not original; GitHub #20, 4K / ultrawide players): "auto" | "100" | "150" | "200" | "300" - the pointer
+    // in Enhanced / 3D (battlefield, menus, the system cursor); auto = today's size, at least 150 % from 1440p and
+    // 200 % above 1600 px of output height; a percentage = that size in screen points everywhere. Graphics: Original keeps
+    // its game-pixel cursor. settings.ini "cursorSize"; not part of a preset.
+    std::string cursorSize = "auto";
+    // Shift + a control group key adds that group to the selection (not original; GitHub #21, C&C style). Modern controls
+    // only. settings.ini "shiftAddsGroup".
+    bool shiftAddsGroup = true;
+    // Auto save (not original; GitHub #16): minutes between automatic saves, 0 = off (0 / 5 / 10 / 15); 10 in the
+    // Enhanced / 3D presets, off in Original. Three rotating autosave slots beside the ten manual ones, plus one after a
+    // won mission; never in multiplayer or during the game-end sequence. settings.ini "autoSave".
+    int autoSave = 0;
     // Smooth driving (not original; docs/STATUS.md "Smooth driving", render/smooth_drive.hpp): ground
     // vehicles are drawn driving round the corners of their route (curves through the tile centres,
     // creeping round while the original turns in place), facing where they drive, their turrets

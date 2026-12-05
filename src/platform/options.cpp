@@ -90,6 +90,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--ground-detail") o.groundDetail = next();
             else if (a == "--dust-haze") o.dustHaze = next();
             else if (a == "--ground-dust") o.groundDust = next();
+            else if (a == "--tilt-with-zoom") o.tiltWithZoom = next();
             else if (a == "--aerial-haze") o.aerialHaze = next();
             else rest = true;   // (the chain in two halves: MSVC stops at 128 nested blocks, C1061)
             if (rest) {
@@ -238,6 +239,9 @@ Options parseArgs(int argc, char** argv) {
                 }
             }
             else if (a == "--storm-lightning") o.stormLightning = next();
+            else if (a == "--health-bars") o.healthBars = next();
+            else if (a == "--smooth-motion") o.smoothMotion = next();
+            else if (a == "--group-numbers") o.groupNumbers = next();
             else if (a == "--reveal") o.reveal = true;
             else if (a == "--classic-peek") o.classicPeek = true;
             else if (a == "--tactical-pause") o.tacticalPause = true;

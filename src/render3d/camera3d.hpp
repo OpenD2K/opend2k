@@ -25,6 +25,13 @@ public:
     // cards standing on the map; below ~20 the 3D adds nothing over the 2D view.
     static constexpr float kSpriteMinTilt = 0.35f, kSpriteMaxTilt = 0.87f;  // 20 .. 50 degrees
 
+    // "Tilt with zoom" (Settings::tiltWithZoom; Emperor: Battle for Dune): the tilt (radians from vertical) the camera takes
+    // at a zoom (screen points per world px): steep zoomed out, towards the horizon zoomed in - a smoothstep over the
+    // log of the zoom between kTiltFarZoom and kTiltNearZoom. Pure; the session adds the manual tilt as an offset.
+    static constexpr float kTiltFarZoom = 0.5f, kTiltNearZoom = 6.0f;
+    static constexpr float kTiltFar = 0.52f, kTiltNear = 1.08f;  // ~30 degrees .. ~62 degrees from vertical
+    static float tiltForZoom(float zoom);
+
     void setViewport(int w, int h) { vw_ = w; vh_ = h; }
     int viewW() const { return vw_; }
     int viewH() const { return vh_; }

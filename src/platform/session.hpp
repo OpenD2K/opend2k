@@ -89,6 +89,7 @@ struct SessionConfig {
     int ticks = 0;          // pre-simulated ticks
     bool battle = false;    // every armed unit attacks (demo)
     bool vfxDemo = false;   // --vfx-demo: weapons fire and explode in a gallery around --at (effects demo)
+    bool autoSaves = false;  // Settings::autoSave may write autosaves (a normal run; never one-frame / record runs)
     bool selectAll = false; // select all own units
     bool asyncModels = false;  // Graphics previews: 3D models load on a worker thread (Session::setAsyncModels)
     bool reveal = false;    // no shroud (debug / screenshots)
@@ -175,12 +176,13 @@ public:
     // original in-game pages "pause", "pause-save", "pause-load", "pause-delete", "pause-abort",
     // "pause-restart", "pause-briefing", "pause-options"; Enhanced: the modern pause menu).
     void showPausePage(const std::string& name);
-    void restart();
+    void restart();         // the same game from its start, now (rebuilds the World)
+    void requestRestart();  // the same, at the start of the next update() (UI buttons)
 
     // Save games (platform/saves.hpp). saveToSlot writes the current state (between ticks);
     // applySave replaces the freshly created world of a session started with gameStartOf(meta)
     // by the saved state and restores the camera (throws game::SaveError).
-    bool saveToSlot(int slot, std::string& error, const std::string& name = {});
+    bool saveToSlot(int slot, std::string& error, const std::string& name = {}, bool quiet = false);
     void applySave(const game::SaveMeta& meta, std::span<const std::uint8_t> worldSection);
     int loadSlot() const { return loadSlot_; }
     // PlayMentatSound 0x46f900 from the UI (e.g. "GAMESAVED"): H_/O_/S_ + name by the
@@ -230,8 +232,9 @@ public:
     // A tap that would do nothing (no own unit selected, nothing under it, no click mode):
     // deselects (also another side's object being viewed) and returns true.
     bool touchTapNothing(float x, float y);
-    // Double tap on an own unit: every own unit of that type on screen; false if no own unit.
-    bool touchSelectType(float x, float y);
+    // Double tap / double-click on an own unit: every own unit of that type on screen (wholeMap: every one on the
+    // map, added to the selection); false if no own unit.
+    bool selectVisibleUnitsOfTypeAt(float x, float y, bool wholeMap = false);
     enum class TouchCommand { Stop, Deploy, Guard, Menu, Deselect, TacticalPause };
     void touchCommand(TouchCommand c);
     void touchGroup(int grp, bool assign) { controlGroup(grp, assign); }
@@ -385,7 +388,7 @@ private:
     // Enhanced: (x, y) is over a UI panel (right-hand panel, top plates, selection panel).
     bool overUi(float x, float y) const;
     // Control group 1..10: select its units, or (assign) make the selection the group.
-    void controlGroup(int grp, bool assign);
+    void controlGroup(int grp, bool assign, bool add = false);  // add: Shift (Modern) - keep the selection
     void syncUiArt();
     void layout();
     void drawPauseMenu(Ui& ui);
@@ -496,6 +499,9 @@ private:
     bool prepareLighting(const game::World& w, bool threeD, const float view[4]);
     std::string appliedTerrainKey_;
     float camYaw_ = 0, camTilt_ = 0.7f;
+    bool tiltAbsolute_ = false;  // a scripted / explicit tilt: Tilt with zoom does not apply
+    float tiltZoomDelta() const;
+    float clampManualTilt(float t) const;
     // Classic view: the original-graphics battlefield, built on first use and kept while the
     // session lives (instant afterwards): the original tile atlas, a 1x sprite cache (no art pack)
     // and a MapRenderer set up like Graphics: Original; drawn at 1 world pixel per texel into
@@ -645,6 +651,11 @@ private:
     bool touchPanning_ = false;
     render::ControlGroups groups_;  // Ctrl+N / N (multiplayer: this player's own, outside the World)
     int lastGroupKey_ = -1;      // Smooth camera: a control group key pressed twice centres on the group
+    // Auto save (not original; GitHub #16): the game tick of the last autosave (UINT32_MAX = not yet counted), whether
+    // the won-mission save was written.
+    std::uint32_t lastAutoSaveTick_ = UINT32_MAX;
+    bool autoSavedWon_ = false;
+    void autoSaveTick();
     Uint64 lastGroupKeyNs_ = 0;
     // Minimap jumps / group centring: a short glide when near (Smooth camera, 2D), else a cut.
     void glideViewOn(float wx, float wy);
@@ -690,10 +701,13 @@ private:
     float leftX_ = 0, leftY_ = 0, mouseX_ = -10000, mouseY_ = -10000;  // map coordinates (below mapTop_)
     float leftWX_ = 0, leftWY_ = 0;  // the selection box start on the ground (world px; refreshBoxAnchor)
     bool paused_ = false;
+    bool testRestart_ = false;     // D2K_TEST_RESTART (renderFrame)
+    bool restartPending_ = false;  // requestRestart()
     bool tacticalPaused_ = false;  // Settings::tacticalPause: the battle stopped, input live (tacticallyPaused)
     void drawTacticalPauseMark(float cx, float y, float scale);  // the "PAUSED" mark centred on cx
     bool pauseOpened_ = false;  // reset the menu focus on the next pause frame
     bool pauseOptions_ = false; // pause menu shows the in-game options page
+    int pauseOptionsTab_ = 0;       // the in-game options tab: 0 General, 1 Controls, 2 Game rules, 3 Graphics
     float pauseOptionsScroll_ = 0;  // its rows scroll when the window is too small
     bool liveAdjust_ = false;   // the options page is in its live adjust mode (drawLiveAdjust)
     struct LiveAdjustValues {

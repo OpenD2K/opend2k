@@ -14,7 +14,13 @@ set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(SDL3
     URL "https://github.com/libsdl-org/SDL/releases/download/release-${D2K_SDL_VERSION}/SDL3-${D2K_SDL_VERSION}.tar.gz"
     URL_HASH SHA256=f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
-    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    # Vulkan: opt the swapchain out of AMD's automatic exclusive fullscreen (issue #7); idempotent
+    # (the reverse check says "already applied"), see the patch header.
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-fse-disallowed.patch
+        -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
+    UPDATE_DISCONNECTED ON)
 FetchContent_MakeAvailable(SDL3)
 if(NOT TARGET SDL3::SDL3)
     message(FATAL_ERROR "FetchSDL: SDL3::SDL3 target missing after FetchContent")

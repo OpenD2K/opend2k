@@ -9,6 +9,7 @@
 #include "platform/mp_files.hpp"
 #include "game/save_check.hpp"
 #include "platform/game_options.hpp"
+#include "platform/option_clips.hpp"
 #include "platform/pointer.hpp"
 #include "platform/preset_previews.hpp"
 #include "platform/rally_ui.hpp"
@@ -263,6 +264,7 @@ Session::Session(SDL_Renderer* r, std::unique_ptr<GameData> data, Settings& sett
     cam_.zoom = !cfg_.presetPreview && cfg_.zoom == 1.0f && settings_.lastZoom > 0.1f && !classicUi()
                     ? std::clamp(settings_.lastZoom, render::kMinZoom, render::kMaxZoom3D) : cfg_.zoom;
     const bool savedZoom = cam_.zoom != cfg_.zoom;
+    tiltAbsolute_ = cfg_.cameraTilt.has_value();  // an explicit start tilt is the camera tilt itself (reproducible screenshots)
     camTilt_ = cfg_.cameraTilt ? render3d::radians(std::clamp(*cfg_.cameraTilt, 0.0f, 66.0f)) : render3d::Camera3D::kDefaultTilt;
     camYaw_ = cfg_.cameraYaw ? render3d::radians(*cfg_.cameraYaw) : 0.0f;
     sync3d();
@@ -367,6 +369,12 @@ void Session::createWorld() {
     game::Rules rules = rulesOf(g);
     // "Unit limit" (not original): chosen for new games; a loaded game keeps its own (applySave).
     rules.unlimitedObjects = settings_.unlimitedUnits;
+    // A restart replaces the World: the renderers that remember the last one (by address) forget it first - the
+    // 3D picking read the freed World's cells right after "Restart mission" (a crash to the desktop on Windows).
+    if (r3d_) r3d_->forgetWorld();
+    if (baker_) baker_->forgetWorld();
+    if (mapRenderer_) mapRenderer_->forgetWorld();
+    if (peekMap_) peekMap_->forgetWorld();
     if (replay_) {  // a replay: the game's start (and the save it resumed), then its orders tick by tick
         world_ = makeMpWorld(g, replay_->start);
         if (!replay_->startWorld.empty()) game::loadWorldState(*world_, replay_->startWorld, replay_->startWorldVersion);
@@ -390,6 +398,9 @@ void Session::createWorld() {
     groups_.clear();
     // "Unit movement" (not original): a rule of this game (GameStart; a load overwrites it from the save).
     world.setModernMovement(g.start.movement < 0 ? settings_.modernMovement : g.start.modernMovement());
+    world.setStarportRetry(g.start.starportRetryRule < 0 ? settings_.starportRetry : g.start.starportRetry());
+    world.setBuildTopRow(g.start.buildTopRowRule < 0 ? settings_.buildTopRow : g.start.buildTopRow());
+    world.setModernAi(g.start.modernAiRule < 0 ? settings_.modernAi : g.start.modernAi());
     if (cfg_.battle) orderBattle(world);
     if (cfg_.selectAll) {
         // D2K_SELECT=infantry|vehicles (check): only those units, e.g. to hear each Emperor reply set.
@@ -515,7 +526,7 @@ void Session::createWorld() {
                 for (const std::string& n : row)
                     for (int ty = 0; ty < int(T.buildingCount); ++ty)
                         if (std::string(kHouse[h]) + n == T.buildingNames[ty]) {
-                            world.addBuilding(h, ty, x, gy + h * 5, true, true, true);
+                            demoAddBuilding(world, h, ty, x, gy + h * 5, true, true, true);  // (on buildable ground only)
                             x += std::max(1, int(T.buildings[ty].artWidth) / 32) + 1;
                             break;
                         }
@@ -565,7 +576,12 @@ void Session::createWorld() {
     flickerClock_ = 0;
 }
 
+// The pause menu / end prompt buttons: the World is replaced at the start of the next update(), never in the middle
+// of a frame that still holds references to the old one (renderFrame's `world`, the multiplayer shroud view).
+void Session::requestRestart() { restartPending_ = true; }
+
 void Session::restart() {
+    restartPending_ = false;
     SDL_Log("Restarting %s", data_->start.map.c_str());
     createWorld();
     paused_ = false;
@@ -590,10 +606,16 @@ void Session::showPausePage(const std::string& name) {
         showPauseOptions();
         openLiveAdjust();
     }
-    else if (name == "pause-options" || name == "pause-options-end" || name == "pause-options-mid") {  // -end: scrolled to the bottom (the display rows), -mid: the middle (the gameplay rows' end)
+    else if (name.rfind("pause-options", 0) == 0) {
+        // pause-options[-general|-controls|-rules|-graphics]: that tab; -end: the Graphics tab scrolled to the bottom (the
+        // display rows), -mid: its middle.
         showPauseOptions();
+        if (name == "pause-options-controls") pauseOptionsTab_ = 1;
+        else if (name == "pause-options-rules") pauseOptionsTab_ = 2;
+        else if (name == "pause-options-graphics" || name == "pause-options-end" || name == "pause-options-mid") pauseOptionsTab_ = 3;
+        else pauseOptionsTab_ = 0;
         if (name == "pause-options-end") pauseOptionsScroll_ = 1e6f;
-        if (name == "pause-options-mid") pauseOptionsScroll_ = 560.0f;
+        if (name == "pause-options-mid") pauseOptionsScroll_ = 280.0f;
     }
     else if (name == "pause-briefing" || name == "pause-briefing-end") {  // -end: scrolled to the bottom
         if (hasBriefing()) openBriefing();
@@ -699,7 +721,7 @@ void Session::drawOriginalMenu(Ui& ui) {
         result_ = SessionResult::LoadGame;
         break;
     case InGameAction::Abort: result_ = SessionResult::QuitToMenu; break;
-    case InGameAction::Restart: restart(); break;
+    case InGameAction::Restart: requestRestart(); break;
     }
 }
 
@@ -725,6 +747,7 @@ void Session::toggleTacticalPause() {
 
 void Session::setPaused(bool p) {
     if (p && !paused_) { pauseOpened_ = true; pauseOptions_ = false; liveAdjust_ = false; pauseSlots_ = 0; pauseBriefing_ = false; }
+    if (!p) OptionClips::release();  // the options' hover clips
     paused_ = p;
     attackMoveArmed_ = false;
     leftDown_ = dragging_ = minimapDrag_ = false;
@@ -782,7 +805,7 @@ game::ScoreInput Session::scoreInput() const {
     return in;
 }
 
-bool Session::saveToSlot(int slot, std::string& error, const std::string& name) {
+bool Session::saveToSlot(int slot, std::string& error, const std::string& name, bool quiet) {
     game::SaveMeta m = saveMetaOf(data_->start, playerSide_);
     if (!name.empty()) m.name = name;
     m.savedAt = static_cast<std::int64_t>(std::time(nullptr));
@@ -792,9 +815,42 @@ bool Session::saveToSlot(int slot, std::string& error, const std::string& name) 
     m.gameTicks = world_->gameTicks();
     for (const LogLine& l : messageLog_) m.messages.push_back({l.text, l.until});
     if (!writeSaveSlot(slot, game::writeSaveFile(m, *world_), error)) return false;
-    mentatSpeech("GAMESAVED", true);  // FUN_00474e20
+    if (!quiet) mentatSpeech("GAMESAVED", true);  // FUN_00474e20 (autosaves are silent)
     SDL_Log("Saved %s (tick %u) to %s", m.name.c_str(), m.gameTicks, slotPath(slot).c_str());
     return true;
+}
+
+// Auto save (not original; GitHub #16): every Settings::autoSave minutes of game time (at the chosen game speed) into
+// the next of the three rotating autosave slots, and once when the mission is won ("<mission> - won"). Single player
+// only (not multiplayer, not a replay), never during the game-end sequence, only in a normal run (cfg_.autoSaves).
+// Uses the normal save writer (no format change); silent (no "game saved" speech), one log line.
+void Session::autoSaveTick() {
+    if (!cfg_.autoSaves || !world_ || world_->multiplayer() || replayPlayer_) return;
+    const game::GameEnd end = myEndState();
+    const std::uint32_t now = world_->gameTicks();
+    auto write = [&](const std::string& name) {
+        const int slot = nextAutoSaveSlot();
+        std::string err;
+        if (saveToSlot(slot, err, name, true)) SDL_Log("Auto save: slot %d%s%s", slot - kSaveSlots + 1, name.empty() ? "" : " - ", name.c_str());
+        else SDL_Log("Auto save failed: %s", err.c_str());
+    };
+    if (end == game::GameEnd::Won) {
+        if (!autoSavedWon_) {
+            autoSavedWon_ = true;
+            const game::SaveMeta m = saveMetaOf(data_->start, playerSide_);
+            write((m.name.empty() ? m.map : m.name) + " - " + render::tr("won"));
+        }
+        return;
+    }
+    // D2K_AUTOSAVE_EVERY=N (tests): an autosave every N game ticks, whatever the setting says.
+    static const int testEvery = [] { const char* e = std::getenv("D2K_AUTOSAVE_EVERY"); return e ? std::atoi(e) : 0; }();
+    if (end != game::GameEnd::None || (settings_.autoSave <= 0 && testEvery <= 0)) return;
+    if (lastAutoSaveTick_ == UINT32_MAX || now < lastAutoSaveTick_) lastAutoSaveTick_ = now;  // (start / load / restart)
+    const std::uint32_t every = testEvery > 0 ? std::uint32_t(testEvery)
+                                              : std::uint32_t(settings_.autoSave) * 60u * std::uint32_t(std::max(1, settings_.ticksPerSecond()));
+    if (now - lastAutoSaveTick_ < every) return;
+    lastAutoSaveTick_ = now;
+    write({});
 }
 
 void Session::applySave(const game::SaveMeta& meta, std::span<const std::uint8_t> worldSection) {
@@ -827,10 +883,24 @@ void Session::applySave(const game::SaveMeta& meta, std::span<const std::uint8_t
     SDL_Log("Loaded %s at tick %u (side %d)", meta.name.c_str(), world_->gameTicks(), playerSide_);
 }
 
+// Tilt with zoom (Settings::tiltWithZoom; docs/3d-mode.md): how far the zoom's tilt is from the default tilt, which the
+// manual tilt (camTilt_, default kDefaultTilt) is added to. 0 when off, in 2D or with a scripted / explicit tilt.
+float Session::tiltZoomDelta() const {
+    if (!settings_.tiltWithZoom || tiltAbsolute_ || !view3d()) return 0.0f;
+    return render3d::Camera3D::tiltForZoom(cam_.zoom / std::max(ppp_, 0.01f)) - render3d::Camera3D::kDefaultTilt;
+}
+
+// A manual tilt kept so that the shown tilt (with the zoom's) stays within the camera's range.
+float Session::clampManualTilt(float t) const {
+    const float d = tiltZoomDelta();
+    return std::clamp(t, render3d::Camera3D::kMinTilt - d, render3d::Camera3D::kMaxTilt - d);
+}
+
 void Session::previewCamera(float x, float y, float zoom, float tiltDeg, float yawDeg) {
     layout();
     if (!classicUi()) cam_.zoom = zoom;
     camTilt_ = render3d::radians(std::clamp(tiltDeg, 0.0f, 66.0f));
+    tiltAbsolute_ = true;
     camYaw_ = render3d::radians(yawDeg);
     cam_.x = x - viewW_ / (2 * cam_.zoom);
     cam_.y = y - viewH_ / (2 * cam_.zoom);
@@ -1009,7 +1079,7 @@ void Session::sync3d() {
     }
     // Quality (MSAA, anisotropy, HDR scene): the pipelines depend on it - a change rebuilds the 3D renderer.
     render3d::Renderer3D::Quality q;
-    q.msaa = settings_.msaa;
+    q.msaa = render3d::gpuForceMsaa1() ? 1 : settings_.msaa;  // (msaaAmdD3d12=off: AMD test build 4)
     q.aniso = settings_.aniso;
     q.hdr = hdrIfOn() != nullptr;
     if (r3d_ && !(r3d_->quality() == q)) {
@@ -2377,13 +2447,13 @@ bool Session::overUi(float x, float y) const {
 
 // Control groups (render/control_groups.hpp): single player Unit::groupId as the original; multiplayer this
 // player's own table - the UI never changes simulated World state outside the order stream.
-void Session::controlGroup(int grp, bool assign) {
+void Session::controlGroup(int grp, bool assign, bool add) {
     if (assign) {
         groups_.assign(*world_, playerSide_, grp);
         return;
     }
-    deselectAll();  // also another side's object being viewed
-    groups_.select(*world_, playerSide_, grp);
+    if (!add) deselectAll();  // also another side's object being viewed (add: Shift+N keeps the selection)
+    groups_.select(*world_, playerSide_, grp, add);
 }
 
 // Original UI input (HandleBattlefieldClick 0x4433a0): clicks outside the battlefield go to the
@@ -2644,11 +2714,19 @@ void Session::handleEvent(const SDL_Event& ev) {
         }
         {
             auto& me = world.sides()[side];
-            if (e.key.key >= SDLK_0 && e.key.key <= SDLK_9) {
-                // Control groups (UI-side): Ctrl+N assigns, N selects; 0 is group 10.
-                const int grp = e.key.key == SDLK_0 ? 10 : int(e.key.key - SDLK_1) + 1;
-                const bool assign = (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
-                controlGroup(grp, assign);
+            // Control group keys: the digit, or with Shift its key position (Shift+1 types '!' on many layouts).
+            const SDL_Keymod gmod = SDL_GetModState();
+            int grpKey = -1;
+            if (e.key.key >= SDLK_0 && e.key.key <= SDLK_9) grpKey = e.key.key == SDLK_0 ? 10 : int(e.key.key - SDLK_1) + 1;
+            else if ((gmod & SDL_KMOD_SHIFT) && e.key.scancode >= SDL_SCANCODE_1 && e.key.scancode <= SDL_SCANCODE_0)
+                grpKey = e.key.scancode == SDL_SCANCODE_0 ? 10 : int(e.key.scancode - SDL_SCANCODE_1) + 1;
+            if (grpKey > 0) {
+                // Control groups (UI-side): Ctrl+N assigns, N selects; 0 is group 10. Not original: with Modern controls
+                // Shift+N adds group N to the selection (GitHub #21, C&C style; Options -> Controls).
+                const int grp = grpKey;
+                const bool assign = (gmod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+                const bool add = !assign && (gmod & SDL_KMOD_SHIFT) && !originalControls() && settings_.shiftAddsGroup;
+                controlGroup(grp, assign, add);
                 // Smooth camera (not original): the same group key twice within 0.4 s centres the
                 // view on the group (a glide when near).
                 const Uint64 nowNs = SDL_GetTicksNS();
@@ -2866,6 +2944,16 @@ void Session::handleEvent(const SDL_Event& ev) {
             minimapDrag_ = false;
             const bool plainClick = !(std::abs(e.button.x - leftX_) >= 4 && std::abs(e.button.y - leftY_) >= 4);
             if (leftDown_ && !(plainClick && beyondMap(e.button.x, e.button.y))) {  // (a click beyond the map does nothing)
+                // Modern controls (not original; PR #42 by morfidon): double-click an own unit = every own unit of its type
+                // on screen; Shift + double-click = every one on the map, added to the selection (Ctrl / Alt / Cmd: the
+                // click's own meaning).
+                const SDL_Keymod dblMods = SDL_GetModState();
+                if (!originalControls() && plainClick && ev.button.clicks == 2 && !attackMoveActive() &&
+                    !(dblMods & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+                    selectVisibleUnitsOfTypeAt(ev.button.x, ev.button.y, (dblMods & SDL_KMOD_SHIFT) != 0)) {
+                    leftDown_ = false;
+                    break;
+                }
                 refreshBoxAnchor();
                 const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
                 if (originalControls()) {
@@ -2937,7 +3025,7 @@ void Session::handleEvent(const SDL_Event& ev) {
         }
         if (middleDrag_ && view3d()) {  // 3D: middle drag turns (x) and tilts (y) the camera
             camYaw_ += e.motion.xrel * 0.006f;
-            camTilt_ = std::clamp(camTilt_ - e.motion.yrel * 0.005f, render3d::Camera3D::kMinTilt, render3d::Camera3D::kMaxTilt);
+            camTilt_ = clampManualTilt(camTilt_ - e.motion.yrel * 0.005f);
         }
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
@@ -2950,7 +3038,7 @@ void Session::handleEvent(const SDL_Event& ev) {
         if (sidebarLive(mx, my)) { sidebar_->scroll(mx, my, e.wheel.y); break; }
         if (overUi(mx, my)) break;
         if (view3d() && (SDL_GetModState() & SDL_KMOD_CTRL)) {  // 3D: Ctrl+wheel tilts
-            camTilt_ = std::clamp(camTilt_ - e.wheel.y * 0.06f, render3d::Camera3D::kMinTilt, render3d::Camera3D::kMaxTilt);
+            camTilt_ = clampManualTilt(camTilt_ - e.wheel.y * 0.06f);
             break;
         }
         if (trackpadWheel(e.wheel)) {
@@ -3280,17 +3368,25 @@ bool Session::touchTapNothing(float x, float y) {
     return true;
 }
 
-bool Session::touchSelectType(float x, float y) {
+bool Session::selectVisibleUnitsOfTypeAt(float x, float y, bool wholeMap) {
     if (myEndState() != game::GameEnd::None || cursorMode_ != 0 || touchPlacing()) return false;
     if (!toBattlefield(x, y)) return false;
-    float fx = 0, fy = 0;
-    screenToWorld(x, y, fx, fy);
-    int us = -1, ui = -1;
-    const game::Unit* hit = world_->unitAt(int(fx), int(fy), us, ui);
-    if (!hit || us != playerSide_ || (hit->flags & game::unit_flags::kExcluded)) return false;
-    const int type = hit->type;
-    deselectAll();
+    // The unit is picked exactly as a single click picks it (selectInRect: the drawn position, a 12 px margin, the
+    // bigger infantry, 3D picking); an exact unitAt() test missed most double-clicks (owner 2026-12-05).
     auto& me = world_->sides()[playerSide_];
+    std::vector<int> before;
+    if (wholeMap)
+        for (int i = me.firstUnit; i != -1; i = me.nextObject(i))
+            if (me.units[i].selected) before.push_back(i);
+    selectInRect(x, y, x, y, false);
+    int ui = -1;
+    for (int i = me.firstUnit; i != -1 && ui < 0; i = me.nextObject(i))
+        if (me.units[i].alive && me.units[i].selected) ui = i;
+    if (ui < 0 || (me.units[ui].flags & game::unit_flags::kExcluded)) return false;  // (the click selected nothing / a building)
+    const int type = me.units[ui].type;
+    if (wholeMap)  // Shift + double-click: added to the selection
+        for (int i : before) me.units[i].selected = true;
+    const DrawnScope drawn(*this);
     const float x0 = cam_.x, y0 = cam_.y, x1 = cam_.x + viewW_ / cam_.zoom, y1 = cam_.y + viewH_ / cam_.zoom;
     for (int i = me.firstUnit; i != -1; i = me.nextObject(i)) {
         game::Unit& u = me.units[i];
@@ -3301,7 +3397,7 @@ bool Session::touchSelectType(float x, float y) {
             const float px = float(game::fixToPixel(u.posX)), py = float(game::fixToPixel(u.posY));
             on = px >= x0 && px < x1 && py >= y0 && py < y1;
         }
-        if (on || i == ui) u.selected = true;
+        if (on || wholeMap || i == ui) u.selected = true;
     }
     unitResponse(false);
     return true;
@@ -3662,7 +3758,7 @@ void Session::applyCameraMove(double dt) {
     const float t = float(std::clamp((cameraMoveT_ - mv.wait) / mv.secs, 0.0, 1.0)), u = t * t * (3 - 2 * t);
     auto lerp = [u](float a, float b) { return a + (b - a) * u; };
     if (mv.yaw) camYaw_ = render3d::radians(lerp(mv.yaw0, mv.yaw1));
-    if (mv.tilt) camTilt_ = render3d::radians(std::clamp(lerp(mv.tilt0, mv.tilt1), 0.0f, 66.0f));
+    if (mv.tilt) { camTilt_ = render3d::radians(std::clamp(lerp(mv.tilt0, mv.tilt1), 0.0f, 66.0f)); tiltAbsolute_ = true; }
     const float cx = cam_.x + viewW_ / (2 * cam_.zoom), cy = cam_.y + viewH_ / (2 * cam_.zoom);
     if (mv.zoom && !classicUi()) cam_.zoom = lerp(mv.zoom0, mv.zoom1) * ppp_;
     const float nx = mv.at ? lerp(mv.x0, mv.x1) * 32.0f : cx, ny = mv.at ? lerp(mv.y0, mv.y1) * 32.0f : cy;
@@ -3673,9 +3769,9 @@ void Session::applyCameraMove(double dt) {
 // D2K_DEMO_CLICKS (recordings, debug): scripted mouse clicks through handleEvent, e.g.
 // "0.5:L:400:300;1.2:R:900:120:ctrl" = seconds since the game started : L / R : output-pixel
 // position : optional ctrl / alt / shift / amove (amove: the attack-move key, as if A was
-// pressed just before). Each is a press and a release at the same point.
+// pressed just before) / dbl (the second click of a double-click: SDL's clicks = 2). Each is a press and a release at the same point.
 void Session::applyDemoClicks(double dt) {
-    struct Click { double t; int button; float x, y; SDL_Keymod mod; bool attackMove; };
+    struct Click { double t; int button; float x, y; SDL_Keymod mod; bool attackMove; Uint8 clicks; };
     static std::vector<Click> clicks = [] {
         std::vector<Click> v;
         const char* e = std::getenv("D2K_DEMO_CLICKS");
@@ -3694,7 +3790,8 @@ void Session::applyDemoClicks(double dt) {
             if (ms.find("ctrl") != std::string::npos) m |= SDL_KMOD_LCTRL;
             if (ms.find("alt") != std::string::npos) m |= SDL_KMOD_LALT;
             if (ms.find("shift") != std::string::npos) m |= SDL_KMOD_LSHIFT;
-            v.push_back({t, b == 'R' ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT, x, y, m, ms.find("amove") != std::string::npos});
+            v.push_back({t, b == 'R' ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT, x, y, m, ms.find("amove") != std::string::npos,
+                         Uint8(ms.find("dbl") != std::string::npos ? 2 : 1)});
         }
         SDL_Log("D2K_DEMO_CLICKS: %d clicks", int(v.size()));
         return v;
@@ -3716,6 +3813,7 @@ void Session::applyDemoClicks(double dt) {
         ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         ev.button.button = Uint8(c.button);
         ev.button.down = true;
+        ev.button.clicks = c.clicks;
         ev.button.x = c.x;
         ev.button.y = c.y;
         handleEvent(ev);
@@ -3727,6 +3825,14 @@ void Session::applyDemoClicks(double dt) {
 }
 
 void Session::update() {
+    if (restartPending_) {  // requestRestart(): between frames
+        restart();
+        // D2K_TEST_RESTART: the pointer over the battlefield right away, before any frame is drawn with the new
+        // World (the 3D picking once read the freed one here: Renderer3D::forgetWorld).
+        if (std::getenv("D2K_TEST_RESTART"))
+            for (int i = 1; i < 8; ++i)
+                for (int j = 1; j < 8; ++j) cursorAt(float(viewW_) * float(i) / 8.0f, float(viewH_) * float(j) / 8.0f);
+    }
     updateStartNs_ = SDL_GetTicksNS();
     syncGraphics();
     layout();
@@ -3783,8 +3889,7 @@ void Session::update() {
         const float turn = (held(KeyAction::TurnRight) ? 1.6f : 0.0f) - (held(KeyAction::TurnLeft) ? 1.6f : 0.0f);
         const float tilt = (held(KeyAction::TiltDown) ? 0.8f : 0.0f) - (held(KeyAction::TiltUp) ? 0.8f : 0.0f);
         camYaw_ += smoothCam() ? camSmooth_.turn(turn, fdt) : turn * fdt;
-        camTilt_ = std::clamp(camTilt_ + (smoothCam() ? camSmooth_.tilt(tilt, fdt) : tilt * fdt), render3d::Camera3D::kMinTilt,
-                              render3d::Camera3D::kMaxTilt);
+        camTilt_ = clampManualTilt(camTilt_ + (smoothCam() ? camSmooth_.tilt(tilt, fdt) : tilt * fdt));
         r3d_->constrainPose(camYaw_, camTilt_);  // sprites: north up, modest tilt (docs/3d-mode.md)
     }
     if (view3d()) {
@@ -3917,6 +4022,7 @@ void Session::stepSimulation(double dt) {
                     }
                 }
                 world.tick();
+                autoSaveTick();  // (single player only)
             }
         }
         if (world.gameTicks() % 10 == 0) {
@@ -4051,7 +4157,9 @@ bool Session::prepareLighting(const game::World& w, bool threeD, const float vie
         const bool models = threeD && models3d_ && models3d_->active();
         for (int ty = 0; ty < int(T.bin.buildingCount) && ty < formats::kMaxBuildingTypes; ++ty) {
             if (models && models3d_->hasBuildingModel(ty)) {
-                redesignedTypes_[std::size_t(ty)] = 2;  // 2 = a 3D model (its build-up band lights the ground at night)
+                // 2 = a 3D model (its build-up band lights the ground at night); 3 = a PS1 disc model: no glow, no lamps
+                // (the PS1 has none; the pack's glow rules are for the pack's own models)
+                redesignedTypes_[std::size_t(ty)] = models3d_->source() == render3d::ModelRenderer::Source::Ps1 ? 3 : 2;
                 continue;
             }
             const int art = T.bin.buildings[ty].buildingArt;
@@ -4102,6 +4210,17 @@ void Session::renderFrame(Ui& ui) {
     syncGraphics();
     if (modelsJob_.valid()) syncModels();  // setAsyncModels: swap the models in once they are read
     layout();
+    // D2K_TEST_RESTART=N[,M...] (check): at render frame N the pause menu opens, 10 frames later it "restarts" the mission, from inside
+    // drawPauseMenu like the real buttons (Enhanced "Restart mission", Original REALLY_RESTART).
+    if (static const char* tr = std::getenv("D2K_TEST_RESTART"); tr) {
+        for (const char* p = tr; p && *p;) {
+            const std::uint64_t at = std::strtoull(p, nullptr, 10);
+            if (at == artPrefetchFrame_) setPaused(true);  // the pause menu is drawn for a while first
+            if (at + 10 == artPrefetchFrame_) { paused_ = true; testRestart_ = true; }
+            p = std::strchr(p, ',');
+            if (p) ++p;
+        }
+    }
     game::World& world = *world_;
     const GameData& g = *data_;
     // Multiplayer: the renderers read Cell::shroud - show the local viewer's plane for this frame
@@ -4313,8 +4432,9 @@ void Session::renderFrame(Ui& ui) {
             models3d_->setDropIn(settings_.buildingPlacement == Settings::BuildingPlacement::DropIn);
             models3d_->setAssemble(settings_.buildingPlacement == Settings::BuildingPlacement::Assemble);
         }
+        const float shownTilt = camTilt_ + tiltZoomDelta();  // Tilt with zoom: the zoom's curve, the manual tilt on top
         const render3d::CameraPose pose{cam_.x + viewW / (2 * cam_.zoom), cam_.y + viewH / (2 * cam_.zoom), cam_.zoom, camYaw_,
-                                        camTilt_};
+                                        std::clamp(shownTilt, render3d::Camera3D::kMinTilt, render3d::Camera3D::kMaxTilt)};
         {  // time of day / lighting: the ground rectangle the 3D view sees (about twice the 2D one)
             float view[4] = {pose.cx - viewW / cam_.zoom, pose.cy - viewH / cam_.zoom, pose.cx + viewW / cam_.zoom,
                              pose.cy + viewH / cam_.zoom};
@@ -4362,7 +4482,7 @@ void Session::renderFrame(Ui& ui) {
             mapRenderer_->setEffectClock(double(world.gameTicks()) + tickAccumulator_);
             fx->setDetail(effectDetail());
             fx->setIntensity(static_cast<render::FxIntensity>(settings_.effectsIntensity));  // (same order: Clean, Balanced, Cinematic)
-            fx->setCardTilt(camTilt_);  // effects on building art stand on the cards (render3d)
+            fx->setCardTilt(pose.tilt);  // effects on building art stand on the cards (render3d)
             fx->setAnchors(view3d());   // ... or leave the models' anchors (refinery flues)
             fx->setVehicleAnimation(vm != nullptr);
             fx->recordEvents(settings_.reimagined);  // the cinematic particles (render3d/cinematic_fx.*)
@@ -4696,6 +4816,17 @@ void Session::renderFrame(Ui& ui) {
             sidebar_->drawTooltip(mouseX_, mouseY_, world, playerSide_, float(outW_), float(outH_));
         } else if (auto tip = command_->tooltipAt(mouseX_, mouseY_, world, playerSide_); !tip.empty()) {
             skin_->tooltip(tip, mouseX_, mouseY_, float(outW_), float(outH_));
+        } else if (!touchInput_ && !leftDown_ && !dragging_ && !middleDrag_ && !touchPlacing() && cursorMode_ == 0 &&
+                   mouseX_ >= 0 && mouseY_ >= 0 && mouseY_ < viewH_ && !overUi(mouseX_, mouseY_)) {
+            float wx, wy;
+            screenToWorld(mouseX_, mouseY_, wx, wy);
+            const int tx = int(std::floor(wx / 32)), ty = int(std::floor(wy / 32));
+            int side, index;
+            if (world.inBounds(tx, ty) && (!mapRenderer_->showShroud || (world.shroudOf(world.viewSide(), tx, ty) & 0xF) != 1)) {
+                if (const auto* b = world.buildingAt(tx, ty, side, index))
+                    skin_->tooltip({{sidebar_->buildingName(world, b->type), render::UiSkin::kGold}}, mouseX_, mouseY_,
+                                   float(viewW_), float(viewH_));
+            }
         }
     }
 
@@ -4784,7 +4915,7 @@ void Session::drawEndPrompt(Ui& ui) {
             pages_->openReplayPrompt();
         }
         const InGameAction a = pages_->frame();
-        if (a.kind == InGameAction::Restart) restart();
+        if (a.kind == InGameAction::Restart) requestRestart();
         else if (a.kind == InGameAction::Abort || a.kind == InGameAction::Resume) result_ = SessionResult::QuitToMenu;
         return;
     }
@@ -4830,6 +4961,11 @@ void Session::drawPauseMenu(Ui& ui) {
     // Our own pages (Enhanced pause menu / options / slots, the cheat menu in any mode) use the
     // TrueType UI font; Graphics: Original draws the original .uil pages with the bitmap font.
     Ui::ModernScope modern(ui, !classicUi() || net_ || (cheatsOpen_ && cheatMenu_));
+    if (testRestart_) {  // D2K_TEST_RESTART: the button's request (update() restarts, then probes the picking)
+        testRestart_ = false;
+        requestRestart();
+        return;
+    }
     if (cheatsOpen_ && cheatMenu_) { drawCheats(ui); return; }
     if (classicUi() && !net_) { drawOriginalMenu(ui); return; }
     if (pauseOpened_) {
@@ -4879,7 +5015,7 @@ void Session::drawPauseMenu(Ui& ui) {
     const bool canSave = myEndState() == game::GameEnd::None && !savesDir().empty();
     if (ui.button(row(2 + o), render::tr("Save game"), ButtonStyle::Normal, canSave)) { openSlots(true); ui.resetFocus(0); }
     if (ui.button(row(3 + o), render::tr("Load game"))) { openSlots(false); ui.resetFocus(0); }
-    if (ui.button(row(4 + o), render::tr("Restart mission"))) restart();
+    if (ui.button(row(4 + o), render::tr("Restart mission"))) requestRestart();
     if (ui.button(row(5 + o), render::tr("Quit to main menu"))) result_ = SessionResult::QuitToMenu;
     if (ui.button(row(6 + o), render::tr("Quit game"))) result_ = SessionResult::QuitApp;
     if (ruleCheats() &&
@@ -4890,7 +5026,7 @@ void Session::drawPauseMenu(Ui& ui) {
 void Session::openSlots(bool saving) {
     pauseSlots_ = saving ? 1 : 2;
     pauseOptions_ = false;
-    slots_ = listSaveSlots();
+    slots_ = listSaveSlots(!saving);  // loading: the autosaves too (never written by hand)
     slotStatus_.clear();
     slotScroll_ = 0;
     // Saving: the first empty slot (else the oldest); loading: the newest save.
@@ -5019,29 +5155,51 @@ void Session::drawPauseBriefing(Ui& ui) {
 void Session::drawPauseOptions(Ui& ui) {
     const float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
-    const float w = std::min(880 * s, outW_ - 20.0f), rh = 34 * s, gap = 6 * s, bh = 40 * s;
-    constexpr int kRows = kInGameOptionRows + 3;  // no Graphics row in game; + the volumes, skirmish music
+    const float w = std::min(880 * s, outW_ - 20.0f), rh = 34 * s, gap = 6 * s, bh = 40 * s, tabH = 34 * s, tabGap = 10 * s;
+    constexpr int kRows = kInGameOptionRows;  // the tallest tab (Graphics) sets the panel's height for all of them
     const float rowsH = kRows * (rh + gap) - gap + 8 * s;
-    const float chrome = 80 * s + 16 * s + bh + 24 * s;  // title, gap, Back, bottom margin
+    const float chrome = 80 * s + tabH + tabGap + 16 * s + bh + 24 * s;  // title, tabs, gap, Back, bottom margin
     const float h = std::min(chrome + rowsH, outH_ - 20.0f);
     const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
     ui.panel(box);
     const float ts = ui.textScale + 1;
     ui.text(render::tr("Options"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
-    const SDL_FRect view{box.x + 14 * s, box.y + 76 * s, w - 34 * s, h - chrome + 4 * s};
-    const float y = ui.beginScroll(view, pauseOptionsScroll_, rowsH, std::max(4.0f, 5 * s)) + 4 * s;
-    auto row = [&](int i) { return SDL_FRect{box.x + 20 * s, y + i * (rh + gap), w - 46 * s, rh}; };
-    const int n = inGameOptionRows(ui, settings_, row);
-    ui.slider(row(n), render::tr("Music volume"), settings_.musicVolume);
-    ui.slider(row(n + 1), render::tr("Sound volume"), settings_.soundVolume);
+    // The tabs (the same set as the main menu's Options): General | Controls | Game rules | Graphics.
     {
+        const float tw = (w - 46 * s - 3 * 6 * s) / kOptionsTabCount;
+        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) { return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + 70 * s, tw, tabH}; });
+        if (t >= 0 && t != pauseOptionsTab_) {
+            pauseOptionsTab_ = t;
+            pauseOptionsScroll_ = 0;
+            ui.resetFocus(t);
+        }
+    }
+    const int tab = std::clamp(pauseOptionsTab_, 0, kOptionsTabCount - 1);
+    const SDL_FRect view{box.x + 14 * s, box.y + 76 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
+    // The scroll range is this tab's own rows (not the tallest tab's): no scroll bar when they fit.
+    const int tabRows = tab == static_cast<int>(OptionsTab::General) ? kGeneralGameRows + 3
+                        : tab == static_cast<int>(OptionsTab::Controls) ? kControlsOptionRows
+                        : tab == static_cast<int>(OptionsTab::Rules) ? kRulesOptionRows : kRows;
+    const float tabContentH = tabRows * (rh + gap) - gap + 8 * s;
+    const float y = ui.beginScroll(view, pauseOptionsScroll_, tabContentH, std::max(4.0f, 5 * s)) + 4 * s;
+    auto row = [&](int i) { return SDL_FRect{box.x + 20 * s, y + i * (rh + gap), w - 46 * s, rh}; };
+    if (tab == static_cast<int>(OptionsTab::General)) {
+        const int n = generalGameRows(ui, settings_, row);
+        ui.slider(row(n), render::tr("Music volume"), settings_.musicVolume);
+        ui.slider(row(n + 1), render::tr("Sound volume"), settings_.soundVolume);
         int shuffle = settings_.musicShuffle ? 1 : 0;
         if (ui.choice(row(n + 2), render::tr("Skirmish music"), shuffle, {render::tr("Original (one track)"), render::tr("Shuffle")}))
             settings_.musicShuffle = shuffle == 1;
+    } else if (tab == static_cast<int>(OptionsTab::Controls)) {
+        controlsOptionRows(ui, settings_, row);
+    } else if (tab == static_cast<int>(OptionsTab::Rules)) {
+        rulesOptionRows(ui, settings_, row);
+    } else {
+        inGameGraphicsRows(ui, settings_, row);
     }
     ui.endScroll();
-    // Enhanced / 3D: "Adjust on the battlefield" (the live adjust mode) beside Back.
-    const bool adjust = settings_.enhanced();
+    // Enhanced / 3D, Graphics tab: "Adjust on the battlefield" (the live adjust mode) beside Back.
+    const bool adjust = settings_.enhanced() && tab == static_cast<int>(OptionsTab::Graphics);
     const float adjW = adjust ? std::min(w - 48 * s - 200 * s - 10 * s,
                                          std::max(200 * s, ui.textWidth(render::tr("Adjust on the battlefield"), ui.textScale) + 28 * s))
                               : 0.0f;
@@ -5053,6 +5211,7 @@ void Session::drawPauseOptions(Ui& ui) {
     }
     if (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack()) {
         pauseOptions_ = false;
+        OptionClips::release();
         ui.resetFocus(1);
     }
 }

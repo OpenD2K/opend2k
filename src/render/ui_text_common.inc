@@ -24,3 +24,10 @@
 {"Atreides", "Atréides", "Atreides", "Atreides", "Атрейдесы"},
 {"Harkonnen", "Harkonnen", "Harkonnen", "Harkonnen", "Харконнены"},
 {"Ordos", "Ordos", "Ordos", "Ordos", "Ордосы"},
+
+{"The graphics driver stopped responding (GPU device lost: %s), so OpenD2K has to close.", nullptr, nullptr, nullptr, "Видеодрайвер перестал отвечать (потеряно графическое устройство: %s). OpenD2K будет закрыт."},
+{"Graphics was set to Enhanced for the next start. Graphics: 3D can be turned on again in Options > Graphics.", nullptr, nullptr, nullptr, "При следующем запуске включится улучшенная графика. Режим 3D можно снова выбрать в меню «Настройки > Графика»."},
+{"Please report it with opend2k.log (Options > Open data folder).", nullptr, nullptr, nullptr, "Сообщите об ошибке и приложите opend2k.log («Настройки > Открыть папку данных»)."},
+{"%s stopped: %s", nullptr, nullptr, nullptr, "%s: остановлено. %s"},
+{"Multiplayer (LAN / IP)", nullptr, nullptr, nullptr, "Сетевая игра (LAN / IP)"},
+{"Loading", nullptr, nullptr, nullptr, "Загрузка"},

@@ -152,6 +152,16 @@ fragment float4 fx_fs(FxOut in [[stage_in]], constant FxFU& u [[buffer(0)]], tex
             k = exp(-q.y * q.y * 6.0) * along * along * smoothstep(1.0, 0.85, q.x);
         } else {
             const float r = sqrt(r2);
+            if (in.aux.w < -0.5) {
+                // glint (rays < 0: a gem catching the light): a tight white-hot core, a faint halo, -rays thin
+                // straight rays (no muzzle tongue)
+                const float ang = atan2(q.y, q.x);
+                const float ray = pow(abs(cos(ang * -in.aux.w * 0.5)), 80.0) * exp(-r * 2.6) * saturate(1.0 - r);
+                const float core = exp(-r2 * 70.0);
+                k = core * 1.6 + exp(-r2 * 9.0) * 0.18 * saturate(1.0 - r2) + ray * 1.1;
+                const float a = in.albedo.a * (1.0 - f);
+                return float4((in.emit.rgb * k + dot(in.emit.rgb, float3(0.333)) * core * 1.2) * a, 0.0);
+            }
             k = exp(-r2 * 5.0) * 0.7 + exp(-r2 * 24.0);
             if (in.aux.w > 0.5) {
                 const float ang = atan2(q.y, q.x);

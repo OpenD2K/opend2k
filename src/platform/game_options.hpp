@@ -12,22 +12,42 @@ namespace d2k::platform {
 class Ui;
 struct Settings;
 
-// Main menu Options: the gameplay rows only - game speed, scroll speed, mouse controls, smooth
-// motion | frame-time overlay, production queue, cheats | factory rally points, order limit,
-// unit limit, unit movement, tactical pause, minimap without radar. The graphics
-// values live on the Graphics page (graphicsPresetTabs / graphicsOptionList below).
-// row(i) gives the i-th row rect. Returns the number of rows used (kGameplayOptionRows).
-int gameplayOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kGameplayOptionRows = 14;
+// Options (main menu and in game) are tabs: General | Controls | Game rules | Graphics. The first three are
+// row lists shared by both places (row(i) gives the i-th row rect; each returns the number of rows used):
+//   General  (generalGameRows): game speed, announcer | frame time, auto save. The page adds what only it has: the main menu
+//            language, cutscenes, volumes, art pack / updates, folders; the pause menu the volumes.
+//   Controls (controlsOptionRows): mouse controls | attack-move, scroll speed, scroll wheel / trackpad, tactical pause |
+//            drag keeps selection, smooth unit motion | smooth camera, production queue | factory rally points,
+//            upgrade reminder | cursor size, minimap without radar, Shift + group key adds (Modern controls).
+//   Game rules (rulesOptionRows, what a new game uses): unit movement, unit limit, order limit, starport retries,
+//            build on the top row, cheats.
+//   Graphics: the Graphics page (presets / Custom) in the main menu; in game inGameGraphicsRows below.
+enum class OptionsTab { General, Controls, Rules, Graphics };
+constexpr int kOptionsTabCount = 4;
+int generalGameRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
+constexpr int kGeneralGameRows = 3;
+int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
+constexpr int kControlsOptionRows = 9;
+int rulesOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
+constexpr int kRulesOptionRows = 7;
+// The tab names (untranslated), in OptionsTab order.
+inline const char* optionsTabName(int tab) {
+    static const char* const kNames[kOptionsTabCount] = {"General", "Controls", "Game rules", "Graphics"};
+    return kNames[tab < 0 ? 0 : tab >= kOptionsTabCount ? kOptionsTabCount - 1 : tab];
+}
+// The tab strip of the Enhanced options pages: `rect(i)` gives tab i's rect; returns the tab tapped (-1: none).
+// `current` is drawn pressed (bold, Primary). Also used by the Graphics page (Graphics is its tab).
+int optionsTabStrip(Ui& ui, int current, const std::function<SDL_FRect(int)>& rect);
 
-// The in-game options of the pause menu (unchanged by the graphics presets page): resolution
-// (Original) / UI scale (Enhanced, 3D), game speed, scroll speed, controls, smooth motion | frame
-// time, production queue, cheats | render resolution, the Enhanced art | effects, health bars |
-// shroud, factory rally points (| 3D sun shadows), order limit, unit limit, tactical pause, minimap without radar and (Enhanced / 3D only) the panel
-// transparency | terrain, time of day | lighting, the classic view key and the touch layout | phone UI size. No graphics-mode row: the mode is chosen in
+// The Graphics tab of the in-game options (pause menu; unchanged by the graphics presets page): resolution (Original) /
+// UI scale (Enhanced, 3D), render resolution | shroud look (3D: sun shadows), the Enhanced art | effects, health
+// bars | shroud and (Enhanced / 3D only) the panel transparency | terrain, time of day | lighting, the classic view
+// key, the touch layout | phone UI size, ... the display adjustments. No graphics-mode row: the mode is chosen in
 // the main menu only. A change to a preset value marks the graphics preset Custom.
-int inGameOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kInGameOptionRows = 34;  // the most rows (announcer, infantry size, scroll wheel / trackpad, 3D: shroud look | storm lightning (2D: storm lightning on its own row), Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, sand drift / wildlife, Brightness, Contrast, Gamma, Saturation, Reset)
+int inGameGraphicsRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
+constexpr int kInGameGraphicsRows = 22;  // the most rows (3D: shroud look | storm lightning (2D: storm lightning on its own row), Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, sand drift / wildlife, infantry size, Brightness, Contrast, Gamma, Saturation, Reset)
+// The most rows of any in-game tab (the pause menu keeps one panel height for all of them).
+constexpr int kInGameOptionRows = kInGameGraphicsRows;
 
 // The Graphics page's Custom tab (main menu): every graphics value grouped under headers - Mode,
 // Terrain, Art, Effects, Lighting, Quality, Shroud, Interface, 3D, Display, Classic view. `rect(y, h)` maps a

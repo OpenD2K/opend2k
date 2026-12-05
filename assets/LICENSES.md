@@ -10,6 +10,7 @@ original game is stored here or derived from one - with one owner-approved excep
 | `icon/` | the app icon (SVG sources + PNGs; also `cmake/windows/opend2k.ico`, the Android launcher mipmaps, `src/platform/app_icon_png.inc`) | OpenD2K: drawn as SVG by `tools/make_icons.py`; the letters are outlines of the Play Bold font (`third_party/fonts/play`, SIL OFL 1.1) | GPL-3.0-or-later, like the code (`LICENSE`) |
 | `terrain/rocks/*.glb` | rock meshes for the designed 3D terrain | Poly Haven scans, decimated by `tools/fetch_terrain_assets.py` | CC0 1.0 (`terrain/LICENSES.md`) |
 | `previews/` | the pre-rendered Graphics / welcome page previews (PNGs + `index.json`; `d2k --render-previews`, `tools/release/render_previews.sh`) | OpenD2K: screenshots of the game's preview scene | see "Preview images" below |
+| `option-clips/` | the looping clips of the option descriptions (JPEG sprite sheets + one-line sidecars; `tools/release/render_option_clips.py`, docs/option-clips.md) | OpenD2K: frames recorded from the game's demo scenes | as the previews: see "Preview images" below (watermarked frames show the original art) |
 | `lang/ru/` | OpenD2K's own Russian text (`text_ru.tsv`: text keys + Russian values; `glossary.tsv`: the term list), shipped in the ru-ai voices download (docs/languages.md "OpenD2K Russian text") | OpenD2K: Russian translations of the short interface strings, written from the English game text (no English text stored), and our own short briefings; checked against the Fargus translation with `tools/ru_overlap_check.py` | CC BY-SA 4.0; unofficial fan work. Whether it goes into the public repository (`assets/**` is on the export allow-list) is an owner decision before the release |
 | `terrain/materials/`, `terrain/rocks/*.jpg` | ground textures (not in git; fetched by `tools/fetch_terrain_assets.py`, included in the release packages) | ambientCG, Poly Haven | CC0 1.0 (`terrain/LICENSES.md`) |
 
@@ -26,7 +27,8 @@ licence of that art (the art pack: CC BY-NC-SA 4.0 from 0.0.4, see `LICENSE-ART.
 show the original 1998 art** (Graphics: Original, the original / upscaled sprites, the original tiles terrain, the
 PS1 models) carry a small watermark and are listed with `"watermark": true` in `previews/index.json`: they are
 screenshots of *Dune 2000* © Westwood Studios / Electronic Arts, shown for comparison; they are **not** covered by
-OpenD2K's licences.
+OpenD2K's licences. The option clips (`option-clips/`, owner decision 2026-12-05) follow the same rule: frames that show
+the original art carry the same watermark.
 
 The larger redesigned art pack (`OpenD2K-redesign-pack`, rendered sprites + models) is a separate download;
 licensed under CC BY-NC-SA 4.0 from 0.0.4 (CC BY-SA 4.0 for 0.0.1-0.0.3), stated in the pack's own README / LICENSE.md.
