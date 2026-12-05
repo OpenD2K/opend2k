@@ -25,7 +25,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
-#include <queue>
 
 namespace d2k::game {
 
@@ -348,10 +347,14 @@ bool World::modernPlan(Unit& u) {
         return 10 * std::max(dx, dy) + 4 * std::min(dx, dy);
     };
     // Min-heap on (f, h, cell): unique keys, so the order never depends on the heap's internals.
-    std::priority_queue<std::uint64_t, std::vector<std::uint64_t>, std::greater<std::uint64_t>> open;
+    // A fallback search discards the outer frontier and returns its result directly.
+    auto& open = astarOpen_;
+    open.clear();
+    constexpr std::greater<std::uint64_t> byLowestKey{};
     auto push = [&](int c, int g) {
         const int h = heur(c);
-        open.push((std::uint64_t(std::uint32_t(g + h)) << 40) | (std::uint64_t(std::uint32_t(h)) << 16) | std::uint64_t(c));
+        open.push_back((std::uint64_t(std::uint32_t(g + h)) << 40) | (std::uint64_t(std::uint32_t(h)) << 16) | std::uint64_t(c));
+        std::push_heap(open.begin(), open.end(), byLowestKey);
     };
     astarSeen_[std::size_t(start)] = astarStamp_;
     astarG_[std::size_t(start)] = 0;
@@ -361,8 +364,9 @@ bool World::modernPlan(Unit& u) {
     static constexpr int kDx[8] = {0, 1, 0, -1, 1, 1, -1, -1};
     static constexpr int kDy[8] = {-1, 0, 1, 0, -1, 1, 1, -1};
     while (!open.empty()) {
-        const std::uint64_t key = open.top();
-        open.pop();
+        std::pop_heap(open.begin(), open.end(), byLowestKey);
+        const std::uint64_t key = open.back();
+        open.pop_back();
         const int cc = static_cast<int>(key & 0xFFFF);
         const int f = static_cast<int>(key >> 40);
         const int g = astarG_[std::size_t(cc)];
@@ -418,7 +422,8 @@ bool World::modernPlan(Unit& u) {
     m.goalY = centreOf(u.targetY);
     if (end == start) return false;
     // The cell path, start excluded.
-    std::vector<int> path;
+    auto& path = astarPath_;
+    path.clear();
     for (int c = end; c != start && c >= 0; c = astarFrom_[std::size_t(c)]) path.push_back(c);
     std::reverse(path.begin(), path.end());
     // String pulling: from the anchor, the farthest path cell in sight (doubling, then halving),
