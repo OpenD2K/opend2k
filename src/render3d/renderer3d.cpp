@@ -2481,15 +2481,17 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
             clutter_->refreshBeyond(surround_);
         }
     }
-    // Tile indices (spice fields, concrete, rubble change tiles during play).
-    const int tileCount = atlas_ ? atlas_->tileCount() : 0;
-    for (int y = 0; y < w.height(); ++y)
-        for (int x = 0; x < w.width(); ++x) {
-            int tile = w.cell(x, y).tile;
-            if (tile >= tileCount) tile = 0;
-            std::uint16_t& old = tileMapCpu_[std::size_t(y) * w.width() + x];
-            if (old != tile) { old = std::uint16_t(tile); tileMapDirty_ = true; }
-        }
+    // Tile indices (spice fields, concrete, rubble change tiles during play). Unused in Designed/Reimagined mode.
+    if (!designed) {
+        const int tileCount = atlas_ ? atlas_->tileCount() : 0;
+        for (int y = 0; y < w.height(); ++y)
+            for (int x = 0; x < w.width(); ++x) {
+                int tile = w.cell(x, y).tile;
+                if (tile >= tileCount) tile = 0;
+                std::uint16_t& old = tileMapCpu_[std::size_t(y) * w.width() + x];
+                if (old != tile) { old = std::uint16_t(tile); tileMapDirty_ = true; }
+            }
+    }
 
     // Camera: the look-at height is the mean terrain height around the centre (no bobbing over
     // single cliffs).
@@ -2863,7 +2865,7 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         if (surroundVB_) upload(cp, sv.data(), Uint32(sv.size() * sizeof(TerrainVertex)), surroundVB_);
         surroundNew_ = surroundDirty_ = false;
     }
-    if (tileMapDirty_ && tileMap_) {
+    if (!designed && tileMapDirty_ && tileMap_) {
         tileMapDirty_ = false;
         const std::vector<float> idx(tileMapCpu_.begin(), tileMapCpu_.end());
         uploadTex(cp, idx.data(), Uint32(idx.size() * 4), tileMap_, w.width(), w.height());
