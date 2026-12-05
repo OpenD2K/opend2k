@@ -1845,6 +1845,8 @@ private:
     std::vector<std::int32_t> vehicleAt_;    // per cell: (side << 16 | index) + 1 of the vehicle there, 0 = none
     std::uint32_t vehicleAtTick_ = 0xFFFFFFFFu;
     std::vector<std::int32_t> astarG_, astarFrom_;  // A* scratch (per cell)
+    std::vector<std::uint64_t> astarOpen_;
+    std::vector<int> astarPath_;
     std::vector<std::uint32_t> astarSeen_;
     std::uint32_t astarStamp_ = 0;
     std::vector<FormationEntry> formationBatch_;  // move orders of this tick (consumed in the same tick)
