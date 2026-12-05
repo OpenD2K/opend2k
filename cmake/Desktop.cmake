@@ -63,12 +63,26 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/terrain" DESTINATION assets)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/previews" DESTINATION assets)
 # The looping clips of the option descriptions (platform/option_clips.hpp).
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/option-clips" DESTINATION assets)
-# OpenD2K's own missions (our mission scripts and text, no maps; platform/data_dir.hpp builtinCampaignsDir):
+# OpenD2K's own missions (our mission scripts, text and maps; platform/data_dir.hpp builtinCampaignsDir):
 # next to the program. Only what the game reads - the text specs stay in the repository. *.AUD: the Emperor voice
 # (campaigns/emperor/voice[/ru|de|fr|es], our own generated speech; docs/emperor-campaign.md G7).
 if(EXISTS "${CMAKE_SOURCE_DIR}/campaigns")
     install(DIRECTORY "${CMAKE_SOURCE_DIR}/campaigns" DESTINATION . FILES_MATCHING PATTERN "*.ini" PATTERN "*.MIS"
-            PATTERN "*.AUD")
+            PATTERN "*.MAP" PATTERN "*.AUD")
+    # Guard (0.0.5: the pattern list above lacked *.MAP, so the Windows / Linux packages shipped the Emperor
+    # campaign without its maps; #65): every file under campaigns/ except the *.txt text specs must be installed.
+    install(CODE "
+        file(GLOB_RECURSE _src RELATIVE \"${CMAKE_SOURCE_DIR}\" \"${CMAKE_SOURCE_DIR}/campaigns/*\")
+        set(_missing \"\")
+        foreach(_f IN LISTS _src)
+            if(NOT _f MATCHES \"\\\\.txt$\" AND NOT EXISTS \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/\${_f}\")
+                list(APPEND _missing \"\${_f}\")
+            endif()
+        endforeach()
+        if(_missing)
+            message(FATAL_ERROR \"campaign files not installed (add their pattern to cmake/Desktop.cmake): \${_missing}\")
+        endif()
+    ")
 endif()
 install(FILES "${CMAKE_SOURCE_DIR}/third_party/fonts/play/OFL.txt" DESTINATION licenses RENAME Play-Font-OFL.txt)
 install(FILES "${CMAKE_SOURCE_DIR}/third_party/cgltf/LICENSE" DESTINATION licenses RENAME cgltf-LICENSE.txt)
