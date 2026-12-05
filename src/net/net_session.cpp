@@ -266,7 +266,15 @@ void NetSession::handleTick(LinkState& l, std::span<const std::uint8_t> d, std::
             ++have_[sp];
             advanced = true;
         }
-        if (advanced) newData_ = true;  // (passed on to the others)
+        if (advanced) {
+            // Wake only links that are behind on this third-party batch.
+            const std::uint32_t grace = std::max<std::uint32_t>(2u, delay_ / 2u);
+            for (LinkState& other : links_) {
+                if (other.link.player == l.link.player || other.link.player == g.player) continue;
+                if (other.ack[sp] < executedTick_ || have_[sp] > other.ack[sp] + grace || leftAt_[sp] != kNever)
+                    other.dirty = true;
+            }
+        }  // (passed on to the others)
     }
     for (auto& [p, idx, text] : lines) {
         const auto sp = static_cast<std::size_t>(p);
@@ -567,7 +575,7 @@ bool NetSession::peersHave(std::uint32_t tick) const {
 
 // --- sending -------------------------------------------------------------------------------
 
-std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint64_t now) const {
+std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint64_t now, bool periodic) const {
     const int n = players();
     SaveWriter w;
     w.u32(kNetMagic);
@@ -604,7 +612,8 @@ std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint6
             w.u64(h);
         }
     }
-    // Every batch the neighbour lacks (of every player but its own), up to the budget.
+    // Periodic resends always bridge third-party batches to support ring topologies.
+    const std::uint32_t grace = std::max<std::uint32_t>(2u, delay_ / 2u);
     const std::size_t countAt = w.data().size();
     w.u16(0);
     int nb = 0;
@@ -612,6 +621,8 @@ std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint6
     for (int p = 0; p < n && !full; ++p) {
         const auto sp = static_cast<std::size_t>(p);
         if (p == l.link.player) continue;
+        if (p != cfg_.localPlayer && !periodic && leftAt_[sp] == kNever &&
+            l.ack[sp] >= executedTick_ && have_[sp] <= l.ack[sp] + grace) continue;
         std::size_t sent = 0;
         for (auto it = batches_[sp].upper_bound(l.ack[sp]); it != batches_[sp].end() && it->first <= have_[sp]; ++it) {
             if (sent >= kMaxBatchesPerPlayer || it->second.orders.size() > 0xFFFF) break;
@@ -691,13 +702,15 @@ void NetSession::flush(std::uint64_t now) {
     if (blocked && !waiting_) waitSince_ = now;
     waiting_ = blocked;
     for (LinkState& l : links_) {
+        const bool periodic = now - l.lastSent >= kResendMs;
         if (leftAt_[static_cast<std::size_t>(l.link.player)] != kNever && state_ != State::Leaving) {
             // A peer that left: tell it a few more times that we know (then silence).
             if (now - l.lastSent < 200) continue;
-        } else if (!newData_ && now - l.lastSent < kResendMs) {
+        } else if (!newData_ && !l.dirty && !periodic) {
             continue;
         }
-        const auto pkt = buildPacket(l, now);
+        l.dirty = false;
+        const auto pkt = buildPacket(l, now, periodic);
         t_.send(l.link.peer, pkt);
         l.lastSent = now;
     }
