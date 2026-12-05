@@ -54,10 +54,69 @@ std::string appMoviesDir(const std::string& overrideRoot) {
 
 std::string portableMoviesDir() { return portablePath("Movies"); }
 
+#if defined(__ANDROID__)
+namespace {
+// Android: the campaigns ship as APK assets (android/app/build.gradle copyD2kAssets), which cannot be listed or opened
+// as a folder, so they are unpacked once per build into <pref>/campaigns-builtin/ from the asset campaigns/index.txt
+// (path TAB size per file). The stamp file holds the index + the version; a different one re-unpacks everything.
+std::string unpackAndroidCampaigns() {
+    std::size_t len = 0;
+    char* idx = static_cast<char*>(SDL_LoadFile("campaigns/index.txt", &len));
+    if (!idx) {
+        SDL_Log("Built-in campaigns: no campaigns/index.txt in the APK (%s)", SDL_GetError());
+        return {};
+    }
+    const std::string index(idx, len);
+    SDL_free(idx);
+    const fs::path dst = fs::path(prefPath()) / "campaigns-builtin";
+    const std::string stamp = std::string("D2K ") + D2K_VERSION + "\n" + index;
+    std::error_code ec;
+    if (std::size_t n = 0; void* old = SDL_LoadFile((dst / ".stamp").string().c_str(), &n)) {
+        const bool same = std::string(static_cast<char*>(old), n) == stamp;
+        SDL_free(old);
+        if (same) return dst.string();
+    }
+    fs::remove_all(dst, ec);
+    int files = 0;
+    std::size_t pos = 0;
+    while (pos < index.size()) {
+        std::size_t end = index.find('\n', pos);
+        if (end == std::string::npos) end = index.size();
+        const std::string line = index.substr(pos, end - pos);
+        pos = end + 1;
+        const std::string rel = line.substr(0, line.find('\t'));
+        if (rel.empty() || rel.find("..") != std::string::npos) continue;
+        std::size_t n = 0;
+        void* data = SDL_LoadFile(("campaigns/" + rel).c_str(), &n);
+        if (!data) {
+            SDL_Log("Built-in campaigns: cannot read asset campaigns/%s (%s)", rel.c_str(), SDL_GetError());
+            return {};
+        }
+        const fs::path out = dst / rel;
+        fs::create_directories(out.parent_path(), ec);
+        const bool ok = SDL_SaveFile(out.string().c_str(), data, n);
+        SDL_free(data);
+        if (!ok) {
+            SDL_Log("Built-in campaigns: cannot write %s (%s)", out.string().c_str(), SDL_GetError());
+            return {};
+        }
+        ++files;
+    }
+    SDL_SaveFile((dst / ".stamp").string().c_str(), stamp.data(), stamp.size());
+    SDL_Log("Built-in campaigns: unpacked %d files into %s", files, dst.string().c_str());
+    return dst.string();
+}
+}  // namespace
+#endif
+
 std::string builtinCampaignsDir() {
     std::error_code ec;
     if (const char* env = std::getenv("D2K_CAMPAIGNS_DIR"); env && *env)  // tests: "-" = none
         return std::string(env) == "-" || !fs::is_directory(env, ec) ? std::string() : std::string(env);
+#if defined(__ANDROID__)
+    static const std::string unpacked = unpackAndroidCampaigns();
+    if (!unpacked.empty()) return unpacked;
+#endif
     if (const char* base = SDL_GetBasePath()) {
         fs::path p = fs::path(base).lexically_normal();
         if (p.filename().empty()) p = p.parent_path();
