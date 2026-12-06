@@ -360,8 +360,9 @@ watermarked comparison screenshots among the graphics previews, `assets/previews
 ## Licence
 
 OpenD2K is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public
-License, version 3 or (at your option) any later version** (`GPL-3.0-or-later`, see [LICENSE](LICENSE)). It comes
-with no warranty. Third-party components keep their own licences ([third_party/LICENSES.md](third_party/LICENSES.md));
+License, version 3 or (at your option) any later version** (`GPL-3.0-or-later`, see [LICENSE](LICENSE)), with an
+additional permission to ship it through app stores as long as the source stays freely available
+([LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md)). It comes with no warranty. Third-party components keep their own licences ([third_party/LICENSES.md](third_party/LICENSES.md));
 the shipped 3D models and assets are listed in [assets/LICENSES.md](assets/LICENSES.md).
 
 The downloadable redesign art pack (rendered sprites and 3D models, Options → Art pack) is licensed under

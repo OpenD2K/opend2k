@@ -60,6 +60,7 @@ stage_docs() {
     cp "$REPO/README.md" "$dst/README.md"
     cp "$REPO/CHANGELOG.md" "$dst/CHANGELOG.md"
     cp "$REPO/LICENSE" "$dst/LICENSE.txt"
+    [ -f "$REPO/LICENSE-EXCEPTION.md" ] && cp "$REPO/LICENSE-EXCEPTION.md" "$dst/"
     cp "$REPO/third_party/LICENSES.md" "$dst/licenses/THIRD-PARTY.md"
     cp "$REPO/third_party/fonts/play/OFL.txt" "$dst/licenses/Play-Font-OFL.txt"
     cp "$REPO/third_party/cgltf/LICENSE" "$dst/licenses/cgltf-LICENSE.txt"

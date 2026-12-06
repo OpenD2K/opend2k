@@ -97,6 +97,7 @@ foreach(_doc README.md CHANGELOG.md)
 endforeach()
 # OpenD2K's own licence (GPL-3.0-or-later) next to the program.
 install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt)
+install(FILES "${CMAKE_SOURCE_DIR}/LICENSE-EXCEPTION.md" DESTINATION . OPTIONAL)
 if(TARGET SDL3-shared AND EXISTS "${sdl3_SOURCE_DIR}/LICENSE.txt")
     install(FILES "${sdl3_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME SDL3-LICENSE.txt)
 endif()
