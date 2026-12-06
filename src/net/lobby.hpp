@@ -65,6 +65,9 @@ struct LobbyPlayer {
     XferState xfer = XferState::None;
     std::uint8_t xferPct = 0;
     std::uint32_t customRgb = 0;  // a free colour (0x00RRGGBB, formats/colour_ramp.hpp); 0 = the preset `color`
+    // Computer rows (team skirmish, protocol 20): `house` -1 = random (the original), `color` -1 = automatic, and the
+    // AI difficulty 0..2 (-1 = the lobby's LobbySettings::difficulty).
+    int difficulty = -1;
 };
 
 // A player of the saved game the lobby loads (shown; the host's rows take these seats).
@@ -193,6 +196,8 @@ std::vector<int> lobbySeats(const LobbyState& s);
 std::vector<LobbySavedSeat> savedSeatsOf(const game::MpStart& resume);
 // Why the host cannot start yet ("" = it can): not everyone ready, too few players, ...
 std::string lobbyBlocker(const LobbyState& s);
+// At least two sides that fight each other (each non-zero team is one, each player without a team is one).
+bool lobbyHasEnemies(const LobbyState& s);
 // The file check of the human rows: the first player whose files are not the host's (row index, state), -1 = all same
 // (or nothing to check). The menu translates it; lobbyBlocker words it in English.
 int firstFilesProblem(const LobbyState& s, FilesState* what = nullptr);

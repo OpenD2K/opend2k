@@ -46,6 +46,14 @@ links their profiles (docs: the release checklist, export step).
 | optimyst99 | art pack installer crash | GitHub #2 | 0.0.4 |
 | pandafirebird | Harkonnen repair pad | GitHub #1 | earlier |
 | N0iRWoLF | skirmish music | GitHub #13 | earlier |
+| CTLN7 | offline team skirmish with computer allies | Discord | 0.0.6 |
+| WindyQ (AlphaZeroQ) | customizable hotkeys | GitHub #41 | 0.0.6 |
+| edemirkan | gamepad / TV remote support | GitHub #35 | 0.0.6 |
+| JosephD2K | key rebinding for online players | YouTube | 0.0.6 |
+| a ModDB guest | WASD camera keys | ModDB | 0.0.6 |
+| PKgamer425 | VR: geometric stereo with per-eye cameras, HUD over both eyes, world-scale slider | GitHub #31, discussion #26 | 0.0.6 |
+| rodion-dolin | VR: side-by-side stereo with eye separation / convergence as the first step (Quest 3, SteamVR theatre) | discussion #26 | 0.0.6 |
+| JinXter | VR diorama view of Arrakis | Discord | 0.0.6 |
 
 Ideas on the roadmap: saxus (readability in 3D), airun5362 (building shapes, icon perspective), khaiphamba5991
 (3D infantry animation), IlfirinPL (auto save, select all).

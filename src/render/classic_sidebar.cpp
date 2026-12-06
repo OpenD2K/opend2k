@@ -1037,6 +1037,25 @@ ClassicAction ClassicSidebar::mouseDown(float sx, float sy, int button, const ga
 
 void ClassicSidebar::mouseUp(int) { pressed_ = -1; }
 
+std::vector<ClassicSidebar::NavRect> ClassicSidebar::navRects(const game::World& w, int side) {
+    std::vector<NavRect> v;
+    updateButtons(w, side);
+    for (int i = 0; i < 15; ++i) {
+        if (buttons_[i].state == 0 || i == kOrb) continue;  // (the orb does nothing here)
+        const int fi = i * 3;
+        if (fi >= int(assets_.ui.frames.size())) continue;
+        const auto& f = assets_.ui.frames[fi];
+        if (f.empty()) continue;
+        v.push_back({SDL_Rect{bx(i), by(i), f.width, f.height}, 1, 0});
+    }
+    const int rows = page_ == Page::Normal ? iconCount_ : std::min(4, iconCount_);
+    for (int strip = 0; strip < 2; ++strip)
+        for (int row = 0; row < rows; ++row)
+            v.push_back({SDL_Rect{(strip == 0 ? kPanelLeftX : kPanelRightX) + dx_, kPanelsY + row * kIconH, kIconW, kIconH}, 0, strip});
+    v.push_back({SDL_Rect{kMiniMapX + dx_, kRadarY, kRadarSize, kRadarSize}, 2, 0});
+    return v;
+}
+
 void ClassicSidebar::wheel(float sx, float sy, float dy, const game::World& w, int side) {
     const float gx = sx / scale_, gy = sy / scale_;
     const int lx = kPanelLeftX + dx_, rx = kPanelRightX + dx_;

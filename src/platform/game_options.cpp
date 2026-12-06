@@ -1,4 +1,5 @@
 #include "platform/game_options.hpp"
+#include "platform/key_bindings_page.hpp"
 
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
@@ -487,7 +488,7 @@ int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
 }
 
 // Options -> Controls.
-int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row) {
+int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, const std::function<void()>& openKeys) {
     // Mouse controls | attack-move (not original; game/attack_move.cpp).
     int controls = s.controls == Settings::Controls::Modern ? 1 : 0;
     if (ui.choice(leftHalf(row(0)), tr("Mouse controls"), controls, trList({"Original", "Modern"})))
@@ -523,6 +524,14 @@ int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     minimapNavChoice(ui, s, row(7));
     // Not original: Shift + N adds control group N to the selection (GitHub #21; Modern controls only).
     if (s.controls == Settings::Controls::Modern) ui.toggle(row(8), tr("Shift + group key adds the group"), s.shiftAddsGroup);
+    // Not original: the key rebinding page (GitHub #41; platform/key_bindings_page.hpp).
+    if (openKeys) {
+        const KeyPreset kp = activeKeyPreset(s.keys);
+        static const char* const kPresetNames[] = {"Default", "Original", "Modern", "WASD", "Custom"};
+        const std::string label = std::string(tr(keyBindingsRowLabel())) + ":  " + tr(kPresetNames[static_cast<int>(kp)]) + "  >";
+        if (ui.button(row(9), label)) openKeys();
+        if (const render::OptionHelp* h = render::optionHelp(keyBindingsRowLabel())) ui.describe(row(9), h->text);
+    }
     return kControlsOptionRows;
 }
 
@@ -845,6 +854,26 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         if (ui.choice(r, tr("Building placement"), bp, trList({"Rise from rock", "Drop-in", "Assemble"})))
             s.buildingPlacement = static_cast<Settings::BuildingPlacement>(bp);
     });
+    // Stereo 3D (VR) (docs/3d-mode.md "Stereo 3D (VR)"; GitHub #31 / discussion #26): the 3D view drawn once per eye for
+    // VR headsets' stereo windows / theatre screens, 3D TVs and free viewing; the depth controls only while it is on.
+    // Render only, not part of a preset.
+    row([&](const SDL_FRect& r) {
+        int st = static_cast<int>(s.stereo3d);
+        if (ui.choice(r, tr("Stereo 3D (VR)"), st, trList({"Off", "Side by side", "Side by side (true aspect)", "Top-bottom"})))
+            s.stereo3d = static_cast<Settings::Stereo3D>(st);
+    });
+    if (s.stereo3d != Settings::Stereo3D::Off) {
+        auto pct = [](int v) { return std::to_string(v) + "%"; };
+        row([&](const SDL_FRect& r) { ui.slider(r, tr("Eye separation"), s.stereoSeparation, 0, 100, pct(s.stereoSeparation)); });
+        row([&](const SDL_FRect& r) {
+            ui.slider(r, tr("Convergence"), s.stereoConvergence, Settings::kMinStereoConvergence, Settings::kMaxStereoConvergence,
+                      pct(s.stereoConvergence));
+        });
+        row([&](const SDL_FRect& r) {
+            ui.slider(r, tr("World scale"), s.stereoWorldScale, Settings::kMinStereoScale, Settings::kMaxStereoScale, pct(s.stereoWorldScale));
+        });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
+    }
     y += header(ui, L, y, "Display", "Not part of a preset");
     y += displayOptionList(ui, s, L, y, window);
     y += header(ui, L, y, "Classic view", enhancedOnly);

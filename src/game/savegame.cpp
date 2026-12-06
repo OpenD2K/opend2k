@@ -76,6 +76,7 @@ constexpr std::uint32_t kMaxElements = 1u << 20;
 constexpr std::uint32_t kModernTailMagic = 0x4E444F4D;  // "MODN"
 constexpr std::uint32_t kRulesTailMagic = 0x4C555352;   // "RSUL": optional rules (v13)
 constexpr std::uint32_t kMpTailMagic = 0x4D4C5550;      // "PULM": several human sides (v11)
+constexpr std::uint32_t kDifficultyTailMagic = 0x46464944;  // "DIFF": per-side AI difficulty (v17)
 
 
 struct CountAr {
@@ -364,7 +365,7 @@ struct SaveAccess {
             w.unlimitedObjects_ = false;  // older saves: the original 1000-slot pools
         }
         // (Always written when a later tail follows, so the reader knows where it ends.)
-        if (ar.version >= 9) ar.optionalTail(w.attackMoves_, w.modernMovement_ || w.mp_.active || w.starportRetry_ || w.buildTopRow_ || w.modernAi_);  // absent when empty (Original)
+        if (ar.version >= 9) ar.optionalTail(w.attackMoves_, w.modernMovement_ || w.mp_.active || w.starportRetry_ || w.buildTopRow_ || w.modernAi_ || w.hasSideDifficulties());  // absent when empty (Original)
         else w.attackMoves_.clear();
         // v10: Modern movement (not original): present only in Modern games, so an Original
         // game saves and hashes exactly as before.
@@ -394,6 +395,10 @@ struct SaveAccess {
         w.modernAi_ = ar.version >= 15 && (ruleBits & 4) != 0;
         if (w.modernAi_) ar(w.modernArmies_);
         else w.modernArmies_ = {};
+        // v17: the computer players' own difficulty levels (team skirmish lobbies), only when a side has one, so
+        // every game with the one lobby-wide difficulty saves and hashes exactly as before.
+        if (ar.version >= 17 && ar.markedTail(kDifficultyTailMagic, w.hasSideDifficulties())) ar(w.sideDifficulty_);
+        else w.sideDifficulty_.fill(-1);
     }
     template <class Ar> static constexpr void io(Ar& ar, ModernAiArmy& a) {
         ar(a.phase, a.group, a.targetSide, a.targetX, a.targetY, a.stageX, a.stageY, a.rallyX, a.rallyY, a.leg, a.legs, a.legsToStage, a.phaseTick,
@@ -446,8 +451,15 @@ template <class T> void OutAr::one(T& v) {
         w.f32(v);
     } else if constexpr (std::is_integral_v<T>) {
         using U = std::make_unsigned_t<T>;
-        const auto u = static_cast<std::uint64_t>(static_cast<U>(v));
-        for (std::size_t i = 0; i < sizeof(T); ++i) w.u8(static_cast<std::uint8_t>(u >> (8 * i)));
+        const U u = static_cast<U>(v);
+        if constexpr (sizeof(T) == 1) w.u8(static_cast<std::uint8_t>(u));
+        else if constexpr (sizeof(T) == 2) w.u16(static_cast<std::uint16_t>(u));
+        else if constexpr (sizeof(T) == 4) w.u32(static_cast<std::uint32_t>(u));
+        else if constexpr (sizeof(T) == 8) w.u64(static_cast<std::uint64_t>(u));
+        else {
+            const auto wide = static_cast<std::uint64_t>(u);
+            for (std::size_t i = 0; i < sizeof(T); ++i) w.u8(static_cast<std::uint8_t>(wide >> (8 * i)));
+        }
     } else if constexpr (IsStdArray<T>::value) {
         if constexpr (std::is_same_v<typename T::value_type, std::uint8_t>) w.bytes(v.data(), v.size());
         else for (auto& e : v) one(e);
@@ -512,7 +524,13 @@ template <class T> void InAr::one(T& v) {
         v = r.f32();
     } else if constexpr (std::is_integral_v<T>) {
         std::uint64_t u = 0;
-        for (std::size_t i = 0; i < sizeof(T); ++i) u |= std::uint64_t(r.u8()) << (8 * i);
+        if constexpr (sizeof(T) == 1) u = r.u8();
+        else if constexpr (sizeof(T) == 2) u = r.u16();
+        else if constexpr (sizeof(T) == 4) u = r.u32();
+        else if constexpr (sizeof(T) == 8) u = r.u64();
+        else {
+            for (std::size_t i = 0; i < sizeof(T); ++i) u |= std::uint64_t(r.u8()) << (8 * i);
+        }
         v = static_cast<T>(static_cast<std::make_unsigned_t<T>>(u));
     } else if constexpr (IsStdArray<T>::value) {
         if constexpr (std::is_same_v<typename T::value_type, std::uint8_t>) r.bytes(v.data(), v.size());
@@ -630,7 +648,7 @@ D2K_SAVE_SIZE(Bullet, 92);
 D2K_SAVE_SIZE(Explosion, 56);
 D2K_SAVE_SIZE(Side, 5120);  // (links: a vector since v8)
 D2K_SAVE_SIZE(PathFinder, 24068);
-D2K_SAVE_SIZE(World, 132944);  // (+736: modernAi_ + modernArmies_, saved in the rules tail (v15); +8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
+D2K_SAVE_SIZE(World, 133000);  // (+8: sideDifficulty_, saved in the v17 difficulty tail; +736: modernAi_ + modernArmies_, saved in the rules tail (v15); +8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
 #undef D2K_SAVE_SIZE
 #endif
 

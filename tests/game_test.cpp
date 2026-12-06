@@ -35,6 +35,9 @@
 #include "render/storm_lightning.hpp"
 #include "render3d/model_texture.hpp"
 #include "platform/key_routing.hpp"
+#include "platform/keybindings.hpp"
+#include "platform/gamepad_bindings.hpp"
+#include "platform/gamepad_logic.hpp"
 #include "platform/safe_fs.hpp"
 #include "platform/user_dir_choice.hpp"
 #include "render/art_pack_layout.hpp"
@@ -69,6 +72,7 @@
 
 #include <algorithm>
 #include <array>
+#include <sstream>
 #include <optional>
 #include <cmath>
 #include <cstdio>
@@ -3411,6 +3415,143 @@ void testModernAiDeterminismAndSave() {
 
 // Threat avoidance (owner 2026-12-05): a player army parked on an AI's staging point, stronger than the AI's army,
 // makes that AI move its staging point away (another spot, or home) instead of feeding its units in one by one.
+// Offline team skirmish (CTLN7, Discord; docs/ROADMAP.md 0.0.6): per computer player house / colour / team / AI
+// difficulty, allies that never target each other, the per-side difficulty in the save, the lobby start rule.
+void testTeamSkirmish() {
+    // The lobby: the host alone may start when the players form two sides that fight.
+    {
+        net::LobbyState st;
+        net::LobbyPlayer host;
+        host.name = "Host";
+        host.ready = true;
+        st.players.push_back(host);
+        CHECK(!net::lobbyBlocker(st).empty());  // nobody to fight
+        net::LobbyPlayer ai;
+        ai.human = false;
+        ai.name = "Computer 1";
+        ai.ready = true;
+        ai.house = -1;
+        ai.color = -1;
+        st.players.push_back(ai);
+        CHECK(net::lobbyBlocker(st).empty());  // no teams: every side for itself (an ordinary skirmish)
+        st.players[0].team = 1;
+        st.players[1].team = 1;
+        CHECK(!net::lobbyBlocker(st).empty() && !net::lobbyHasEnemies(st));  // the only computer is the host's ally
+        st.set.maxPlayers = 4;
+        st.players.push_back(ai);
+        st.players.back().team = 1;
+        CHECK(!net::lobbyBlocker(st).empty());  // still everybody on the host's team
+        st.players.back().team = 2;
+        CHECK(net::lobbyBlocker(st).empty());  // host + ally vs a computer on team 2
+        st.set.mode = net::LobbyMode::CoopCampaign;
+        CHECK(!net::lobbyBlocker(st).empty());  // (only Versus starts with one human)
+        st.set.mode = net::LobbyMode::Versus;
+        // The computer rows' house / colour / difficulty travel to the start and the SkirmishSetup.
+        st.players[1].house = 2;
+        st.players[1].color = 5;
+        st.players[1].difficulty = 2;
+        const game::MpStart m = net::startFromLobby(st, 9);
+        CHECK(m.players.size() == 3 && m.players[1].aiHouse == 2 && m.players[1].aiColor == 5 && m.players[1].difficulty == 2 &&
+              m.players[2].aiHouse == -1 && m.players[2].aiColor == -1 && m.players[2].difficulty == -1);
+        const game::MpStart d = decodeStart(encodeStart(m));
+        CHECK(encodeStart(d) == encodeStart(m) && d.players[1].difficulty == 2);
+        const SkirmishSetup k = skirmishSetupOf(d, nullptr);
+        CHECK(k.aiHouses == std::vector<int>({2, -1}) && k.aiColors == std::vector<int>({5, -1}) &&
+              k.aiDifficulties == std::vector<int>({2, -1}) && k.aiTeams == std::vector<int>({1, 2}));
+        // The lobby row encoding keeps "random" / "automatic" for computer rows.
+        const auto enc = net::encodeLobbyState(st, 0, 0);
+        const net::LobbyStateMsg back = net::decodeLobbyState(enc);
+        CHECK(back.state.players.size() == 3 && back.state.players[2].house == -1 && back.state.players[2].color == -1 &&
+              back.state.players[1].house == 2 && back.state.players[1].difficulty == 2);
+    }
+#ifdef D2K_GAME_DATA_DIR
+    ModernAiFixture fx;
+    if (!fx.ok) return;
+    // 2 v 2 on 4PLAY1: the human (side 0, idle) and computer 1 are team 1, computers 2 and 3 team 2.
+    auto make = [&](std::uint32_t seed) {
+        SkirmishSetup setup;
+        setup.techPos = &fx.techPos;
+        setup.aiPlayers = 3;
+        setup.techLevel = 7;
+        setup.difficulty = 1;
+        setup.seed = seed;
+        setup.playerTeam = 1;
+        setup.aiTeams = {1, 2, 2};
+        setup.aiHouses = {2, -1, 0};
+        setup.aiColors = {5, -1, -1};
+        setup.aiDifficulties = {2, 0, -1};
+        return std::make_unique<World>(fx.map, fx.mis, fx.tileAtr, fx.tileData, Rules{fx.templates.get(), &fx.speed, &fx.armour}, setup);
+    };
+    auto a = make(21), b = make(21);
+    CHECK(a->diplomacy(0, 1) == 0 && a->diplomacy(1, 0) == 0 && a->diplomacy(2, 3) == 0 && a->diplomacy(0, 2) == 1 &&
+          a->diplomacy(1, 3) == 1 && a->diplomacy(3, 0) == 1);
+    CHECK(a->sides()[1].house == 2 && a->sides()[3].house == 0 && a->playerColor(1) == 5);
+    CHECK(a->sideDifficulty(1) == 2 && a->sideDifficulty(2) == 0 && a->sideDifficulty(3) == 1 && a->sideDifficulty(0) == 1);
+    CHECK(a->sides()[1].startingCredits == 14000 && a->sides()[2].startingCredits == 7000 && a->sides()[3].startingCredits == 10500);
+    int allyTargets = 0, enemyTargets = 0;
+    auto scan = [&](const World& w) {
+        for (int side = 0; side < 4; ++side) {
+            const Side& S = w.sides()[side];
+            for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) {
+                const Unit& u = S.units[static_cast<std::size_t>(i)];
+                if (u.enemyIndex == kNoIndex || u.enemySide < 0 || u.enemySide >= 4 || u.enemySide == side) continue;
+                if (w.diplomacy(side, u.enemySide) == 0) ++allyTargets;
+                else ++enemyTargets;
+            }
+            for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) {
+                const Building& bd = S.buildings[static_cast<std::size_t>(i)];
+                if (bd.enemyIndex == kNoIndex || bd.enemySide < 0 || bd.enemySide >= 4 || bd.enemySide == side) continue;
+                if (w.diplomacy(side, bd.enemySide) == 0) ++allyTargets;
+                else ++enemyTargets;
+            }
+        }
+    };
+    const int ticks = std::getenv("D2K_TEAM_TICKS") ? std::atoi(std::getenv("D2K_TEAM_TICKS")) : 12000;
+    for (int t = 0; t < ticks; ++t) {
+        a->tick();
+        b->tick();
+        if (t % 10 == 0) scan(*a);
+        if (a->gameEndState() != GameEnd::None) break;
+    }
+    CHECK(worldStateHash(*a) == worldStateHash(*b) && worldSyncHash(*a) == worldSyncHash(*b));
+    CHECK(allyTargets == 0);
+    std::printf("team skirmish 2v2: %u ticks twice identical (hash %016llx), %d enemy / %d ally target samples, end %d\n", a->gameTicks(),
+                static_cast<unsigned long long>(worldStateHash(*a)), enemyTargets, allyTargets, static_cast<int>(a->gameEndState()));
+    // The per-side difficulty survives a save (a world built without it gets it from the save), and a world without
+    // per-side levels saves no difficulty tail (the same bytes as before).
+    auto plain = fx.world(false, 1, 21);
+    CHECK(!plain->hasSideDifficulties());
+    const auto bytes = saveWorldState(*a);
+    loadWorldState(*plain, bytes);
+    CHECK(plain->sideDifficulty(1) == 2 && plain->sideDifficulty(2) == 0 && plain->sideDifficulty(3) == 1 && plain->hasSideDifficulties());
+    CHECK(worldStateHash(*plain) == worldStateHash(*a));
+    auto c = fx.world(false, 1, 21);
+    loadWorldState(*plain, saveWorldState(*c));
+    CHECK(!plain->hasSideDifficulties() && saveWorldState(*plain) == saveWorldState(*c));
+    std::uint32_t seed = 31;
+    reportRoundTrip("4PLAY1 team skirmish (2v2, per-side difficulty)", saveRoundTrip([&]() { return make(seed++); }, 3000, 3000,
+                                                                                      [](World&, std::uint32_t) {}));
+    // Victory by team: with both enemy computers gone the human (and its ally) win.
+    {
+        auto w = make(5);
+        for (int t = 0; t < 50; ++t) w->tick();
+        for (int side = 2; side <= 3; ++side) {  // destroy everything the enemy team has (as surrender does)
+            std::vector<int> us, bs;
+            const Side& S = w->sides()[side];
+            for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) us.push_back(i);
+            for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) bs.push_back(i);
+            for (int i : bs)
+                if (Building* bd = w->building(side, i); bd && bd->state != 17) w->destroyBuilding(*bd, true);
+            for (int i : us)
+                if (Unit* u = w->unit(side, i); u && u->state != UnitState::Dead && !(u->flags & (unit_flags::kCarried | unit_flags::kGone))) w->destroyUnit(*u);
+        }
+        for (int t = 0; t < 1500 && w->gameEndState() == GameEnd::None; ++t) w->tick();
+        CHECK(w->gameEndState() == GameEnd::Won);
+        std::printf("team skirmish: enemies destroyed -> %s at tick %u\n", w->gameEndState() == GameEnd::Won ? "won" : "not won", w->gameTicks());
+    }
+#endif
+}
+
 void testModernAiAvoidsArmy() {
 #ifdef D2K_GAME_DATA_DIR
     ModernAiFixture fx;
@@ -5316,6 +5457,131 @@ void testKeyRouting() {
     CHECK(keyIsBack(0x08, false));
     CHECK(!keyIsBack(0x08, true));
     CHECK(!keyIsBack(0x61, false));
+}
+
+// Key rebinding (platform/keybindings.hpp; GitHub #41): no changes = the built-in table per mouse scheme, settings round
+// trip, conflict detection, the WASD preset, swap / clear, the unknown-entry fallback.
+void testKeyBindings() {
+    using namespace d2k::platform;
+    const SDL_Keymod none = SDL_KMOD_NONE, shift = SDL_KMOD_LSHIFT;
+    const KeyMap def;
+    // Defaults (no map and an empty map act alike): the per-scheme rules of the table.
+    for (const KeyMap* m : {static_cast<const KeyMap*>(nullptr), &def}) {
+        const KeyContext o2{false, false, m}, m2{true, false, m}, o3{false, true, m}, m3{true, true, m};
+        CHECK(resolveKey(SDL_SCANCODE_S, none, o2) == KeyAction::Stop);
+        CHECK(resolveKey(SDL_SCANCODE_P, none, o2) == KeyAction::SetPrimary);
+        CHECK(resolveKey(SDL_SCANCODE_P, none, m2) == KeyAction::PauseMenu);
+        CHECK(resolveKey(SDL_SCANCODE_P, shift, m2) == KeyAction::SetPrimary);
+        CHECK(resolveKey(SDL_SCANCODE_E, none, m2) == KeyAction::SelectAllOnScreen);
+        CHECK(resolveKey(SDL_SCANCODE_E, none, m3) == KeyAction::None);  // (held: TurnRight)
+        CHECK(resolveKey(SDL_SCANCODE_E, none, o3) == KeyAction::SelectAllOnScreen);
+        CHECK(resolveKey(SDL_SCANCODE_HOME, none, m3) == KeyAction::ResetCamera);
+        CHECK(resolveKey(SDL_SCANCODE_HOME, none, o3) == KeyAction::CentreSelection);
+        CHECK(resolveKey(SDL_SCANCODE_S, SDL_KMOD_LCTRL, o2) == KeyAction::None);
+        CHECK(resolveKey(SDL_SCANCODE_1, none, o2) == KeyAction::None);  // groups are not press actions
+        CHECK(groupForKey(SDL_SCANCODE_1, o2) == 1 && groupForKey(SDL_SCANCODE_0, m3) == 10 && groupForKey(SDL_SCANCODE_S, o2) == 0);
+        CHECK(actionKey(KeyAction::TacticalPause, SDL_SCANCODE_SPACE, o2) && actionKey(KeyAction::TacticalPause, SDL_SCANCODE_PAUSE, m2));
+        CHECK(actionKey(KeyAction::ClassicView, SDL_SCANCODE_TAB, o2) && actionKey(KeyAction::NextViewSide, SDL_SCANCODE_F9, o2));
+        CHECK(actionScancode(KeyAction::AttackMove, o2) == SDL_SCANCODE_A);
+        bool keys[SDL_SCANCODE_COUNT] = {};
+        keys[SDL_SCANCODE_Q] = true;
+        CHECK(actionHeld(KeyAction::TurnLeft, keys, SDL_SCANCODE_COUNT, m3) && !actionHeld(KeyAction::TurnLeft, keys, SDL_SCANCODE_COUNT, o3));
+        keys[SDL_SCANCODE_UP] = true;
+        CHECK(actionHeld(KeyAction::ScrollUp, keys, SDL_SCANCODE_COUNT, o2) && !actionHeld(KeyAction::ScrollDown, keys, SDL_SCANCODE_COUNT, o2));
+    }
+    CHECK(!def.customised() && activeKeyPreset(def) == KeyPreset::Default);
+    CHECK(findKeyConflicts(def, false).empty() && findKeyConflicts(def, true).empty());
+    CHECK(actionChords(def, KeyAction::TurnLeft, true).size() == 2 && actionChords(def, KeyAction::TurnLeft, false).size() == 1);
+    // Names.
+    CHECK(chordName({SDL_SCANCODE_P, true}) == "Shift+P" && chordFromName("Shift+P") == (KeyChord{SDL_SCANCODE_P, true}));
+    CHECK(chordFromName(chordName({SDL_SCANCODE_PAGEUP, false})) == (KeyChord{SDL_SCANCODE_PAGEUP, false}));
+    CHECK(chordFromName(chordName({SDL_SCANCODE_COMMA, false})) == (KeyChord{SDL_SCANCODE_COMMA, false}));
+    CHECK(!chordFromName("NoSuchKey").valid() && !chordFromName("").valid());
+    // Presets: Original / Modern fix a scheme's rows whatever the mouse controls.
+    const KeyMap orig = keyPreset(KeyPreset::Original), mod = keyPreset(KeyPreset::Modern);
+    CHECK(resolveKey(SDL_SCANCODE_P, none, KeyContext{true, false, &orig}) == KeyAction::SetPrimary);
+    CHECK(resolveKey(SDL_SCANCODE_P, none, KeyContext{false, false, &mod}) == KeyAction::PauseMenu);
+    CHECK(activeKeyPreset(orig) == KeyPreset::Original && activeKeyPreset(mod) == KeyPreset::Modern);
+    // WASD: the camera on W A S D (arrows too), Stop / Deploy / Attack-move moved, no conflicts in either scheme.
+    const KeyMap wasd = keyPreset(KeyPreset::Wasd);
+    CHECK(activeKeyPreset(wasd) == KeyPreset::Wasd && wasd.customised());
+    for (const bool modern : {false, true}) {
+        CHECK(findKeyConflicts(wasd, modern).empty());
+        const KeyContext c{modern, false, &wasd};
+        CHECK(resolveKey(SDL_SCANCODE_S, none, c) == KeyAction::None && resolveKey(SDL_SCANCODE_Z, none, c) == KeyAction::Stop);
+        CHECK(resolveKey(SDL_SCANCODE_F, none, c) == KeyAction::Deploy && actionKey(KeyAction::AttackMove, SDL_SCANCODE_C, c));
+        CHECK(!actionKey(KeyAction::AttackMove, SDL_SCANCODE_A, c));
+        bool keys[SDL_SCANCODE_COUNT] = {};
+        keys[SDL_SCANCODE_W] = true;
+        CHECK(actionHeld(KeyAction::ScrollUp, keys, SDL_SCANCODE_COUNT, c));
+        keys[SDL_SCANCODE_W] = false;
+        keys[SDL_SCANCODE_DOWN] = true;
+        CHECK(actionHeld(KeyAction::ScrollDown, keys, SDL_SCANCODE_COUNT, c));
+    }
+    CHECK(wasdMoves().size() == 3);
+    // Settings round trip (key.<id> / keys.base lines) and the fallback for what is missing / unknown.
+    {
+        KeyMap m = wasd;
+        m.base = KeyBase::Modern;
+        setActionKey(m, true, KeyAction::TurnLeft, 1, KeyChord{SDL_SCANCODE_COMMA, false});
+        clearActionKey(m, true, KeyAction::Guard, 0);
+        std::ostringstream out;
+        writeKeySettings(m, out);
+        KeyMap back;
+        std::istringstream in(out.str() + "key.noSuchAction=Q\nkey.scatter=NoSuchKey\n");
+        std::string line;
+        int lines = 0;
+        while (std::getline(in, line)) {
+            const auto eq = line.find('=');
+            CHECK(parseKeySetting(back, line.substr(0, eq), line.substr(eq + 1)));
+            ++lines;
+        }
+        CHECK(lines >= 9);
+        CHECK(!parseKeySetting(back, "scrollRate", "20"));
+        // (scatter: an unreadable key = the action custom with no key; restore it to compare the rest)
+        CHECK(back[KeyAction::Scatter].custom && !back[KeyAction::Scatter].keys[0].valid());
+        back[KeyAction::Scatter] = ActionBinding{};
+        CHECK(back == m);
+        CHECK(!back[KeyAction::Guard].keys[0].valid() && resolveKey(SDL_SCANCODE_G, none, KeyContext{true, false, &back}) == KeyAction::None);
+        CHECK(resolveKey(SDL_SCANCODE_R, none, KeyContext{false, false, &back}) == KeyAction::Retreat);  // unchanged: default
+        KeyMap empty;
+        CHECK(parseKeySetting(empty, "keys.base", "bogus") && empty.base == KeyBase::Auto);
+    }
+    // Conflicts and swap / clear.
+    {
+        KeyMap m;
+        CHECK(conflictsFor(m, false, KeyAction::Stop, KeyChord{SDL_SCANCODE_D, false}).size() == 1);
+        CHECK(conflictsFor(m, false, KeyAction::Stop, KeyChord{SDL_SCANCODE_K, false}).empty());
+        // Modern: E is select-all in 2D and turn-right in 3D (no conflict); a 3D camera key on S clashes with Stop in 3D.
+        const auto c3 = conflictsFor(m, true, KeyAction::TiltUp, KeyChord{SDL_SCANCODE_S, false});
+        CHECK(c3.size() == 1 && c3[0].b == KeyAction::Stop && c3[0].where == KeyConflictWhere::Camera3D);
+        const auto cg = conflictsFor(m, false, KeyAction::Stop, KeyChord{SDL_SCANCODE_1, false});
+        CHECK(cg.size() == 1 && cg[0].where == KeyConflictWhere::Groups);
+        CHECK(conflictsFor(m, true, KeyAction::SelectAllOnScreen, KeyChord{SDL_SCANCODE_E, false}).empty());
+        KeyMap k = m;
+        setActionKey(k, false, KeyAction::Stop, 0, KeyChord{SDL_SCANCODE_D, false});  // "keep both"
+        const auto all = findKeyConflicts(k, false);
+        CHECK(all.size() == 1 && all[0].a == KeyAction::Stop && all[0].b == KeyAction::Deploy && all[0].where == KeyConflictWhere::Battlefield);
+        KeyMap sw = m;
+        swapActionKey(sw, false, KeyAction::Stop, 0, KeyChord{SDL_SCANCODE_D, false});
+        CHECK(findKeyConflicts(sw, false).empty());
+        CHECK(resolveKey(SDL_SCANCODE_D, none, KeyContext{false, false, &sw}) == KeyAction::Stop);
+        CHECK(resolveKey(SDL_SCANCODE_S, none, KeyContext{false, false, &sw}) == KeyAction::Deploy);
+        KeyMap cl = m;
+        removeChord(cl, false, KeyAction::Deploy, KeyChord{SDL_SCANCODE_D, false});
+        setActionKey(cl, false, KeyAction::Stop, 0, KeyChord{SDL_SCANCODE_D, false});
+        CHECK(findKeyConflicts(cl, false).empty() && actionChords(cl, KeyAction::Deploy, false).empty());
+        // Editing one key keeps the view of the action's other default keys (Modern E stays 2D-only: no 3D conflict).
+        KeyMap e = m;
+        setActionKey(e, true, KeyAction::SelectAllOnScreen, 1, KeyChord{SDL_SCANCODE_K, false});
+        CHECK(findKeyConflicts(e, true).empty());
+        // Held / group keys never carry Shift.
+        KeyMap h = m;
+        setActionKey(h, false, KeyAction::ScrollUp, 0, KeyChord{SDL_SCANCODE_W, true});
+        CHECK(!h[KeyAction::ScrollUp].keys[0].shift);
+        // Reset = no changes.
+        CHECK(KeyMap{} == def);
+    }
 }
 
 // The co-op briefing phase (net/lobby.hpp): everybody done -> the host starts; one not done -> no start;
@@ -12451,8 +12717,117 @@ void testUserDataAndPackLayout() {
     fs::remove_all(root, ec);
 }
 
+// Gamepad helpers (platform/gamepad_logic.hpp, gamepad_bindings.hpp; docs/gamepad.md).
+void testGamepadLogic() {
+    using namespace d2k::platform;
+    namespace gp = d2k::platform::pad;
+    // Stick dead zone: small pushes are nothing, full tilt is 1.
+    float x = 0, y = 0;
+    gp::shapeStick(0.1f, 0.1f, x, y);
+    CHECK(x == 0 && y == 0);
+    gp::shapeStick(1.0f, 0.0f, x, y);
+    CHECK(std::abs(x - 1.0f) < 1e-4f && y == 0);
+    gp::shapeStick(-0.6f, 0.0f, x, y);
+    CHECK(x < 0 && x > -0.6f);
+    // Cursor speed: monotonic in the deflection, ramps up while held, ~60 % of the width per second at full tilt.
+    CHECK(gp::cursorSpeed(0, 0, 1000) == 0);
+    CHECK(gp::cursorSpeed(0.3f, 0, 1000) < gp::cursorSpeed(0.6f, 0, 1000));
+    CHECK(gp::cursorSpeed(0.6f, 0, 1000) < gp::cursorSpeed(1.0f, 0, 1000));
+    CHECK(std::abs(gp::cursorSpeed(1.0f, 0, 1000) - 600.0f) < 1.0f);
+    CHECK(gp::cursorSpeed(1.0f, 2.0, 1000) > gp::cursorSpeed(1.0f, 0, 1000) * 1.5f);
+    CHECK(gp::cursorSpeed(0.1f, 0, 1000) < 40.0f);  // fine aiming near the centre
+    // Panel neighbours: a 2-column grid plus a radar box above.
+    const gp::Rect rs[] = {{0, 0, 100, 60},     // 0 radar
+                           {0, 80, 48, 40},     // 1 icon row 0 left
+                           {52, 80, 48, 40},    // 2 icon row 0 right
+                           {0, 124, 48, 40},    // 3 row 1 left
+                           {52, 124, 48, 40}};  // 4 row 1 right
+    CHECK(gp::pickNeighbour(rs, 1, 1) == 2);
+    CHECK(gp::pickNeighbour(rs, 2, 3) == 1);
+    CHECK(gp::pickNeighbour(rs, 1, 2) == 3);
+    CHECK(gp::pickNeighbour(rs, 4, 0) == 2);
+    CHECK(gp::pickNeighbour(rs, 2, 0) == 0);
+    CHECK(gp::pickNeighbour(rs, 3, 2) == -1);  // nothing below: the panel scrolls instead
+    CHECK(gp::pickNeighbour(rs, 2, 1) == -1);
+    CHECK(gp::pickNeighbour(rs, -1, 1) == 0);
+    // Ring slices: 0 up, clockwise, nothing in the centre.
+    CHECK(gp::ringSlice(0, -1, 8) == 0);
+    CHECK(gp::ringSlice(1, 0, 8) == 2);
+    CHECK(gp::ringSlice(0, 1, 8) == 4);
+    CHECK(gp::ringSlice(-1, 0, 8) == 6);
+    CHECK(gp::ringSlice(0.7f, -0.7f, 8) == 1);
+    CHECK(gp::ringSlice(0.2f, 0.2f, 8) == -1);
+    // Tap / double tap / hold timing.
+    gp::ButtonTimer t;
+    t.press(0.0);
+    CHECK(t.poll(0.1) == gp::ButtonTimer::None);
+    CHECK(t.release(0.12) == gp::ButtonTimer::Tap);
+    t.press(0.2);
+    CHECK(t.release(0.25) == gp::ButtonTimer::DoubleTap);
+    t.press(1.0);
+    CHECK(t.release(1.05) == gp::ButtonTimer::Tap);  // (a third tap starts again)
+    t.press(2.0);
+    CHECK(t.poll(2.3) == gp::ButtonTimer::None);
+    CHECK(t.poll(2.55) == gp::ButtonTimer::Hold);
+    CHECK(t.poll(2.7) == gp::ButtonTimer::None);  // once per press
+    CHECK(t.release(2.8) == gp::ButtonTimer::None);
+    t.press(2.9);
+    CHECK(t.release(3.0) == gp::ButtonTimer::Tap);  // a hold never makes the next tap a double tap
+    t.press(3.5);
+    CHECK(t.release(3.6) == gp::ButtonTimer::Tap);  // too late for a double tap (0.5 s after the last tap)
+    // Direction repeat: a step on the push, then after 0.35 s every 0.12 s.
+    gp::DirRepeat d;
+    CHECK(d.update(0, -1, 0.0) == 0);
+    CHECK(d.update(0, -1, 0.2) == -1);
+    CHECK(d.update(0, -1, 0.36) == 0);
+    CHECK(d.update(0, -1, 0.40) == -1);
+    CHECK(d.update(0, -1, 0.49) == 0);
+    CHECK(d.update(0, 0, 0.5) == -1);
+    CHECK(d.update(1, 0.2f, 0.6) == 1);
+    // Bindings: the presets, resolution with a modifier, names and settings round trip.
+    const PadMap def = padPreset(PadPreset::Default), ps1 = padPreset(PadPreset::Ps1);
+    CHECK(activePadPreset(def) == PadPreset::Default);
+    CHECK(activePadPreset(ps1) == PadPreset::Ps1);
+    std::array<bool, 72> held{};
+    CHECK(resolvePad(def, SDL_GAMEPAD_BUTTON_SOUTH, held).pad == PadAction::Confirm);
+    CHECK(resolvePad(def, SDL_GAMEPAD_BUTTON_DPAD_UP, held).key == KeyAction::Group1);
+    CHECK(resolvePad(def, SDL_GAMEPAD_BUTTON_START, held).key == KeyAction::PauseMenu);
+    CHECK(resolvePad(def, kPadRT, held).pad == PadAction::ZoomIn);
+    CHECK(resolvePad(ps1, SDL_GAMEPAD_BUTTON_SOUTH, held).pad == PadAction::Confirm);
+    held[SDL_GAMEPAD_BUTTON_LEFT_SHOULDER] = true;  // PS1: L1 + face = select team
+    CHECK(resolvePad(ps1, SDL_GAMEPAD_BUTTON_SOUTH, held).key == KeyAction::Group1);
+    CHECK(resolvePad(ps1, SDL_GAMEPAD_BUTTON_EAST, held).key == KeyAction::Group4);
+    CHECK(resolvePad(def, SDL_GAMEPAD_BUTTON_SOUTH, held).pad == PadAction::Confirm);  // (no chord in Default)
+    CHECK(padIsModifier(ps1, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) && !padIsModifier(def, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+    CHECK(resolvePad(ps1, kPadRT, std::array<bool, 72>{}).key == KeyAction::Scatter);
+    CHECK(padChordName({SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}) == "LB+A");
+    CHECK((padChordFromName("LB+A") == PadChord{SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}));
+    CHECK(padButtonFromName("rt") == kPadRT && padButtonFromName("Start") == SDL_GAMEPAD_BUTTON_START);
+    CHECK(padButtonFromName("nonsense") == kPadNone);
+    CHECK(findPadConflicts(def).empty() && findPadConflicts(ps1).empty());
+    PadMap custom = def;
+    custom[PadAction::RepeatBuild] = {SDL_GAMEPAD_BUTTON_NORTH, kPadNone};  // clashes with the panel
+    custom[KeyAction::Stop] = {SDL_GAMEPAD_BUTTON_LEFT_STICK, kPadNone};
+    CHECK(activePadPreset(custom) == PadPreset::Custom);
+    CHECK(findPadConflicts(custom).size() == 2);  // (Y: panel + repeat; L3: fast scroll + stop)
+    for (const PadMap* m : {&def, &ps1, static_cast<const PadMap*>(&custom)}) {
+        std::ostringstream out;
+        writePadSettings(*m, out);
+        PadMap back = padPreset(PadPreset::Default);
+        std::istringstream in(out.str());
+        std::string line;
+        while (std::getline(in, line)) {
+            const auto eq = line.find('=');
+            CHECK(eq != std::string::npos && parsePadSetting(back, line.substr(0, eq), line.substr(eq + 1)));
+        }
+        CHECK(back == *m);
+    }
+    CHECK(def == padPreset(PadPreset::Custom));
+}
+
 int main() {
     if (std::getenv("D2K_TEST_AI_ONLY")) { testModernAiDeterminismAndSave(); testModernAiAvoidsArmy(); testModernAiRetreatRepairs(); testModernAiAssaultAllFight(); testModernAiSoak(); std::printf("%s\n", failures ? "FAILED" : "ai ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_TEAM_ONLY")) { testTeamSkirmish(); std::printf("%s\n", failures ? "FAILED" : "team ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_RULES_ONLY")) { testStarportBlockedDelivery(); testStarportBlockedDeliveryOriginal(); testBuildTopRowAndRuleSave(); std::printf("%s\n", failures ? "FAILED" : "rules ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_PANSLIDE_ONLY")) { testPanSlide(); std::printf("%s\n", failures ? "FAILED" : "panslide ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_MPUNITS_ONLY")) { testMultiplayerOnlyUnits(); std::printf("%s\n", failures ? "FAILED" : "mpunits ok"); return failures ? 1 : 0; }
@@ -12633,6 +13008,7 @@ int main() {
     testStarportBlockedDeliveryOriginal();
     testBuildTopRowAndRuleSave();
     testModernAiDeterminismAndSave();
+    testTeamSkirmish();
     testModernAiAvoidsArmy();
     testModernAiRetreatRepairs();
     testModernAiAssaultAllFight();
@@ -12714,6 +13090,8 @@ int main() {
     testResolution3D();
     testFramePace();
     testKeyRouting();
+    testKeyBindings();
+    testGamepadLogic();
     testLobbyBriefing();
     testCoopCutscenes();
     testLightGrid();

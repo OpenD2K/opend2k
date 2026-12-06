@@ -169,6 +169,9 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
         // Computer players: random house each, AI on.
         for (int p = humans; p < humans + S.aiPlayers && p < kMaxSides; ++p) {
             sides_[p].house = static_cast<int>(static_cast<std::uint32_t>(rng_.next()) % 3);
+            // A house chosen in the lobby (not original): the draw above still happens, so nothing else moves.
+            const std::size_t ai = static_cast<std::size_t>(p - humans);
+            if (ai < S.aiHouses.size() && S.aiHouses[ai] >= 0 && S.aiHouses[ai] <= 2) sides_[p].house = S.aiHouses[ai];
             ai_[p].raw[0] = static_cast<std::uint8_t>(p);
             ai_[p].raw[1] = 1;
         }

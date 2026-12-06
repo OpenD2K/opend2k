@@ -889,7 +889,7 @@ bool World::carryallDrop(Unit& c) {
         return false;
     }
     // Easy difficulty: every second unit of an enemy delivery is skipped.
-    if (!(difficulty == 0 && (k & 1) && hostileToHuman(c.side))) {
+    if (!(sideDifficulty(c.side) == 0 && (k & 1) && hostileToHuman(c.side))) {
         int lx = x, ly = y;
         if (starportRetry_ && type == 2 && gameTicks_ < d.time) return true;
         const int idx = addUnit(c.side, d.units[k], x, y, x, y, 0, 0);
@@ -1650,7 +1650,13 @@ void World::assignSkirmishColours(const std::array<int, kMaxSides>& fixed, int n
             if (customColour(j) >= 0 && formats::colourDistance(formats::presetRgb(c), std::uint32_t(customColour(j))) < formats::kMinColourDistance) return true;
         return false;
     };
+    // A computer player's colour chosen in the lobby (not original): kept, and the drawn colours avoid it.
+    auto fixedAi = [&](int i) { return i >= nFixed && fixed[static_cast<std::size_t>(i)] >= 0 ? fixed[static_cast<std::size_t>(i)] & 7 : -1; };
     for (int i = nFixed; i < kSlots; ++i) {
+        if (const int f = fixedAi(i); f >= 0) {
+            playerColors_[i] = f;
+            continue;
+        }
         bool clash = false;
         do {
             int c = 0;
@@ -1661,6 +1667,8 @@ void World::assignSkirmishColours(const std::array<int, kMaxSides>& fixed, int n
             for (int j = 0; j < i; ++j)
                 if (playerColors_[j] == c || playerColors_[0] == c) clash = true;
             if (nearCustom(c)) clash = true;
+            for (int j = i + 1; j < kSlots; ++j)
+                if (fixedAi(j) == c) clash = true;
         } while (clash);
     }
 }

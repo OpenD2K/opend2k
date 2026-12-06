@@ -47,6 +47,8 @@ public:
     void mouseUp() { pressed_ = -1; }
     bool contains(float x, float y) const;
     std::vector<UiSkin::TipLine> tooltipAt(float x, float y, const game::World& w, int side) const;
+    // Gamepad panel mode: the enabled buttons' rectangles.
+    std::vector<SDL_FRect> navButtons(const game::World& w, int side) const;
 
 private:
     enum Btn { kRepair, kSell, kGuard, kRetreat, kUpgrade, kStarport, kOptions, kCount };

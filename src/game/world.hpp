@@ -758,6 +758,13 @@ struct SkirmishSetup {
     };
     std::vector<Human> humans;
     std::vector<int> aiTeams;  // team of each computer player (missing = 0, no team)
+    // Per computer player (not original; the team skirmish lobbies), missing or -1 = the original's choice:
+    // the house (else drawn by the RNG, which is still drawn so the rest of the game start is unchanged), the
+    // colour 0..7 (else drawn), and the AI difficulty 0..2 (else `difficulty`).
+    std::vector<int> aiHouses, aiColors, aiDifficulties;
+    // The local player's team in a single-human skirmish (`humans` empty; with `humans` their own `team` counts).
+    // With any non-zero team the lobby teams set the diplomacy (applyTeams) as in multiplayer.
+    int playerTeam = 0;
     // Multiplayer lobby rules (mp_rules bits; only with `humans`): they replace the frontend's
     // own settings (Rules::unlimitedObjects, Modern movement, rally points, order limit...).
     std::uint32_t mpRules = 0;
@@ -1149,6 +1156,21 @@ public:
     // The original decrements Unit/Building::flicker once per drawn frame; call once per frame.
     void decayFlicker();
     int difficulty = 1;  // gDifficultyLevel (0 easy, 1 normal, 2 hard): cost % for survivors
+    // Per-side computer-player difficulty (not original; the offline team skirmish lets each computer player
+    // have its own): the level a side's AI uses (skirmish starting credits, ActivateAI's Hard bonus, AI: Modern
+    // wave sizes, the Easy delivery skip). -1 (the default) = `difficulty`, so every original setup is unchanged.
+    int sideDifficulty(int side) const {
+        const int d = sideDifficulty_[static_cast<std::size_t>(side & 7)];
+        return d < 0 ? difficulty : d;
+    }
+    void setSideDifficulty(int side, int level) {
+        sideDifficulty_[static_cast<std::size_t>(side & 7)] = static_cast<std::int8_t>(level < 0 ? -1 : std::min(level, 2));
+    }
+    bool hasSideDifficulties() const {
+        for (std::int8_t d : sideDifficulty_)
+            if (d >= 0) return true;
+        return false;
+    }
 
     // Model functions (also used by tests). Return the object index or -1.
     int addUnit(int side, int type, int x, int y, int targetX, int targetY, int pxOffX = 0, int pxOffY = 0);
@@ -1893,6 +1915,7 @@ private:
     int numCratesAllowed_ = 0;
     bool netWorms_ = true;  // gNetWorms (skirmish/MP setup, not saved: a load rebuilds the world from the same setup); the Thumper needs it
     std::array<int, kMaxSides> playerColors_{-1, -1, -1, -1, -1, -1, -1, -1};
+    std::array<std::int8_t, kMaxSides> sideDifficulty_{-1, -1, -1, -1, -1, -1, -1, -1};  // sideDifficulty (save v17 tail)
     CheatState cheats_;
     std::vector<RallyPoint> rallyPoints_;    // not original (rally.cpp)
     std::vector<RallyPending> rallyPending_;
@@ -1907,6 +1930,8 @@ private:
     std::vector<std::int32_t> vehicleAt_;    // per cell: (side << 16 | index) + 1 of the vehicle there, 0 = none
     std::uint32_t vehicleAtTick_ = 0xFFFFFFFFu;
     std::vector<std::int32_t> astarG_, astarFrom_;  // A* scratch (per cell)
+    std::vector<std::uint64_t> astarOpen_;
+    std::vector<int> astarPath_;
     struct RouteCell {
         std::uint32_t seen = 0, terrainStamp = 0;
         int cost = 0;  // entry surcharge, or -1 if this vehicle cannot enter in this search

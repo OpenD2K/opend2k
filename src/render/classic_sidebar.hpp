@@ -113,6 +113,14 @@ public:
     void forceTooltipRest() { tipForce_ = true; }
     // UI sounds the original queues (S_ICONSCROLL, S_ENDSCROLL, BUTTON); drained by the session.
     std::vector<std::string> takeSounds() { return std::move(sounds_); }
+    // Gamepad panel mode (platform/gamepad.hpp), game pixels: the shown buttons, the icon slots of the two strips (or the
+    // starport / upgrade page's 2x4 slots; strip = 0 left, 1 right) and the radar box.
+    struct NavRect {
+        SDL_Rect r{};
+        int kind = 0;  // 0 icon, 1 button, 2 radar
+        int strip = 0;
+    };
+    std::vector<NavRect> navRects(const game::World& w, int side);
 
     // Draws `text` in FONTCOL (game pixels; caller sets the render scale). Used for the timer,
     // messages and Ready/Hold.

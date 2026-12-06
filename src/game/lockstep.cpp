@@ -156,6 +156,9 @@ std::vector<std::uint8_t> encodeStart(const MpStart& s) {
         w.i32(p.peer);
         w.u8(p.absent ? 1 : 0);
         w.i32(p.pausesUsed);
+        w.i32(p.aiHouse);
+        w.i32(p.aiColor);
+        w.i32(p.difficulty);
     }
     w.i32(s.techLevel);
     w.u32(s.startingCredits);
@@ -211,6 +214,9 @@ MpStart decodeStart(std::span<const std::uint8_t> data) {
         p.peer = r.i32();
         p.absent = r.u8() != 0;
         p.pausesUsed = r.i32();
+        p.aiHouse = std::clamp(r.i32(), -1, 2);
+        p.aiColor = std::clamp(r.i32(), -1, 7);
+        p.difficulty = std::clamp(r.i32(), -1, 2);
     }
     s.techLevel = r.i32();
     s.startingCredits = r.u32();
@@ -277,7 +283,13 @@ SkirmishSetup skirmishSetupOf(const MpStart& s, const formats::TechPos* techPos)
     k.playerHouse = k.humans[0].house;
     k.playerColor = k.humans[0].color;  // (side 0's free colour travels in humans[0].customRgb)
     k.aiPlayers = std::max(0, static_cast<int>(s.players.size()) - humans);
-    for (std::size_t i = static_cast<std::size_t>(humans); i < s.players.size(); ++i) k.aiTeams.push_back(s.players[i].team);
+    for (std::size_t i = static_cast<std::size_t>(humans); i < s.players.size(); ++i) {
+        const MpPlayer& p = s.players[i];
+        k.aiTeams.push_back(p.team);
+        k.aiHouses.push_back(p.aiHouse);
+        k.aiColors.push_back(p.aiColor);
+        k.aiDifficulties.push_back(p.difficulty);
+    }
     return k;
 }
 

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
@@ -124,6 +125,10 @@ Settings Settings::load() {
         // (Own checks, not in the long chain below: MSVC stops at 128 nested blocks.)
         if (k == "cursorSize") { s.cursorSize = v == "100" || v == "150" || v == "200" || v == "300" ? v : std::string("auto"); continue; }
         if (k == "shiftAddsGroup") { s.shiftAddsGroup = v != "0"; continue; }
+        if (parseKeySetting(s.keys, k, v)) continue;  // keys.base / key.<action> (platform/keybindings.hpp)
+        if (parsePadSetting(s.pad, k, v)) continue;  // pad.preset / pad.<action> (platform/gamepad_bindings.hpp)
+        if (k == "tvMode") { s.tvMode = v == "on" ? Settings::TvMode::On : v == "off" ? Settings::TvMode::Off : Settings::TvMode::Auto; continue; }
+        if (false) continue;  // keys.base / key.<action> (platform/keybindings.hpp)
         if (k == "autoSave") { const int m = toI(v, 0); s.autoSave = m == 5 || m == 10 || m == 15 ? m : 0; sawAutoSave = true; continue; }
         bool rest = false;
         if (k == "dataDir") s.dataDir = expandPortablePath(v);
@@ -156,6 +161,11 @@ Settings Settings::load() {
         else if (k == "headlights") s.headlights = headlightsFrom(v);
         else if (k == "photoTerrain") s.photoTerrain = v == "on" || v == "1";
         else if (k == "ambientOcclusion") s.ambientOcclusion = v == "on" || v == "1";
+        else if (k == "stereo3d") s.stereo3d = stereo3dFrom(v);
+        else if (k == "stereoSeparation") s.stereoSeparation = std::clamp(toI(v, 50), 0, 100);
+        else if (k == "stereoConvergence") s.stereoConvergence = std::clamp(toI(v, 100), kMinStereoConvergence, kMaxStereoConvergence);
+        else if (k == "stereoWorldScale") s.stereoWorldScale = std::clamp(toI(v, 100), kMinStereoScale, kMaxStereoScale);
+        else if (k == "stereoSwap") s.stereoSwap = v == "on" || v == "1";
         else if (k == "timeOfDay") s.timeOfDay = timeOfDayFrom(v);
         else if (k == "lighting") { s.lighting = lightingFrom(v); sawLighting = true; }
         else if (k == "cycleDefault") sawCycleDefault = true;
@@ -262,6 +272,18 @@ Settings Settings::load() {
             else if (k == "skirmishColour") s.skirmishColour = std::clamp(toI(v, 0), 0, 7);
             else if (k == "customColour") s.customColour = std::clamp(toI(v, 0), 0, 0xFFFFFF);
             else if (k == "skirmishCrates") s.skirmishCrates = v == "1";
+            else if (k == "skirmishTeam") s.skirmishTeam = std::clamp(toI(v, 0), 0, 4);
+            else if (k == "skirmishAiSlots") {
+                std::size_t i = 0, at = 0;
+                while (i < s.skirmishAiSlots.size() && at <= v.size()) {
+                    const std::size_t end = std::min(v.find(';', at), v.size());
+                    int h = -1, c = -1, t = 0, d = -1;
+                    if (std::sscanf(v.substr(at, end - at).c_str(), "%d,%d,%d,%d", &h, &c, &t, &d) == 4)
+                        s.skirmishAiSlots[i] = {std::clamp(h, -1, 2), std::clamp(c, -1, 7), std::clamp(t, 0, 4), std::clamp(d, -1, 2)};
+                    ++i;
+                    at = end + 1;
+                }
+            }
             else if (k == "playerName") s.playerName = v;
             else if (k == "mpLastIp") s.mpLastIp = v;
             else if (k == "mpPort") s.mpPort = std::clamp(toI(v, 47100), 1024, 65535);
@@ -566,6 +588,11 @@ void Settings::write(std::ostream& out) const {
         << "headlights=" << headlightsName(headlights) << "\n"
         << "photoTerrain=" << (photoTerrain ? "on" : "off") << "\n"
         << "ambientOcclusion=" << (ambientOcclusion ? "on" : "off") << "\n"
+        << "stereo3d=" << stereo3dName(stereo3d) << "\n"
+        << "stereoSeparation=" << stereoSeparation << "\n"
+        << "stereoConvergence=" << stereoConvergence << "\n"
+        << "stereoWorldScale=" << stereoWorldScale << "\n"
+        << "stereoSwap=" << (stereoSwap ? "on" : "off") << "\n"
         << "timeOfDay=" << timeOfDayName(timeOfDay) << "\n"
         << "cycleDefault=1\n"
         << "cyclePhase=" << cyclePhase << "\n"
@@ -672,6 +699,14 @@ void Settings::write(std::ostream& out) const {
         << "skirmishColour=" << skirmishColour << "\n"
         << "customColour=" << customColour << "\n"
         << "skirmishCrates=" << (skirmishCrates ? 1 : 0) << "\n"
+        << "skirmishTeam=" << skirmishTeam << "\n"
+        << "skirmishAiSlots=" << [&] {
+               std::string out;
+               for (const SkirmishAiSlot& a : skirmishAiSlots)
+                   out += (out.empty() ? "" : ";") + std::to_string(a.house) + "," + std::to_string(a.color) + "," + std::to_string(a.team) + "," +
+                          std::to_string(a.difficulty);
+               return out;
+           }() << "\n"
         << "playerName=" << playerName << "\n"
         << "mpLastIp=" << mpLastIp << "\n"
         << "mpPort=" << mpPort << "\n"
@@ -680,6 +715,9 @@ void Settings::write(std::ostream& out) const {
         << "mpRelayOnly=" << (mpRelayOnly ? 1 : 0) << "\n"
         << "mpOnlinePublic=" << (mpOnlinePublic ? 1 : 0) << "\n"
         << "mpRoomCode=" << mpRoomCode << "\n";
+    writePadSettings(pad, out);  // the gamepad (platform/gamepad_bindings.hpp)
+    out << "tvMode=" << (tvMode == TvMode::On ? "on" : tvMode == TvMode::Off ? "off" : "auto") << "\n";
+    writeKeySettings(keys, out);  // only the changed actions (platform/keybindings.hpp)
 }
 
 }  // namespace d2k::platform

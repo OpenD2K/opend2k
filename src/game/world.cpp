@@ -220,6 +220,11 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         rules_.unlimitedObjects = (setup.mpRules & mp_rules::kUnlimitedUnits) != 0;  // lobby rule, not the caller's
         setMpRules(setup.mpRules);
     }
+    // Computer players with a colour chosen in the lobby (not original; none = the original's draws).
+    for (std::size_t i = 0; i < setup.aiColors.size(); ++i) {
+        const std::size_t side = static_cast<std::size_t>(humans) + i;
+        if (side < fixedColours.size() && setup.aiColors[i] >= 0) fixedColours[side] = setup.aiColors[i] & 7;
+    }
     assignSkirmishColours(fixedColours, setup.humans.empty() ? 1 : humans);
     if (setup.crates) {  // CratesPerPlayer: only with more than one network player
         const formats::Vars& v = vars();
@@ -231,14 +236,20 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         Side& side = sides_[s];
         side.techLevel = setup.techLevel & 0xFF;
         std::uint32_t credits = setup.startingCredits;
-        if (!isHuman(s)) credits = difficulty == 1 ? 0x2904u : difficulty == 2 ? 14000u : 7000u;
+        if (!isHuman(s)) {
+            const std::size_t ai = static_cast<std::size_t>(s - humans);
+            if (s >= humans && ai < setup.aiDifficulties.size() && setup.aiDifficulties[ai] >= 0)
+                setSideDifficulty(s, std::clamp(setup.aiDifficulties[ai], 0, 2));
+            const int level = sideDifficulty(s);
+            credits = level == 1 ? 0x2904u : level == 2 ? 14000u : 7000u;
+        }
         side.startingCredits = credits;
         side.cash = static_cast<std::int32_t>(credits);
     }
     sides_[mySide_].house = setup.playerHouse;  // UNCERTAIN: other non-AI sides keep the .MIS house
     for (int h = 0; h < static_cast<int>(setup.humans.size()) && h < kMaxSides; ++h)
         sides_[h].house = std::clamp(setup.humans[static_cast<std::size_t>(h)].house, 0, 2);
-    if (!setup.humans.empty()) applyTeams(setup, humans);
+    if (!setup.humans.empty() || setup.playerTeam != 0 || !setup.aiTeams.empty()) applyTeams(setup, humans);
     aiInit(&mission);
     timerValue_ = mission.timeLimit;  // (MP maps have no events)
     spawnMapObjects(map, tileAtr, tileData, &setup);

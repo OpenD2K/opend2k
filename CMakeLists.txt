@@ -236,6 +236,11 @@ set(D2K_APP_SOURCES
     src/platform/options.cpp
     src/platform/session.cpp
     src/platform/keybindings.cpp
+    src/platform/gamepad_bindings.cpp
+    src/platform/gamepad_logic.cpp
+    src/platform/gamepad.cpp
+    src/platform/pad_glyphs.cpp
+    src/platform/key_bindings_page.cpp
     src/platform/input_check.cpp
     src/platform/preset_previews.cpp
     src/platform/option_clips.cpp
@@ -504,8 +509,10 @@ if(TARGET opend2k_server_core)
     add_test(NAME online_test COMMAND online_test)
 endif()
 
-add_executable(game_test tests/game_test.cpp)
-target_link_libraries(game_test PRIVATE d2k_core d2k_net)
+# (+ the key bindings table: pure apart from SDL's scancode names; testKeyBindings)
+add_executable(game_test tests/game_test.cpp src/platform/keybindings.cpp src/platform/gamepad_bindings.cpp
+               src/platform/gamepad_logic.cpp)
+target_link_libraries(game_test PRIVATE d2k_core d2k_net SDL3::SDL3)
 if(TARGET opend2k_server_core)  # testOnlineMesh: internet games against an in-process online server
     target_link_libraries(game_test PRIVATE opend2k_server_core)
     target_compile_definitions(game_test PRIVATE D2K_HAVE_SERVER_CORE=1)

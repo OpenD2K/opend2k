@@ -11,6 +11,7 @@
 #include "platform/game_data.hpp"
 #include "platform/downloads_watch.hpp"
 #include "platform/installer_import.hpp"
+#include "platform/key_bindings_page.hpp"
 #include "platform/mp_files.hpp"
 #include "platform/original_menus.hpp"
 #include "platform/saves.hpp"
@@ -54,7 +55,7 @@ struct Settings;
 // Welcome: the first-run page (menu_artpack.cpp): what OpenD2K is, the look (Original / Enhanced /
 // 3D) and the art pack offer; shown once per install after the game data is set up.
 enum class MenuPage { Main, Campaign, Missions, Briefing, Custom, Skirmish, Options, DataDir, Load, Original, Community,
-                      CommunityCampaign, Movies, Graphics, ArtPack, Updates, Welcome, Multiplayer, Lobby, MpResult, Difficulty };
+                      CommunityCampaign, Movies, Graphics, ArtPack, Updates, Welcome, Multiplayer, Lobby, MpResult, Difficulty, Keys };
 
 struct MenuResult {
     // NetStart: a multiplayer lobby started its game; the App takes the connection (Menu::takeNet).
@@ -157,6 +158,7 @@ private:
     MenuResult pageSkirmish();
     MenuResult pageOptions();
     MenuResult pageGraphics();  // Options -> Graphics (preset tabs + Custom)
+    MenuResult pageKeys();      // Options -> Controls -> Key bindings (platform/key_bindings_page.hpp)
     MenuResult pageDataDir();
     MenuResult pageLoad();
     MenuResult pageOriginal();
@@ -376,6 +378,7 @@ private:
     // and the previews rendered from the data (GraphicsPreviews).
     int graphicsTab_ = 1;
     float graphicsScroll_ = 0;
+    KeyEditorState keyEditor_;  // Options -> Controls -> Key bindings
     float optionsListH_ = 0;   // the Options page rows as last drawn (page units): its scroll height (the estimate ran short)
     float graphicsListH_ = 0;  // the Custom tab's rows as last drawn (page units): the scroll area's height
     GraphicsPreviews* previews_ = nullptr;  // the App's (platform/preset_previews.hpp)
@@ -401,6 +404,7 @@ private:
     bool lobbyBriefing_ = false;  // co-op lobby: the local Briefing overlay (menu_multiplayer.cpp); never networked
     float lobbyBriefScroll_ = 0;
     int unitsChoice_ = 3;
+    bool skirmishPlayersTab_ = false;  // phone layout: the Players table in place of the preview and choices
     std::vector<SaveSlot> slots_;  // Load page (read when the page opens)
     bool loadFromGlobe_ = false;   // Load page opened from the territory map: Back returns there
     int slotSel_ = 0;

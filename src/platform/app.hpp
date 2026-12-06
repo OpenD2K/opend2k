@@ -34,6 +34,7 @@ class Movies;
 class Session;
 class NetConnect;
 class TouchControls;
+class Gamepad;
 class GraphicsPreviews;
 
 class App {
@@ -176,6 +177,10 @@ private:
     // iPad (docs/ios.md): touch gestures during a game (platform/touch_controls.hpp); the game
     // cursor is only drawn for a real mouse / trackpad.
     std::unique_ptr<TouchControls> touch_;
+    // Gamepads and TV remotes (platform/gamepad.hpp): the virtual cursor, panel mode, ring menu, menus.
+    std::unique_ptr<Gamepad> gamepad_;
+    Uint64 padLastNs_ = 0;
+    bool padWasActive_ = false;
     bool realMouse_ = !kTouchPlatform;
     // iPad: set from an SDL event watch when the app goes to the background (no drawing, audio
     // paused, the game paused) and back.

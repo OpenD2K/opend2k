@@ -85,6 +85,10 @@ struct Options {
     std::string vehicleWrecks;  // --vehicle-wrecks on|off (Reimagined; docs/3d-mode.md "Vehicle wrecks")
     std::string headlights;     // --headlights warm|natural (docs/3d-mode.md "Headlight beams")
     std::string photoTerrain;      // --photo-terrain on|off (Reimagined; docs/3d-mode.md "Photo terrain")
+    // --stereo off|sbs|sbs-aspect|tb (+ --stereo-separation 0..100, --stereo-convergence 50..200, --stereo-scale 25..400,
+    // --stereo-swap): Stereo 3D (VR), Graphics: 3D (docs/3d-mode.md "Stereo 3D (VR)"; screenshot modes).
+    std::string stereo, stereoSeparation, stereoConvergence, stereoScale;
+    bool stereoSwap = false;
     std::string ambientOcclusion;  // --ambient-occlusion on|off (Reimagined; docs/3d-mode.md "Ambient occlusion")
     int gameSpeed = -1;         // --game-speed 0..100 (the GameSpeed of this run; -1 = the setting's)
     std::string mapSurroundings;  // --map-surroundings off|band|full (on = band) (Reimagined; docs/3d-mode.md "World beyond the map")
@@ -237,6 +241,8 @@ struct Options {
     // --safe-insets L,T,R,B: pretend the window has these safe-area insets (points; e.g. an iPhone
     // 12 Pro Max in landscape: 47,0,47,21) for phone-layout screenshots.
     std::string touchLayout, phoneUiSize;
+    // --gamepad-script FILE (one-frame runs, tests): a virtual gamepad driven by the script (platform/gamepad.hpp).
+    std::string gamepadScript;
     // --phone-menus D: the front end's phone layouts (Menu::phoneUi) on a desktop, D output pixels per
     // dp (e.g. 1 at --window 844x390, 2.8125 for a 450 dpi Android phone at 2340x1080); with
     // --safe-insets the welcome page keeps out of the notch too.

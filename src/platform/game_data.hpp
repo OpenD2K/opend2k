@@ -40,6 +40,14 @@ struct SkirmishOptions {
                           // campaign games: gDifficultyLevel for the world too)
     bool crates = false;  // gNetCrates
     int playerColor = 0;  // gNetPlayerColour 0..7
+    // Team skirmish (not original; Enhanced skirmish lobby): the player's team (0 none, 1..4; equal non-zero teams
+    // are allies) and per computer player its house / colour / team / AI difficulty (-1 = the original's random
+    // house and colour, the lobby-wide `difficulty`). Empty / all defaults = the original skirmish.
+    struct Computer {
+        int house = -1, color = -1, team = 0, difficulty = -1;
+    };
+    int playerTeam = 0;
+    std::vector<Computer> computers;
 };
 
 // What to start: a map plus how (campaign mission rules or a skirmish lobby).

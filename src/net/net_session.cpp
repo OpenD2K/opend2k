@@ -26,6 +26,9 @@ constexpr std::uint64_t kResendMs = 40;     // resend / keep-alive without new d
 constexpr std::uint64_t kLeaveLingerMs = 2000;
 constexpr std::size_t kSnapshots = 3;
 constexpr double kDelayMarginMs = 25;      // the adaptive delay: a frame of slack on each side
+double linkBudget(double rtt, double jitter) {
+    return rtt * 0.5 + 2 * jitter;
+}
 }  // namespace
 
 NetSession::NetSession(Transport& t, NetConfig cfg, std::uint64_t nowMs)
@@ -266,7 +269,15 @@ void NetSession::handleTick(LinkState& l, std::span<const std::uint8_t> d, std::
             ++have_[sp];
             advanced = true;
         }
-        if (advanced) newData_ = true;  // (passed on to the others)
+        if (advanced) {
+            // Wake only links that are behind on this third-party batch.
+            const std::uint32_t grace = std::max<std::uint32_t>(2u, delay_ / 2u);
+            for (LinkState& other : links_) {
+                if (other.link.player == l.link.player || other.link.player == g.player) continue;
+                if (other.ack[sp] < executedTick_ || have_[sp] > other.ack[sp] + grace || leftAt_[sp] != kNever)
+                    other.dirty = true;
+            }
+        }  // (passed on to the others)
     }
     for (auto& [p, idx, text] : lines) {
         const auto sp = static_cast<std::size_t>(p);
@@ -572,7 +583,7 @@ bool NetSession::peersHave(std::uint32_t tick) const {
 
 // --- sending -------------------------------------------------------------------------------
 
-std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint64_t now) const {
+std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint64_t now, bool periodic) const {
     const int n = players();
     SaveWriter w;
     w.u32(kNetMagic);
@@ -588,8 +599,10 @@ std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint6
         double rtt = -1, jit = 0;
         for (const LinkState& x : links_)
             if (leftAt_[static_cast<std::size_t>(x.link.player)] == kNever && x.srtt >= 0) {
-                rtt = std::max(rtt, x.srtt);
-                jit = std::max(jit, x.rttVar);
+                if (rtt < 0 || linkBudget(x.srtt, x.rttVar) > linkBudget(rtt, jit)) {
+                    rtt = x.srtt;
+                    jit = x.rttVar;
+                }
             }
         w.u16(static_cast<std::uint16_t>(rtt < 0 ? 0xFFFF : std::min(rtt, 60000.0)));
         w.u16(static_cast<std::uint16_t>(std::min(jit, 60000.0)));
@@ -609,7 +622,8 @@ std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint6
             w.u64(h);
         }
     }
-    // Every batch the neighbour lacks (of every player but its own), up to the budget.
+    // Periodic resends always bridge third-party batches to support ring topologies.
+    const std::uint32_t grace = std::max<std::uint32_t>(2u, delay_ / 2u);
     const std::size_t countAt = w.data().size();
     w.u16(0);
     int nb = 0;
@@ -617,6 +631,8 @@ std::vector<std::uint8_t> NetSession::buildPacket(const LinkState& l, std::uint6
     for (int p = 0; p < n && !full; ++p) {
         const auto sp = static_cast<std::size_t>(p);
         if (p == l.link.player) continue;
+        if (p != cfg_.localPlayer && !periodic && leftAt_[sp] == kNever &&
+            l.ack[sp] >= executedTick_ && have_[sp] <= l.ack[sp] + grace) continue;
         std::size_t sent = 0;
         for (auto it = batches_[sp].upper_bound(l.ack[sp]); it != batches_[sp].end() && it->first <= have_[sp]; ++it) {
             if (sent >= kMaxBatchesPerPlayer || it->second.orders.size() > 0xFFFF) break;
@@ -696,13 +712,15 @@ void NetSession::flush(std::uint64_t now) {
     if (blocked && !waiting_) waitSince_ = now;
     waiting_ = blocked;
     for (LinkState& l : links_) {
+        const bool periodic = now - l.lastSent >= kResendMs;
         if (leftAt_[static_cast<std::size_t>(l.link.player)] != kNever && state_ != State::Leaving) {
             // A peer that left: tell it a few more times that we know (then silence).
             if (now - l.lastSent < 200) continue;
-        } else if (!newData_ && now - l.lastSent < kResendMs) {
+        } else if (!newData_ && !l.dirty && !periodic) {
             continue;
         }
-        const auto pkt = buildPacket(l, now);
+        l.dirty = false;
+        const auto pkt = buildPacket(l, now, periodic);
         t_.send(l.link.peer, pkt);
         l.lastSent = now;
     }
@@ -716,24 +734,22 @@ void NetSession::evaluateDelay(std::uint64_t now) {
     // Warm-up: the first seconds of a game (loading, the first slow frames) say little about the network.
     const std::uint32_t tps = std::max<std::uint32_t>(1, cfg_.ticksPerSecond);
     if (executedTick_ < cfg_.start.startTick + 3 * tps) return;
-    // The worst round trip and jitter anyone sees (ours and what the others report).
-    double rtt = -1, jit = 0;
+    // Keep each RTT paired with its own jitter. Older clients may report
+    // independently selected maxima, which still give a conservative bound.
+    double worstMs = -1;
+    auto consider = [&](double rtt, double jitter) {
+        if (rtt >= 0) worstMs = std::max(worstMs, linkBudget(rtt, jitter));
+    };
     for (const LinkState& l : links_) {
         if (leftAt_[static_cast<std::size_t>(l.link.player)] != kNever) continue;
-        if (l.srtt >= 0) {
-            rtt = std::max(rtt, l.srtt);
-            jit = std::max(jit, l.rttVar);
-        }
-        if (l.reportRtt >= 0) {
-            rtt = std::max(rtt, double(l.reportRtt));
-            jit = std::max(jit, double(l.reportJitter));
-        }
+        consider(l.srtt, l.rttVar);
+        consider(l.reportRtt, l.reportJitter);
     }
-    if (rtt < 0) return;
+    if (worstMs < 0) return;
     // An order closed now runs inputDelay + 1 ticks later; its batch must reach every peer before then: half
     // the round trip, twice the jitter and a frame on each side.
     const double msPerTick = 1000.0 / tps;
-    const double needMs = rtt * 0.5 + 2 * jit + kDelayMarginMs;
+    const double needMs = worstMs + kDelayMarginMs;
     const auto need = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::ceil(needMs / msPerTick)) + 1, game::kMinInputDelay,
                                                 game::kMaxInputDelay);
     std::uint32_t want = delay_;

@@ -3,6 +3,55 @@
 All notable changes to OpenD2K. Versions follow `MAJOR.MINOR.PATCH`; while the major version is 0,
 any release may change settings or save games (old saves keep loading where possible).
 
+## Unreleased (0.0.6)
+
+### Added
+- **Stereo 3D (VR), first step** (requested by PKgamer425, GitHub #31 / discussion #26; rodion-dolin, discussion #26;
+  JinXter, Discord). Options -> Graphics -> 3D -> Stereo 3D (VR): the 3D battlefield is rendered once per eye (real
+  geometric stereo, not a depth-buffer trick) as side by side, side by side with the true aspect, or top-bottom, for
+  3D TVs, SteamVR's theatre screen in SBS mode or cross-eye viewing. Sliders for eye separation, convergence and world
+  scale (miniature diorama to life size), and Swap eyes. The interface is drawn into both eyes at screen depth and the
+  mouse works in either half. Graphics: 3D only, off by default. The Quest 3 stereo window and a native OpenXR mode
+  come later. docs/3d-mode.md "Stereo 3D (VR)".
+- **Gamepad and TV remote controls** (requested by edemirkan, GitHub #35). Play a whole mission or skirmish with a
+  controller, menus included (docs/gamepad.md): a cursor on the left stick (speeds up, slows over units, edge push
+  scrolls, RB precision), right stick scroll, LT / RT zoom, A select / order / box / double tap for all of a type, B
+  cancel / deselect, X repair / sell mode, D-pad control groups 1-4 (tap, tap again centres, hold assigns), Start menu
+  (hold: tactical pause), R3 repeats the last build. **Y opens the build panel** like the PlayStation version: a
+  highlight walks the sidebar (Enhanced and Graphics: Original), A builds (+1, held: more), X one fewer / hold, RB + A
+  build forever, LB / RB tabs; the sidebar is half transparent over the map while you play with a gamepad, solid in
+  the panel. **LB holds a command ring**: Guard, Scatter, Attack-move, Stop, Deploy, Force fire, Force move, Repeat
+  build. Button hints show your controller's own symbols (Xbox, PlayStation, Nintendo). The last device you touch wins:
+  the mouse works exactly as before. Options -> Controls -> Key bindings has a Gamepad column (presets Default and
+  PS1-style with L1 + face buttons for teams) and TV mode (larger panel, cursor and hints). Android TV: the app is on
+  the TV home screen with a banner; air-mouse remotes open the ring with a long OK and their Back button deselects
+  first.
+- **Key bindings: rebind every battlefield key** (requested by WindyQ / AlphaZeroQ, GitHub #41; JosephD2K, YouTube; a
+  ModDB guest asking for WASD). Options -> Controls -> Key bindings (Enhanced main menu and in-game options) lists every
+  action - orders, interface keys, camera scroll, 3D camera, control groups - with two keys each: click, press the new
+  key, Esc cancels, Backspace clears. Keys used twice are found per context (battlefield / 3D camera / groups) and you
+  can swap, clear the other or keep both (marked red). Presets: Default (as before, per mouse controls), Original,
+  Modern and WASD (W A S D scroll the camera; Stop moves to Z, Deploy to F, Attack-move to C); Reset to defaults. Saved
+  in settings.ini; with nothing changed every key works exactly as before. Control groups now follow the physical digit
+  row (they also work on AZERTY keyboards).
+- **Offline team skirmish: you + computer allies vs computer enemies** (CTLN7, Discord). The Enhanced skirmish lobby
+  has a Players table: your team, and for each computer player its house (or Random), colour (or Auto), team and AI
+  difficulty. The multiplayer lobby's computer rows get the same house / colour / difficulty choices, and the host
+  can start alone when the players form at least two sides that fight. Allies never attack each other; you win when
+  every enemy team is beaten. The original skirmish (no teams, one difficulty) plays exactly as before; the Graphics:
+  Original Practice page is unchanged. Save version 17, multiplayer protocol 20.
+
+### Changed
+- **Faster, lighter game (code contributions by morfidon, GitHub #52-#64)**, no change to how the game plays (the
+  simulation and save files stay identical): splash damage skips buildings out of reach, Modern movement reuses its
+  route search buffers, faster save writing; 3D: model draws batched, terrain culling buffers reused, the SSAO depth
+  reused for cinematic smoke, tile uploads skipped where unused; Enhanced: bloom downsampled in two passes, one minimap
+  rebuild per frame. Multiplayer: round trip and jitter kept paired for the input delay, less duplicate relay traffic,
+  fast resend of lost file chunks, network games stay responsive in a background window. Server: rooms indexed and the
+  public room list cached.
+- **Packaging**: Windows / Linux packaging fails when a campaign file is left out (0.0.5 shipped the Emperor campaign
+  without its maps there; erenard, GitHub #65, fix by akiamuradev #66), and Android ships the built-in campaigns.
+
 ## 0.0.5 — 2026-12-06
 
 ### Added

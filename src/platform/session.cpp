@@ -340,7 +340,10 @@ Session::~Session() {
     if (std::getenv("D2K_LOG_HASH") && world_)
         SDL_Log("world hash at tick %u: %016llx", world_->gameTicks(), (unsigned long long)game::worldStateHash(*world_));
     if (classicTarget_) SDL_DestroyTexture(classicTarget_);
+    if (padSideTex_) SDL_DestroyTexture(padSideTex_);
     if (peekTarget_) SDL_DestroyTexture(peekTarget_);
+    for (SDL_Texture* t : {stereoEye_[0], stereoEye_[1], stereoUi_})
+        if (t) SDL_DestroyTexture(t);
 }
 
 void Session::toGame(float& x, float& y) const {
@@ -360,6 +363,123 @@ void Session::toGameEvent(SDL_Event& e) const {
         e.motion.yrel *= sy;
         break;
     case SDL_EVENT_MOUSE_WHEEL: toGame(e.wheel.mouse_x, e.wheel.mouse_y); break;
+    default: break;
+    }
+}
+
+// Stereo 3D (VR) (docs/3d-mode.md "Stereo 3D (VR)"): Graphics: 3D only, not in the offscreen preview sessions.
+bool Session::stereoWanted() const { return settings_.stereo3d != Settings::Stereo3D::Off && cfg_.outputW <= 0 && !phone_; }
+
+// The eye targets (the frame's own format: the EDR canvas is half-float) and the UI layer at the output size; the
+// first eye becomes the render target. False (mono frame) when they cannot be made.
+bool Session::beginStereoTargets() {
+    SDL_Texture* prev = SDL_GetRenderTarget(r_);
+    const int w = std::max(1, outW_), h = std::max(1, outH_);
+    const SDL_PixelFormat fmt = prev ? prev->format : SDL_PIXELFORMAT_ABGR8888;
+    if (!stereoUi_ || !stereoEye_[0] || !stereoEye_[1] || stereoW_ != w || stereoH_ != h || stereoEye_[0]->format != fmt) {
+        for (SDL_Texture** t : {&stereoEye_[0], &stereoEye_[1], &stereoUi_}) {
+            if (*t) SDL_DestroyTexture(*t);
+            *t = nullptr;
+        }
+        for (SDL_Texture*& t : stereoEye_) {
+            t = fmt == SDL_PIXELFORMAT_RGBA64_FLOAT ? render::Hdr::createTarget(r_, w, h) : SDL_CreateTexture(r_, fmt, SDL_TEXTUREACCESS_TARGET, w, h);
+            if (t) {
+                SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+                SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+            }
+        }
+        stereoUi_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, w, h);
+        if (stereoUi_) {
+            // Drawn with the usual blend modes into a transparent target, the layer holds premultiplied colour.
+            SDL_SetTextureBlendMode(stereoUi_, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+            SDL_SetTextureScaleMode(stereoUi_, SDL_SCALEMODE_LINEAR);
+        }
+        stereoW_ = w;
+        stereoH_ = h;
+        if (!stereoUi_ || !stereoEye_[0] || !stereoEye_[1]) {
+            static bool logged = false;
+            if (!logged) SDL_Log("Stereo 3D: targets failed (%s) - mono", SDL_GetError());
+            logged = true;
+            for (SDL_Texture** t : {&stereoEye_[0], &stereoEye_[1], &stereoUi_}) {
+                if (*t) SDL_DestroyTexture(*t);
+                *t = nullptr;
+            }
+            return false;
+        }
+    }
+    stereoPrev_ = prev;
+    SDL_SetRenderTarget(r_, stereoEye_[0]);
+    SDL_SetRenderViewport(r_, nullptr);
+    SDL_SetRenderClipRect(r_, nullptr);
+    return true;
+}
+
+// Where each eye goes in the output (index 0 = the left eye; Swap eyes exchanges the places).
+void Session::stereoEyeRects(SDL_FRect out[2]) const {
+    const float W = float(stereoW_), H = float(stereoH_);
+    switch (static_cast<Settings::Stereo3D>(stereoLayout_)) {
+    case Settings::Stereo3D::SideBySideAspect:
+        out[0] = {0, std::floor(H / 4), std::floor(W / 2), std::floor(H / 2)};
+        out[1] = {std::floor(W / 2), std::floor(H / 4), W - std::floor(W / 2), std::floor(H / 2)};
+        break;
+    case Settings::Stereo3D::TopBottom:
+        out[0] = {0, 0, W, std::floor(H / 2)};
+        out[1] = {0, std::floor(H / 2), W, H - std::floor(H / 2)};
+        break;
+    default:
+        out[0] = {0, 0, std::floor(W / 2), H};
+        out[1] = {std::floor(W / 2), 0, W - std::floor(W / 2), H};
+        break;
+    }
+    if (settings_.stereoSwap) std::swap(out[0], out[1]);
+}
+
+void Session::endStereoFrame() {
+    if (!stereoFrame_) return;
+    stereoFrame_ = false;
+    SDL_SetRenderTarget(r_, stereoPrev_);
+    SDL_SetRenderViewport(r_, nullptr);
+    SDL_SetRenderClipRect(r_, nullptr);
+    SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+    SDL_RenderClear(r_);
+    SDL_FRect rect[2];
+    stereoEyeRects(rect);
+    for (int e = 0; e < 2; ++e) {
+        SDL_RenderTexture(r_, stereoEye_[e], nullptr, &rect[e]);
+        SDL_RenderTexture(r_, stereoUi_, nullptr, &rect[e]);  // the UI at screen depth: the same in both eyes
+    }
+}
+
+// A position in either eye's half (output pixels) -> the mono frame's. Both halves show the same UI, so the half the
+// pointer is in decides (Swap eyes changes nothing here).
+void Session::stereoMapPoint(float& x, float& y) const {
+    if (stereoLayout_ == 0 || stereoW_ <= 0 || stereoH_ <= 0) return;
+    const float W = float(stereoW_), H = float(stereoH_);
+    const auto layout = static_cast<Settings::Stereo3D>(stereoLayout_);
+    if (layout == Settings::Stereo3D::TopBottom) {
+        const float hh = std::floor(H / 2);
+        y = (y < hh ? y : y - hh) * H / std::max(1.0f, y < hh ? hh : H - hh);
+        return;
+    }
+    const float hw = std::floor(W / 2);
+    x = (x < hw ? x : x - hw) * W / std::max(1.0f, x < hw ? hw : W - hw);
+    if (layout == Settings::Stereo3D::SideBySideAspect) y = (y - std::floor(H / 4)) * H / std::max(1.0f, std::floor(H / 2));
+}
+
+void Session::stereoMapEvent(SDL_Event& e) const {
+    if (stereoLayout_ == 0) return;
+    const auto layout = static_cast<Settings::Stereo3D>(stereoLayout_);
+    const float kx = layout == Settings::Stereo3D::TopBottom ? 1.0f : 2.0f;
+    const float ky = layout == Settings::Stereo3D::SideBySide ? 1.0f : 2.0f;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: stereoMapPoint(e.button.x, e.button.y); break;
+    case SDL_EVENT_MOUSE_MOTION:
+        stereoMapPoint(e.motion.x, e.motion.y);
+        e.motion.xrel *= kx;
+        e.motion.yrel *= ky;
+        break;
+    case SDL_EVENT_MOUSE_WHEEL: stereoMapPoint(e.wheel.mouse_x, e.wheel.mouse_y); break;
     default: break;
     }
 }
@@ -605,6 +725,11 @@ void Session::showPausePage(const std::string& name) {
     if (name == "pause-adjust") {  // the live adjust mode of the options page (screenshots)
         showPauseOptions();
         openLiveAdjust();
+    }
+    else if (name == "pause-keys") {  // the in-game Controls -> Key bindings page
+        showPauseOptions();
+        pauseOptionsTab_ = 1;
+        pauseKeysOpen_ = true;
     }
     else if (name.rfind("pause-options", 0) == 0) {
         // pause-options[-general|-controls|-rules|-graphics]: that tab; -end: the Graphics tab scrolled to the bottom (the
@@ -1911,7 +2036,10 @@ static bool deployable(const game::World& world, int side, int unitIndex) {
     return world.unitTemplate(*u).specialBehavior == game::behaviour::kMcv || world.canDeploy(side, unitIndex);
 }
 
-KeyContext Session::keyContext() const { return {!originalControls(), view3d() != nullptr}; }
+// (The gamepad's Original clicks do not change the key table: only touch and the mouse scheme do.)
+KeyContext Session::keyContext() const {
+    return {!(touchInput_ || settings_.controls == Settings::Controls::Original), view3d() != nullptr, &settings_.keys};
+}
 
 // The hotkeys' camera helpers. The original places the view in whole pixels (BattleFieldPos); glideViewOn is a cut
 // without Smooth camera.
@@ -2185,8 +2313,7 @@ bool Session::attackMoveHeld() const {
     const bool* keys = SDL_GetKeyboardState(&n);
     // The physical A key (scancode), so it works with any keyboard layout (a Russian layout has no "a"
     // keycode - the owner's attack-move did nothing there). Same for the other letter hotkeys.
-    const SDL_Scancode sc = actionScancode(KeyAction::AttackMove, keyContext());
-    if (!keys || sc <= SDL_SCANCODE_UNKNOWN || int(sc) >= n || !keys[sc]) return false;
+    if (!actionHeld(KeyAction::AttackMove, keys, n, keyContext())) return false;
     return (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) == 0;
 }
 
@@ -2409,7 +2536,7 @@ void Session::layout() {
         const SDL_Rect bf = classic_->battlefield();
         viewW_ = bf.w;
         viewH_ = bf.h;
-        drawW_ = viewW_;
+        drawW_ = padSidebar_ == 1 ? gameW_ : viewW_;  // gamepad: the map under the translucent sidebar too
         mapTop_ = bf.y;
         cam_.zoom = 1.0f;
         return;
@@ -2422,14 +2549,17 @@ void Session::layout() {
     }
     // Settings::uiScale (Enhanced / 3D): auto = UiSkin::scaleFor, else a fixed percentage; read
     // every frame, so a change in the pause options applies at once.
-    skin_->setScale(Settings::uiScaleFor(settings_.uiScale, render::UiSkin::scaleFor(ptW, ptH), ptW) * ppp_);
+    skin_->setScale(Settings::uiScaleFor(settings_.uiScale, render::UiSkin::scaleFor(ptW, ptH), ptW) * ppp_ * (tvMode_ ? 1.25f : 1.0f));
     viewW_ = std::max(64, outW_ - int(skin_->px(160)));
     viewH_ = outH_;
     // Settings "Panel transparency" (Enhanced, not original): the column is translucent and the
     // battlefield is drawn under it as well (drawW_); viewW_ stays the visible / clickable part
     // (camera limits, edge of the clickable map, view centre).
     const auto pt = settings_.panelTransparency;
-    const float opacity = pt == Settings::PanelTransparency::Medium ? 0.4f : pt == Settings::PanelTransparency::Light ? 0.65f : 1.0f;
+    float opacity = pt == Settings::PanelTransparency::Medium ? 0.4f : pt == Settings::PanelTransparency::Light ? 0.65f : 1.0f;
+    // Gamepad (docs/gamepad.md): half transparent while the map has focus, as the PS1's sidebar; solid in panel mode.
+    if (padSidebar_ == 1) opacity = std::min(opacity, 0.5f);
+    else if (padSidebar_ == 2) opacity = 1.0f;
     skin_->setPanelOpacity(opacity, opacity >= 1.0f ? 1.0f : opacity + 0.05f);
     drawW_ = opacity < 1.0f ? outW_ : viewW_;
     command_->layout(float(viewW_), outW_, outH_);
@@ -2541,6 +2671,7 @@ bool Session::handleClassicEvent(SDL_Event& e) {
 void Session::unitIconClick(int type, bool cancel) {
     game::World& world = *world_;
     const int side = playerSide_;
+    if (!cancel) lastBuildType_ = type, lastBuildBuilding_ = false;  // (the gamepad's repeat build)
     if (!ruleExtendedQueue()) {
         if (cancel) world.orderCancelUnit(side, type);
         else if (world.orderBuildUnit(side, type)) {
@@ -2569,7 +2700,7 @@ void Session::classicAction(const render::ClassicAction& a) {
     const int side = playerSide_;
     using A = render::ClassicAction;
     switch (a.kind) {
-    case A::BuildBuilding: world.orderBuildBuilding(side, a.type); break;
+    case A::BuildBuilding: world.orderBuildBuilding(side, a.type); lastBuildType_ = a.type; lastBuildBuilding_ = true; break;
     case A::CancelBuilding: world.orderCancelBuilding(side, a.type); placingType_ = -1; break;
     case A::BeginPlacement: placingType_ = a.type; cursorMode_ = 0; break;
     case A::BuildUnit: unitIconClick(a.type, false); break;
@@ -2627,6 +2758,7 @@ void Session::classicMapClick(float mx, float my) {
 }
 
 void Session::handleEvent(const SDL_Event& ev) {
+    if (keyCaptureActive() && (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP)) return;  // the key is the page's
     if (net_ && handleChatEvent(ev)) return;  // network chat (Enter)
     if (replay_ && handleReplayEvent(ev)) return;  // the replay viewer's keys (session_replay.cpp)
     // Network game: Tab (held) shows the players with their ping, the input delay and the pauses left.
@@ -2648,8 +2780,8 @@ void Session::handleEvent(const SDL_Event& ev) {
     // Tab: the classic view (Enhanced / 3D; Settings::classicView Hold / Toggle). Also while paused
     // (the pause menu shows the battlefield behind it). The original binds no action to Tab; its
     // Space opens the in-game menu like Esc (Game__MainLoopFrame 0x448550, KeyIsDown1[VK_SPACE]).
-    if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && ev.key.key == SDLK_TAB &&
-        result_ == SessionResult::None && (classicPeekAvailable() || peekHeld_)) {
+    if ((ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) && actionKey(KeyAction::ClassicView, ev.key.scancode, keyContext()) &&
+        result_ == SessionResult::None && (classicPeekAvailable() || peekHeld_) && !keyCaptureActive()) {
         if (ev.type == SDL_EVENT_KEY_UP) classicPeekPress(false);
         else if (!ev.key.repeat) classicPeekPress(true);
         if (!paused_) return;  // paused: the menu's Ui moves its focus with Tab too
@@ -2657,7 +2789,7 @@ void Session::handleEvent(const SDL_Event& ev) {
     if (net_ && handleNetClick(ev)) return;  // the network overlay's buttons (drop player, resume)
     if (paused_ || result_ != SessionResult::None) return;  // the pause menu handles input via Ui
     // Network pause (Phase C): Space / Pause asks every peer to pause after the same tick, or resumes.
-    if (net_ && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && (ev.key.key == SDLK_SPACE || ev.key.key == SDLK_PAUSE) &&
+    if (net_ && ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && actionKey(KeyAction::TacticalPause, ev.key.scancode, keyContext()) &&
         !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))) {
         netTogglePause();
         return;
@@ -2670,7 +2802,7 @@ void Session::handleEvent(const SDL_Event& ev) {
     // Tactical pause (not original; Settings::tacticalPause): Space or the Pause key, both mouse
     // schemes. Space is otherwise unbound here (the original's Space opened its in-game menu, which
     // P / Esc do); with the setting off it stays unbound, as before.
-    if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && (ev.key.key == SDLK_SPACE || ev.key.key == SDLK_PAUSE) &&
+    if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && actionKey(KeyAction::TacticalPause, ev.key.scancode, keyContext()) &&
         !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) && (tacticalPaused_ || tacticalPauseAvailable())) {
         toggleTacticalPause();
         return;
@@ -2687,13 +2819,13 @@ void Session::handleEvent(const SDL_Event& ev) {
             attackMoveArmed_ = false;
             break;
         }
-        if (e.key.scancode == SDL_SCANCODE_F9 && !e.key.repeat && mpGame() && !net_) {  // hot-seat: next human side
+        if (actionKey(KeyAction::NextViewSide, e.key.scancode, keyContext()) && !e.key.repeat && mpGame() && !net_) {  // hot-seat: next human side
             cycleViewSide();
             break;
         }
         // Attack-move (not original): A toggles the armed mode in both schemes (A, click, or A again to
         // cancel; the original has no A hotkey); holding A while clicking works too (attackMoveHeld).
-        if (e.key.scancode == actionScancode(KeyAction::AttackMove, keyContext()) && !e.key.repeat && ruleAttackMove() &&
+        if (actionKey(KeyAction::AttackMove, e.key.scancode, keyContext()) && !e.key.repeat && ruleAttackMove() &&
             !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT))) {
             if (attackMoveArmed_) attackMoveArmed_ = false;
             else if (anyUnitSelected() && placingType_ < 0 && cursorMode_ == 0) attackMoveArmed_ = true;
@@ -2708,18 +2840,17 @@ void Session::handleEvent(const SDL_Event& ev) {
         // The table's keys (keybindings.cpp); not while the cheats page is up.
         if (!cheatsOpen_) {
             const KeyAction ka = resolveKey(e.key.scancode, SDL_GetModState(), keyContext());
-            if (ka != KeyAction::None && ka != KeyAction::AttackMove && ka != KeyAction::TurnLeft && ka != KeyAction::TurnRight &&
-                ka != KeyAction::TiltUp && ka != KeyAction::TiltDown && (!e.key.repeat || ka == KeyAction::Stop) && doHotkey(ka))
+            // (resolveKey leaves out the held camera keys and the group keys; attack-move is handled above)
+            if (ka != KeyAction::None && ka != KeyAction::AttackMove && (!e.key.repeat || ka == KeyAction::Stop) && doHotkey(ka))
                 break;
         }
         {
             auto& me = world.sides()[side];
-            // Control group keys: the digit, or with Shift its key position (Shift+1 types '!' on many layouts).
+            // Control group keys (keybindings.cpp; default the digit row): the physical key, so Shift+1 ('!' on many
+            // layouts) and layouts whose digit row types other characters (AZERTY) work alike.
             const SDL_Keymod gmod = SDL_GetModState();
-            int grpKey = -1;
-            if (e.key.key >= SDLK_0 && e.key.key <= SDLK_9) grpKey = e.key.key == SDLK_0 ? 10 : int(e.key.key - SDLK_1) + 1;
-            else if ((gmod & SDL_KMOD_SHIFT) && e.key.scancode >= SDL_SCANCODE_1 && e.key.scancode <= SDL_SCANCODE_0)
-                grpKey = e.key.scancode == SDL_SCANCODE_0 ? 10 : int(e.key.scancode - SDL_SCANCODE_1) + 1;
+            int grpKey = groupForKey(e.key.scancode, keyContext());
+            if (grpKey == 0) grpKey = -1;
             if (grpKey > 0) {
                 // Control groups (UI-side): Ctrl+N assigns, N selects; 0 is group 10. Not original: with Modern controls
                 // Shift+N adds group N to the selection (GitHub #21, C&C style; Options -> Controls).
@@ -2800,7 +2931,7 @@ void Session::handleEvent(const SDL_Event& ev) {
                 if (phone_) phoneSidebarAction(act.kind);
                 using A = render::SidebarAction;
                 switch (act.kind) {
-                case A::BuildBuilding: world.orderBuildBuilding(side, act.type); break;
+                case A::BuildBuilding: world.orderBuildBuilding(side, act.type); lastBuildType_ = act.type; lastBuildBuilding_ = true; break;
                 case A::CancelBuilding: world.orderCancelBuilding(side, act.type); placingType_ = -1; break;
                 case A::BeginPlacement: placingType_ = act.type; cursorMode_ = 0; break;
                 case A::BuildUnit: unitIconClick(act.type, false); break;
@@ -3035,6 +3166,7 @@ void Session::handleEvent(const SDL_Event& ev) {
         const float ppp = windowToPixels(r_);
         mx *= ppp;
         my *= ppp;
+        stereoMapPoint(mx, my);  // (Stereo 3D: either half -> the mono frame)
         if (sidebarLive(mx, my)) { sidebar_->scroll(mx, my, e.wheel.y); break; }
         if (overUi(mx, my)) break;
         if (view3d() && (SDL_GetModState() & SDL_KMOD_CTRL)) {  // 3D: Ctrl+wheel tilts
@@ -3105,6 +3237,7 @@ void Session::pinchZoom(float scale) {
     const float ppp = windowToPixels(r_);
     mx *= ppp;
     my *= ppp;
+    stereoMapPoint(mx, my);
     if (smoothCam() && !view3d()) {
         camSmooth_.cancelGlide();
         camSmooth_.zoomBy(f, cam_.zoom, mx, my, render::kMinZoom * ppp_, render::kMaxZoom2D * ppp_);
@@ -3436,6 +3569,168 @@ void Session::touchCommand(TouchCommand c) {
         else if (!ended) setPaused(true);
         break;
     }
+}
+
+// --- Gamepad (platform/gamepad.hpp, docs/gamepad.md) ---
+
+void Session::gamepadCancel() {
+    if (result_ != SessionResult::None || myEndState() != game::GameEnd::None) return;
+    if (cheatMenu_ && cheatMenu_->placing()) cheatMenu_->cancelPlacing();
+    else if (placingType_ >= 0) placingType_ = -1;
+    else if (attackMoveArmed_) attackMoveArmed_ = false;
+    else if (cursorMode_ != 0) cursorMode_ = 0;
+    else deselectAll();  // (also another side's object being viewed)
+}
+
+void Session::gamepadCycleCursorMode() {
+    if (result_ != SessionResult::None || myEndState() != game::GameEnd::None) return;
+    placingType_ = -1;
+    attackMoveArmed_ = false;
+    cursorMode_ = cursorMode_ == 0 ? 2 : cursorMode_ == 2 ? 3 : 0;  // (the target modes 4 / 5 end too)
+}
+
+void Session::gamepadKeyAction(KeyAction a) {
+    if (result_ != SessionResult::None || paused_) return;
+    if (a == KeyAction::AttackMove) {
+        if (attackMoveArmed_) attackMoveArmed_ = false;
+        else gamepadArmAttackMove();
+        return;
+    }
+    if (a == KeyAction::TacticalPause) {
+        if (net_) netTogglePause();
+        else if (tacticalPaused_ || tacticalPauseAvailable()) toggleTacticalPause();
+        return;
+    }
+    if (a == KeyAction::NextViewSide) {
+        if (mpGame() && !net_) cycleViewSide();
+        return;
+    }
+    if (a == KeyAction::ClassicView) {
+        if (classicPeekAvailable() || peekHeld_) {
+            classicPeekPress(true);
+            classicPeekPress(false);
+        }
+        return;
+    }
+    if (const int g = groupOf(a); g > 0) {
+        controlGroup(g, false);
+        return;
+    }
+    doHotkey(a);
+}
+
+bool Session::gamepadArmAttackMove() {
+    if (!ruleAttackMove() || myEndState() != game::GameEnd::None) return false;
+    if (!anyUnitSelected() || placingType_ >= 0 || cursorMode_ != 0) return false;
+    attackMoveArmed_ = true;
+    return true;
+}
+
+void Session::gamepadForceMove(float x, float y) {
+    if (myEndState() != game::GameEnd::None || !anyUnitSelected()) return;
+    if (!toBattlefield(x, y) || beyondMap(x, y)) return;
+    float wx = 0, wy = 0;
+    screenToWorld(x, y, wx, wy, false);
+    const int tx = int(wx) >> 5, ty = int(wy) >> 5;
+    if (!world_->inBounds(tx, ty)) return;
+    for (int i : world_->orderGroup(playerSide_)) world_->orderMove(playerSide_, i, tx, ty);
+    orderFeedback(Feedback::Move, wx, wy);
+    unitResponse(true);
+}
+
+bool Session::gamepadRepeatBuild() {
+    if (lastBuildType_ < 0 || myEndState() != game::GameEnd::None || result_ != SessionResult::None) return false;
+    if (lastBuildBuilding_) {
+        const auto list = world_->buildableBuildings(playerSide_);
+        if (std::none_of(list.begin(), list.end(), [&](const game::BuildOption& o) { return o.type == lastBuildType_; })) return false;
+        world_->orderBuildBuilding(playerSide_, lastBuildType_);
+        return true;
+    }
+    const auto list = world_->buildableUnits(playerSide_);
+    if (std::none_of(list.begin(), list.end(), [&](const game::BuildOption& o) { return o.type == lastBuildType_; })) return false;
+    const SDL_Keymod old = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_NONE);  // (+1, not Shift's +10)
+    unitIconClick(lastBuildType_, false);
+    SDL_SetModState(old);
+    return true;
+}
+
+void Session::gamepadScroll(float vx, float vy, double dt) {
+    if (vx == 0 && vy == 0) return;
+    const float rate = settings_.scrollPixelsPerSecond() / (classicUi() ? 1.0f : cam_.zoom / ppp_);  // world px / s
+    camSmooth_.cancelGlide();
+    panView(vx * rate * float(dt), vy * rate * float(dt), true);
+}
+
+void Session::gamepadZoom(float factor) {
+    if (classicUi() || !(factor > 0)) return;
+    zoomAround(factor, viewW_ / 2.0f, viewH_ / 2.0f);
+}
+
+bool Session::gamepadOverObject(float x, float y) {
+    if (!toBattlefield(x, y)) return false;
+    float fx = 0, fy = 0;
+    screenToWorld(x, y, fx, fy);
+    const int wx = int(fx), wy = int(fy);
+    if (!world_->inBounds(wx >> 5, wy >> 5)) return false;
+    if (mapRenderer_->showShroud && (world_->shroudOf(playerSide_, wx >> 5, wy >> 5) & 0xF) == 1) return false;  // (as pickCursor)
+    int s1 = -1, i1 = -1;
+    return world_->unitAt(wx, wy, s1, i1) || world_->buildingAt(wx >> 5, wy >> 5, s1, i1);
+}
+
+std::vector<Session::PadItem> Session::gamepadPanelItems() {
+    std::vector<PadItem> v;
+    if (!world_) return v;
+    if (classicUi()) {
+        if (gameW_ <= 0 || gameH_ <= 0) return v;
+        const float kx = present_.w / float(gameW_), ky = present_.h / float(gameH_);
+        for (const auto& n : classic_->navRects(*world_, playerSide_)) {
+            PadItem it;
+            it.kind = n.kind == 0 ? PadItem::Icon : n.kind == 1 ? PadItem::Button : PadItem::Radar;
+            it.r = {present_.x + n.r.x * kx, present_.y + n.r.y * ky, n.r.w * kx, n.r.h * ky};
+            it.strip = n.strip;
+            v.push_back(it);
+        }
+        return v;
+    }
+    if (phone_) return v;  // (the phone layout is touch only)
+    if (minimapArea_.w > 0) v.push_back({PadItem::Radar, minimapArea_, 0});
+    for (const SDL_FRect& r : command_->navButtons(*world_, playerSide_)) v.push_back({PadItem::Button, r, 0});
+    for (const auto& n : sidebar_->navRects()) v.push_back({n.kind == 1 ? PadItem::Tab : PadItem::Icon, n.r, 0});
+    return v;
+}
+
+int Session::gamepadPanelTab() const { return classicUi() || phone_ ? -1 : sidebar_->tabIndex(); }
+
+void Session::gamepadSwitchTab(int dir) {
+    if (classicUi() || phone_ || !world_) return;
+    const int cur = sidebar_->tabIndex();
+    for (int k = 1; k < 4; ++k) {
+        const int t = ((cur + dir * k) % 4 + 4) % 4;
+        if (!sidebar_->tabUsable(t, *world_, playerSide_)) continue;
+        if (sidebar_->selectTab(t, *world_, playerSide_).kind == render::SidebarAction::StarportCancel)
+            world_->orderStarportCancel(playerSide_);
+        uiSound("BUTTON");
+        return;
+    }
+}
+
+void Session::gamepadScrollPanel(float x, float y, int dir) {
+    if (!world_) return;
+    if (classicUi()) {
+        float gx = x, gy = y;
+        toGame(gx, gy);
+        classic_->wheel(gx, gy, dir < 0 ? 1.0f : -1.0f, *world_, playerSide_);
+        for (const auto& name : classic_->takeSounds())
+            if (sounds_) queueSpeech(sounds_->idOf(name), false);
+        return;
+    }
+    if (sidebarLive(x, y)) sidebar_->scroll(x, y, dir < 0 ? 1.0f : -1.0f);
+}
+
+float Session::gamepadUiScale() const {
+    if (classicUi()) return gameW_ > 0 ? std::max(1.0f, std::floor(present_.w / float(gameW_))) : 1.0f;
+    return std::max(1.0f, skin_->px(1));
 }
 
 // Settings::groupNumbers for the renderers (0 off, 1 selected, 2 always); Graphics: Original never
@@ -3864,10 +4159,15 @@ void Session::update() {
     // Fullscreen edge scrolling against the display edges (platform/pointer.hpp): also works
     // with the pointer in the notch / menu-bar band above the content area.
     ScreenEdges se;
-    const bool edges = screenEdges(SDL_GetRenderWindow(r_), se, settings_.fullscreen);
+    const bool edges = !gamepadInput_ && screenEdges(SDL_GetRenderWindow(r_), se, settings_.fullscreen);  // (gamepad: its own)
     applyDemoInput(dt);  // D2K_DEMO_INPUT (recordings): wheel / held arrows / drags
-    const bool kl = keys[SDL_SCANCODE_LEFT] || (demoKeys_ & 1), kr = keys[SDL_SCANCODE_RIGHT] || (demoKeys_ & 2);
-    const bool ku = keys[SDL_SCANCODE_UP] || (demoKeys_ & 4), kd = keys[SDL_SCANCODE_DOWN] || (demoKeys_ & 8);
+    // The scroll keys (keybindings.cpp: the arrows, or W A S D with that preset); not while typing a chat line.
+    int nScrollKeys = 0;
+    SDL_GetKeyboardState(&nScrollKeys);
+    const KeyContext skc = keyContext();
+    auto scrollKey = [&](KeyAction a) { return !chatOpen_ && actionHeld(a, keys, nScrollKeys, skc); };
+    const bool kl = scrollKey(KeyAction::ScrollLeft) || (demoKeys_ & 1), kr = scrollKey(KeyAction::ScrollRight) || (demoKeys_ & 2);
+    const bool ku = scrollKey(KeyAction::ScrollUp) || (demoKeys_ & 4), kd = scrollKey(KeyAction::ScrollDown) || (demoKeys_ & 8);
     const bool el = edges && se.left, er = edges && se.right, eu = edges && se.up, ed = edges && se.down;
     const float wantX = ((kr || er) ? 1.0f : 0.0f) - ((kl || el) ? 1.0f : 0.0f), wantY = ((kd || ed) ? 1.0f : 0.0f) - ((ku || eu) ? 1.0f : 0.0f);
     if (smoothCam()) {
@@ -3963,6 +4263,7 @@ void Session::stepSimulation(double dt) {
     // A network game paces itself: a little slower when this machine runs ahead of the slowest peer (no stop-and-go).
     // A replay runs at the viewer's speed.
     tickAccumulator_ += dt * ruleTicksPerSecond() * (ns ? ns->paceFactor(nowMs) : 1.0) * (replayPlayer_ ? replaySpeedFactor() : 1.0);
+    bool minimapDirty = false;
     for (int n = 0; tickAccumulator_ >= 1.0 && n < (replayPlayer_ ? 80 : 10); ++n) {
         if (replayPlayer_ && replayPlayer_->done(world)) {
             tickAccumulator_ = 0;
@@ -4025,10 +4326,7 @@ void Session::stepSimulation(double dt) {
                 autoSaveTick();  // (single player only)
             }
         }
-        if (world.gameTicks() % 10 == 0) {
-            render::FrameProbe::Scope ps("minimap");
-            minimap_->rebuild(world, playerSide_);
-        }
+        if (world.gameTicks() % 10 == 0) minimapDirty = true;
         for (const auto& m : world.messages()) {
             // A mission .ini [Text] entry replaces the string (show-message-event.c).
             const auto custom = g.missionText.find(m.textId);
@@ -4056,6 +4354,10 @@ void Session::stepSimulation(double dt) {
         }
         playSoundEvents(world);
         tickAccumulator_ -= 1.0;
+    }
+    if (minimapDirty) {
+        render::FrameProbe::Scope ps("minimap");
+        minimap_->rebuild(world, playerSide_);
     }
     if (ns) {
         ns->flush(nowMs);
@@ -4260,6 +4562,10 @@ void Session::renderFrame(Ui& ui) {
     const bool peek = classicPeek();
     if (peekWasOn_ && !peek) snapCamera_ = true;  // 3D: back to the 3D camera without a glide
     peekWasOn_ = peek;
+    // Stereo 3D (VR) (docs/3d-mode.md "Stereo 3D (VR)"): Graphics: 3D drawn once per eye into the eye targets, the UI
+    // once into its own layer; endStereoFrame() lays them into the window halves.
+    stereoFrame_ = !classic && !peek && view3d() && stereoWanted() && beginStereoTargets();
+    stereoLayout_ = stereoFrame_ ? static_cast<int>(settings_.stereo3d) : 0;
     // D2K_CAM_LOCK="tx ty" (check): the camera centred on that tile every frame, no glide (building-death shots).
     if (static const char* lock = std::getenv("D2K_CAM_LOCK"); lock) {
         float lx = 0, ly = 0;
@@ -4314,7 +4620,8 @@ void Session::renderFrame(Ui& ui) {
     SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
     SDL_RenderClear(r_);
     if (classic) {
-        const SDL_Rect bf = classic_->battlefield();
+        SDL_Rect bf = classic_->battlefield();
+        if (padSidebar_ == 1) bf.w = gameW_;  // gamepad: the map goes on under the translucent sidebar
         SDL_SetRenderViewport(r_, &bf);
     }
     // Original: whole world pixels at an integer scale, like BattleFieldPosX/Y.
@@ -4507,6 +4814,19 @@ void Session::renderFrame(Ui& ui) {
             o3.shakeX = fx->shakeX();
             o3.shakeY = fx->shakeY();
         }
+        // Stereo 3D: the eyes' offsets along the camera's right vector and the zero-parallax distance, in camera distances
+        // (the distance Camera3D::rebuild derives from the zoom): the default separation is 3 % of it - about 1/30 of the
+        // distance to the screen plane, a comfortable depth budget - and the world scale divides it (bigger world =
+        // less depth between the eyes, a life-size look; smaller = a miniature diorama).
+        float stereoSep = 0.0f, stereoConv = 0.0f;
+        if (stereoFrame_) {
+            const float dist = (float(viewH) / std::max(cam_.zoom, 1e-3f) * 0.5f) / std::tan(render3d::Camera3D::kFovY * 0.5f);
+            stereoSep = dist * 0.06f * (float(settings_.stereoSeparation) / 100.0f) * (100.0f / float(std::max(1, settings_.stereoWorldScale)));
+            stereoConv = dist * float(settings_.stereoConvergence) / 100.0f;
+            o3.stereoEye = 1;
+            o3.stereoShift = -0.5f * stereoSep;
+            o3.stereoConvergence = stereoConv;
+        }
         {
             render::FrameProbe::Scope ps("3dRender");
             view3d()->render(world, pose, viewW, viewH, frameDt, o3);
@@ -4518,6 +4838,32 @@ void Session::renderFrame(Ui& ui) {
         frameCpuNs_ = updateStartNs_ ? SDL_GetTicksNS() - updateStartNs_ : 0;
         if (render::FrameProbe::get().on) render::FrameProbe::get().add("3dScale%", Uint64(o3.renderScale * 100.0f * 1e6f));
         if (render::Effects* fx = mapRenderer_->effects()) fx->drawPost(viewW, viewH);
+        if (stereoFrame_) {
+            // The second eye: the same frame (no easing, no particle / wreck / clock updates: dt 0, stereoEye 2) from the
+            // other side, with its own world overlays (health bars) and screen post; then the mono camera again for the
+            // picking and the UI (its world markers - placement, order feedback - sit at screen depth).
+            SDL_SetRenderTarget(r_, stereoEye_[1]);
+            SDL_SetRenderViewport(r_, nullptr);
+            SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+            SDL_RenderClear(r_);
+            SDL_SetRenderClipRect(r_, &mapClip);
+            render3d::Renderer3D::Options o3r = o3;
+            o3r.stereoEye = 2;
+            o3r.stereoShift = 0.5f * stereoSep;
+            o3r.snapCamera = false;
+            {
+                render::FrameProbe::Scope ps("3dRenderEye2");
+                view3d()->render(world, pose, viewW, viewH, 0.0f, o3r);
+                view3d()->drawOverlays(world, o3r);
+            }
+            if (render::Effects* fx = mapRenderer_->effects()) fx->drawPost(viewW, viewH);
+            view3d()->monoCamera();
+            SDL_SetRenderTarget(r_, stereoUi_);
+            SDL_SetRenderViewport(r_, nullptr);
+            SDL_SetRenderDrawColor(r_, 0, 0, 0, 0);
+            SDL_RenderClear(r_);
+            SDL_SetRenderClipRect(r_, &mapClip);
+        }
     } else if (peek) {
         // Classic view: the original-graphics battlefield. The Modern effects keep running unseen
         // (so they do not jump when the view returns); the designed terrain chunks stay baked.
@@ -4736,7 +5082,40 @@ void Session::renderFrame(Ui& ui) {
         classic_->shroudShown = mapRenderer_->showShroud;
         classic_->skirmish = data_->start.skirmish;
         classic_->upgradePulse = upgradePulse();
+        // Gamepad (docs/gamepad.md, the PS1's sidebar while the map has focus): the map drawn under the sidebar column
+        // is kept and laid over the drawn sidebar at 50 % (= the sidebar at 50 % over the map).
+        const SDL_Rect padCol{gameW_ - render::ClassicSidebar::kSidebarW, render::ClassicSidebar::kOptionsBarH,
+                              render::ClassicSidebar::kSidebarW, gameH_ - render::ClassicSidebar::kOptionsBarH};
+        const bool padSee = padSidebar_ == 1 && classicTarget_ && padCol.w > 0 && padCol.h > 0;
+        if (padSee) {
+            float tw = 0, th = 0;
+            if (padSideTex_) SDL_GetTextureSize(padSideTex_, &tw, &th);
+            if (!padSideTex_ || int(tw) != padCol.w || int(th) != padCol.h) {
+                if (padSideTex_) SDL_DestroyTexture(padSideTex_);
+                padSideTex_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, padCol.w, padCol.h);
+            }
+            if (padSideTex_) {
+                SDL_SetRenderTarget(r_, padSideTex_);
+                const SDL_FRect src{float(padCol.x), float(padCol.y), float(padCol.w), float(padCol.h)};
+                SDL_BlendMode was = SDL_BLENDMODE_BLEND;
+                SDL_GetTextureBlendMode(classicTarget_, &was);
+                SDL_SetTextureBlendMode(classicTarget_, SDL_BLENDMODE_NONE);
+                SDL_RenderTexture(r_, classicTarget_, &src, nullptr);
+                SDL_SetTextureBlendMode(classicTarget_, was);
+                SDL_SetRenderTarget(r_, classicTarget_);
+                SDL_SetRenderViewport(r_, nullptr);
+            }
+        }
         classic_->draw(world, playerSide_, cam.x, cam.y, lines, 0, rawMouseX_, rawMouseY_);
+        if (padSee && padSideTex_) {
+            SDL_SetRenderViewport(r_, nullptr);
+            SDL_SetRenderClipRect(r_, nullptr);
+            SDL_SetRenderScale(r_, 1.0f, 1.0f);
+            SDL_SetTextureBlendMode(padSideTex_, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureAlphaMod(padSideTex_, 128);
+            const SDL_FRect dst{float(padCol.x), float(padCol.y), float(padCol.w), float(padCol.h)};
+            SDL_RenderTexture(r_, padSideTex_, nullptr, &dst);
+        }
         if (classicTarget_) {
             SDL_SetRenderTarget(r_, render::screenTarget());  // the window, or the EDR canvas (render/hdr.hpp)
             SDL_SetRenderViewport(r_, nullptr);
@@ -4861,7 +5240,7 @@ Session::CursorChoice Session::cursorAt(float x, float y) {
     render::CursorQuery q;
     q.side = playerSide_;
     q.mode = placingType_ >= 0 || (cheatMenu_ && cheatMenu_->placing()) ? 1 : cursorMode_;
-    q.modernControls = settings_.controls == Settings::Controls::Modern;
+    q.modernControls = settings_.controls == Settings::Controls::Modern && !gamepadInput_;
     q.shroud = mapRenderer_->showShroud;
     const SDL_Keymod mod = SDL_GetModState();
     q.ctrl = (mod & SDL_KMOD_CTRL) != 0;
@@ -5176,6 +5555,17 @@ void Session::drawPauseOptions(Ui& ui) {
     }
     const int tab = std::clamp(pauseOptionsTab_, 0, kOptionsTabCount - 1);
     const SDL_FRect view{box.x + 14 * s, box.y + 76 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
+    // Controls -> Key bindings: the editor over the tab's area; Back returns to the Controls tab.
+    if (pauseKeysOpen_ && tab == static_cast<int>(OptionsTab::Controls)) {
+        keyBindingsEditor(ui, settings_, pauseKeyEditor_, SDL_FRect{box.x + 20 * s, view.y, w - 40 * s, view.h}, rh, gap / 2);
+        const SDL_FRect back{box.x + w / 2 - 100 * s, box.y + h - bh - 24 * s, 200 * s, bh};
+        if (!pauseKeyEditor_.busy() && (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack())) {
+            pauseKeysOpen_ = false;
+            ui.resetFocus(1);
+        }
+        return;
+    }
+    pauseKeysOpen_ = false;
     // The scroll range is this tab's own rows (not the tallest tab's): no scroll bar when they fit.
     const int tabRows = tab == static_cast<int>(OptionsTab::General) ? kGeneralGameRows + 3
                         : tab == static_cast<int>(OptionsTab::Controls) ? kControlsOptionRows
@@ -5191,7 +5581,10 @@ void Session::drawPauseOptions(Ui& ui) {
         if (ui.choice(row(n + 2), render::tr("Skirmish music"), shuffle, {render::tr("Original (one track)"), render::tr("Shuffle")}))
             settings_.musicShuffle = shuffle == 1;
     } else if (tab == static_cast<int>(OptionsTab::Controls)) {
-        controlsOptionRows(ui, settings_, row);
+        controlsOptionRows(ui, settings_, row, [&] {
+            pauseKeysOpen_ = true;
+            pauseKeyEditor_ = KeyEditorState{};
+        });
     } else if (tab == static_cast<int>(OptionsTab::Rules)) {
         rulesOptionRows(ui, settings_, row);
     } else {

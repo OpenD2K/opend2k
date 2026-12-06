@@ -177,6 +177,14 @@ game::SkirmishSetup skirmishSetupOf(const GameData& g) {
     s.difficulty = g.start.sk.difficulty;
     s.crates = g.start.sk.crates;
     s.playerColor = g.start.sk.playerColor;
+    s.playerTeam = g.start.sk.playerTeam;
+    for (int a = 0; a < s.aiPlayers && a < static_cast<int>(g.start.sk.computers.size()); ++a) {
+        const SkirmishOptions::Computer& c = g.start.sk.computers[static_cast<std::size_t>(a)];
+        s.aiHouses.push_back(c.house);
+        s.aiColors.push_back(c.color);
+        s.aiTeams.push_back(c.team);
+        s.aiDifficulties.push_back(c.difficulty);
+    }
     return s;
 }
 

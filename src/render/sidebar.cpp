@@ -481,6 +481,30 @@ void Sidebar::draw(const SDL_FRect& area, const game::World& w, int side, float 
     drawFooter(mouseX, mouseY);
 }
 
+std::vector<Sidebar::NavRect> Sidebar::navRects() const {
+    std::vector<NavRect> v;
+    for (int i = 0; i < 4; ++i)
+        if (tabRc_[i].w > 0) v.push_back({tabRc_[i], 1});
+    const float top = tray_.y + skin_.px(2), bottom = tray_.y + tray_.h - skin_.px(2);
+    for (const auto& it : laid_) {
+        if (it.kind == Item::Header) continue;
+        const float cy = it.rc.y + it.rc.h / 2;
+        if (cy < top || cy > bottom) continue;  // scrolled out of the tray
+        SDL_FRect r = it.rc;
+        if (it.kind == Item::Cancel) r = {it.rc.x + it.rc.w - skin_.px(46), it.rc.y, skin_.px(46), it.rc.h};
+        v.push_back({r, 0});
+    }
+    return v;
+}
+
+SidebarAction Sidebar::selectTab(int i, const game::World& w, int side) {
+    if (!tabUsable(i, w, side) || Tab(i) == tab_) return {};
+    const bool leaving = tab_ == Tab::Special && w.starportPickedTotal(side) > 0;
+    tab_ = Tab(i);
+    section_ = Section::None;
+    return leaving ? SidebarAction{SidebarAction::StarportCancel} : SidebarAction{};
+}
+
 // --- input ---
 
 SidebarAction Sidebar::click(float x, float y, int button, const game::World& w, int side) {

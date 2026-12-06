@@ -17,7 +17,7 @@ Options parseArgs(int argc, char** argv) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         try {
-            bool rest = false;
+            bool rest = false, rest2 = false;
             if (a == "--data") o.dataDir = next();
             else if (a == "--install-from") o.installFrom = next();
             else if (a == "--install-from-cd") { o.installFrom = next(); o.installFromCd = true; }
@@ -101,6 +101,11 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--headlights") o.headlights = next();
             else if (a == "--photo-terrain") o.photoTerrain = next();
             else if (a == "--ambient-occlusion") o.ambientOcclusion = next();
+            else if (a == "--stereo") o.stereo = next();
+            else if (a == "--stereo-separation") o.stereoSeparation = next();
+            else if (a == "--stereo-convergence") o.stereoConvergence = next();
+            else if (a == "--stereo-scale") o.stereoScale = next();
+            else if (a == "--stereo-swap") o.stereoSwap = true;
             else if (a == "--game-speed") o.gameSpeed = std::stoi(next());
             else if (a == "--time-of-day") o.timeOfDay = next();
             else if (a == "--skirmish-ai") o.skirmishAi = std::atoi(next().c_str());
@@ -183,7 +188,10 @@ Options parseArgs(int argc, char** argv) {
                     o.graphics.clear();
                 }
             }
-            else if (a == "--graphics-preset") {
+            else rest2 = true;  // (and the second half in two again: C1061)
+            }
+            if (rest2) {
+            if (a == "--graphics-preset") {
                 o.graphicsPreset = next();
                 if (o.graphicsPreset != "original" && o.graphicsPreset != "enhanced" && o.graphicsPreset != "3d" &&
                     o.graphicsPreset != "3d-classic") {
@@ -272,6 +280,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--resolution") o.resolution = next();
             else if (a == "--ui-scale") o.uiScale = next();
             else if (a == "--phone-layout") o.touchLayout = "phone";
+            else if (a == "--gamepad-script") o.gamepadScript = next();
             else if (a == "--phone-menus") o.phoneMenus = std::stof(next());
             else if (a == "--tablet-layout") o.touchLayout = "tablet";
             else if (a == "--ui-size") o.phoneUiSize = next();

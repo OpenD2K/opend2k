@@ -109,6 +109,14 @@ public:
     // delivered while SDL text input is started (SDL_StartTextInput) by the page.
     std::string takeTextInput() { std::string t; t.swap(typed_); return t; }
     int takeBackspaces() { int n = backspaces_; backspaces_ = 0; return n; }
+    // The physical key pressed this frame (not repeats) with its modifiers, consumed (the key rebinding page).
+    bool takeKeyPress(SDL_Scancode& sc, SDL_Keymod& mod) {
+        if (keySc_ == SDL_SCANCODE_UNKNOWN) return false;
+        sc = keySc_;
+        mod = keyMod_;
+        keySc_ = SDL_SCANCODE_UNKNOWN;
+        return true;
+    }
     // Mouse wheel steps this frame (consumed) and Up/Down presses (not consumed), for the
     // original pages' list boxes.
     float takeWheel() { float w = wheel_; wheel_ = 0; return w; }
@@ -252,6 +260,8 @@ private:
     bool scrollHadClip_ = false;
     std::string typed_;
     int backspaces_ = 0;
+    SDL_Scancode keySc_ = SDL_SCANCODE_UNKNOWN;
+    SDL_Keymod keyMod_ = 0;
     // Touch (see the top): the press came from a finger; Pending until it moves a few points,
     // then Scroll (vertical) or Horizontal.
     enum class TouchMode { Pending, Scroll, Horizontal };

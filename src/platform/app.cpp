@@ -32,6 +32,7 @@
 #include "platform/sim_test.hpp"
 #include "platform/sound_bank.hpp"
 #include "platform/touch_controls.hpp"
+#include "platform/gamepad.hpp"
 #include "platform/ui.hpp"
 #include "render/cursor.hpp"
 #include "render/frame_probe.hpp"
@@ -183,6 +184,13 @@ App::App(Options opt) : opt_(std::move(opt)) {
     }
     if (!opt_.photoTerrain.empty()) settings_.photoTerrain = opt_.photoTerrain != "off" && opt_.photoTerrain != "0";
     if (!opt_.ambientOcclusion.empty()) settings_.ambientOcclusion = opt_.ambientOcclusion != "off" && opt_.ambientOcclusion != "0";
+    if (!opt_.stereo.empty()) settings_.stereo3d = Settings::stereo3dFrom(opt_.stereo);
+    if (!opt_.stereoSeparation.empty()) settings_.stereoSeparation = std::clamp(std::atoi(opt_.stereoSeparation.c_str()), 0, 100);
+    if (!opt_.stereoConvergence.empty())
+        settings_.stereoConvergence = std::clamp(std::atoi(opt_.stereoConvergence.c_str()), Settings::kMinStereoConvergence, Settings::kMaxStereoConvergence);
+    if (!opt_.stereoScale.empty())
+        settings_.stereoWorldScale = std::clamp(std::atoi(opt_.stereoScale.c_str()), Settings::kMinStereoScale, Settings::kMaxStereoScale);
+    if (opt_.stereoSwap) settings_.stereoSwap = true;
     if (opt_.gameSpeed >= 0) settings_.gameSpeed = std::clamp(opt_.gameSpeed, Settings::kMinGameSpeed, Settings::kMaxGameSpeed);
     if (!opt_.timeOfDay.empty()) settings_.timeOfDay = Settings::timeOfDayFrom(opt_.timeOfDay);
     if (!opt_.lighting.empty()) settings_.lighting = Settings::lightingFrom(opt_.lighting);
@@ -832,6 +840,11 @@ bool App::initVideo() {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
+    // Gamepads (platform/gamepad.hpp): normal runs and scripted gamepad tests (one-frame runs stay without devices).
+    // (The scripted runs' window is hidden and never focused: SDL would drop the button presses.)
+    if (!opt_.gamepadScript.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    if ((persist_ || !opt_.gamepadScript.empty()) && !SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+        SDL_Log("Gamepad support unavailable: %s", SDL_GetError());
     decideSafeMode();  // (may window the start and drop 3D / HDR output / a forced Graphics API; writes the start marker)
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
     if (settings_.fullscreen && persist_) flags |= SDL_WINDOW_FULLSCREEN;
@@ -981,6 +994,8 @@ bool App::initVideo() {
     menu_->setMovies(movies_.get());
     menu_->gameDataRoot = opt_.gameDataRoot;
     touch_ = std::make_unique<TouchControls>(settings_);
+    gamepad_ = std::make_unique<Gamepad>(settings_);
+    if (!opt_.gamepadScript.empty()) gamepad_->loadScript(opt_.gamepadScript);
     SDL_AddEventWatch(&App::appEventWatch, this);
     return true;
 }
@@ -1649,6 +1664,35 @@ void App::drawPerfOverlay() {
 }
 
 void App::drawCursor() {
+    // Gamepad (platform/gamepad.hpp): the game's cursor at the virtual cursor (none in panel mode); the OS pointer hides.
+    float padX = 0, padY = 0;
+    const bool padCursor = gamepad_ && gamepad_->active() && !movies_->active();
+    if (padCursor && cursor_) {
+        if (SDL_CursorVisible()) SDL_HideCursor();
+        if (!gamepad_->cursor(padX, padY)) return;
+        int ow = 0, oh = 0;
+        d2k::platform::currentRenderOutputSize(renderer_, &ow, &oh);
+        SDL_SetRenderViewport(renderer_, nullptr);
+        SDL_SetRenderClipRect(renderer_, nullptr);
+        render::Cursor id = render::Cursor::Arrow;
+        float scale = 1;
+        bool hq = false;
+        if (session_) {
+            const Session::CursorChoice c = session_->cursorAt(padX, padY);
+            id = c.id;
+            scale = c.scale;
+            hq = c.hq;
+        } else {
+            scale = float(std::max(1, std::min(ow / 640, oh / 400)));
+            id = static_cast<render::Cursor>(menu_->cursorId());
+            hq = settings_.enhanced();
+        }
+        if (settings_.enhanced()) scale = cursorSized(scale, oh);
+        // A larger cursor on a TV (TV mode) and on the Steam Deck's small screen.
+        if (gamepad_->tvMode(window_) || std::getenv("SteamDeck")) scale *= 1.5f;
+        cursor_->draw(id, padX, padY, scale, hq);
+        return;
+    }
     if (!cursor_ || !realMouse_) return;  // iPad: only for a connected mouse / trackpad
     // Desktop, mouse over the window: the system cursor shows the game's cursor (it keeps moving
     // when a frame is late); one-frame runs (--cursor-at, screenshots) and the iPad draw it.
@@ -1668,7 +1712,10 @@ void App::drawCursor() {
             SDL_Log("Pointer: %s", gameCursor ? "drawn by the game" : "the system cursor (animated)");
         }
     }
-    const bool system = !kTouchPlatform && persist_ && !opt_.cursorAt && SDL_GetMouseFocus() == window_ && !systemCursorFailed_ && !gameCursor;
+    // (Stereo 3D: the game draws the pointer into the UI layer - it shows in both eyes, at the mono position)
+    const bool stereo = session_ && session_->stereoFrame();
+    const bool system = !kTouchPlatform && persist_ && !opt_.cursorAt && SDL_GetMouseFocus() == window_ && !systemCursorFailed_ && !gameCursor &&
+                        !stereo;
     float x = 0, y = 0;
     if (opt_.cursorAt) {
         x = opt_.cursorAt->first;
@@ -1684,6 +1731,7 @@ void App::drawCursor() {
         x *= float(ow) / float(ww);
         y *= float(oh) / float(wh);
     }
+    if (stereo && !opt_.cursorAt) session_->stereoMapPoint(x, y);
     SDL_SetRenderViewport(renderer_, nullptr);
     SDL_SetRenderClipRect(renderer_, nullptr);
     render::Cursor id = render::Cursor::Arrow;
@@ -1951,8 +1999,10 @@ int App::run() {
         if (quitAfter > 0 && double(cpuStart - runStart) / 1e9 > quitAfter) running = false;
         SDL_Event e;
         const float pixelsPerPt = windowToPixels(window_);  // 1 unless Render resolution: Full on Retina
+        if (gamepad_) gamepad_->scriptFrame();  // --gamepad-script: this frame's virtual buttons / axes
         while (SDL_PollEvent(&e)) {
             eventToPixels(e, pixelsPerPt);  // mouse positions in output pixels from here on (platform/pointer.hpp)
+            if (session_) session_->stereoMapEvent(e);  // Stereo 3D: a click in either eye's half -> the mono frame
             if (e.type == SDL_EVENT_QUIT) running = false;
             if (audio_) {
                 if (e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !e.adevice.recording) audio_->deviceEvent(true);
@@ -1985,10 +2035,18 @@ int App::run() {
                 // The system Back button / gesture (SDL: AC Back, SDL_HINT_ANDROID_TRAP_BACK_BUTTON) = Escape:
                 // the in-game menu, a page back.
                 if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.scancode == SDL_SCANCODE_AC_BACK) {
+                    // TV remotes / air mice (docs/gamepad.md): in a game Back first deselects / cancels the cursor mode
+                    // or placement; the in-game menu only when there is nothing to cancel.
+                    if (session_ && !session_->paused() && session_->endState() == game::GameEnd::None &&
+                        (session_->anyOwnUnitSelected() || session_->gamepadPlacing() || session_->attackMoveArmed())) {
+                        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) session_->gamepadCancel();
+                        continue;
+                    }
                     e.key.scancode = SDL_SCANCODE_ESCAPE;
                     e.key.key = SDLK_ESCAPE;
                 }
             }
+            if (gamepad_ && gamepad_->handleEvent(e)) continue;  // controllers (platform/gamepad.hpp)
             if (!persist_) continue;  // one-frame / recording runs take no input (hidden window)
             if (handleFullscreenShortcut(e)) continue;  // Alt+Enter / Ctrl+Cmd+F: menus, game, movies alike
             if (movies_->active()) {
@@ -2019,6 +2077,11 @@ int App::run() {
             else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) mouseId = e.button.which;
             else if (e.type == SDL_EVENT_MOUSE_WHEEL) mouseId = e.wheel.which;
             const bool touchMouse = mouseId == SDL_TOUCH_MOUSEID;
+            // The last device used wins (docs/gamepad.md): a real mouse moving > 4 px or clicking takes over from a gamepad.
+            if (gamepad_ && gamepad_->active() && !touchMouse && mouseId != kPadMouseId &&
+                ((e.type == SDL_EVENT_MOUSE_MOTION && std::abs(e.motion.xrel) + std::abs(e.motion.yrel) > 4) ||
+                 e.type == SDL_EVENT_MOUSE_BUTTON_DOWN))
+                gamepad_->mouseUsed();
             if (directTouch) realMouse_ = false;
             else if ((e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) && !touchMouse) realMouse_ = true;
             if (sessionInput && directTouch) {
@@ -2026,6 +2089,7 @@ int App::run() {
                 continue;
             }
             if (sessionInput && touchMouse) continue;
+            if (sessionInput && gamepad_ && !touchMouse && gamepad_->airMouseEvent(e, *session_, *ui_)) continue;  // TV remotes
             if (!sessionInput && finger) touch_->reset();
             if (sessionInput && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) session_->setTouchInput(false);
             if (sessionInput) {
@@ -2034,6 +2098,22 @@ int App::run() {
             } else {
                 ui_->handleEvent(e);
                 if (session_) session_->handleEvent(e);  // ignored while paused; keeps the camera keys alive after the end
+            }
+        }
+        // Gamepad (platform/gamepad.hpp): battle input while the game takes input, else the menus / pause menu / end
+        // prompt. A scripted run (--gamepad-script) runs on a fixed 1/60 s clock.
+        if (gamepad_ && !movies_->active()) {
+            const Uint64 nowNs = SDL_GetTicksNS();
+            double dt = padLastNs_ ? double(nowNs - padLastNs_) / 1e9 : 0.0;
+            padLastNs_ = nowNs;
+            if (gamepad_->scripted()) dt = 1.0 / 60.0;
+            dt = std::clamp(dt, 0.0, 0.1);
+            if (session_) session_->setTvMode(gamepad_->tvMode(window_));
+            if (session_ && !session_->paused() && session_->endState() == game::GameEnd::None) gamepad_->updateGame(*session_, *ui_, dt);
+            else if (session_ || !netConnect_) gamepad_->updateMenu(*ui_, session_.get(), dt);
+            if (gamepad_->active() != padWasActive_) {
+                padWasActive_ = gamepad_->active();
+                if (padWasActive_ && SDL_CursorVisible()) SDL_HideCursor();
             }
         }
         // D2K_TEST_FULLSCREEN=F[,F...] (tests): toggles fullscreen in loop iteration F (resizeFlush smoke tests).
@@ -2128,6 +2208,7 @@ int App::run() {
                 }
                 // On-screen touch buttons: always on the iPad, elsewhere once a touch screen was used.
                 if (sessionInput && (kTouchPlatform || touch_->used() || session_->phoneLayout())) touch_->draw(*session_, *ui_);
+                if (sessionInput && gamepad_) gamepad_->drawGame(*session_, *ui_);
                 ui_->endFrame();
             } catch (const std::exception& e) {
                 gameError = e.what();
@@ -2200,6 +2281,7 @@ int App::run() {
         }
         if (!movies_->active()) drawCursor();
         else if (cursor_ && SDL_CursorVisible()) SDL_HideCursor();  // (the system cursor: none over a movie)
+        if (session_) session_->endStereoFrame();  // Stereo 3D: both eyes + the UI layer into the window (no-op when mono)
         drawPerfOverlay();
         if (handleLostGpu()) {
             running = false;
@@ -2253,12 +2335,15 @@ int App::run() {
             float paceHz = pace.hz;
             bool precise = pace.precise;
             // Throttle hard when nothing moves fast: menus, the lobby, a paused game, an unfocused or minimized window.
+            // Never stall an active networked lockstep match to 10/30 Hz: a minimized/unfocused peer that stops
+            // polling/flushing for 33-100 ms inflates RTT/jitter and forces adaptive input delay up for everyone.
             const bool oneFrameMode = opt_.smoke || opt_.frames > 1 || !shot.empty() || !opt_.menuScreenshot.empty() || !opt_.recordDir.empty();
             if (!oneFrameMode) {
                 const SDL_WindowFlags wf = SDL_GetWindowFlags(window_);
+                const bool activeNet = session_ && session_->isNetGame() && !session_->paused();
                 float cap = 0;
-                if (wf & SDL_WINDOW_MINIMIZED) cap = 10.0f;
-                else if (!(wf & SDL_WINDOW_INPUT_FOCUS)) cap = 30.0f;
+                if (wf & SDL_WINDOW_MINIMIZED) cap = activeNet ? 60.0f : 10.0f;
+                else if (!(wf & SDL_WINDOW_INPUT_FOCUS)) cap = activeNet ? 0.0f : 30.0f;
                 else if (!session_ || session_->paused()) cap = 30.0f;
                 if (cap > 0 && (paceHz <= 0 || cap < paceHz)) {
                     paceHz = cap;
@@ -2354,6 +2439,7 @@ int App::run() {
                 session_.reset();
                 persistSettings();  // the day / night cycle phase (Settings::cyclePhase)
                 touch_->reset();
+                if (gamepad_) gamepad_->reset();
                 std::string err;
                 if (!loadSavedGame(slot, err)) {
                     SDL_Log("Load failed: %s", err.c_str());
@@ -2370,6 +2456,7 @@ int App::run() {
                 session_.reset();
                 persistSettings();  // the day / night cycle phase (Settings::cyclePhase)
                 touch_->reset();
+                if (gamepad_) gamepad_->reset();
                 // Skirmish: the result page follows an abort too (FUN_004738b0 ABORT_MP_GAME -> SCORE).
                 if (!dataDir_.empty()) menu_->returnFromGame(start, won, ended || start.skirmish ? &score : nullptr);
             }

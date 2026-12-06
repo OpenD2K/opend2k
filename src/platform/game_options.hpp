@@ -18,7 +18,8 @@ struct Settings;
 //            language, cutscenes, volumes, art pack / updates, folders; the pause menu the volumes.
 //   Controls (controlsOptionRows): mouse controls | attack-move, scroll speed, scroll wheel / trackpad, tactical pause |
 //            drag keeps selection, smooth unit motion | smooth camera, production queue | factory rally points,
-//            upgrade reminder | cursor size, minimap without radar, Shift + group key adds (Modern controls).
+//            upgrade reminder | cursor size, minimap without radar, Shift + group key adds (Modern controls), and the
+//            "Key bindings" button (platform/key_bindings_page.hpp) when `openKeys` is set.
 //   Game rules (rulesOptionRows, what a new game uses): unit movement, unit limit, order limit, starport retries,
 //            build on the top row, cheats.
 //   Graphics: the Graphics page (presets / Custom) in the main menu; in game inGameGraphicsRows below.
@@ -26,8 +27,9 @@ enum class OptionsTab { General, Controls, Rules, Graphics };
 constexpr int kOptionsTabCount = 4;
 int generalGameRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
 constexpr int kGeneralGameRows = 3;
-int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kControlsOptionRows = 9;
+int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row,
+                       const std::function<void()>& openKeys = {});
+constexpr int kControlsOptionRows = 10;
 int rulesOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
 constexpr int kRulesOptionRows = 7;
 // The tab names (untranslated), in OptionsTab order.

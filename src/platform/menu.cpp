@@ -311,9 +311,36 @@ bool Menu::openByName(const std::string& name) {
         }
     }
     else if (name == "skirmish") open(MenuPage::Skirmish);
+    else if (name == "skirmish-team" || name == "skirmish-team-phone") {  // the Players table: you + an ally vs two computers
+        for (std::size_t i = 0; i < catalog_.skirmish.size(); ++i)
+            if (catalog_.skirmish[i].maxPlayers >= 4) {
+                mapSel_ = int(i);
+                break;
+            }
+        settings_.skirmishAi = 3;
+        settings_.skirmishTeam = 1;
+        settings_.skirmishAiSlots[0] = {2, 2, 1, 2};
+        settings_.skirmishAiSlots[1] = {1, -1, 2, -1};
+        settings_.skirmishAiSlots[2] = {-1, 5, 2, 0};
+        skirmishPlayersTab_ = name == "skirmish-team-phone";
+        open(MenuPage::Skirmish);
+    }
     else if (name == "options" || name == "options-general") { optionsTab_ = 0; open(MenuPage::Options); }
     else if (name == "options-controls") { optionsTab_ = 1; open(MenuPage::Options); }
     else if (name == "options-rules") { optionsTab_ = 2; open(MenuPage::Options); }
+    else if (name == "keys" || name == "keys-capture" || name == "keys-conflict" || name == "keys-wasd") {
+        // Options -> Controls -> Key bindings; -capture: waiting for a key; -conflict: the swap question (D for Stop);
+        // -wasd: the WASD preset applied (one-frame runs never save settings).
+        keyEditor_ = KeyEditorState{};
+        if (name == "keys-wasd") settings_.keys = keyPreset(KeyPreset::Wasd);
+        if (name == "keys-capture") keyEditor_.startCapture(KeyAction::Stop, 0);
+        if (name == "keys-conflict") {
+            keyEditor_.askAction = KeyAction::Stop;
+            keyEditor_.askChord = KeyChord{SDL_SCANCODE_D, false};
+        }
+        optionsTab_ = 1;
+        open(MenuPage::Keys);
+    }
     else if (name == "graphics") open(MenuPage::Graphics);
     else if (name.rfind("artpack", 0) == 0) return openArtPackPreview(name);
     else if (name.rfind("welcome", 0) == 0) return openWelcomePreview(name);
@@ -642,6 +669,7 @@ MenuResult Menu::frame() {
     case MenuPage::Skirmish: res = pageSkirmish(); break;
     case MenuPage::Options: res = pageOptions(); break;
     case MenuPage::Graphics: res = pageGraphics(); break;
+    case MenuPage::Keys: res = pageKeys(); break;
     case MenuPage::ArtPack: res = pageArtPack(); break;
     case MenuPage::Updates: res = pageUpdates(); break;
     case MenuPage::DataDir: res = pageDataDir(); break;
@@ -1264,8 +1292,11 @@ MenuResult Menu::pageSkirmish() {
     backdrop(multi_);
     // Rectangles: the 640x400 stage, or (phoneUi) a phone layout in pixels: map list on the left, the
     // preview and two columns of 48 dp choices on the right, Back / Start along the bottom.
-    SDL_FRect listR = st_.r(28, 56, 282, 296), pv = st_.r(326, 56, 286, 60), backR = st_.r(84, 367, 82, 22),
-              goR = st_.r(470, 367, 82, 22);
+    // (The map list leaves its lower part to the Players table: team skirmish, per computer player house / colour /
+    // team / AI difficulty.)
+    SDL_FRect listR = st_.r(28, 56, 282, 134), pv = st_.r(326, 56, 286, 60), backR = st_.r(84, 367, 82, 22),
+              goR = st_.r(470, 367, 82, 22), playersR = st_.r(28, 196, 282, 156), playersBtnR{};
+    float playerRowH = 17 * st_.s, playerTs = ts_;
     // (13 rows since "AI": a slightly tighter pitch keeps the last one above Back / Start.)
     std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 125 + i * 18.2f, 286, 17); };
     const bool phone = phoneUi();
@@ -1283,6 +1314,11 @@ MenuResult Menu::pageSkirmish() {
         const float rx = m + lw + 2 * gap, rw = w - m - rx, cw = (rw - gap) / 2;
         const float choicesY = bottom - 7 * bh - 6 * gap;  // 13 choices in two columns
         pv = {rx, top, rw, std::max(40 * d, choicesY - gap - top)};
+        // The Players table (a toggle between Back and Start) takes the place of the preview and the choices.
+        playersR = {rx, top, rw, bottom - top};
+        playersBtnR = {backR.x + backR.w + gap, barY, goR.x - gap - (backR.x + backR.w + gap), bh};
+        playerRowH = std::min(bh, (bottom - top) / 9.0f);
+        playerTs = std::round(ui_.textScale * 1.2f);
         choiceR = [=](int i) { return SDL_FRect{rx + (i % 2) * (cw + gap), choicesY + (i / 2) * (bh + gap), cw, bh}; };
     } else {
         title(tr("Skirmish"), 30, 22);
@@ -1301,9 +1337,15 @@ MenuResult Menu::pageSkirmish() {
     refreshPreview();
     const SkirmishMap* map = mapSel_ >= 0 && mapSel_ < int(catalog_.skirmish.size()) ? &catalog_.skirmish[mapSel_] : nullptr;
 
+    const bool playersOnly = phone && skirmishPlayersTab_;
+    if (phone && ui_.button(playersBtnR, playersOnly ? tr("Game") : tr("Players"))) skirmishPlayersTab_ = !skirmishPlayersTab_;
+    // Clicks on the hidden half of the phone page must not change anything: the choices are drawn off screen.
+    if (playersOnly) choiceR = [](int) { return SDL_FRect{-10000, -10000, 1, 1}; };
+    if (!playersOnly) {
     ui_.fill(pv, Colour{0, 0, 0, 170});
     preview_.draw({pv.x + 4, pv.y + 4, pv.w - 8, pv.h - 8});
     ui_.outline(pv, Colour{0, 0, 0, 220});
+    }
     if (map && !phone) {
         const std::string buf = trf("%d x %d cells  -  up to %d players", preview_.width(), preview_.height(), map->maxPlayers);
         ui_.text(ui_.ellipsize(buf, pv.w, ts_), pv.x, pv.y + pv.h + 4 * ts_, theme::kDim, ts_);
@@ -1366,10 +1408,79 @@ MenuResult Menu::pageSkirmish() {
             settings_.skirmishColour = kColours[std::clamp(colourIndex, 0, int(std::size(kColours)) - 1)];
     }
 
+    // Players (team skirmish; not original): you and each computer player - house, colour, team, AI difficulty.
+    // Equal non-zero teams are allies; with no teams at all it is the original every-side-for-itself skirmish.
+    if (!phone || playersOnly) {
+        const SDL_FRect P = playersR;
+        ui_.panel(P);
+        const float pad = 4 * (phone ? dp() : st_.s), rh = playerRowH, ts = playerTs;
+        const float x0 = P.x + pad, wAll = P.w - 2 * pad;
+        // Columns as fractions of the table: name, house, colour, team, AI.
+        const float cx[] = {x0, x0 + wAll * 0.25f, x0 + wAll * 0.49f, x0 + wAll * 0.69f, x0 + wAll * 0.80f, x0 + wAll};
+        auto cell = [&](int c, float y) { return SDL_FRect{cx[c], y, cx[c + 1] - cx[c] - pad, rh - 1}; };
+        const char* heads[] = {"Player", "House", "Colour", "Team", "AI"};
+        float y = P.y + pad;
+        for (int c = 0; c < 5; ++c) ui_.text(ui_.ellipsize(tr(heads[c]), cx[c + 1] - cx[c] - pad, ts), cx[c], y, theme::kDim, ts);
+        y += ui_.textHeight(ts) + pad;
+        static const char* const kColourNames[8] = {"Blue", "Red", "Green", "Purple", "Grey", "Brown", "Gold", "White"};
+        static constexpr int kAiColours[] = {0, 1, 2, 3, 5, 6};
+        static const char* const kTeams[] = {"-", "1", "2", "3", "4"};
+        static const char* const kLevels[] = {"Easy", "Normal", "Hard"};
+        auto label = [&](const std::string& t, const SDL_FRect& r, Colour c = theme::kText) {
+            ui_.text(ui_.ellipsize(t, r.w, ts), r.x, r.y + (r.h - ui_.textHeight(ts)) / 2, c, ts);
+        };
+        const int computers = std::clamp(settings_.skirmishAi, 1, maxAi);
+        for (int row = 0; row <= computers && y + rh <= P.y + P.h + 0.5f; ++row, y += rh) {
+            if (row == 0) {  // you: house and colour from the choices, the team here
+                label(tr("You"), cell(0, y));
+                label(tr(kHouseNames[std::clamp(settings_.skirmishHouse, 0, 2)]), cell(1, y), theme::kDim);
+                label(tr(kColourNames[settings_.skirmishColour & 7]), cell(2, y), theme::kDim);
+                if (ui_.button(cell(3, y), kTeams[std::clamp(settings_.skirmishTeam, 0, 4)], ButtonStyle::Normal, true, ts / ui_.textScale))
+                    settings_.skirmishTeam = (std::clamp(settings_.skirmishTeam, 0, 4) + 1) % 5;
+                continue;
+            }
+            Settings::SkirmishAiSlot& a = settings_.skirmishAiSlots[static_cast<std::size_t>(row - 1)];
+            const float bs = ts / ui_.textScale;
+            label(trf("Computer %d", row), cell(0, y), theme::kDim);
+            const std::string house = a.house < 0 ? std::string(tr("Random")) : std::string(tr(kHouseNames[std::clamp(a.house, 0, 2)]));
+            if (ui_.button(cell(1, y), house, ButtonStyle::Normal, true, bs)) a.house = a.house >= 2 ? -1 : a.house + 1;
+            const std::string colour = a.color < 0 ? std::string(tr("Auto")) : std::string(tr(kColourNames[a.color & 7]));
+            if (ui_.button(cell(2, y), colour, ButtonStyle::Normal, true, bs)) {
+                // Auto, then the Skirmish page's six presets, skipping yours and the other computers' fixed colours.
+                int at = -1;
+                for (int i = 0; i < 6; ++i)
+                    if (kAiColours[i] == a.color) at = i;
+                for (int step = 0; step < 7; ++step) {
+                    at = at >= 5 ? -1 : at + 1;
+                    if (at < 0) break;
+                    bool used = kAiColours[at] == settings_.skirmishColour;
+                    for (int o = 0; o < computers; ++o)
+                        if (o != row - 1 && settings_.skirmishAiSlots[static_cast<std::size_t>(o)].color == kAiColours[at]) used = true;
+                    if (!used) break;
+                }
+                a.color = at < 0 ? -1 : kAiColours[at];
+            }
+            if (ui_.button(cell(3, y), kTeams[std::clamp(a.team, 0, 4)], ButtonStyle::Normal, true, bs)) a.team = (std::clamp(a.team, 0, 4) + 1) % 5;
+            const int level = a.difficulty >= 0 ? std::min(a.difficulty, 2) : std::clamp(settings_.skirmishDifficulty, 0, 2);
+            if (ui_.button(cell(4, y), tr(kLevels[level]), ButtonStyle::Normal, true, bs)) a.difficulty = (level + 1) % 3;
+        }
+    }
+    // Teams that leave nobody to fight (every computer player on your team): the start waits for a change.
+    bool enemies = settings_.skirmishTeam == 0;
+    for (int o = 0; o < std::clamp(settings_.skirmishAi, 1, maxAi); ++o) {
+        const int t = settings_.skirmishAiSlots[static_cast<std::size_t>(o)].team;
+        if (t == 0 || t != settings_.skirmishTeam) enemies = true;
+    }
+    if (!enemies) {
+        const std::string why = tr("Every computer player is on your team");
+        const SDL_FRect at = phone ? SDL_FRect{goR.x, goR.y - ui_.textHeight(ts_) - 2, goR.w, 0} : st_.r(326, 356, 286, 0);
+        ui_.text(ui_.ellipsize(why, phone ? goR.w : at.w, ts_), phone ? goR.x + goR.w : at.x + at.w, at.y, theme::kBad, ts_, Align::Right);
+    }
+
     const bool back = ui_.button(backR, tr("Back"));
-    const bool go = ui_.button(goR, tr("Start"), ButtonStyle::Primary, map != nullptr);
+    const bool go = ui_.button(goR, tr("Start"), ButtonStyle::Primary, map != nullptr && enemies);
     if (back || ui_.takeBack()) open(MenuPage::Main);
-    if (go && map) {
+    if (go && map && enemies) {
         settings_.skirmishMap = map->stem;
         res.kind = MenuResult::Start;
         GameStart& s = res.start;
@@ -1385,6 +1496,11 @@ MenuResult Menu::pageSkirmish() {
         s.sk.playerColor = settings_.skirmishColour;
         s.sk.worms = std::clamp(settings_.skirmishWorms, 0, 3);
         s.sk.crates = settings_.skirmishCrates;
+        s.sk.playerTeam = std::clamp(settings_.skirmishTeam, 0, 4);
+        for (int o = 0; o < s.sk.aiPlayers && o < int(settings_.skirmishAiSlots.size()); ++o) {
+            const Settings::SkirmishAiSlot& a = settings_.skirmishAiSlots[static_cast<std::size_t>(o)];
+            s.sk.computers.push_back({a.house, a.color, a.team, a.difficulty});
+        }
         s.movement = settings_.modernMovement ? 1 : 0;
         s.starportRetryRule = settings_.starportRetry ? 1 : 0;
         s.buildTopRowRule = settings_.buildTopRow ? 1 : 0;
@@ -1526,7 +1642,10 @@ MenuResult Menu::pageOptions() {
         y += 22;
     } else if (tab == static_cast<int>(OptionsTab::Controls)) {
         const float rowsY = y;
-        y += controlsOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
+        y += controlsOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }, [&] {
+                 keyEditor_ = KeyEditorState{};
+                 open(MenuPage::Keys);
+             }) * (h + gap);
     } else {
         const float rowsY = y;
         y += rulesOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
@@ -1540,6 +1659,24 @@ MenuResult Menu::pageOptions() {
         const std::string d = normalizeDataDir(pickedFolder_);
         if (d.empty()) dataDirError = tr("No Dune 2000 data found there.");
         else { dataDirError.clear(); res.kind = MenuResult::DataDirChosen; res.dataDir = d; }
+    }
+    return res;
+}
+
+// Options -> Controls -> Key bindings (platform/key_bindings_page.hpp): the wide panel of the Graphics page, the editor
+// inside it, Back to the Controls tab.
+MenuResult Menu::pageKeys() {
+    MenuResult res;
+    backdrop(back_, 0.25f);
+    title(tr("Key bindings"), 50, 30);
+    const float px = 40, pw = 560;
+    ui_.panel(st_.r(px, 56, pw, 318));
+    const SDL_FRect area = st_.r(px + 10, 63, pw - 20, 318 - 14);
+    keyBindingsEditor(ui_, settings_, keyEditor_, area, std::round(20 * st_.s), std::round(1 * st_.s));
+    if (!keyEditor_.busy() && (ui_.button(st_.r(px + 60, 377, 110, 22), tr("Back")) || ui_.takeBack())) {
+        optionsTab_ = static_cast<int>(OptionsTab::Controls);
+        open(MenuPage::Options);
+        ui_.resetFocus(0);
     }
     return res;
 }

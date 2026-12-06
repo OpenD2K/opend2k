@@ -19,8 +19,10 @@
 // 64-bit), so adding a member to Unit/Side/World/... without updating savegame.cpp fails to
 // compile. Determinism round trips (tests/game_test.cpp, --simtest) check the result.
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -31,7 +33,7 @@ namespace d2k::game {
 class World;
 
 inline constexpr char kSaveMagic[8] = {'D', '2', 'K', 'S', 'A', 'V', 'E', '\0'};
-inline constexpr std::uint32_t kSaveVersion = 16;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
+inline constexpr std::uint32_t kSaveVersion = 17;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
                                                   // 4: community extended events (World::ext_, tags);
                                                   // 5: cheat reinforcements, rally points, Order payload
                                                   // 6: play as any side (World::scriptSide_, SaveMeta::playAsSide)
@@ -69,6 +71,10 @@ inline constexpr std::uint32_t kSaveVersion = 16;  // 2: cheat state (World::che
                                                   //    tail, then World::modernArmies_), only when it is on;
                                                   //    SaveMeta::modernAi (bit 4 of the v13 meta byte)
                                                   // 16: ModernAiArmy::wpX / wpY / stageTick (AI: Modern v2)
+                                                  // 17: per-side AI difficulty (World::sideDifficulty_, the
+                                                  //    offline team skirmish) in a marked tail at the end,
+                                                  //    written only when a side has its own level (else the
+                                                  //    same bytes as version 16)
 inline constexpr std::uint32_t kOldestSaveVersion = 6;
 
 struct SaveError : std::runtime_error {
@@ -92,7 +98,13 @@ public:
 
 private:
     void le(std::uint64_t v, int n) {
-        for (int i = 0; i < n; ++i) buf_.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        const std::size_t at = buf_.size();
+        buf_.resize(at + static_cast<std::size_t>(n));
+        if constexpr (std::endian::native == std::endian::little) {
+            std::memcpy(buf_.data() + at, &v, static_cast<std::size_t>(n));
+        } else {
+            for (int i = 0; i < n; ++i) buf_[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v >> (8 * i));
+        }
     }
     std::vector<std::uint8_t> buf_;
 };
@@ -125,7 +137,12 @@ private:
     std::uint64_t le(int n) {
         need(static_cast<std::size_t>(n));
         std::uint64_t v = 0;
-        for (int i = 0; i < n; ++i) v |= std::uint64_t(d_[pos_++]) << (8 * i);
+        if constexpr (std::endian::native == std::endian::little) {
+            std::memcpy(&v, d_.data() + pos_, static_cast<std::size_t>(n));
+            pos_ += static_cast<std::size_t>(n);
+        } else {
+            for (int i = 0; i < n; ++i) v |= std::uint64_t(d_[pos_++]) << (8 * i);
+        }
         return v;
     }
     std::span<const std::uint8_t> d_;

@@ -67,6 +67,17 @@ public:
     // Not original: Extended production queue mode (Settings::productionQueue) - busy factories'
     // unit icons are not greyed; queued types show their count / an infinity mark.
     bool extendedQueue = false;
+    // Gamepad panel mode (platform/gamepad.hpp): this frame's tabs and visible items (icons, purchase / cancel rows),
+    // kind 0 = item, 1 = tab; the open tab.
+    struct NavRect {
+        SDL_FRect r{};
+        int kind = 0;
+    };
+    std::vector<NavRect> navRects() const;
+    int tabIndex() const { return int(tab_); }
+    bool tabUsable(int i, const game::World& w, int side) const { return i >= 0 && i < 4 && !items(Tab(i), w, side).empty(); }
+    // Opens tab i as a click on it would (StarportCancel when leaving the starport with picks).
+    SidebarAction selectTab(int i, const game::World& w, int side);
 
 private:
     enum class Section { None, Palace, Upgrades, Starport };

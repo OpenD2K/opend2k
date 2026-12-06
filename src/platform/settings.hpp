@@ -2,8 +2,11 @@
 // User settings persisted as key=value lines in SDL_GetPrefPath("OpenD2K", "Dune 2000")/settings.ini
 // (~/Library/Application Support/OpenD2K/Dune 2000/settings.ini on macOS).
 
+#include "platform/gamepad_bindings.hpp"
+#include "platform/keybindings.hpp"
 #include "platform/platform_info.hpp"
 
+#include <array>
 #include <iosfwd>
 #include <string>
 #include <vector>
@@ -174,6 +177,28 @@ struct Settings {
     // buildings meet the ground, between their parts, under hulls, in crevices - on the sky light only (render
     // only, not part of a preset). settings.ini "ambientOcclusion" on|off.
     bool ambientOcclusion = true;
+    // Stereo 3D (VR) (docs/3d-mode.md "Stereo 3D (VR)"; GitHub #31 / discussion #26): Graphics: 3D drawn once per eye
+    // (geometric stereo: the camera shifted per eye, off-axis frustums) for VR headsets' and 3D displays' stereo modes.
+    // Off (default) | Side by side (each eye squeezed into half the width: 3D TVs, SteamVR Theater SBS, Quest stereo
+    // window) | Side by side, true aspect (each eye a half-size picture with its own aspect: free viewing / cross-eye
+    // on a monitor) | Top-bottom (each eye squeezed into half the height). The UI is drawn into each eye at screen
+    // depth. Render only, not part of a preset. settings.ini "stereo3d" off|sbs|sbs-aspect|tb, "stereoSeparation"
+    // 0..100 (%), "stereoConvergence" 50..200 (% of the camera distance), "stereoWorldScale" 25..400 (%), "stereoSwap".
+    enum class Stereo3D { Off, SideBySide, SideBySideAspect, TopBottom };
+    Stereo3D stereo3d = Stereo3D::Off;
+    int stereoSeparation = 50;
+    int stereoConvergence = 100;
+    int stereoWorldScale = 100;
+    bool stereoSwap = false;  // the right eye's picture on the left / top (cross-eye viewing)
+    static constexpr int kMinStereoConvergence = 50, kMaxStereoConvergence = 200, kMinStereoScale = 25, kMaxStereoScale = 400;
+    static Stereo3D stereo3dFrom(const std::string& v) {
+        return v == "sbs" || v == "on" ? Stereo3D::SideBySide : v == "sbs-aspect" ? Stereo3D::SideBySideAspect
+               : v == "tb"                ? Stereo3D::TopBottom
+                                          : Stereo3D::Off;
+    }
+    static const char* stereo3dName(Stereo3D v) {
+        return v == Stereo3D::SideBySide ? "sbs" : v == Stereo3D::SideBySideAspect ? "sbs-aspect" : v == Stereo3D::TopBottom ? "tb" : "off";
+    }
     static const char* groundDetailName(GroundDetail v) {
         return v == GroundDetail::Off ? "off" : v == GroundDetail::Sparse ? "sparse" : "dense";
     }
@@ -606,6 +631,17 @@ struct Settings {
     // Shift + a control group key adds that group to the selection (not original; GitHub #21, C&C style). Modern controls
     // only. settings.ini "shiftAddsGroup".
     bool shiftAddsGroup = true;
+    // The battlefield keys the player changed (Options -> Controls -> Key bindings; platform/keybindings.hpp): settings.ini
+    // "keys.base" and one "key.<action>" line per changed action. Empty = the built-in keys of the mouse scheme in use.
+    KeyMap keys;
+    // The gamepad's buttons (Options -> Controls -> Key bindings, the Gamepad column; platform/gamepad_bindings.hpp):
+    // settings.ini "pad.preset" and one "pad.<action>" line per action that differs from the preset.
+    PadMap pad = padPreset(PadPreset::Default);
+    // TV mode (gamepad / TV remote, docs/gamepad.md): Auto = on for Android TV and for a fullscreen window wider than
+    // 1600 px while a gamepad is the active device; On / Off forced. TV mode: the Enhanced UI one step larger, a larger
+    // cursor and larger button hints. settings.ini "tvMode" (auto|off|on).
+    enum class TvMode { Auto, Off, On };
+    TvMode tvMode = TvMode::Auto;
     // Auto save (not original; GitHub #16): minutes between automatic saves, 0 = off (0 / 5 / 10 / 15); 10 in the
     // Enhanced / 3D presets, off in Original. Three rotating autosave slots beside the ten manual ones, plus one after a
     // won mission; never in multiplayer or during the game-end sequence. settings.ini "autoSave".
@@ -722,6 +758,14 @@ struct Settings {
     // 0x00RRGGBB; 0 = the preset skirmishColour above.
     int customColour = 0;
     bool skirmishCrates = false;
+    // Team skirmish (not original; the Enhanced skirmish lobby's Players table): the player's team (0 none, 1..4)
+    // and per computer player (up to 7) house (-1 random), colour (-1 automatic), team and AI difficulty
+    // (-1 = skirmishDifficulty). Saved as "skirmishAiSlots=h,c,t,d;h,c,t,d;...".
+    struct SkirmishAiSlot {
+        int house = -1, color = -1, team = 0, difficulty = -1;
+    };
+    int skirmishTeam = 0;
+    std::array<SkirmishAiSlot, 7> skirmishAiSlots{};
     std::string playerName = "Player";
     // Multiplayer page (docs/multiplayer.md Phase C): the last address joined, the host's port and mode
     // (0 Versus, 1 Co-op skirmish, 2 Co-op mission).

@@ -1297,8 +1297,12 @@ MenuResult Menu::pageLobby() {
             ui_.text(tr("shares the host's base"), r.x, r.y, theme::kAccent, rs);
         } else {
             // House.
-            if (!p.human) {
-                cycle(cols[1], 70, tr("Random"), false, theme::kDim);
+            if (!p.human) {  // a computer player: Random (the original's draw) or a house the host picks (team skirmish)
+                const std::string hl = want.house < 0 || want.house > 2 ? std::string(tr("Random")) : std::string(tr(kHouseNames[want.house]));
+                if (cycle(cols[1], 70, hl, hostEditsComputer, theme::kDim)) {
+                    want.house = want.house < 0 || want.house >= 2 ? (want.house < 0 ? 0 : -1) : want.house + 1;
+                    changed = true;
+                }
             } else if (cycle(cols[1], 70, tr(kHouseNames[std::clamp(want.house, 0, 2)]), mine)) {
                 want.house = (want.house + 1) % 3;
                 changed = true;
@@ -1312,8 +1316,33 @@ MenuResult Menu::pageLobby() {
                     colourPicker_.open(net::rowRgb(want), want.customRgb ? -1 : want.color);
                     lobbyColourPick_ = true;
                 }
-            } else {
-                cycle(cols[2], 60, "-", false, theme::kDim);
+            } else {  // a computer player: automatic (drawn as the original) or a preset no other row uses
+                if (want.color >= 0) {
+                    const SDL_FRect sw = st_.r(cols[2], y + 3, 10, 10);
+                    ui_.fill(sw, rowSwatch(want));
+                    ui_.outline(sw, Colour{0, 0, 0, 255}, 1);
+                }
+                if (cycle(cols[2] + 12, 50, want.color < 0 ? std::string(tr("Auto")) : std::string(tr(colourName(want.color))), hostEditsComputer,
+                          theme::kDim)) {
+                    // The order: Auto, then the six presets of the Skirmish page (kMpColours), skipping colours in use.
+                    int at = -1;
+                    for (int i = 0; i < 6; ++i)
+                        if (kMpColours[i] == want.color) at = i;
+                    int next = -1;
+                    for (int step = 0; step < 7; ++step) {
+                        at = at >= 5 ? -1 : at + 1;
+                        next = at < 0 ? -1 : kMpColours[at];
+                        if (next < 0) break;
+                        bool used = false;
+                        for (std::size_t i = 0; i < L.players.size(); ++i) {
+                            const net::LobbyPlayer& o = L.players[i];
+                            if (static_cast<int>(i) != row && o.color == next && (o.human ? o.customRgb == 0 : true)) used = true;
+                        }
+                        if (!used) break;
+                    }
+                    want.color = next;
+                    changed = true;
+                }
             }
             // Team.
             if (cycle(cols[3], 42, teams[static_cast<std::size_t>(std::clamp(want.team, 0, 4))], mine || hostEditsComputer)) {
@@ -1344,9 +1373,14 @@ MenuResult Menu::pageLobby() {
             const SDL_FRect r = st_.r(cols[5], y + 2, 0, 0);
             if (set.loading() && p.human && !p.haveSave) ui_.text(tr("No save"), r.x, r.y, theme::kBad, rs);
             else if (row == 0) ui_.text(tr("Host"), r.x, r.y, theme::kDim, rs);
-            else if (!p.human)
-                ui_.text(ui_.ellipsize(trf("AI: %s", tr(set.difficulty == 0 ? "Easy" : set.difficulty == 2 ? "Hard" : "Normal")), st_.r(0, 0, 29, 0).w, rs),
-                         r.x, r.y, theme::kDim, rs);
+            else if (!p.human) {  // the computer player's own AI difficulty (-1: the lobby's), the host cycles it
+                const int d = want.difficulty >= 0 ? want.difficulty : std::clamp(set.difficulty, 0, 2);
+                const char* dl = d == 0 ? "Easy" : d == 2 ? "Hard" : "Normal";
+                if (cycle(cols[5] - 2, 30, tr(dl), hostEditsComputer && !set.loading(), theme::kDim)) {
+                    want.difficulty = (d + 1) % 3;
+                    changed = true;
+                }
+            }
             else ui_.text(p.ready ? tr("Ready") : "...", r.x, r.y, p.ready ? Colour{140, 220, 120, 255} : theme::kDim, rs);
         }
         if (host && row > 0 && ui_.button(st_.r(402, y, 14, 16), "x", ButtonStyle::Subtle)) removeRow = row;
@@ -1362,6 +1396,7 @@ MenuResult Menu::pageLobby() {
                 live.team = want.team;
                 live.spawn = want.spawn;
                 live.seat = want.seat;
+                live.difficulty = want.difficulty;
                 lh->changed(false);
             }
         }
@@ -1874,7 +1909,8 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
     if (name == "lobby-online") return openOnlineLobbyPreview();  // menu_internet.cpp (needs --server)
     if (name != "lobby" && name != "lobby-client" && name != "lobby-coop" && name != "lobby-mission" && name != "lobby-own" && name != "lobby-shared" &&
         name != "lobby-pause" && name != "lobby-files" && name != "lobby-files-client" && name != "lobby-picker" && name != "lobby-picker-missions" &&
-        name != "lobby-community" && name != "lobby-transfer" && name != "lobby-transfer-client" && name != "lobby-transfer-offer")
+        name != "lobby-community" && name != "lobby-transfer" && name != "lobby-transfer-client" && name != "lobby-transfer-offer" &&
+        name != "lobby-team")
         return false;
     // A real lobby over 127.0.0.1: a host and a client in this process, polled until the client is in.
     net::LobbySettings set;
@@ -1922,6 +1958,22 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
         return false;
     }
     hostConn->attachContent(dataDir_);
+    if (name == "lobby-team") {  // offline team skirmish: the host alone, an allied computer and two enemies (no joiner)
+        net::LobbyHost& lh = *hostConn->lobbyHost();
+        for (int i = 0; i < 3; ++i) lh.addComputer();
+        auto& rows = lh.edit().players;
+        rows[0].team = 1;
+        if (rows.size() >= 4) {
+            rows[1].team = 1, rows[1].house = 2, rows[1].color = 2, rows[1].difficulty = 2;
+            rows[2].team = 2, rows[2].house = 1;
+            rows[3].team = 2, rows[3].color = 5, rows[3].difficulty = 0;
+        }
+        lh.changed(false);
+        for (int i = 0; i < 20; ++i) hostConn->poll(SDL_GetTicks());
+        net_ = std::move(hostConn);
+        open(MenuPage::Lobby);
+        return true;
+    }
     auto joinConn = NetConnect::join("127.0.0.1:47190", "Sandrider", rules, SDL_GetTicks(), err);
     if (!joinConn) return false;
     joinConn->attachContent(dataDir_);

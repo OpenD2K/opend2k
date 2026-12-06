@@ -132,6 +132,10 @@ void Ui::handleEvent(const SDL_Event& e) {
         break;
     case SDL_EVENT_KEY_DOWN:
         anyKey_ = true;
+        if (!e.key.repeat) {  // the raw key (takeKeyPress: the key rebinding page)
+            keySc_ = e.key.scancode;
+            keyMod_ = e.key.mod;
+        }
         switch (e.key.key) {
         case SDLK_UP: --vert_; break;
         case SDLK_DOWN: ++vert_; break;
@@ -322,6 +326,7 @@ void Ui::endFrame() {
     wheel_ = 0;
     vert_ = horiz_ = tab_ = page_ = 0;
     activate_ = back_ = anyKey_ = false;
+    keySc_ = SDL_SCANCODE_UNKNOWN;
     typed_.clear();
     backspaces_ = 0;
 }
