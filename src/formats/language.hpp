@@ -18,6 +18,9 @@
 //   Russian text "OpenD2K" — OpenD2K's own Russian text (assets/lang/ru/text_ru.tsv, UTF-8 key -> value, shipped
 //     with the ru-ai voices download): overlaid by key on the English Text.UIB. Used with no translation folder
 //     (and when chosen); it has no fonts, so Graphics: Original without the Fargus bitmap fonts shows English.
+//   Ukrainian — text only: OpenD2K's own Ukrainian text (assets/lang/uk/text_uk.tsv, the same format as text_ru.tsv,
+//     CP1251 covers і ї є ґ) over the English Text.UIB; English voices and cutscenes. No bitmap font has its letters, so
+//     Graphics: Original shows English.
 //   Russian (AI) — the Russian text as Russian (translation), the speech from OpenD2K's generated AI
 //     voice set (the optional ru-ai-voices download, or tools/voice/gen_ru_ai.py: <pref path>/Voices/ru-ai/GAMESFX/*.AUD, PC
 //     names; docs/ai-voices.md), lines it lacks in English; the translation's Russian-dubbed movies.
@@ -39,19 +42,20 @@
 
 namespace d2k::formats::lang {
 
-enum class Id { English, French, German, Spanish, RussianPs1, RussianPc, RussianAi };
-constexpr int kCount = 7;
-constexpr std::array<Id, kCount> kAll = {Id::English, Id::French, Id::German, Id::Spanish, Id::RussianPs1, Id::RussianPc, Id::RussianAi};
+enum class Id { English, French, German, Spanish, RussianPs1, RussianPc, RussianAi, Ukrainian };
+constexpr int kCount = 8;
+constexpr std::array<Id, kCount> kAll = {Id::English, Id::French, Id::German, Id::Spanish, Id::RussianPs1, Id::RussianPc, Id::RussianAi,
+                                        Id::Ukrainian};
 
-const char* code(Id id);                       // settings value: "en", "fr", "de", "es", "ru-ps1", "ru-pc", "ru-ai"
+const char* code(Id id);                       // settings value: "en", "fr", "de", "es", "ru-ps1", "ru-pc", "ru-ai", "uk"
 std::optional<Id> fromCode(const std::string& code);
 const char* nativeName(Id id);                 // UTF-8: "Français", "Русский (PS1)", ...
 const char* englishName(Id id);                // ASCII: "French", "Russian (PS1)", ...
-int codepageOf(Id textLanguage);               // 1252 or 1251
+int codepageOf(Id textLanguage);               // 1252 or 1251 (Russian, Ukrainian)
 // The Russian languages: their text is the translation's (Fargus, + the fixes overlay).
 bool isRussian(Id id);
 // The file-name suffix of OpenD2K's own localized texts (campaigns/<name>/E1V1.<suffix>.ini): "" for English, "fr", "de", "es",
-// "ru" (all the Russian languages). docs/campaign-localization.md.
+// "ru" (all the Russian languages), "uk". docs/campaign-localization.md.
 const char* campaignSuffix(Id id);
 // The name as bytes for a font of `codepage`: the native name when it can be written in it,
 // else the English one ("Русский (PS1)" in CP1251; "Russian (PS1)" for a Latin font).
@@ -122,6 +126,9 @@ StringTable applyOwnText(const StringTable& english, const OwnText& own, int cod
 // font is transliterated to Latin letters (render/text.cpp), never shown as Latin-1 accents. Set with the language.
 bool bitmapFontsCyrillic();
 void setBitmapFontsCyrillic(bool on);
+// Ukrainian text: Cyrillic a code page lacks is transliterated by the Ukrainian national rules (г -> h, и -> y,
+// і ї є ґ, word-start forms) instead of the Russian table. Set with the language.
+void setTranslitUkrainian(bool on);
 
 // ---- sources -----------------------------------------------------------------------------
 // The parts found in a Russian translation folder (formats/language.cpp scanTranslation):
@@ -145,7 +152,9 @@ struct Sources {
     Translation translation;       // Russian PC translation (may be empty)
     std::string ruFixesDir;        // OpenD2K's Russian text fixes (a folder with Text.uib, CP1251) applied
                                    // over the translation's text ("" = none; findRuFixes)
-    std::string ruOwnText;         // OpenD2K's own Russian text (text_ru.tsv, "" = none; platform findOwnRuText)
+    std::string ruOwnText;         // OpenD2K's own Russian text (text_ru.tsv, "" = none; platform findOwnText)
+    std::string ukOwnText;         // OpenD2K's own Ukrainian text (text_uk.tsv, "" = none)
+    std::string ukVoicesDir;       // the Ukrainian AI voice set's GAMESFX folder (<pref>/Voices/uk-ai; "" = none)
     std::string ps1Image;          // PS1 disc image (.cue/.bin; "" = none)
     bool ps1Russian = false;       // the image is the Russian PS1 disc with speech banks
     std::string aiVoicesRoot;      // where the Russian AI voices are looked for (shown in hints; may not exist)
@@ -177,7 +186,7 @@ struct Resolved {
     std::string textUib;     // "" = the base Text.UIB only
     std::string textOverlayUib;  // applied over textUib by key before the merge ("" = none): the
                                  // Russian text fixes (docs/russian-translation-review.md)
-    std::string ownTextTsv;  // OpenD2K's own Russian text (text_ru.tsv) instead of textUib ("" = none)
+    std::string ownTextTsv;  // OpenD2K's own text (text_ru.tsv / text_uk.tsv) instead of textUib ("" = none)
     RuText ruText = RuText::Fixes;  // the Russian text actually used (when sel.text is Russian)
     bool bitmapCyrillic = false;    // the bitmap fonts have Cyrillic glyphs (the Fargus fonts)
     std::string fontFnt, fontColFnt, fontBin;  // "" = the data folder's FONT.FNT / FONTCOL.FNT / bin/FONT.BIN

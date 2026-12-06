@@ -52,9 +52,10 @@ int aiVoicesGeneration() { return gAiVoicesGeneration.load(); }
 
 std::string languageKey(const Settings& s) {
     const int voicesGen = aiVoicesGeneration();  // (only after a download this run: keeps the preview cache keys)
-    // Graphics: Original matters only for Russian text (no Cyrillic bitmap font -> English; formats resolve()).
+    // Graphics: Original matters only for Cyrillic text (no Cyrillic bitmap font -> English; formats resolve()).
     const auto textId = lang::fromCode(s.languageText.empty() ? s.language : s.languageText);
-    const bool ruOriginal = textId && lang::isRussian(*textId) && s.graphics == Settings::Graphics::Original;
+    const bool ruOriginal = textId && (lang::isRussian(*textId) || *textId == lang::Id::Ukrainian) &&
+                            s.graphics == Settings::Graphics::Original;
     return s.language + "|" + s.languageText + "|" + s.languageVoices + "|" + s.languageMovies + "|" + s.translationDir + "|" + s.aiVoicesDir + "|" +
            s.ps1Image + "|" + s.russianText + (ruOriginal ? "|original" : "") + (voicesGen ? "|voices" + std::to_string(voicesGen) : std::string());
 }
@@ -76,22 +77,38 @@ std::string translationDir(const Settings& s, const std::string& dataDir) {
     return s.translationDir.empty() ? defaultTranslationDir(dataDir) : s.translationDir;
 }
 
-std::string defaultAiVoicesDir() {
-    if (const std::string p = portablePath("Voices/ru-ai"); !p.empty()) return p;  // a portable build
+std::string defaultAiVoicesDir(const char* set) {
+    if (const std::string p = portablePath(std::string("Voices/") + set); !p.empty()) return p;  // a portable build
     const std::string pref = prefPath();
-    return pref.empty() ? std::string() : (fs::path(pref) / "Voices" / "ru-ai").string();
+    return pref.empty() ? std::string() : (fs::path(pref) / "Voices" / set).string();
 }
 
 std::string aiVoicesDir(const Settings& s) { return s.aiVoicesDir.empty() ? defaultAiVoicesDir() : s.aiVoicesDir; }
 
-std::string findOwnRuText(const std::string& aiVoicesRoot) {
+std::string findOwnText(const std::string& code, const std::string& extraDir) {
     std::error_code ec;
     auto file = [&](const fs::path& p) { return fs::is_regular_file(p, ec) && fs::file_size(p, ec) > 0; };
-    // 1. The ru-ai download (voices + text): <ru-ai>/text_ru.tsv.
-    if (!aiVoicesRoot.empty() && file(fs::path(aiVoicesRoot) / "text_ru.tsv")) return (fs::path(aiVoicesRoot) / "text_ru.tsv").string();
-    // 2. The repository's assets/lang/ru (development builds, the app's Resources/assets when bundled):
+    const std::string name = "text_" + code + ".tsv";
+    // 1. A download that carries the text (the ru-ai voices: <ru-ai>/text_ru.tsv).
+    if (!extraDir.empty() && file(fs::path(extraDir) / name)) return (fs::path(extraDir) / name).string();
+#if defined(__ANDROID__)
+    // Android: the text ships as the APK asset lang/<code>/<name> (android/app/build.gradle copyD2kAssets), which is
+    // not a file, so it is copied into <pref>/lang/<code>/ on each lookup (a small file; an updated app replaces it).
+    if (const std::string pref = prefPath(); !pref.empty()) {
+        std::size_t n = 0;
+        if (void* data = SDL_LoadFile(("lang/" + code + "/" + name).c_str(), &n)) {
+            const fs::path out = fs::path(pref) / "lang" / code / name;
+            fs::create_directories(out.parent_path(), ec);
+            const bool ok = SDL_SaveFile(out.string().c_str(), data, n);
+            SDL_free(data);
+            if (ok) return out.string();
+            SDL_Log("Own text: cannot write %s (%s)", out.string().c_str(), SDL_GetError());
+        }
+    }
+#endif
+    // 2. The repository's assets/lang/<code> (development builds, the app's Resources/assets when bundled):
     //    next to the executable / up to 5 parents, then the working directory.
-    const fs::path rel = fs::path("assets") / "lang" / "ru" / "text_ru.tsv";
+    const fs::path rel = fs::path("assets") / "lang" / code / name;
     if (const char* base = SDL_GetBasePath()) {
         fs::path p = fs::path(base).lexically_normal();
         if (p.filename().empty()) p = p.parent_path();
@@ -151,7 +168,9 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     src.ps1Image = ps1Override.empty() ? s.ps1Image : ps1Override;
     src.aiVoicesRoot = aiVoicesDir(s);
     src.aiVoicesDir = lang::findAiVoices(src.aiVoicesRoot);
-    src.ruOwnText = findOwnRuText(src.aiVoicesRoot);
+    src.ruOwnText = findOwnText("ru", src.aiVoicesRoot);
+    src.ukOwnText = findOwnText("uk");
+    src.ukVoicesDir = lang::findAiVoices(defaultAiVoicesDir("uk-ai"));
     src.ps1Russian = ps1DiscIsRussian(src.ps1Image);
     if (!dataDir.empty()) src.movieDirs.push_back((fs::path(dataDir).parent_path() / "movies").string());
     if (!appMoviesDir.empty()) src.movieDirs.push_back(appMoviesDir);
@@ -160,11 +179,13 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     gResolved = lang::resolve(languageSelection(s), src);
     lang::setActiveCodepage(gResolved.codepage);
     lang::setBitmapFontsCyrillic(gResolved.codepage == 1251 && gResolved.bitmapCyrillic);
+    lang::setTranslitUkrainian(gResolved.sel.text == lang::Id::Ukrainian);
     SDL_Log("Language: text %s, voices %s, cutscenes %s%s%s%s%s%s%s", lang::code(gResolved.sel.text), lang::code(gResolved.sel.voices),
             lang::code(gResolved.sel.movies), src.translation.root.empty() ? "" : "; translation folder ",
             src.translation.root.c_str(), gResolved.textOverlayUib.empty() ? "" : "; text fixes ", gResolved.textOverlayUib.c_str(),
             gResolved.ownTextTsv.empty() ? "" : "; OpenD2K text ", gResolved.ownTextTsv.c_str());
-    if (gResolved.sel.voices == lang::Id::RussianAi) SDL_Log("Language: AI voices %s", src.aiVoicesDir.c_str());
+    if (gResolved.sel.voices == lang::Id::RussianAi || (gResolved.sel.voices == lang::Id::Ukrainian && !src.ukVoicesDir.empty()))
+        SDL_Log("Language: AI voices %s", gResolved.voicesDir.c_str());
 }
 
 const lang::Resolved& activeLanguage() { return gResolved; }

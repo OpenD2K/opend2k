@@ -466,6 +466,10 @@ void OriginalMenus::fillLanguageInfo(UilState& s) {
                 ? trBitmapUi("none at ") + src.aiVoicesRoot + trBitmapUi(" (download: Options > Art pack)") : src.aiVoicesDir) +
                 "; " + trBitmapUi("missing lines play in English"),
             true);
+    if (id == lang::Id::Ukrainian)
+        add("Ukrainian text: " + (src.ukOwnText.empty() ? std::string("none found") : src.ukOwnText) +
+                " (Enhanced / 3D; Graphics: Original shows English)",
+            true);
     if (id == lang::Id::RussianPs1)
         add(trBitmapUi("PS1 disc image: ") +
             (src.ps1Image.empty() ? std::string(trBitmapUi("none (Data Folder page)")) : src.ps1Image), true);

@@ -1,0 +1,54 @@
+# The Emperor house's in-battle announcer in Ukrainian (tools/voice/emperor_announcer.py --lang uk,
+# docs/emperor-campaign.md G7): the same 47 events as emperor_announcer.tsv, file campaigns/emperor/voice/uk/<EVENT>.AUD,
+# played as "E_" + EVENT when the speech language is Ukrainian. Terms follow assets/lang/uk/glossary.tsv
+# (harvester = комбайн, worm = черв, upgrade = поліпшення).
+# The third column is the text sent to Piper: the same words with the stressed vowel marked by U+0301 (the voice
+# uk_UA-ukrainian_tts reads the mark; without it the stress is often wrong). One-syllable words carry no mark.
+# event	text	spoken
+BUILDREADY	Будівництво завершено.	Будівни́цтво заве́ршено.
+UNITREADY	Підрозділ готовий.	Підро́зділ гото́вий.
+NEWOPTIONS	Нові варіанти будівництва.	Нові́ варіа́нти будівни́цтва.
+STARPORTOPTN	Космопорт: нові поставки.	Космопо́рт: нові́ поста́вки.
+UPGRADEOPTN	Доступне поліпшення.	Досту́пне полі́пшення.
+LOWPOWER	Мало енергії.	Ма́ло ене́ргії.
+SILOSNEEDED	Потрібні сховища.	Потрі́бні схо́вища.
+LOWMONEY	Недостатньо коштів.	Недоста́тньо ко́штів.
+TRAINING	Навчання.	Навча́ння.
+BUILDING	Будівництво.	Будівни́цтво.
+BUILDUPGRADE	Поліпшення.	Полі́пшення.
+ONHOLD	Призупинено.	Призупи́нено.
+CANCELLED	Скасовано.	Скасо́вано.
+SELL	Будівлю продано.	Буді́влю про́дано.
+PRIMARY	Основну будівлю обрано.	Основну́ буді́влю обра́но.
+CANTBUILD	Тут будувати не можна.	Тут будува́ти не мо́жна.
+CANTDEPLOY	Тут розгорнутися не можна.	Тут розгорну́тися не мо́жна.
+NOROOM	Немає місця для нового підрозділу.	Нема́є мі́сця для ново́го підро́зділу.
+DEATHPREPPING	Ракета «Рука Смерті» готується.	Раке́та Рука́ Сме́рті готу́ється.
+DEATHREADY	Ракета «Рука Смерті» готова.	Раке́та Рука́ Сме́рті гото́ва.
+DEATHLAUNCHED	Виявлено запуск ракети.	Ви́явлено за́пуск раке́ти.
+PORTORDER	Замовлення прийнято.	Замо́влення при́йнято.
+FRIGATEIN5	Доставка через п'ять хвилин.	Доста́вка че́рез п'ять хвили́н.
+FRIGATEIN4	Залишилося чотири хвилини.	Залиши́лося чоти́ри хвили́ни.
+FRIGATEIN3	Залишилося три хвилини.	Залиши́лося три хвили́ни.
+FRIGATEIN2	Залишилося дві хвилини.	Залиши́лося дві хвили́ни.
+FRIGATEIN1	Залишилася одна хвилина.	Залиши́лася одна́ хвили́на.
+REINFORCE	Прибуло підкріплення.	Прибу́ло підкрі́плення.
+UNDERATTACK	Нашу базу атакують.	На́шу ба́зу атаку́ють.
+HARVATTACK	Комбайн атакують.	Комба́йн атаку́ють.
+HARVLOST	Комбайн втрачено.	Комба́йн втра́чено.
+HARVSTUCK	Комбайн застряг.	Комба́йн застря́г.
+ENEMYAPPROACH	Наближається ворог.	Набли́жається во́рог.
+BUILDINGLOST	Будівлю втрачено.	Буді́влю втра́чено.
+UNITLOST	Підрозділ втрачено.	Підро́зділ втра́чено.
+CAPTURE	Ворожу будівлю захоплено.	Воро́жу буді́влю захо́плено.
+REPAIRUNIT	Ремонт.	Ремо́нт.
+UNITREPAIRED	Підрозділ відремонтовано.	Підро́зділ відремонто́вано.
+WORMSIGN	Помічено черва.	Помі́чено черва́.
+WORMATTACK	Атака черва!	Ата́ка черва́!
+RETREAT	Відступаємо.	Відступа́ємо.
+GUARDING	Охороняю.	Охороня́ю.
+MISSIONWON	Місію виконано.	Мі́сію ви́конано.
+MISSIONFAILED	Місію провалено.	Мі́сію прова́лено.
+MISSIONABORT	Місію перервано.	Мі́сію перерва́но.
+GAMESAVED	Гру збережено.	Гру збере́жено.
+GAMELOADED	Гру завантажено.	Гру заванта́жено.

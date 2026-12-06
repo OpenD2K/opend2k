@@ -1,0 +1,939 @@
+# OpenD2K's own Ukrainian text for Text.UIB (docs/languages.md "Українська (Ukrainian)"). Written by OpenD2K from the
+# English game text; terms from glossary.tsv. Unofficial fan work, CC BY-NC-SA 4.0.
+# Format: UTF-8, one "key<TAB>value" per line; "#" starts a comment line. "key" replaces the value of every
+# occurrence of the key in the English Text.UIB, "key#n" only its n-th occurrence (1-based; repeated keys such as
+# CreditEntry). Keys not listed keep the English text. "¬" is the game's line break; keep %s / %d and leading spaces.
+# Long prose (unit descriptions B_*, mission briefings *Text2) is not translated line by line: only our own short
+# briefings are listed (phase 1: AM1, HM3, OM5).
+# --- in-game messages ---
+H6V1IxianWeapons	УВАГА: помічено іксіанські транспорти.
+Copyright	(C) 1997-1998 Westwood Studios, усі права захищено
+PlayerRetired	 виходить з гри.
+SecondsRemaining	сек. лишилося
+AirStrikeReady	Авіаудар готовий.
+UnableToAlly	Союз неможливий.
+DownloadingGameResults	Результати матчу надсилаються на сервер
+NeutralBecomeHostile0	Атрейдеси тепер ворожі!
+NeutralBecomeHostile1	Харконнени тепер ворожі!
+NeutralBecomeHostile2	Ордоси тепер ворожі!
+NeutralBecomeHostile3	Імператор тепер ворожий!
+NeutralBecomeHostile4	Фримени тепер ворожі!
+NeutralBecomeHostile5	Контрабандисти тепер ворожі!
+NeutralBecomeHostile6	Найманці тепер ворожі!
+LostServerConnection	Зв'язок із сервером Westwood Online втрачено
+PasswordInUse	Помилка підключення: цей нік уже зайнятий.
+AttemptingFirewallConnect	З'єднуємо гравців...
+ConnectingToWWChat	Підключення до Westwood Online
+CantBanYourself	Не можна забанити в каналі самого себе
+CantKickYourself	Не можна вигнати з каналу самого себе
+TitlePracticeScore	Підсумки тренувальної гри
+NSFremen	Фримени
+OverwritePhone	Замінити цей номер телефону?
+CantSquelchBots	Ботів каналу заглушити не можна
+CantSquelchYourself	Не можна заглушити самого себе
+CallerID	Визначник номера модема
+ConnectingPlayers	З'єднуємо гравців: %d
+FoundPlayers	Знайдено гравців: %d
+ConnectError	Збій мережі
+FailedToConnect	З'єднання між гравцями не встановлено. Гра закривається
+InChannel	Ви в каналі...
+# --- skirmish maps ---
+map_2PLAY1	Хребет Хаббанья (мала, 2 гравці)
+map_2PLAY2	Улоговина Туоно (мала, 2 гравці)
+map_2PLAY3	Скеля Чин (мала, 2 гравці)
+map_2PLAY4	Гара Кулон (мала, 2 гравці)
+map_2PLAY5	Печера скарбів (мала, 2 гравці)
+map_2PLAY6	Гора Айдахо (мала, 2 гравці)
+map_2PLAY7	Плато Пасті (мала, 2 гравці)
+map_2PLAY8	Зламаний край (мала, 2 гравці)
+map_2PLAY9	Ущелина ОХ (мала, 2 гравці)
+map_2PLAY10	Гора Обсерваторії (мала, 2 гравці)
+map_3PLAY1	Хребет Сіхайя (мала, 2-3 гравці)
+map_4PLAY1	Малий ерг (середня, 2-4 гравці)
+map_4PLAY2	Цімпо (середня, 2-4 гравці)
+map_4PLAY3	Січ Табр (середня, 2-4 гравці)
+map_4PLAY4	Січ Тука (середня, 2-4 гравці)
+map_4PLAY5	Червона розколина (середня, 2-4 гравці)
+map_4PLAY6	Улоговина Хагга (середня, 2-4 гравці)
+map_4PLAY7	Перевал Харг (середня, 2-4 гравці)
+map_6PLAY1	Арракін (велика, 4-6 гравців)
+map_6PLAY2	Картаг (велика, 4-5 гравців)
+map_8PLAY1	Поховальна рівнина (величезна, 6 гравців)
+map_8PLAY6	Пташина печера (величезна, 6 гравців)
+map_8PLAY2	Велика рівнина (величезна, 6 гравців)
+map_8PLAY3	Ерг Хаббанья (величезна, 6 гравців)
+map_8PLAY4	Захисний Вал (величезна, 6 гравців)
+map_8PLAY5	Імперська улоговина (величезна, 6 гравців)
+MPCountdown	Старт через %d сек.
+HaveToEnterNumber	Щоб зателефонувати, введіть номер телефону
+ReachedUnitLimit	Зараз більше не можна будувати ні війська, ні будівлі.
+ConfirmAbort	Перервати місію?
+ConfirmRestart	Почати місію заново?
+AM1Text2	Дім Атрейдес висаджується в Імперській улоговині, і насамперед нам потрібен власний дохід від прянощів. Поставте завод прянощів і прикрийте його: улоговиною блукають розрізнені загони Харконненів, а бойових машин у вас небагато. Без сховищ зайві прянощі пропадають, тож будуйте їх заздалегідь. Будівлі без бетонної основи пустеля швидко руйнує, тому спершу кладіть плити. ¬¬Завдання: добути прянощів на 2500 солярісів. ¬¬Опис нових військ і споруд - нижче.
+SelectNextTerritory	Куди наступаємо? Виберіть територію..
+CDRequired	Це копія гри без диска: доступні лише мережеві ігри в локальній мережі. Щоб продовжити, перезапустіть гру з диском.
+H9V2SmugglersFound	Поблизу виявлено завод контрабандистів.
+FremenReady	Фримени готові
+SaboteurReady	Диверсант готовий
+TitleWWChatLobby	ЛОБІ WESTWOOD ONLINE
+TitleWWChatSession	СЕАНС WESTWOOD ONLINE
+NoISPFound	Не вдається підключитися до Westwood Online. Перевірте підключення до інтернету
+ServerConnectionLost	Зв'язок із Westwood Online зник. Перевірте підключення до інтернету.
+ServerConnectionFailed	Не вдалося підключитися до Westwood Online. Перевірте підключення до інтернету
+OutOfSync	Збій зв'язку: гру розсинхронізовано
+DirectPlayError	Сталася мережева помилка. Спробуйте ще раз
+NotRanked	Без рейтингу
+Ranked	З рейтингом
+GamesWon	Перемог
+GamesLost	Поразок
+Points	Очки
+CannotSquelch	Глушити користувачів можна лише в каналі
+CannotReAccept	Підтвердити поки не можна
+CannotKickUser	Виганяти користувачів можна лише зі створеного вами каналу
+CannotBanUser	Банити користувачів можна лише у створеному вами каналі
+CannotLeaveChannel	Покинути можна лише канал, у якому ви перебуваєте
+CannotCreateChannel	Щоб створити канал чату, перейдіть до користувацьких каналів
+Dune2000Lobbies	Лобі Dune 2000
+WantToLeaveOnline	Вийти з Westwood Online?
+ConfirmBrowseHelp	Відкрити в браузері довідку Westwood Online?
+ConfirmBrowseGame	Відкрити в браузері Westwood Game Universe?
+ConfirmBrowseLadd	Відкрити в браузері рейтингову таблицю Dune 2000?
+MicOffState	Мікрофон вимкнено
+MicOnState	Мікрофон увімкнено
+LangOffState	Фільтр лайки вимкнено
+LangOnState	Фільтр лайки увімкнено
+ShowOnState	Показано всі ігри
+ShowOffState	Показано ігри лобі
+tooltip_WOLkick	Вигнати користувача з каналу вашої гри.
+FindOnState	Пошук дозволено
+FindOffState	Пошук заборонено
+PageOnState	Виклики дозволено
+PageOffState	Виклики заборонено
+tooltip_game	Створити новий канал чату або гри
+SS_HighScore	Рекорди
+SS_Name	Ім'я
+SS_Rating	Звання
+SS_House	Дім
+SS_Mission	Місія
+SS_Score	Очки
+PracticeLoad	Завантажити
+InPageOnState	Вхідні виклики дозволено
+InPageOffState	Вхідні виклики заборонено
+HCHandicap	Ведучий змінив ваш гандикап
+BuildingEngineered	Противник захопив одну з наших будівель!
+ConfirmQuitCampaign	Покинути карту кампанії?
+CantFindHostGame	Гру ведучого не знайдено. Перехід до головного меню.
+CantFindPlayers	Не вдалося зв'язатися з іншими гравцями. Перехід до лобі.
+LostGameLink	Зв'язок із поточною грою втрачено. Повернення до лобі.
+YouBannedUser	Ви забанили користувача %s у своєму каналі
+TournamentGame	Турнірна гра
+FriendlyGame	Дружня гра
+NoChannelSelected	Щоб увійти в канал, спершу виберіть його
+CantChangeHandicap	У турнірній грі гандикап змінювати не можна
+CantChangeAI	У турнірній грі комп'ютерні гравці заборонені
+KickMessage	Щоб вигнати користувача з каналу, виберіть його
+BanMessage	Щоб забанити користувача в каналі, виберіть його
+PlayerDefeated	 зазнає поразки.
+LostConnectionWith	 втрачає зв'язок із цією грою.
+WillLoseConnection	З'єднання із суперником перерветься. Продовжити?
+HaveToBeInLobby	Щоб почати гру, увійдіть до лобі Dune 2000.
+LostHostInWOL	Зв'язок із ведучим каналу гри втрачено. Ви покинули канал.
+ModelOutOfSync	Гру розсинхронізовано
+AnotherGameLobby	Користувач у лобі іншої гри
+UserInLobby	Користувач у лобі Dune 2000
+CantFindAllPlayers	Знайдено не всіх гравців. Гра почнеться без них.
+LostSomePlayers	Втрачено зв'язок із частиною гравців
+CratesOn	Ящики: так
+CratesOff	Ящики: ні
+WormsOff	Черви: ні
+WormsLow	Черви: мало
+WormsMedium	Черви: середньо
+WormsHigh	Черви: багато
+UserNotChannel	Користувач поза каналами
+UserInChannel	Перебуває в каналі
+NullModem	Нуль-модем
+Network	Локальна мережа
+LostOnePlayer	Зник зв'язок з одним гравцем
+CantFindCD	Не той диск. Перехід до головного меню.
+CantFindRegister	Програму онлайн-реєстрації не знайдено.
+ExitOnline	..\Вийти з Westwood Online
+CantFindBrowser	Браузер не знайдено. Не вдалося відкрити посилання.
+NoUsersFound	Імен користувачів не знайдено. Зареєструвати нове ім'я у Westwood?
+Register	Реєстрація
+ComPort	COM-порт
+CannotBrowseLadder	З екранів налаштування гри рейтингова таблиця недоступна.
+CannotBrowseHelp	З екранів налаштування гри довідка Westwood Online недоступна.
+NoHostInGame	У каналі гри немає ведучого. Ви знову в лобі.
+DisconnectInGame	Вас відключено від чат-сервера Westwood Online
+WrongChannelPassword	Пароль до гри не підійшов
+ChannelNotExist	Каналу, до якого ви намагалися увійти, більше немає.
+BannedFromChannel	У цьому каналі вас забанено, увійти не можна.
+ToAll	Усім:
+Game	Гра
+IntTimeout	Намагаємося знову з'єднати гравців. Доведеться трохи зачекати, миша поки може не реагувати. ¬Чекайте.
+NoOneToPage	Відповісти можна лише тому, хто викликав вас у грі
+QueryRemoveUserName	Видалити вибране ім'я користувача з реєстру?
+PlayerCalled	До вашої гри приєднався гравець...
+CantFindInternet	Немає доступу до інтернету. Він потрібен для реєстрації імені.
+WaitingForHostReply	Чекаємо на ведучого
+EmptySlot	Вільне місце
+Dune2000Lobby	Лобі Dune 2000
+UserWasKicked	%s вигнано з каналу %s користувачем %s
+YouWereKicked	Вас вигнали з каналу %s, це зробив %s
+StoreLogin	Запам'ятати вхід
+TitleSerialProblem	Збій зв'язку через порт
+TitleModemProblem	Модем не додзвонився
+ProblemWithModem	Не вдається додзвонитися. Перевірте, чи увімкнено модем, чи чекає ведучий на ваш дзвінок і чи правильно набрано номер.
+ProblemWithSerial	Збій зв'язку через послідовний порт. Перевірте, чи в той COM-порт вставлено кабель і чи створив суперник гру.
+ServerBannedYou#1	Вас забанили на чат-сервері
+NoNameEntered#1	Щоб увійти в гру або створити її, введіть своє ім'я
+NoGameSelected	Виберіть гру, до якої хочете приєднатися
+Spice	Прянощі
+Harvested	Зібрано
+WantToBeAtreides	Грати за Дім Атрейдес?
+WantToBeHarkonnen	Грати за Дім Харконнен?
+WantToBeOrdos	Грати за Дім Ордос?
+JoinChannelFailed	Не вдалося увійти в канал: його більше немає або вас у ньому забанили.
+ServerBannedYou#2	Бан на сервері діє до 
+YouBeenBanned	Вас забанили в цьому каналі.
+YouBeenUnBanned	Бан знято
+NoNameEntered#2	Гравець не ввів ім'я. Почати гру поки не можна.
+ChangeName	Хтось із гравців має змінити ім'я. Старт поки неможливий.
+WaitForCall	Чекаємо другого гравця...
+MPTimeout	Зв'язок втрачено..
+MPRetry	Повтор через %d сек.
+Continue2	Далі..
+A5V1HostageReleased	Заручників звільнено!
+A3V1UpgradeMessage	Поліпшення казарм і заводу легкої техніки відкриє потужніші війська.
+H5V1EnemyApproaching	Помічено висадку з ворожого транспортника!
+H7V1HiTechRebuilt	Авіазавод відновлено! Чекайте нових імперських підкріплень!
+AttemptingSerialConnect	З'єднання через порт... Скасувати - перервати
+AttemptingModemDial	Модем набирає номер... Скасувати - перервати
+WaitingForResponse	Чекаємо відповіді... Відключитися - вийти з Westwood Online
+PlayerEliminated	 вибуває з гри.
+PlayerLeft	 залишає гру.
+NeutralUnit	Нейтральний загін
+NeutralStructure	Нейтральна будівля
+NoChangeOptions	Налаштування змінює лише ведучий
+CannotStartGame	Перед стартом дочекайтеся, поки гравці увійдуть і підтвердять налаштування
+SquelchMessage	Виберіть користувачів, яких потрібно заглушити
+LanguageFilterOff	Фільтр лайки вимкнено
+LanguageFilterOn	Фільтр лайки увімкнено
+HaveToEnterSaveDesc	Введіть назву збереження
+YouJoinedChannel	Ви увійшли в канал %s
+UpgradeNeeded	Потрібне оновлення. Завантажити?
+TitleDelete	Видалити місію
+ReplaceCD	Для цього режиму потрібен диск Dune 2000
+InsertCD	Немає диска Dune 2000. Вставте його назад у привід
+AT_High_Tech_Factory	Авіазавод Атрейдес
+Continue	Почати
+Outpost	Радарний пост
+H7V1HiTechDestroyed	Авіазавод знищено! Атрейдеси на час відрізані від імперських підкріплень!
+B_OrnithopterTitle	Орнітоптер
+HM3Text2	Атрейдеси закріпилися біля Січі Табр, і барон чекає, що їхня база зникне з карти. Бийте всіма силами й не залишайте ворогові жодного вцілілого укріплення. Для цього удару вам виділили квадроцикли: спершу поліпште завод легкої техніки, інакше їх не збудувати. ¬¬Завдання: розгромити війська Атрейдесів. ¬¬Опис нових військ і споруд - нижче.
+OM5Text2	Нам потрібні прянощі, а вони в руках Атрейдесів. Захопіть їхній космопорт: через нього прибуде МБМ, і ви розгорнете базу для видобутку. Бій - це витрати, тому вступайте в нього, лише якщо Атрейдеси заважають видобутку, і витрачайте на оборону якомога менше. Видобуте піде на сплату боргу іксіанцям, і коли потрібну суму буде зібрано, сили Ордосів підуть. ¬¬Завдання: добути й зберегти прянощів на 15000 солярісів. ¬¬Опис нових військ і споруд - нижче.
+IG_AM1Text2	¬Дім Атрейдес висаджується в Імперській улоговині, і насамперед нам потрібен власний дохід від прянощів. Поставте завод прянощів і прикрийте його: улоговиною блукають розрізнені загони Харконненів, а бойових машин у вас небагато. Без сховищ зайві прянощі пропадають, тож будуйте їх заздалегідь. Будівлі без бетонної основи пустеля швидко руйнує, тому спершу кладіть плити. ¬¬Завдання: добути прянощів на 2500 солярісів.
+IG_HM3Text2	¬Атрейдеси закріпилися біля Січі Табр, і барон чекає, що їхня база зникне з карти. Бийте всіма силами й не залишайте ворогові жодного вцілілого укріплення. Для цього удару вам виділили квадроцикли: спершу поліпште завод легкої техніки, інакше їх не збудувати. ¬¬Завдання: розгромити війська Атрейдесів.
+IG_OM5Text2	¬Нам потрібні прянощі, а вони в руках Атрейдесів. Захопіть їхній космопорт: через нього прибуде МБМ, і ви розгорнете базу для видобутку. Бій - це витрати, тому вступайте в нього, лише якщо Атрейдеси заважають видобутку, і витрачайте на оборону якомога менше. Видобуте піде на сплату боргу іксіанцям, і коли потрібну суму буде зібрано, сили Ордосів підуть. ¬¬Завдання: добути й зберегти прянощів на 15000 солярісів.
+# OpenD2K's own briefings for the other 24 campaign missions (our own text, 3-6 sentences each)
+# OpenD2K's own unit and building descriptions (B_*: our own short text in the game's layout)
+O5V1Intro	Захопіть космопорт Атрейдесів - так ви отримаєте МБМ.
+ReplayIntro	Вступ і анонс
+MainMenu	Меню
+LoadMission	Завантажити місію
+LoadGameFile	Завантажити місію
+SaveGameFile	Зберегти місію
+DeleteGameFile	Видалити місію
+GameTypes	Ігри Westwood
+Shouted	<кричить>
+NameIsUsed	Це ім'я вже зайняв інший гравець
+GameIsFull	У цій грі немає місць
+UserLeftChannel	%s залишає канал
+UserJoinedChannel	%s входить у канал
+PlayerLeftGame	Гравець %s залишає гру
+PlayerJoinedGame	Гравець %s входить у гру
+YouLeftChannel	Ви вийшли з каналу %s
+CreatedChannel	Створено канал %s
+Ally	укладає союз з
+BreakAlly	оголошує війну
+NoName	БЕЗ ІМЕНІ
+SuperChannels	Суперканали
+BackALevel	..\Вийти з каналу
+OfficialChatChannels	Офіційні канали чату
+UserChatChannels	Користувацькі канали чату
+H7V1Intro	Знищте авіазавод Атрейдесів, щоб відрізати їх від імперських підкріплень.
+H8V1MercAllied	Ватажка захоплено: найманці погодилися воювати за Дім Харконнен.
+H8V1ATPullOut	Командир Атрейдесів: Харконненів нам не стримати. Ми оголошуємо нейтралітет.
+Retry	Повторити
+Scenery1	Об'єкт
+Scenery2	Об'єкт
+Scenery3	Об'єкт
+Scenery4	Об'єкт
+Scenery5	Об'єкт
+Scenery6	Об'єкт
+Scenery7	Об'єкт
+Scenery8	Об'єкт
+Scenery9	Об'єкт
+Scenery10	Об'єкт
+Scenery11	Об'єкт
+Scenery12	Об'єкт
+Scenery13	Об'єкт
+Scenery14	Об'єкт
+Scenery15	Об'єкт
+Scenery16	Об'єкт
+Scenery17	Об'єкт
+Scenery18	Об'єкт
+Scenery19	Об'єкт
+Scenery20	Об'єкт
+Scenery21	Об'єкт
+Scenery22	Об'єкт
+Scenery23	Об'єкт
+Scenery24	Об'єкт
+Sietch	Січ
+Conc2	Бетонна плита
+DownloadFinished	Завантаження завершено
+UpgradeAvailable	Є оновлення. Завантажити?
+DownloadTitle	Завантаження оновлення
+Downloadingfile	Завантажується файл
+Of	з
+Bytes	байт
+TimeLeft	Залишилося
+DuneLadder	Рейтинг
+tooltip_ladder	Відкрити рейтингову таблицю Dune 2000
+tooltip_ban	Закрити користувачам доступ до вашого каналу
+tooltip_language	Увімкнути або вимкнути фільтр лайки
+tooltip_help	Довідка Westwood Online
+tooltip_listInfo	Кількість людей або затримка каналу
+UI_Name	Ім'я
+UI_Score	Очки
+UI_Computer	Комп'ютер
+UI_PhoneNumber	Номер телефону
+UI_UserName	Ім'я користувача
+# --- music titles ---
+music_arakatak	Атака на Арракіс
+music_atregain	Успіх Атрейдесів
+music_entordos	Поява Ордосів
+music_fightpwr	Боротьба за владу
+music_fremen	Фримени
+music_hark_bat	Битва Харконненів
+music_landsand	Край пісків
+music_risehark	Robotix
+music_robotix	Піднесення Харконненів
+music_spicesct	Пошуки прянощів
+music_undercon	Триває будівництво
+music_waitgame	Очікування
+music_soldappr	Солдати на підході
+music_plotting	Підступи
+music_ambush	Засідка
+tooltip_back	На рівень вище.
+tooltip_home	До домашнього каналу.
+tooltip_action	Повідомлення-дія.
+tooltip_disconnect	Вийти з Westwood Online.
+tooltip_new	Створити новий канал чату.
+tooltip_join	Увійти в канал чату або гри.
+tooltip_refresh	Оновити список каналів.
+tooltip_squelch	Увімкнути або заглушити повідомлення користувачів.
+tooltip_find	Знайти або викликати користувачів.
+tooltip_leave	Покинути поточний канал.
+tooltip_kick	Вигнати користувача з вашого каналу.
+tooltip_startGame	Запустити гру через інтернет.
+tooltip_acceptGame	Повідомити ведучого, що налаштування гри влаштовують.
+tooltip_chat_options	Налаштування Westwood Online
+AllowFind	Пошук
+AllowPage	Виклик
+ActionMessage	Дія
+OverwriteGame	Записати поверх цього збереження?
+# --- score screen ---
+UnitScore	Знищено військ
+BuildingScore	Знищено будівель
+SpiceScore	Зібрано прянощів
+YourScore	Ваш рахунок
+EnemyScore	Рахунок противника
+Total	Разом
+Yours	Ваші
+Enemies	Ворог
+Music	Музика
+SerialSettings	Налаштування порту
+ModemSettings	Налаштування модема
+NoSavedGames	Збережених ігор немає.
+StartGame	Почати
+AcceptGame	Прийняти
+TitleMultiScore	ПІДСУМКИ МЕРЕЖЕВОЇ ГРИ
+PlayerNames	Гравці
+Casualties	Втрати
+Inflicted	Завдано
+Received	Отримано
+Buildings	Будівлі
+Lost	Втрачено
+Destroyed	Знищено
+Rank	Звання
+TotalScore	Загальний рахунок
+EnterDifficulty	Виберіть складність
+Easy	Легко
+Normal	Нормально
+Hard	Важко
+OK	ОК
+NoFreeSpace	Увага: на диску немає місця для збереження
+ConnectionTimeout	Помилка підключення: час очікування минув.
+InvalidPassword	Помилка підключення: неправильне ім'я або пароль.
+WelcomeMsg	Ласкаво просимо на тестовий чат-сервер Westwood.
+Private	закритий
+Channels	Канали
+ChatChannels	Канали чату
+GameChannels	Канали ігор
+FindError	Пошук не вдався
+PageError	Виклик не вдався
+UserNotFound	Користувача не знайдено
+UserFindHide	Користувач прихований від пошуку
+UserPageHide	Користувач просить не турбувати
+PageSuccess	Виклик доставлено
+Paged	викликає
+EnterUser	Введіть ім'я користувача
+EnterMessage	Введіть повідомлення
+FindUser	Знайти користувача
+PageUser	Викликати користувача
+FindPageUserTitle	Знайти або викликати користувача
+# --- commands ---
+Guard	Охорона
+Retreat	Відхід
+Power	Енергія
+MapToggle	Карта
+SellBuilding	Продати будівлю
+Repair	Ремонт
+Surrender	Здатися
+ReplayMission	Переграти місію?
+# --- ranks ---
+Rank1	Піщана блоха
+Rank2	Піщана змія
+Rank3	Пустельний мангуст
+Rank4	Воїн пісків
+Rank5	Солдат Дюни
+Rank6	Командир відділення
+Rank7	Командир посту
+Rank8	Командир бази
+Rank9	Полководець
+Rank10	Верховний полководець
+Rank11	Володар Арракіса
+Rank12	Імператор
+TopicName	Введіть тему чату
+Create	Створити
+PublicOrPrivateGame	Відкрита чи закрита гра
+PublicGame	Відкрита гра
+PrivateGame	Закрита гра
+EnterPassword	Введіть пароль гри
+JoinPrivateGame	Увійти в закриту гру
+HostingGame	Ви ведучий
+NoMapSelected	Карту не вибрано
+DuneGameChannels	Канали Dune 2000
+Send	Надіслати
+More	Ще
+Back	Назад
+NewUnits	Нові війська
+Wind_Trap	Вітрова пастка
+TitleGameOptions	НАЛАШТУВАННЯ ГРИ
+GameOptions	Налаштування гри
+8Bit	8-бітна графіка
+16Bit	16-бітна графіка
+SerialModem	Модем/порт
+Practice	Тренування
+TitleConnectionType	МОДЕМ/ПОРТ
+Settings	Налаштування
+Options	Параметри
+Briefing	Брифінг
+Abort	Перервати
+Restart	Заново
+Concrete	Бетонна плита
+M1Intro1	Перш ніж ставити будівлі, викладіть бетонну основу.
+M1Intro2	Збудуйте вітрову пастку для енергії.
+M1Intro3	Збудуйте завод прянощів, щоб збирати прянощі.
+M1Intro4	Збудуйте сховище для зайвих прянощів.
+HKDestroyed	Харконненів знищено!
+ORDestroyed	Ордосів знищено!
+ATDestroyed	Атрейдесів знищено!
+SMDestroyed	Контрабандистів знищено!
+MEDestroyed	Найманців знищено!
+FRDestroyed	Фрименів знищено!
+EMDestroyed	Імператора знищено!
+A4V1FremenAttacked	Вождь фрименів: на нас ідуть загони Харконненів!
+A4V1RevealFremen	На південному сході виявлено базу фрименів.
+A5V1Warning	Ватажок контрабандистів: до нашого космопорту не наближатися.
+A5V1Beserk	Ватажок контрабандистів: ви за це поплатитеся!
+A5V1Hostile	Ватажок контрабандистів: ми попереджали. Тепер тримайтеся.
+A5V1Initial	Відберіть космопорт у контрабандистів і заберіть їхній вантаж.
+A5V1NoConfiscate	Вантаж контрабандистів уже доставлено. Вилучати пізно.
+A5V1Confiscate	Вантаж контрабандистів прибув. Його вилучено.
+A5V1Revenge	Помічено загін найманців, що наближається.
+A5V1CaptureBarracks	Заручників звільнять, коли ви захопите казарми Харконненів.
+A7V1Warning	УВАГА: Харконнени не відступають - нас заманюють у пастку!
+H4V1FremenSpotted	УВАГА: фримени збираються на північ і на південний захід від нас.
+H5V1ProtectOutpost	Захистіть радарний пост від нападу.
+H5V1ImperialTroops	УВАГА: імперські кораблі проривають оборону!
+O4V1Attack	УВАГА: наближається великий загін!
+O6V1Reinforce	Постачання почали прибувати. Очікуються великі підкріплення!
+O6V1AttackWarning	До ворога прибули підкріплення.
+O7V1Warning	Командир найманців: втрати надто великі!
+O7V1Neutral	Командир найманців: з такими втратами ми воювати не будемо. Ми йдемо!
+# --- Westwood Online / modem ---
+TitleWWChat	WESTWOOD ONLINE
+ServerList	Доступні сервери
+ChannelList	Канали
+UserList	Користувачі
+JoinServer	На сервер
+Disconnect	Відключитися
+Leave	Покинути
+TitleWWGameLobby	ІГРОВЕ ЛОБІ WESTWOOD
+TopicChannelList	Тематичні канали
+GameChannelList	Доступні канали ігор
+CurrentTopic	Тема:
+LeaveChat	Вийти з чату
+JoinGameChannel	Увійти в гру
+HostGameChannel	Створити гру
+TitleEnterPassword	Вхід: ім'я і пароль
+Identity	Ім'я користувача
+Password	Пароль
+Connect	Підключитися
+ScorePreview	Попередній рахунок
+Hold	ПАУЗА
+Ready	ГОТОВО
+Previous	Попер.
+Next	Наст.
+AtreidesTestMission	Тестова місія Атрейдес
+HarkonnenTestMission	Тестова місія Харконнен
+OrdosTestMission	Тестова місія Ордос
+# --- main menu ---
+StartNewGame	Нова гра
+StartCampaignGame	Почати нову гру
+SetColourDepth8	8-бітний колір
+SetColourDepth16	16-бітний колір
+MultiplayerGame	Мережева гра
+Credits	Автори
+Exit	Вихід
+Cancel	Скасувати
+LoadingInfo	УВАГА: це не остаточна версія гри.
+Load	Завантажити
+Save	Зберегти
+TitleLoad	ЗАВАНТАЖЕННЯ МІСІЇ
+TitleSave	ЗБЕРЕЖЕННЯ МІСІЇ
+TitleSelectHouse	ОБЕРІТЬ ДІМ
+Atreides	Атрейдес
+Ordos	Ордос
+Harkonnen	Харконнен
+TitleSerialType	ОБЕРІТЬ ТИП З'ЄДНАННЯ
+TitleGameType	ОБЕРІТЬ ТИП ГРИ
+DialModem#1	Набрати
+AnswerModem	Відповісти
+TitleJoinModem	Підключення до гри через модем
+TitleHostModem	Гра через модем: ви ведучий
+TitleSerialGame	Гра через порт
+HostWaiting	Чекаємо на іншого гравця
+SelectComPort	Оберіть COM-порт
+EnterPhoneNumber	Введіть номер телефону
+DialModem#2	Набрати номер
+SetupComPort	Налаштувати COM-порт
+SerialGame	Гра через порт
+ModemGame	Гра через модем
+Skirmish	Сутичка
+Internet	Інтернет
+TitleMultiplayerGame	ОБЕРІТЬ МЕРЕЖЕВУ ГРУ
+HeadToHead	Один на один
+CoOp	Спільна
+TitleLanguageType	Оберіть мову
+English	Англійська
+French	Французька
+German	Німецька
+TeamPlay	Командна гра
+TitleOptions	НАЛАШТУВАННЯ
+LoadGame	Завантажити місію
+SaveGame	Зберегти місію
+DeleteGame	Видалити місію
+GameControls	Керування
+AbortMission	Перервати місію
+AreYouSure	Ви впевнені?
+ConfirmYes	Так
+ConfirmNo	Ні
+ResumeMission	Повернутися до гри
+RestateMission	Брифінг
+Quit	Вихід
+Repeat	Повтор
+Proceed	Продовжити
+TitleSkirmish	СУТИЧКА
+YourName	ВАШЕ ІМ'Я
+YourSide	ВАШ ДІМ
+YourColour	ВАШ КОЛІР
+MapAndName	Карта: %s
+Maps	Карти
+Map	КАРТА
+UnitCount	Кількість військ
+TechLevel	Рівень технологій
+AIPlayers	Комп'ютерні гравці
+Crates	Ящики
+Worms	Черви
+Accept	Прийняти
+TitleTeamPlay	КОМАНДНА ГРА
+Players	Гравці
+Team	Команда
+Side	Сторона
+Reject	Відхилити
+NameAndSide	%s за %s
+Games	Ігри
+PlayersInGame	Гравці у грі
+Choose	Обрати
+Type	Тип
+Join	Увійти
+Host	Створити
+New	Нова
+TitleHeadToHead	ОДИН НА ОДИН
+TitleCoOp	СПІЛЬНА ГРА
+Delete	Видалити
+Key1	ESC - меню гри: клавіші, завантаження/збереження, рестарт і вихід
+Key2	F1 - частота кадрів
+Key3	F2 - туман війни увімк./вимк.
+Key4	F3 - відомості про клітинку і сітка
+Key5	F4 - швидкий чи повільний туман війни
+Key6	F6 - дальність обраного загону (сповільнює гру)
+Key7	S - невидимість обраного загону
+Help	Довідка і клавіші
+TitleHelp	Довідка і клавіші
+ReturnToMainMenu	Повернення до меню гри
+SetGridOff	Сітка вимк.
+SetGridOn	Сітка увімк.
+AutoRotateOff	Обертання вимк.
+AutoRotateOn	Обертання увімк.
+SoundSettings	Звук
+GameSettings	Налаштування гри
+Done	Готово
+TitleGameSettings	НАЛАШТУВАННЯ ГРИ
+GameSpeed	Швидкість гри
+ScrollSpeed	Швидкість прокрутки
+TitleSoundSettings	ВИБІР МУЗИКИ
+MusicVolume	Гучність музики
+SFXVolume	Гучність ефектів
+PlayTrack	Грати
+StopTrack	Стоп
+RepeatTrack	Повтор
+Maximum	Максимум
+Minimum	Мінімум
+Fastest	Найшвидше
+Slowest	Найповільніше
+Play	Грати
+WinMessage	Місію виконано
+LoseMessage	Місію провалено
+NotYetDesigned	Місія не готова
+TitleAtreides	Атрейдес
+AM1Text1	Місія 1
+AM2Text1	Місія 2
+AM3Text1	Місія 3
+AM4Text1	Місія 4
+AM5Text1	Місія 5
+AM6Text1	Місія 6
+AM7Text1	Місія 7
+AM8Text1	Місія 8
+AM9Text1	Місія 9
+TitleHarkonnen	Харконнен
+HM1Text1	Місія 1
+HM2Text1	Місія 2
+HM3Text1	Місія 3
+HM4Text1	Місія 4
+HM5Text1	Місія 5
+HM6Text1	Місія 6
+HM7Text1	Місія 7
+HM8Text1	Місія 8
+HM9Text1	Місія 9
+TitleOrdos	Ордос
+OM1Text1	Місія 1
+OM2Text1	Місія 2
+OM3Text1	Місія 3
+OM4Text1	Місія 4
+OM5Text1	Місія 5
+OM6Text1	Місія 6
+OM7Text1	Місія 7
+OM8Text1	Місія 8
+OM9Text1	Місія 9
+MissionTestMessage1	Клацніть на області карти, щоб зіграти справжню місію,
+MissionTestMessage2	або натисніть «Грати» для тестової місії
+SetRepeatTrackOn	По колу
+SetRepeatTrackOff	Один раз
+SelectGameToPlay	ОБЕРІТЬ МІСІЮ
+# --- units ---
+MCV	МБМ
+Light_Inf	Легка піхота
+Trooper	Ракетник
+Fremen	Фримени
+Sardaukar	Сардаукар
+Engineer	Інженер
+Harvester	Комбайн
+Trike	Трайк
+Quad	Квадроцикл
+Combat_Tank	Бойовий танк
+Missile_Tank	Ракетний танк
+Siege_Tank	Облоговий танк
+Carryall	Транспортник
+Ornithopter	Авіаудар
+Sonic_Tank	Звуковий танк
+Death_Hand	Ракета «Рука Смерті»
+Devastator	Спустошувач
+Saboteur	Диверсант
+Thumper	Піхотинець з калаталом
+Raider	Рейдер
+Deviator	Девіатор
+Sandworm	Піщаний черв
+Frigate	Фрегат
+Unrevealed	Нерозвідана місцевість
+EnemyUnit	Ворожий загін
+EnemyStructure	Ворожа будівля
+# --- buildings ---
+Construction_Yard	Будмайданчик
+Small_Gun_Turret	Не використовується
+Barracks	Казарми
+Wall	Стіна
+Refinery	Завод прянощів
+Medium_Gun_Turret	Гарматна вежа
+WOR	Не використовується
+Large_Gun_Turret	Ракетна вежа
+High_Tech_Factory	Авіазавод
+Star_Port	Космопорт
+Light_Factory	Завод легкої техніки
+Silo	Сховище
+Heavy_Factory	Завод важкої техніки
+Repair_Pad	Ремонтний майданчик
+Research_Centre	Дослідницький центр Ікс
+Atreides_Palace	Палац Атрейдес
+Harkonnen_Palace	Палац Харконнен
+Ordos_Palace	Палац Ордос
+Imperial_Palace	Палац Імператора
+SP_Outpost	Модифікований пост
+WrongNetworkVersion	У вас інша версія гри, ніж у ведучого. Увійти в цю гру не можна.
+OfferingADraw	Ви запропонували суперникові нічию. D - відкликати пропозицію.
+OfferedADraw	Суперник пропонує нічию. D - погодитися.
+DrawAccepted	Нічию прийнято
+tooltip_unitCountBar	Кількість військ на початку гри
+tooltip_techLevelBar	Рівень технологій
+tooltip_creditBar	Соляріси на початку гри
+tooltip_aiBar	Кількість комп'ютерних гравців
+tooltip_crateCheck	Ящики на карті
+tooltip_wormsCheck	Як часто з'являються черви
+tooltip_atreidesCheck	Обрати Дім Атрейдес
+tooltip_harkonnenCheck	Обрати Дім Харконнен
+tooltip_ordosCheck	Обрати Дім Ордос
+tooltip_colourRedCheck	Обрати колір
+tooltip_colourGreenCheck	Обрати колір
+tooltip_colourBlueCheck	Обрати колір
+tooltip_colourGreyCheck	Обрати колір
+tooltip_colourPurpleCheck	Обрати колір
+tooltip_colourBlackCheck	Обрати колір
+tooltip_mapList	Обрати карту
+tooltip_new_game	Створити гру
+tooltip_join_game	Увійти в гру
+tooltip_cancel	На попередній екран
+tooltip_start	Почати гру
+tooltip_accept	Прийняти налаштування ведучого
+tooltip_reject	Прибрати гравця з вашої гри
+tooltip_loadMission	Завантажити збережене тренування
+tooltip_nameEdit	Введіть своє ім'я
+tooltip_easyCheck	Легка складність
+tooltip_normalCheck	Нормальна складність
+tooltip_hardCheck	Висока складність
+DownloadingGameResultsX	Надсилання результатів на сервер. Дані не збігаються.
+PrivateTournament	Закрита турнірна гра
+PrivateFriendly	Закрита дружня гра
+PublicTournament	Відкрита турнірна гра
+PublicFriendly	Відкрита дружня гра
+NeedResponseFromBot	Перед створенням гри дочекайтеся привітання MentatBot у цьому каналі.
+HostTankRush	Щоб не потрапити під ранній натиск, почніть із максимумом військ або оберіть більшу карту
+ClientTankRush	Щоб не потрапити під ранній натиск, попросіть ведучого дати максимум військ або обрати більшу карту
+FailedCreateGame	Не вдалося створити канал гри. Можливо, доведеться перепідключитися до Westwood Online.
+UserAccepted	Користувач прийняв налаштування
+UserIsHost	Користувач - ведучий
+EasyHandicapLevel	Легкий гандикап
+HardHandicapLevel	Важкий гандикап
+NormalHandicapLevel	Звичайний гандикап
+FailedToCreateGame	Не вдалося створити канал гри. Спробуйте ще раз.
+MP_Sardaukar	Сардаукар
+Stealth_Raider	Рейдер-невидимка
+Grenadier	Гренадер
+map_2PLAY11	Джакуруту (мала, 2 гравці)
+map_2PLAY12	Фондак (мала, 2 гравці)
+map_2PLAY13	Січ Шулох (мала, 2 гравці)
+map_2PLAY14	Гора Ірулан (мала, 2 гравці)
+map_4PLAY8	Хребет Галлека (середня, 2-4 гравці)
+map_4PLAY9	Двір барона (середня, 2-4 гравці)
+map_6PLAY5	Ерг Лето (середня, 2-4 гравці)
+map_6PLAY3	Печера Муад'Діба (велика, 4-6 гравців)
+map_6PLAY4	Мис Туфіра (велика, 4-6 гравців)
+map_4PLAY10	Тенайя (величезна, 6 гравців)
+# --- credits: role lines only (names stay as written) ---
+CreditEntry#6	Dune 2000 створили разом
+CreditEntry#7	Westwood Studios і
+CreditEntry#12	ВИКОНАВЧИЙ ПРОДЮСЕР
+CreditEntry#18	ПРОДЮСЕРИ
+CreditEntry#25	ПОМІЧНИКИ ПРОДЮСЕРА
+CreditEntry#32	КЕРІВНИКИ РОЗРОБКИ
+CreditEntry#39	ТЕХНІЧНИЙ ДИРЕКТОР
+CreditEntry#45	ПРОГРАМУВАННЯ
+CreditEntry#53	ДОДАТКОВЕ ПРОГРАМУВАННЯ
+CreditEntry#63	ГРАФІКА
+CreditEntry#79	ДИЗАЙН КАРТ
+CreditEntry#85	КЕРІВНИК ЗВУКУ
+CreditEntry#91	МУЗИКА
+CreditEntry#97	ЗВУКОВІ ЕФЕКТИ
+CreditEntry#103	ГОЛОСИ В ГРІ
+CreditEntry#119	КЕРІВНИКИ ТЕСТУВАННЯ
+CreditEntry#126	ТЕСТУВАННЯ
+CreditEntry#153	У РОЛЯХ
+CreditEntry#157	НОРІ МОНЕО, МЕНТАТ АТРЕЙДЕСІВ
+CreditEntry#163	ЛЕДІ ЕЛАРА, БЕНЕ ҐЕССЕРИТ
+CreditEntry#169	ЕДРІК О, МЕНТАТ ОРДОСІВ
+CreditEntry#175	ГАЙТ ДЕ ВРІС, МЕНТАТ ХАРКОННЕНІВ
+CreditEntry#181	КАРІ, ФРИМЕНКА
+CreditEntry#187	ПАДИШАХ-ІМПЕРАТОР ФРЕДЕРІК IV
+CreditEntry#193	ІМПЕРСЬКИЙ ГЕНЕРАЛ
+CreditEntry#199	ШПИГУН ОРДОСІВ
+CreditEntry#205	МЕДИК ХАРКОННЕНІВ
+CreditEntry#211	БАРОН ХАРКОННЕН
+CreditEntry#217	ДИВЕРСАНТ ОРДОСІВ
+CreditEntry#223	ФРИМЕНСЬКІ ВОЇНИ
+CreditEntry#231	ВІДЕОРОЛИКИ
+CreditEntry#235	ПРОДЮСЕР ВІДЕО
+CreditEntry#241	РЕЖИСЕР ВІДЕО
+CreditEntry#247	СЦЕНАРІЙ
+CreditEntry#253	ДОПОМОГА НА ЗЙОМКАХ
+CreditEntry#261	КОМПОЗИТИНГ
+CreditEntry#265	МОНТАЖ ЗАХОПЛЕННЯ РУХІВ
+CreditEntry#271	ОКРЕМІ КАДРИ НАДАНО UNIVERSAL STUDIOS
+CreditEntry#275	ДИЗАЙН КОРОБКИ І ПОСІБНИКА
+CreditEntry#282	ОСОБЛИВА ПОДЯКА:
+CreditEntry#296	Elliot Lederman і Universal Studios
+CreditEntry#298	Blur Studios - за вступний і переможні ролики:
+CreditEntry#306	Creative Dynamics - за логотипи
+CreditEntry#308	За чудову роботу над зйомками:
+CreditEntry#325	і передусім
+CreditEntry#326	величезне спасибі
+CreditEntry#327	команді першої Dune 2: The Battle for Arrakis
+CreditEntry#328	і всім Аспідам Пустелі
+CreditEntry#331	Авторські права
+CreditEntry#333	Авторські права (c)1998 Westwood Studios
+CreditEntry#335	Усі права захищено.
+CreditEntry#346	ШАЇ-ХУЛУД!
+# --- Gruntmods additions ---
+RiseOfMercBrief	Доброго дня, командире. Ваша репутація привела вас у цю пустку, де Доми воюють за мізерні припаси. Вони вважають, що найманці лише виконують накази, але в нас свої цілі. Незабаром ви поведете наші війська крізь піски до багатств, про які ми поки лише мріємо.
+m1v1brief	Командире, нам дозволили висадитися під приводом допомоги Ордосам у боротьбі з Харконненами та їхніми імперськими союзниками. Ми дамо вам невелику базу для підготовки ударного загону, а основна частина найманців прибуде з-за меж планети. Коли завдання для прикриття буде виконано, ми почнемо захоплювати інші території. За даними розвідки, Ордоси можуть запідозрити нас і виступити проти нас, якщо розкриють наш задум. ¬¬Завдання: знищити всі ворожі війська.
+SurvivalBrief	Ваш Дім зазнав поразки, і вороги витісняють вас із планети. Поки вони атакують рештки ваших сил, ви тримаєте останню оборону біля штабу свого Дому. Загибель неминуча, але ви залишитеся зі своїми бійцями до кінця.
+m2v1brief	Після вашого удару Ордоси були змушені перегрупуватися, але тепер інші Доми атакують наш штаб на Арракісі. Поки наближаються лише Атрейдеси, за ними напевно підуть інші. Бережіть завод важкої техніки: там перебувають наші розвідники, без яких ми не дізнаємося про пересування супротивника. ¬¬Завдання: захистити базу за будь-яку ціну.
+StartSelectedGame	Обрати місію
+DebugHouse	Змінити дім
+SmugglerDebug	Контрабандист
+DebugMenu	Налагодження
+TitleSelectMission	Оберіть місію для початку гри
+TitleMerc	Найманці
+m1v1menub	Місія 1
+m2v1menub	Місія 2
+m3v1menub	Незабаром
+Survival	Виживання
+Difficulty	Оберіть складність
+TitleMercenary	Найманці
+SurvivalMap1	Карта 1
+SurvivalWaveMsg	Готуйтеся! Наступна хвиля вже йде!
+SurvivalStartMsg	Протримайтеся. До першої хвилі ворогів 30 хвилин на підготовку.
+SmugglerStrikeTeam	Ударний загін контрабандистів на підході!
+StealthField	Виявлено поле невидимості!
+music_MekanikzTweek	Mekanikz Tweek
+music_HouseCorrino	Дім Корріно
+music_BennGess2	Новий початок
+music_Misuse	Зловживання силою
+OrdosMerc	Ордоси розгадали наш задум. Їх треба знищити.
+m2v1camp	На південному заході виявлено ворожий табір.
+m2v1factory	Завод важкої техніки втрачено! Ворог заскочив нас зненацька!
+m2v1ordos	Ордоси перегрупувалися і підходять до наших кордонів.
+m2v1hark	Харконнени наступають із півночі.
+m2v1emperor	Наш віроломний Імператор готує удар.
+m2v1deathhand	Різкий стрибок радіації. Можливий запуск ракети «Рука Смерті».
+m2v1atredies	Вождь Атрейдесів: тепер ви пізнаєте силу Дому Атрейдес.
+m2v1devastator	На підході ворожі Спустошувачі.
+m2v1_41min	Незабаром масована атака ворога.
+# --- original campaign briefings and in-game recaps ---
+HM8Text2	Ордоси міцніють завдяки новій зброї і, чекаючи гніву Харконненів, уклали союз з Атрейдесами. Від нашої ядерної зброї це їх не врятує. Атрейдесів знищуйте при зустрічі, але головна ціль - Ордоси: розбийте їхнє військо, спаліть будівлі, а захоплений або зруйнований палац Ордосів покаже Атрейдесам справжню силу Харконненів і розладнає їхній союз. ¬¬Розвідка помітила ватажка найманців біля заводу важкої техніки. Захопите завод - і найманців можна буде переконати воювати за Харконненів, але підкріплення вони отримують через космопорт, тож він має лишитися їхнім. ¬¬Завдання: знищити Ордосів.¬¬Опис нових військ і споруд - нижче.
+HM5Text2	Захистіть радарний пост у Хаббаньї: його переобладнали, щоб стежити за кораблями Імператора в космосі, і втратити його не можна. Киньте наземні війська через гірські проходи й закріпіться на посту. Після цього візьміться за Ордосів і розчавіть їх. ¬¬Завдання: знищити Ордосів.¬¬Опис нових військ і споруд - нижче.
+IG_HM8Text2	¬Ордоси міцніють завдяки новій зброї і, чекаючи гніву Харконненів, уклали союз з Атрейдесами. Від нашої ядерної зброї це їх не врятує. Атрейдесів знищуйте при зустрічі, але головна ціль - Ордоси: розбийте їхнє військо, спаліть будівлі, а захоплений або зруйнований палац Ордосів покаже Атрейдесам справжню силу Харконненів і розладнає їхній союз. ¬¬Розвідка помітила ватажка найманців біля заводу важкої техніки. Захопите завод - і найманців можна буде переконати воювати за Харконненів, але підкріплення вони отримують через космопорт, тож він має лишитися їхнім. ¬¬Завдання: знищити Ордосів.
+HM6Text2	Ордоси слабкі проти військ Харконнен, але контрабандна іксіанська техніка може змінити розклад сил, і цього допустити не можна. Розгорніть базу на рівнині, знайдіть космопорт Ордосів і знищте або захопіть його, доки не почали прибувати дорогі партії іксіанської зброї. Часу мало: транспорти вже в системі. ¬¬Завдання: знищити космопорт.¬¬Опис нових військ і споруд - нижче.
+IG_HM5Text2	¬Захистіть радарний пост у Хаббаньї: його переобладнали, щоб стежити за кораблями Імператора в космосі, і втратити його не можна. Киньте наземні війська через гірські проходи й закріпіться на посту. Після цього візьміться за Ордосів і розчавіть їх. ¬¬Завдання: знищити Ордосів.
+IG_HM6Text2	¬Ордоси слабкі проти військ Харконнен, але контрабандна іксіанська техніка може змінити розклад сил, і цього допустити не можна. Розгорніть базу на рівнині, знайдіть космопорт Ордосів і знищте або захопіть його, доки не почали прибувати дорогі партії іксіанської зброї. Часу мало: транспорти вже в системі. ¬¬Завдання: знищити космопорт.
+AM2Text2	Проберіться в Імперську улоговину й нарощуйте сили, доки не зможете вибити звідти Харконненів. Ворог отримує підкріплення з повітря, тож будьте напоготові, а радарний пост підкаже, звідки йде атака. Обережно з прянощами: викиди прянощів виростають просто з піску й можуть пошкодити або знищити техніку, що на них наїде. ¬¬Завдання: знищити всі сили Харконненів.¬¬Опис нових військ і споруд - нижче.
+AM3Text2	Швидко доведіть сили Атрейдес до бойової готовності, стережіться раптових нападів і не зупиняйте видобуток. Загони Ордосів легкі, але їх багато. Проти них вам дозволено випускати квадроцикли, які б'ють техніку краще за трайки: для цього поліпште завод легкої техніки. На будь-який напад відповідайте переважаючою силою. ¬¬Завдання: добути прянощів на 5000 солярісів.¬¬Опис нових військ і споруд - нижче.
+AM4Text2	Розвідка знайшла приховану базу фрименів, яку взяли в облогу Харконнени. На півдні ворог стягує важкі сили для штурму. Вам виділили важку техніку: проломіть укріплення Харконненів і прийдіть фрименам на допомогу. ¬¬Завдання: захистити січ фрименів і знищити Харконненів.¬¬Опис нових військ і споруд - нижче.
+AM5Text2	За даними шпигунів, фрименів-заручників тримають у далекому північно-західному куті Січі Табр. Спершу розвідайте місцевість, потім прорвіться крізь лави Харконненів: ваші інженери мають захопити казарми цілими, а решту бази можна зрівняти з землею. Поблизу діють контрабандисти, і на їхній космопорт скоро прибуде великий вантаж. Захопите космопорт раніше - вантаж дістанеться Атрейдес, але контрабандистам можуть допомогти найманці. ¬¬Завдання: захопити казарми біля Січі Табр.¬¬Опис нових військ і споруд - нижче.
+AM6Text2	На Похоронній рівнині Ордоси міцніють: підкріплення йдуть до них через базу контрабандистів. Ударте по ній швидко, доки укріплення не стали надто міцними. Знищте космопорт, щоб відрізати Ордосів від постачання, а тоді добийте решту їхніх сил. ¬¬Завдання: розгромити всі сили Ордосів.¬¬Опис нових військ і споруд - нижче.
+AM7Text2	Харконнени відступили, і настав час для вирішального удару. Знайдіть їх і перетворіть відступ на втечу, не даючи ворогові закріпитися. Для цього наступу вам відкрито нашу найсучаснішу зброю - будуйте її і використовуйте з розумом. ¬¬Завдання: знищити Дім Харконнен.¬¬Опис нових військ і споруд - нижче.
+AM8Text2	Битва коштувала дорого, але Імператор був змушений відступити. Скористайтеся перепочинком, щоб покінчити з Ордосами: не зупиняйтеся, доки не впаде їхня база й не загине останній їхній воїн. Звівши палац, ви зможете кликати фрименів, які битимуться на боці Атрейдес, а пустелю вони знають як ніхто. ¬¬Завдання: знищити всіх, хто вам протистоїть.¬¬Опис нових військ і споруд - нижче.
+AM9Text2	Удар імперських військ розколов нашу базу, і після першого натиску вціліли лише два осередки Атрейдес. Зберіть війська, перегрупуйтеся й дайте бій об'єднаним силам Харконненів та Імператора. Це наш останній шанс на перемогу, і він у ваших руках. ¬¬Завдання: знищити всіх ворогів.¬¬Нових військ немає.
+HM1Text2	Добувайте прянощі в Імперській улоговині, доки туди не дісталися Атрейдеси, і страчуйте кожного, хто стане на заваді. Будуйте сховища для прянощів і ставте будівлі на бетонні плити, бо без них пустеля поступово їх руйнує. Будувати без бетону - марнотратство, а марнотратства барон не терпить. ¬¬Завдання: добути прянощів на 2500 солярісів.¬¬Опис нових військ і споруд - нижче.
+HM2Text2	Зміцніть сили в нашому таборі видобувачів в Імперській улоговині. Атрейдеси надто зухвалі, і їх треба провчити: хай знають, чим закінчується опір Дому Харконнен. Цілі допоможе знайти радар. ¬¬Завдання: знищити Атрейдесів.¬¬Опис нових військ і споруд - нижче.
+HM4Text2	Час розібратися з тубільцями-фрименами. Зберіть ударний загін і прочешіть гори: знайдіть січ фрименів і знищте її, а якщо на допомогу прийде якийсь Дім - знищте і його. Вам передали танки, щоб розчавити фрименів гусеницями. Покажіть силу Дому Харконнен. ¬¬Завдання: знищити всі ворожі сили.¬¬Опис нових військ і споруд - нижче.
+HM7Text2	Ваша ціль - авіазавод Атрейдесів, слабка ланка задуму герцога об'єднатися з імперськими військами: без нього імперські транспортники скоро вийдуть з ладу й не зможуть перекидати підкріплення. Сили Атрейдесів великі й добре укріплені, тож лобова атака приречена. Проте на схід від їхніх позицій стоїть відокремлений, слабко захищений будмайданчик. Невеликий загін уже висаджено в глибокий тил ворога: захопіть будмайданчик і оберніть його проти Атрейдесів. ¬¬Завдання: знищити всіх ворогів Харконненів.¬¬Опис нових військ і споруд - нижче.
+HM9Text2	Лишилися тільки Атрейдеси та імперські війська. Сардаукари ще розпорошені після довгого маршу з півночі й не можуть зібратися для атаки. Потік імперських сил зупинить лише знищення головного табору Імператора, а потім настане черга Атрейдесів. Арракіс має належати Дому Харконнен! ¬¬Завдання: знищити всіх наших ворогів.¬¬Нових військ немає.
+OM1Text2	Прянощі - це багатство. Служіть Ордосам, добуваючи прянощі в Імперській улоговині, а якщо Харконнени спробують цьому завадити - знешкодьте їх. Розрахунок вимагає будувати сховища, щоб не втрачати прянощі, і класти бетонні плити, щоб пустеля не руйнувала будівлі: усе інше - марні витрати. ¬¬Завдання: зібрати прянощів на 2500 солярісів.¬¬Опис нових військ і споруд - нижче.
+OM2Text2	Сили Харконненів в Імперській улоговині ослабли. Знайдіть їх за допомогою сенсорів нашого радарного поста, бийте рішуче й знищуйте все. ¬¬Завдання: знищити всі будівлі й не залишити нікого живого.¬¬Опис нових військ і споруд - нижче.
+OM3Text2	Харконнени заважають видобутку прянощів, і їхній напад зірве ефективну роботу, а неефективності ми не допускаємо. Харконненів треба знищити. Вам доступна нова зброя - квадроцикли: новіша зброя потужніша, а потужна зброя дає перемогу. ¬¬Завдання: знищити Харконненів.¬¬Опис нових військ і споруд - нижче.
+OM4Text2	Контрабандистів біля Січі Табр треба знешкодити. Їхні родини сховалися в радарному пості: захопіть його, і життя дітей забезпечать покору батьків. Будівлю захоплює інженер, який увійде всередину. Контрабандистів можуть прикрити їхні нові партнери, Харконнени, з великою вогневою силою, але ми нещодавно придбали танки, здатні їм протистояти, - використайте це вкладення розумно. ¬¬Завдання: захопити радарний пост біля Січі Табр.¬¬Опис нових військ і споруд - нижче.
+OM6Text2	Космопорт треба вберегти, усе інше - другорядне. Жоден Дім не завадить прибуттю нашої іксіанської зброї, а коли ця заборонена техніка буде в нас, ми заплутаємо й розчавимо суперників. До того часу ваше завдання - вистояти. ¬¬Завдання: захистити космопорт і знищити ворогів.¬¬Опис нових військ і споруд - нижче.
+OM7Text2	Наші найманці врівноважать чисельну перевагу Атрейдесів та Імператора. Вони б'ються за гроші, і це крихке вкладення: захищайте їхню базу й прикривайте їхні війська в наступі, інакше вони нас покинуть. ¬¬Завдання: знищити Імператора і його атрейдеських посіпак.¬¬Опис нових військ і споруд - нижче.
+OM8Text2	Атрейдесів і Харконненів підтримує віроломний Імператор; вони засіли на хребтах на сході. Наші найманці вступлять з ними в бій, але знову втечуть, якщо втратять забагато людей, - стежте за їхньою зрадливістю. З ними чи без них Дім Ордос мусить перемогти. ¬¬Шпигуни доповідають, що Атрейдеси дедалі активніше перекидають війська в цьому районі. Скористайтеся цим. ¬¬Завдання: знищити всі ворожі сили.¬¬Опис нових військ і споруд - нижче.
+OM9Text2	На шляху до перемоги Дому Ордос стоять три виснажені армії, і знищити треба всі три. ¬¬Завдання: довести справу до кінця.¬¬Нових військ немає.
+IG_AM2Text2	¬Проберіться в Імперську улоговину й нарощуйте сили, доки не зможете вибити звідти Харконненів. Ворог отримує підкріплення з повітря, тож будьте напоготові, а радарний пост підкаже, звідки йде атака. Обережно з прянощами: викиди прянощів виростають просто з піску й можуть пошкодити або знищити техніку, що на них наїде. ¬¬Завдання: знищити всі сили Харконненів.
+IG_AM3Text2	¬Швидко доведіть сили Атрейдес до бойової готовності, стережіться раптових нападів і не зупиняйте видобуток. Загони Ордосів легкі, але їх багато. Проти них вам дозволено випускати квадроцикли, які б'ють техніку краще за трайки: для цього поліпште завод легкої техніки. На будь-який напад відповідайте переважаючою силою. ¬¬Завдання: добути прянощів на 5000 солярісів.
+IG_AM4Text2	¬Розвідка знайшла приховану базу фрименів, яку взяли в облогу Харконнени. На півдні ворог стягує важкі сили для штурму. Вам виділили важку техніку: проломіть укріплення Харконненів і прийдіть фрименам на допомогу. ¬¬Завдання: захистити січ фрименів і знищити Харконненів.
+IG_AM5Text2	¬За даними шпигунів, фрименів-заручників тримають у далекому північно-західному куті Січі Табр. Спершу розвідайте місцевість, потім прорвіться крізь лави Харконненів: ваші інженери мають захопити казарми цілими, а решту бази можна зрівняти з землею. Поблизу діють контрабандисти, і на їхній космопорт скоро прибуде великий вантаж. Захопите космопорт раніше - вантаж дістанеться Атрейдес, але контрабандистам можуть допомогти найманці. ¬¬Завдання: захопити казарми біля Січі Табр.
+IG_AM6Text2	¬На Похоронній рівнині Ордоси міцніють: підкріплення йдуть до них через базу контрабандистів. Ударте по ній швидко, доки укріплення не стали надто міцними. Знищте космопорт, щоб відрізати Ордосів від постачання, а тоді добийте решту їхніх сил. ¬¬Завдання: розгромити всі сили Ордосів.
+IG_AM7Text2	¬Харконнени відступили, і настав час для вирішального удару. Знайдіть їх і перетворіть відступ на втечу, не даючи ворогові закріпитися. Для цього наступу вам відкрито нашу найсучаснішу зброю - будуйте її і використовуйте з розумом. ¬¬Завдання: знищити Дім Харконнен.
+IG_AM8Text2	¬Битва коштувала дорого, але Імператор був змушений відступити. Скористайтеся перепочинком, щоб покінчити з Ордосами: не зупиняйтеся, доки не впаде їхня база й не загине останній їхній воїн. Звівши палац, ви зможете кликати фрименів, які битимуться на боці Атрейдес, а пустелю вони знають як ніхто. ¬¬Завдання: знищити всіх, хто вам протистоїть.
+IG_AM9Text2	¬Удар імперських військ розколов нашу базу, і після першого натиску вціліли лише два осередки Атрейдес. Зберіть війська, перегрупуйтеся й дайте бій об'єднаним силам Харконненів та Імператора. Це наш останній шанс на перемогу, і він у ваших руках. ¬¬Завдання: знищити всіх ворогів.
+IG_HM1Text2	¬Добувайте прянощі в Імперській улоговині, доки туди не дісталися Атрейдеси, і страчуйте кожного, хто стане на заваді. Будуйте сховища для прянощів і ставте будівлі на бетонні плити, бо без них пустеля поступово їх руйнує. Будувати без бетону - марнотратство, а марнотратства барон не терпить. ¬¬Завдання: добути прянощів на 2500 солярісів.
+IG_HM2Text2	¬Зміцніть сили в нашому таборі видобувачів в Імперській улоговині. Атрейдеси надто зухвалі, і їх треба провчити: хай знають, чим закінчується опір Дому Харконнен. Цілі допоможе знайти радар. ¬¬Завдання: знищити Атрейдесів.
+IG_HM4Text2	¬Час розібратися з тубільцями-фрименами. Зберіть ударний загін і прочешіть гори: знайдіть січ фрименів і знищте її, а якщо на допомогу прийде якийсь Дім - знищте і його. Вам передали танки, щоб розчавити фрименів гусеницями. Покажіть силу Дому Харконнен. ¬¬Завдання: знищити всі ворожі сили.
+IG_HM7Text2	¬Ваша ціль - авіазавод Атрейдесів, слабка ланка задуму герцога об'єднатися з імперськими військами: без нього імперські транспортники скоро вийдуть з ладу й не зможуть перекидати підкріплення. Сили Атрейдесів великі й добре укріплені, тож лобова атака приречена. Проте на схід від їхніх позицій стоїть відокремлений, слабко захищений будмайданчик. Невеликий загін уже висаджено в глибокий тил ворога: захопіть будмайданчик і оберніть його проти Атрейдесів. ¬¬Завдання: знищити всіх ворогів Харконненів.
+IG_HM9Text2	¬Лишилися тільки Атрейдеси та імперські війська. Сардаукари ще розпорошені після довгого маршу з півночі й не можуть зібратися для атаки. Потік імперських сил зупинить лише знищення головного табору Імператора, а потім настане черга Атрейдесів. Арракіс має належати Дому Харконнен! ¬¬Завдання: знищити всіх наших ворогів.
+IG_OM1Text2	¬Прянощі - це багатство. Служіть Ордосам, добуваючи прянощі в Імперській улоговині, а якщо Харконнени спробують цьому завадити - знешкодьте їх. Розрахунок вимагає будувати сховища, щоб не втрачати прянощі, і класти бетонні плити, щоб пустеля не руйнувала будівлі: усе інше - марні витрати. ¬¬Завдання: зібрати прянощів на 2500 солярісів.
+IG_OM2Text2	¬Сили Харконненів в Імперській улоговині ослабли. Знайдіть їх за допомогою сенсорів нашого радарного поста, бийте рішуче й знищуйте все. ¬¬Завдання: знищити всі будівлі й не залишити нікого живого.
+IG_OM3Text2	¬Харконнени заважають видобутку прянощів, і їхній напад зірве ефективну роботу, а неефективності ми не допускаємо. Харконненів треба знищити. Вам доступна нова зброя - квадроцикли: новіша зброя потужніша, а потужна зброя дає перемогу. ¬¬Завдання: знищити Харконненів.
+IG_OM4Text2	¬Контрабандистів біля Січі Табр треба знешкодити. Їхні родини сховалися в радарному пості: захопіть його, і життя дітей забезпечать покору батьків. Будівлю захоплює інженер, який увійде всередину. Контрабандистів можуть прикрити їхні нові партнери, Харконнени, з великою вогневою силою, але ми нещодавно придбали танки, здатні їм протистояти, - використайте це вкладення розумно. ¬¬Завдання: захопити радарний пост біля Січі Табр.
+IG_OM6Text2	¬Космопорт треба вберегти, усе інше - другорядне. Жоден Дім не завадить прибуттю нашої іксіанської зброї, а коли ця заборонена техніка буде в нас, ми заплутаємо й розчавимо суперників. До того часу ваше завдання - вистояти. ¬¬Завдання: захистити космопорт і знищити ворогів.
+IG_OM7Text2	¬Наші найманці врівноважать чисельну перевагу Атрейдесів та Імператора. Вони б'ються за гроші, і це крихке вкладення: захищайте їхню базу й прикривайте їхні війська в наступі, інакше вони нас покинуть. ¬¬Завдання: знищити Імператора і його атрейдеських посіпак.
+IG_OM8Text2	¬Атрейдесів і Харконненів підтримує віроломний Імператор; вони засіли на хребтах на сході. Наші найманці вступлять з ними в бій, але знову втечуть, якщо втратять забагато людей, - стежте за їхньою зрадливістю. З ними чи без них Дім Ордос мусить перемогти. ¬¬Шпигуни доповідають, що Атрейдеси дедалі активніше перекидають війська в цьому районі. Скористайтеся цим. ¬¬Завдання: знищити всі ворожі сили.
+IG_OM9Text2	¬На шляху до перемоги Дому Ордос стоять три виснажені армії, і знищити треба всі три. ¬¬Завдання: довести справу до кінця.
+
+# --- unit and building descriptions ---
+B_Saboteur	 Потрібно: Палац Ордос ¬¬Зброя: власне тіло. Диверсант - особливий підрозділ Дому Ордос: зайшовши у ворожу будівлю, він знищує її разом із собою. Розгорнувшись, стає невидимим. ¬¬Дальність: немає (має увійти в будівлю) ¬¬Швидкість: 16 км/год ¬¬Броня: легка. Протитанкова зброя йому майже не шкодить, але вибухи, вогонь і кулі дуже небезпечні.
+B_RepairPad	 Потрібно: поліпшений Завод важкої техніки ¬¬Призначення: ремонтує техніку за плату, що залежить від пошкоджень. ¬¬Броня: середня. Вразливий для більшості видів зброї.
+B_Deviator	 Потрібно: Завод важкої техніки й Дослідницький центр Ікс ¬¬Зброя: ракети з кремнієвою хмарою, що збиває керування технікою: ціль на якийсь час переходить на ваш бік. Піхоту хмара майже не зачіпає. ¬¬Дальність: середня ¬¬Швидкість: 36 км/год ¬¬Броня: середня. Вразливий для більшості зброї, великокаліберні гармати трохи менш дієві.
+B_Carryall	 Потрібно: Авіазавод ¬¬Зброя: немає. Легкоброньований транспортний літак. Сам возить комбайни між полями прянощів і заводами, а за наказом відносить техніку на ремонтний майданчик. ¬¬Дальність: немає ¬¬Швидкість: 96 км/год ¬¬Броня: легка. Влучити в нього може лише протиповітряна зброя, ракети для нього небезпечні.
+B_Trike	Потрібно: Завод легкої техніки ¬¬Зброя: легкоброньований триколісник з великокаліберним кулеметом, дієвий проти піхоти й легкої техніки. ¬¬Дальність: мала ¬¬Швидкість: 64 км/год ¬¬Броня: легка. Вразливий для більшості зброї, великокаліберні гармати трохи менш дієві.
+B_HiTechFactory	Потрібно: Радарний пост ¬¬Призначення: випускає повітряну техніку, зокрема транспортники. Дім Атрейдес у пізніших місіях може поліпшити його для орнітоптерів і авіаударів. ¬¬Броня: легка. Вразливий для більшості видів зброї.
+B_StarPort	Потрібно: Радарний пост і Завод важкої техніки ¬¬Призначення: міжгалактична торгівля з торговою гільдією C.H.O.A.M.: техніку й авіацію тут купують за мінливими цінами. Без космопорту купити в Гільдії нічого не можна. ¬¬Броня: важка, але вразливий для більшості видів зброї.
+B_Refinery	Потрібно: Вітрова пастка ¬¬Призначення: основа всього видобутку на Дюні. Комбайни звозять сюди прянощі, а завод перетворює їх на кредити й розподіляє між сховищами та заводами. Вміщує 2000 прянощів. Разом із заводом транспортник доставляє комбайн. ¬¬Броня: середня. Вразливий для більшості видів зброї.
+B_Silo	Потрібно: Завод прянощів ¬¬Призначення: зберігає 1500 прянощів. Надлишок після переробки рівно розходиться між сховищами й заводами, а те, що не вмістилося, пропадає. Якщо сховище знищено чи захоплено, його запас переходить до інших, поки є місце. ¬¬Броня: легка. Вразливе для більшості видів зброї.
+B_LightInfantry	Потрібно: Казарми ¬¬Зброя: легкоброньовані піхотинці з 9-мм штурмовими гвинтівками, дієві проти піхоти й легкої техніки. ¬¬Дальність: мала ¬¬Швидкість: 16 км/год (пішки) ¬¬Броня: легка. Ракети й великокаліберні гармати їм майже не шкодять, але вибухи, вогонь і кулі дуже небезпечні.
+B_Quad	Потрібно: поліпшений Завод легкої техніки ¬¬Зброя: чотириколісна машина з бронебійними ракетами, міцніша й сильніша за трайк; дієва проти більшості техніки. ¬¬Дальність: мала ¬¬Швидкість: 54 км/год ¬¬Броня: легка. Добре тримає кулі, трохи гірше - вибухи, але вразлива для ракет і великокаліберних гармат.
+B_ConstructionYard	Потрібно: нічого (розгортається з МБМ) ¬¬Призначення: серце будь-якої бази на Арракісі. Дає трохи енергії і потрібен для зведення всіх нових споруд. Бережіть його: без нього база не виживе. ¬¬Броня: середня. Досить міцний, але різною мірою вразливий для всіх видів зброї.
+B_Concrete	Потрібно: Будмайданчик ¬¬Призначення: основа для будівель. Споруда, що стоїть не повністю на плитах, постійно руйнується від пустельної ерозії, хоч її й можна ремонтувати. ¬¬Броня: середня. Вразлива для більшості зброї; пошкоджену плиту не відремонтувати.
+B_Barracks	Потрібно: Вітрова пастка ¬¬Призначення: готують легку піхоту. У пізніших місіях їх можна поліпшити для сильнішої піхоти. ¬¬Броня: середня. Вразливі для більшості видів зброї.
+B_Wall	Потрібно: Вітрова пастка ¬¬Призначення: оборона бази. Бетонна стіна - найкраща перешкода на Дюні: зупиняє танкові снаряди й не пропускає техніку. ¬¬Броня: середня. Пошкодити її можуть лише вибухи, ракети й снаряди; як і плиту, стіну не відремонтувати.
+B_Outpost	Потрібно: Казарми ¬¬Призначення: якщо вистачає енергії, будує радарну карту. Радар вмикається сам, щойно пост добудовано. ¬¬Броня: середня. Вразливий для більшості видів зброї.
+B_LightFactory	Потрібно: Завод прянощів ¬¬Призначення: випускає малу легкоброньовану бойову техніку. У пізніших місіях його можна поліпшити для сильніших легких машин. ¬¬Броня: середня. Вразливий для більшості видів зброї.
+B_GunTurret	Потрібно: Казарми ¬¬Призначення: оборона бази. Гармата середньої дальності, дієва проти техніки, особливо важкої; стріляє по всіх ворогах у зоні досяжності. ¬¬Броня: середня. Добре тримає кулі й вибухи, але вразлива для ракет і великокаліберних гармат.
+B_HeavyFactory	Потрібно: Завод прянощів ¬¬Призначення: випускає важку техніку - комбайни й бойові танки. Після поліпшення - і сучаснішу техніку, хоча для деяких машин потрібні й інші будівлі. ¬¬Броня: важка. Вразливий для більшості видів зброї.
+B_Fremen	 Потрібно: Палац Атрейдес ¬¬Зброя: фримени - корінні воїни пустелі Дюни з 10-мм штурмовими гвинтівками й ракетами, однаково небезпечні для піхоти й техніки. ¬¬Дальність: середня ¬¬Швидкість: 16 км/год (пішки) ¬¬Броня: середня. Дуже вразливі для вибухів і куль.
+B_Raider	 Потрібно: Завод легкої техніки ¬¬Зброя: рейдер - удосконалений Ордосами трайк: швидший, міцніший і з двома 20-мм гарматами. Найкраще діє проти піхоти й легкої техніки. ¬¬Дальність: мала ¬¬Швидкість: 84 км/год ¬¬Броня: легка. Вразливий для більшості зброї, великокаліберні гармати трохи менш дієві.
+B_CombatTank	 Потрібно: Завод важкої техніки ¬¬Зброя: дієвий проти більшості техніки, слабший проти легкоброньованої. ¬¬Дальність: середня ¬¬Швидкість: 40 км/год ¬¬Броня: середня. Дуже добре тримає кулі й вибухи, але вразливий для ракет і великокаліберних гармат. Дані для танка Атрейдес: у Харконненів він міцніший, але повільніший, в Ордосів - швидший, але слабший.
+B_Ornithopter	 Потрібно: поліпшений Авіазавод ¬¬Зброя: найшвидший літак Дюни, легкоброньований, скидає 500-фунтові бомби. Найкраще діє проти піхоти й легких цілей, але шкодить і броньованим. ¬¬Дальність: немає ¬¬Швидкість: 168 км/год ¬¬Броня: влучити в нього може лише протиповітряна зброя, ракети для нього небезпечні.
+B_DeathHand	 Потрібно: Палац Харконнен ¬¬Призначення: ракета Рука Смерті несе атомну касетну боєголовку, що вибухає над ціллю й завдає великої шкоди на широкій площі. ¬¬Дальність: немає ¬¬Швидкість: 280 км/год ¬¬Броня: немає.
+B_Palace	 Потрібно: Дослідницький центр Ікс ¬¬Призначення: стає командним центром бази й відкриває особливу зброю кожного Дому. ¬¬Броня: важка, але вразливий для більшості видів зброї.
+B_MissileTank	 Потрібно: поліпшений Завод важкої техніки й Дослідницький центр Ікс ¬¬Зброя: збиває авіацію й дієвий проти більшості цілей, крім піхоти. ¬¬Дальність: велика ¬¬Швидкість: 36 км/год ¬¬Броня: середня. Вразливий для більшості зброї, великокаліберні гармати трохи менш дієві.
+B_SonicTank	 Потрібно: Завод важкої техніки й Дослідницький центр Ікс ¬¬Зброя: звук. Найкраще діє проти піхоти й легкої техніки, слабший проти броньованих цілей. ¬¬Дальність: середня ¬¬Швидкість: 12 км/год ¬¬Броня: середня. Дуже добре тримає кулі й вибухи, але вразливий для ракет і великокаліберних гармат. ¬¬Примітка: звукова хвиля б'є всіх на своєму шляху, і своїх теж.
+B_Devastator	 Потрібно: Завод важкої техніки й Дослідницький центр Ікс ¬¬Зброя: найпотужніший танк Дюни, на ядерному двигуні, з подвійними плазмовими зарядами. Дуже сильний проти більшості цілей, але повільний і стріляє рідко. За наказом може самознищитися, вражаючи все довкола. ¬¬Дальність: середня ¬¬Швидкість: 12 км/год ¬¬Броня: дуже добре тримає кулі й вибухи, але вразливий для ракет і великокаліберних гармат.
+B_Harvester	Потрібно: Завод важкої техніки ¬¬Зброя: немає ¬¬Дальність: немає ¬¬Швидкість: 12 км/год ¬¬Броня: важка. Добре тримає кулі й частково вибухи, але вразливий для ракет і великокаліберних гармат. ¬¬Примітка: комбайн додається до кожного заводу прянощів.
+B_WindTrap	 Потрібно: Будмайданчик ¬¬Призначення: дає базі енергію й воду. Великі наземні канали спрямовують вітер під землю, до турбін, що крутять генератори й вологоуловлювачі. ¬¬Броня: легка. Вразлива для більшості видів зброї.
+B_Ix	 Потрібно: Радарний пост і поліпшений Завод важкої техніки ¬¬Призначення: дає технологічні поліпшення для споруд і техніки; потрібен для низки особливих видів зброї та прототипів. ¬¬Броня: легка. Вразливий для більшості видів зброї.
+B_SiegeTank	 Потрібно: поліпшений Завод важкої техніки ¬¬Зброя: дуже дієвий проти піхоти й легкої техніки, але дуже слабкий проти важкоброньованих цілей. ¬¬Дальність: велика ¬¬Швидкість: 30 км/год ¬¬Броня: важка. Добре тримає кулі й частково вибухи, але вразливий для ракет і великокаліберних гармат.
+B_RocketTurret	 Потрібно: поліпшений Будмайданчик і Радарний пост ¬¬Призначення: оборона бази. Б'є далі й частіше за гарматну вежу, але її система наведення потребує енергії. ¬¬Броня: важка. Добре тримає кулі й вибухи, але вразлива для ракет і великокаліберних гармат.
+B_Trooper	Потрібно: поліпшені Казарми ¬¬Зброя: ракетні установки з керованими по дроту бронебійними ракетами. Особливо дієві проти техніки (передусім броньованої) і будівель, але майже марні проти піхоти. ¬Дальність: середня ¬¬Швидкість: 12 км/год (пішки) ¬¬Броня: легка. Протитанкова зброя їм майже не шкодить, але вибухи, вогонь і кулі дуже небезпечні.
+B_MCV	 Потрібно: Завод важкої техніки й Ремонтний майданчик ¬¬Зброя: немає. Мобільну будівельну машину треба довести до зручної скельної ділянки, де вона розгортається в будмайданчик. ¬¬Швидкість: 12 км/год ¬¬Броня: середня. Добре тримає кулі й частково вибухи, але вразлива для ракет і великокаліберних гармат.
+B_Engineer	 Потрібно: поліпшені Казарми ¬¬Зброя: немає. Інженери захоплюють ворожі будівлі. ¬¬Дальність: немає ¬¬Швидкість: 12 км/год ¬¬Броня: легка. Протитанкова зброя їм майже не шкодить, але вибухи, вогонь і кулі дуже небезпечні.

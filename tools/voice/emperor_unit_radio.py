@@ -11,6 +11,8 @@ Lines: tools/voice/emperor_unit_radio.tsv (en) / emperor_unit_radio_ru.tsv (ru);
 
 German / French / Spanish: --engine piper (Piper TTS, local; tools/voice/piper_take.py): male CC0 voices
 (de_DE-thorsten-high, fr_FR-gilles-low, es_ES-davefx-medium); SpeechKit has no male German and no French / Spanish voice.
+Ukrainian: --engine piper too, uk_UA-ukrainian_tts-medium speaker 1 (mykyta, CC0 dataset), with the stress marks of
+emperor_unit_radio_uk.tsv; no SpeechKit-derived audio.
 
 Voices (Yandex SpeechKit v3 stock voices; the owner's picks):
   crew      en `john` speed 1.15, pitch -90 ("john-gruff", 2026-11-25); ru `zahar` (neutral) speed 1.15, pitch -80
@@ -85,12 +87,14 @@ SETS = {
     ('infantry', 'ru'): dict(voice=dict(voice='anton', role='neutral', speed=1.2), cache='raw-ru/inf-anton'),
 }
 # --engine piper (free, local, MIT; CC0 datasets, docs/ai-voices.md): male stock voices where SpeechKit has none.
-PIPER_VOICES = {'de': 'de_DE-thorsten-high', 'fr': 'fr_FR-gilles-low', 'es': 'es_ES-davefx-medium'}
+PIPER_VOICES = {'de': 'de_DE-thorsten-high', 'fr': 'fr_FR-gilles-low', 'es': 'es_ES-davefx-medium',
+                'uk': 'uk_UA-ukrainian_tts-medium'}
+PIPER_SPEAKER = {'uk': 1}  # multi-speaker model: 1 = mykyta
 PIPER_LENGTH = {'crew': 1.0, 'infantry': 0.9}  # Piper length_scale (< 1 = faster)
 PIPER_HOME = '/Volumes/T7/OpenD2K-work/emperor-voice/piper'
 RADIOS = {'crew': RADIO_CREW, 'infantry': RADIO_INF}
 SET_LETTER = {'crew': 'V', 'infantry': 'I'}
-LINES = {l: 'emperor_unit_radio%s.tsv' % ('' if l == 'en' else '_' + l) for l in ('en', 'ru', 'de', 'fr', 'es')}
+LINES = {l: 'emperor_unit_radio%s.tsv' % ('' if l == 'en' else '_' + l) for l in ('en', 'ru', 'de', 'fr', 'es', 'uk')}
 
 
 def sos(kind, f, order=4): return butter(order, f, kind, fs=SR, output='sos')
@@ -232,12 +236,13 @@ def frame(v, r, seed):
 
 def piper_take(rawdir, name, text, lang, kind, a):
     model = os.path.join(a.piper_home, 'voices', PIPER_VOICES[lang] + '.onnx')
-    want = dict(text=text, model=os.path.basename(model), length_scale=PIPER_LENGTH[kind])
+    spk = PIPER_SPEAKER.get(lang)
+    want = dict(text=text, model=os.path.basename(model), length_scale=PIPER_LENGTH[kind], **({'speaker': spk} if spk is not None else {}))
     cache, meta = os.path.join(rawdir, name + '.npy'), os.path.join(rawdir, name + '.json')
     if not a.resynth and os.path.exists(cache) and os.path.exists(meta) and json.load(open(meta, encoding='utf-8')) == want:
         return np.load(cache), False
     subprocess.run([os.path.join(a.piper_home, 'venv', 'bin', 'python'), os.path.join(HERE, 'piper_take.py'), model, rawdir,
-                    name, text, str(PIPER_LENGTH[kind])], check=True, capture_output=True)
+                    name, text, str(PIPER_LENGTH[kind])] + ([str(spk)] if spk is not None else []), check=True, capture_output=True)
     return np.load(cache), True
 
 
@@ -283,7 +288,7 @@ def generate(kind, lang, a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--set', dest='kind', choices=['crew', 'infantry', 'all'], default='all')
-    ap.add_argument('--lang', choices=['en', 'ru', 'de', 'fr', 'es', 'all'], default='all')
+    ap.add_argument('--lang', choices=['en', 'ru', 'de', 'fr', 'es', 'uk', 'all'], default='all')
     ap.add_argument('--out', help='output folder (default: campaigns/emperor/voice for en, .../voice/ru for ru)')
     ap.add_argument('--work', default=os.path.expanduser('~/.cache/opend2k/emperor-voice'))
     ap.add_argument('--engine', choices=['yandex', 'piper'], default='yandex')
@@ -293,7 +298,7 @@ def main():
     a = ap.parse_args()
     for lang in (['en', 'ru', 'de'] if a.lang == 'all' else [a.lang]):
         if a.engine == 'piper' and lang not in PIPER_VOICES:
-            sys.exit('--engine piper: de, fr, es only')
+            sys.exit('--engine piper: de, fr, es, uk only')
         for kind in (['crew', 'infantry'] if a.kind == 'all' else [a.kind]):
             if a.engine == 'yandex' and (kind, lang) not in SETS:
                 sys.exit(f'no SpeechKit voice for {lang}')

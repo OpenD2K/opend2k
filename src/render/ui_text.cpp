@@ -117,7 +117,16 @@ constexpr Row kRows[] = {
 #include "render/ui_text_multiplayer.inc"
 };
 
-int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru
+// Ukrainian: {English, Ukrainian}, a table of its own (generated from the rows above; same keys).
+struct UkRow {
+    const char* en;
+    const char* uk;
+};
+constexpr UkRow kUkRows[] = {
+#include "render/ui_text_uk.inc"
+};
+
+int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 uk
 
 // Hover descriptions of the option rows (ui_text_option_help.inc).
 struct HelpRow {
@@ -142,10 +151,19 @@ const std::unordered_map<std::string_view, const Row*>& table() {
     return t;
 }
 
+const std::unordered_map<std::string_view, const char*>& ukTable() {
+    static const std::unordered_map<std::string_view, const char*> t = [] {
+        std::unordered_map<std::string_view, const char*> m;
+        for (const UkRow& r : kUkRows) m.emplace(r.en, r.uk);
+        return m;
+    }();
+    return t;
+}
+
 }  // namespace
 
 void setUiLanguage(const std::string& code) {
-    lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : 0;
+    lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : code == "uk" ? 5 : 0;
 }
 
 int uiLanguage() { return lang; }
@@ -177,7 +195,8 @@ const OptionHelp* optionHelp(const std::string& label) {
         map.clear();
         builtFor = lang;
         for (const HelpRow& h : kHelp) {
-            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : h.en;
+            // Ukrainian: in ui_text_uk.inc, keyed by the English text.
+            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : lang == 5 ? tr(h.en) : h.en;
             if (!text || !*text) text = h.en;
             const OptionHelp v{text, h.clip};
             // "Game speed (%d ticks/s)": matched without the bracket, in English and in the current language.
@@ -196,6 +215,10 @@ const OptionHelp* optionHelp(const std::string& label) {
 
 const char* tr(const char* english) {
     if (lang == 0 || !english) return english;
+    if (lang == 5) {
+        const auto it = ukTable().find(english);
+        return it != ukTable().end() && *it->second ? it->second : english;
+    }
     const auto& t = table();
     const auto it = t.find(english);
     if (it == t.end()) return english;

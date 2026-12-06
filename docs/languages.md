@@ -1,7 +1,7 @@
 # Languages
 
 One setting picks the game language: **English / Français / Deutsch / Español / Русский (PS1) /
-Русский (перевод) / Русский (AI, оригинальные голоса)**. It switches text, fonts, the sidebar art, speech and cutscenes together. An
+Русский (перевод) / Русский (AI, оригинальные голоса) / Українська (AI)**. It switches text, fonts, the sidebar art, speech and cutscenes together. An
 optional *Advanced* mix takes each of Text / Voices / Cutscenes from any language. Everything comes from
 the player's own files at runtime. Nothing of it is in the repository. The one exception is the optional
 download of OpenD2K's own Russian AI voices (below), which contains only voice files made for OpenD2K.
@@ -22,10 +22,10 @@ disc in `src/formats/ps1_sound.*` (docs/ps1-assets.md "Speech slots → PC sampl
 
 **The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
 announcer and unit replies in `campaigns/emperor/voice/` (English) and `campaigns/emperor/voice/ru/` (Russian, same
-file names). `SoundBank` takes the Russian file first when the resolved speech language is one of the Russian ones
+file names), plus `voice/de|fr|es/` (unit replies) and `voice/uk/` (Ukrainian announcer and unit replies). `SoundBank` takes the Russian file first when the resolved speech language is one of the Russian ones
 (`lang::isRussian(activeLanguage().sel.voices)`: Русский (перевод), Русский (AI), Русский (PS1), also through the
-Advanced voices override), file by file, so a missing Russian line stays English. French / German / Spanish speech
-hears the English Emperor.
+Advanced voices override), file by file, so a missing Russian line stays English; German / French / Spanish / Ukrainian
+speech takes `de/` / `fr/` / `es/` / `uk/` the same way.
 
 This mirrors the community patch (`ref/dune2000-sp-patches/src/multi-language.c`, `InitLanguage`:
 dune2000.ini `[Options] Language=Eng|Fre|Ger|Spa|Rus` picks `text%s.uib`, `font%s.fnt`, `FontCol%s.fnt`,
@@ -95,7 +95,7 @@ Fargus files. Draft for the owner's review.
   rewritten in our own words; lines of at most 3 words that are simply the standard term ("Отмена", "Боевой танк")
   are accepted.
 
-**Loading.** `lang::Sources::ruOwnText` = `platform::findOwnRuText`: `<ru-ai voice folder>/text_ru.tsv` (the ru-ai
+**Loading.** `lang::Sources::ruOwnText` = `platform::findOwnText("ru", <ru-ai voice folder>)`: `<ru-ai voice folder>/text_ru.tsv` (the ru-ai
 download carries it), else `assets/lang/ru/text_ru.tsv` next to the executable / the app's Resources / up to 5
 parents / the working directory (development builds). `resolve()` sets `Resolved::ownTextTsv` (and no `textUib`);
 `loadGameText` builds the table as `lang::applyOwnText(English Text.UIB, parseOwnText(tsv), 1251)` (the English
@@ -175,6 +175,53 @@ generated locally into the same folder is used the same way.
 - `--sound-test --language ru-ai` lists each speech sample's file: with the full set, all 141 speech samples of
   samples.uib come from the ru-ai folder, 54 SFX from SOUND.RS (7 are missing in the game data itself).
 
+### Українська (Ukrainian)
+Code `uk`. **Text only**: OpenD2K's own Ukrainian text, laid over the English Text.UIB exactly as OpenD2K's Russian
+text is (same format, same rules). Cutscenes are English. Voices: the original speech is English (there is no
+Ukrainian dub; `resolve` takes the English `GAMESFX` folder), but Ukrainian counts as a voice language (offered
+whenever the text is) so that `SoundBank` plays the Emperor announcer from `campaigns/emperor/voice/uk/`: 47 lines
+generated with Piper TTS (local, MIT), voice `uk_UA-ukrainian_tts-medium` / mykyta, by
+`tools/voice/emperor_announcer.py --lang uk` from `emperor_announcer_uk.tsv` (stressed vowels marked with U+0301,
+which that voice needs), and the 12 Emperor unit replies, the same voice on the units' radio, by
+`tools/voice/emperor_unit_radio.py --lang uk --engine piper` from `emperor_unit_radio_uk.tsv`. No Ukrainian file is
+made from Yandex SpeechKit audio (its licence).
+
+**Ukrainian AI voices** (the original speech): `<pref path>/Voices/uk-ai/GAMESFX/*.AUD` (`Sources::ukVoicesDir`,
+`defaultAiVoicesDir("uk-ai")`; a portable build: `Voices/uk-ai` next to the program). When present, Ukrainian takes
+it as its voices folder, file by file (a missing sample plays the English original). Generated locally, not shipped
+and not downloadable (yet): `tools/voice/uk_ai_voices.py --out <that folder>` from `tools/voice/uk_ai_voices.tsv`,
+the 251 speech samples (the Russian AI set's list) with OpenD2K's own Ukrainian lines. Piper
+`uk_UA-ukrainian_tts-medium`: mykyta for the men's original voices, tetiana for the women's (only the Atreides
+announcer: about 180 Hz against Harkonnen 121 and Ordos 132; the radio replies are too filtered for a pitch reading,
+so their voices were checked by ear: all men); the
+Ordos saboteur's laugh is kept. Announcer lines get the Emperor announcer's processing, unit replies the Emperor
+units' procedural radio. CP1251 has the
+Ukrainian letters (і ї є ґ), so the text is CP1251 like Russian (`codepageOf`).
+
+**Files** (in git, our own text, CC BY-NC-SA 4.0):
+- `assets/lang/uk/text_uk.tsv`: every key of `assets/lang/ru/text_ru.tsv`, in the same order, plus keys the Russian
+  text lacks (`formats_test` checks this, and that every value converts to CP1251). Briefings: OUR OWN short
+  briefing (3-6 sentences, situation and goals, the same rule as the Russian text) for all 27 campaign missions
+  (`AM1Text2` .. `OM9Text2`) and their `IG_` copies shown in the battle (the text up to the objective), and OUR OWN
+  short descriptions of all 36 units and buildings (`B_*`, in the game's layout: requirement, weapon or purpose,
+  range, speed, armour). The Gruntmods campaign briefings stay English.
+- `assets/lang/uk/glossary.tsv`: the Ukrainian term list (spice = прянощі, sietch = січ, ...).
+- `campaigns/emperor/E?V1.uk.ini`: the Emperor campaign (docs/campaign-localization.md; `campaignSuffix` = `uk`).
+- `src/render/ui_text_uk.inc`: our own Enhanced UI words, `{English, Ukrainian}` rows. This table is kept apart from
+  the five-column rows of the other `ui_text_*.inc` files. A key missing here stays English.
+
+**Loading.** `lang::Sources::ukOwnText` = `platform::findOwnText("uk")`: `assets/lang/uk/text_uk.tsv` next to the
+executable / the app's Resources / up to 5 parents / the working directory. Unlike the Russian text, it ships with
+the game: `cmake --install`, the macOS bundle and the iOS app copy `assets/lang/uk`. The Android APK does not
+include it yet, so Android shows no Ukrainian entry.
+
+**Fonts.** Enhanced / 3D draw with the embedded Play font, which has the Ukrainian letters. Graphics: Original draws only
+bitmap fonts, and none has them (the Fargus Cyrillic map covers А..я only), so `resolve()` gives English text there,
+as for Russian without the Fargus fonts. The pages drawn with a bitmap font in Enhanced too (the campaign screens and the classic in-game
+pages from the original .uil scripts) show the Ukrainian text in Latin letters, by the Ukrainian national
+transliteration (2010: г h, и y, і i, ї yi / i, є ye / ie, ґ g, ь dropped, зг zgh; `lang::setTranslitUkrainian`,
+set with the text language), not the Russian table.
+
 ## Encodings
 Text stays as the bytes of the files. Latin text is CP1252 (Latin-1); Russian text is **CP1251**. The
 game's bitmap fonts draw bytes through their `FONT.BIN` character map (`formats/font.hpp`). The Fargus
@@ -205,7 +252,7 @@ The strings we write ourselves go through `lang::toCodepage(utf8, cp)`:
   Some OpenD2K controls on the Original pages also use these strings with the Cyrillic bitmap fonts.
 
 ## Settings and UI
-`settings.ini`: `language=en|fr|de|es|ru-ps1|ru-pc|ru-ai`, the Advanced overrides
+`settings.ini`: `language=en|fr|de|es|ru-ps1|ru-pc|ru-ai|uk`, the Advanced overrides
 `languageText` / `languageVoices` / `languageMovies` (empty = follow `language`), `translationDir`,
 `aiVoicesDir` (empty = `<pref path>/Voices/ru-ai`) and `russianText=fargus|fixes|opend2k`.
 - **Enhanced Options:** a *Language* row offers every language with at least one part available. Below

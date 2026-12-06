@@ -29,11 +29,12 @@ std::string defaultTranslationDir(const std::string& dataDir);
 // The translation folder in use: Settings::translationDir, else defaultTranslationDir().
 std::string translationDir(const Settings& s, const std::string& dataDir);
 // The Russian AI voice set's folder: <pref path>/Voices/ru-ai, or Settings::aiVoicesDir when set.
-std::string defaultAiVoicesDir();
+// `set` "uk-ai": the Ukrainian AI voice set (<pref path>/Voices/uk-ai; docs/languages.md "Ukrainian").
+std::string defaultAiVoicesDir(const char* set = "ru-ai");
 std::string aiVoicesDir(const Settings& s);
-// OpenD2K's own Russian text (text_ru.tsv): in the AI voice folder (the ru-ai download), else the repository's /
-// app's assets/lang/ru ("" = none).
-std::string findOwnRuText(const std::string& aiVoicesRoot);
+// OpenD2K's own text of language `code` ("ru", "uk"): text_<code>.tsv in `extraDir` (the ru-ai download carries
+// text_ru.tsv), else the repository's / app's assets/lang/<code> ("" = none).
+std::string findOwnText(const std::string& code, const std::string& extraDir = {});
 // True when the image is the Russian PS1 disc with its speech banks.
 bool ps1DiscIsRussian(const std::string& image);
 
@@ -43,7 +44,7 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
                    const std::string& appMoviesDir = {});
 const formats::lang::Resolved& activeLanguage();
 const formats::lang::Sources& languageSources();
-// The suffix of OpenD2K's localized campaign texts for the active TEXT language ("" English, "fr", "de", "es", "ru";
+// The suffix of OpenD2K's localized campaign texts for the active TEXT language ("" English, "fr", "de", "es", "ru", "uk";
 // Russian only when it can be drawn: Graphics: Original without Cyrillic bitmap fonts is English text already,
 // formats::lang::resolve). formats::loadMissionIni(path, suffix), docs/campaign-localization.md.
 std::string campaignTextSuffix();

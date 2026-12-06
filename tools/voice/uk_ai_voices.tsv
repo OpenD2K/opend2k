@@ -1,0 +1,262 @@
+# OpenD2K's Ukrainian AI voices for the original speech (tools/voice/uk_ai_voices.py, docs/languages.md "Ukrainian"):
+# the 251 speech files of the game's GAMESFX folder (the same set as the Russian AI voices). OpenD2K's own
+# translation; the English column is what the original line says (for review). No game audio is used.
+# Columns: sample <TAB> voice <TAB> English <TAB> Ukrainian.
+#   voice: m = Piper uk_UA-ukrainian_tts speaker mykyta (men's original voices), f = tetiana (women's: the Atreides
+#          announcer only; checked by ear), - = not generated (the original plays: the Ordos saboteur's laugh).
+#   Ukrainian: the stressed vowel of each word of two or more syllables carries U+0301 (the voice needs it; the
+#          plain text is the same with the marks removed). Terms follow assets/lang/uk/glossary.tsv. Military replies
+#          follow current Armed Forces of Ukraine usage, not the Soviet calque "так точно": "Yes, sir" answering an
+#          order (*CONF) = «Слухаюсь», when selected (*SEL) = «Саме так»; radio "Orders received" = «Прийнято».
+# sample	voice	English	Ukrainian	[seed=N: regenerate differently; say=TEXT: respelling sent to FireRedTTS3, _ for spaces]
+A_ECONF1	m	Yes, sir.	Слу́хаюсь.	vc=1
+A_ECONF2	m	Over and out.	Кіне́ць зв'язку́.
+A_ECONF3	m	Over and out.	Кіне́ць зв'язку́.	vc=1
+A_ESEL1	m	Yes, sir?	Слу́хаю?	vc=1 seed=57841 say=Шотам
+A_ESEL2	m	Awaiting orders.	Чека́ю нака́зів.
+A_ESEL3	m	Awaiting orders.	Чека́ю нака́зів.
+A_FCONF1	m	It is done.	Зро́блено.
+A_FCONF2	m	Bi-la kaifa.	Бі-ла ка́йфа.
+A_FCONF3	m	For Shai-Hulud.	За Шаї́-Хулу́да!	vc=1 say=За_Шай-Халу́д!
+A_FCONF4	m	We fight for you.	Ми б'ємо́ся за вас.	vc=1
+A_FSEL1	m	Naib.	Наї́іііііб.	vc=1 say=Наї́іб. tempo=1
+A_FSEL2	m	Fremen ready.	Фри́мени гото́ві.	vc=1
+A_FSEL3	m	(Fremen word, unclear: "Wadeeb?")	Слу́хаю?	vc=1 say=Водіб? tempo=1
+A_FSEL4	m	Yes?	Так?	tempo=0.8
+A_ICONF1	m	Yes, sir.	Слу́хаюсь.
+A_ICONF2	m	For the Duke.	За ге́рцога!	vc=1
+A_ICONF3	m	Atreides out.	Атре́йдеси, кіне́ць зв'язку́.	vc=1
+A_ISEL1	m	Orders, sir?	Ва́ші нака́зи?	vc=1
+A_ISEL2	m	Ready, Commander.	Гото́вий, команди́ре.	vc=1
+A_ISEL3	m	Yes, sir.	Са́ме так.
+A_VCONF1	m	Yes, Commander.	Так, команди́ре.	vc=1
+A_VCONF2	m	Orders confirmed.	Нака́з підтве́рджено.	vc=1
+A_VCONF3	m	Let's go!	Руша́ймо!
+A_VSEL1	m	Commander?	Команди́ре?
+A_VSEL2	m	Standing by.	На зв'язку́.	vc=1
+A_VSEL3	m	Reporting.	Доповіда́ю.	vc=1
+AI_1MIN	f	T-minus one.	Залиши́лася одна́ хвили́на.	vc=1
+AI_2MIN	f	T-minus two.	Залиши́лося дві хвили́ни.
+AI_3MIN	f	T-minus three.	Залиши́лося три хвили́ни.
+AI_4MIN	f	T-minus four.	Залиши́лося чоти́ри хвили́ни.
+AI_5MIN	f	Delivery in T-minus five.	Доста́вка че́рез п'ять хвили́н.
+AI_ABORT	f	Mission aborted.	Мі́сію пере́рвано.	vc=1 say=Мі́сію_пере́рвано.
+AI_ATACK	f	Our base is under attack.	На́шу ба́зу атаку́ють.
+AI_BDRDY	f	Construction complete.	Будівни́цтво заве́ршено.
+AI_BLOST	f	Building lost.	Буді́влю втра́чено.
+AI_BUILD	f	Building.	Буду́ємо.	vc=1
+AI_CANCL	f	Cancelled.	Скасо́вано.
+AI_CAPT	f	Enemy building captured.	Воро́жу буді́влю захо́плено.
+AI_DHRDY	f	Death Hand missile ready.	Раке́та Рука́ Сме́рті гото́ва.
+AI_DPLOY	f	Cannot deploy here.	Тут розгорну́тися не мо́жна.
+AI_ENEMY	f	Enemy units approaching.	Набли́жаються воро́жі підро́зділи.
+AI_GANEW	f	Unit repaired.	Підро́зділ відремонто́вано.
+AI_GLOAD	f	Game loaded.	Гру заванта́жено.
+AI_GSAVE	f	Game saved.	Гру збере́жено.
+AI_GUARD	f	Guarding.	Охороня́ю.
+AI_HATTK	f	Harvester under attack.	Комба́йн атаку́ють.
+AI_HOLD	f	On hold.	Призупи́нено.
+AI_LAUNC	f	Missile launch detected.	Ви́явлено за́пуск раке́ти.
+AI_MAP1A	f	Atreides claimed strategic regions.	Атре́йдеси зайняли́ стратегі́чні райо́ни.
+AI_MAP1B	f	Ordos moved in on the east.	О́рдоси наступа́ли на схо́ді.
+AI_MAP1C	f	Harkonnen invade from the north.	Харко́ннени вторга́ються з пі́вночі.
+AI_MAP2A	f	Atreides captured more territory and drove the Ordos out.	Атре́йдеси захопи́ли бі́льше терито́рії й ви́гнали О́рдосів.
+AI_MAP2B	f	Ordos head for the Harkonnen.	О́рдоси ру́шили на Харко́нненів.
+AI_MAP2C	f	Harkonnen expanded their borders.	Харко́ннени розши́рили свої́ кордо́ни.
+AI_MAP3A	f	The Atreides consolidated their land.	Атре́йдеси зміцни́ли свої́ зе́млі.
+AI_MAP4A	f	The Atreides pushed east.	Атре́йдеси просу́нулися на схі́д.
+AI_MAP5A	f	All forces were aimed at the Harkonnen.	Усі́ си́ли спрямува́ли про́ти Харко́нненів.
+AI_MAP6A	f	Atreides pushed Harkonnen back further, then turned on Ordos.	Атре́йдеси відки́нули Харко́нненів ще да́лі, а тоді́ ру́шили на О́рдосів.
+AI_MAP7A	f	The Ordos were nearly wiped out.	О́рдосів ма́йже зни́щено.
+AI_MAP8A	f	The Harkonnen were forced further back.	Харко́нненів відки́нули ще да́лі.
+AI_MAP9A	f	Atreides will be victorious.	Атре́йдеси перемо́жуть.
+AI_MEND	f	Repairing.	Ремо́нт.
+AI_MFAIL	f	Your mission is a failure.	Ва́шу мі́сію прова́лено.
+AI_MONEY	f	Insufficient funds.	Недоста́тньо ко́штів.
+AI_MWIN	f	Mission complete.	Мі́сію ви́конано.
+AI_NEWOP	f	New construction options.	Нові́ варіа́нти будівни́цтва.
+AI_NROOM	f	No room for new unit.	Нема́є мі́сця для ново́го підро́зділу.
+AI_ORDER	f	Order placed.	Замо́влення при́йнято.
+AI_PLACE	f	Cannot build here.	Тут будува́ти не мо́жна.
+AI_POWER	f	Low power.	Ма́ло ене́ргії.
+AI_PREP	f	Death Hand missile prepping.	Раке́та Рука́ Сме́рті готу́ється.
+AI_PRMRY	f	Primary building selected.	Основну́ буді́влю обра́но.
+AI_REINF	f	Reinforcements have arrived.	Прибу́ло підкрі́плення.
+AI_RUN	f	Retreating.	Відступа́ємо.
+AI_SELL	f	Structure sold.	Буді́влю про́дано.
+AI_SILOS	f	Silos needed.	Потрі́бні схо́вища.
+AI_SPORT	f	Starport options.	Космопо́рт: нові́ поста́вки.
+AI_TRAIN	f	Training.	Навча́ння.
+AI_ULOST	f	Unit lost.	Підро́зділ втра́чено.
+AI_UNRDY	f	Unit ready.	Підро́зділ гото́вий.
+AI_UPGOP	f	Upgrade options.	Досту́пне полі́пшення.
+AI_UPGRD	f	Upgrading.	Полі́пшення.
+AI_WATTK	f	Worm attack!	Ата́ка черва́!
+AI_WSIGN	f	Worm sign.	Помі́чено черва́.
+G_SCONF1	m	At once.	Нега́йно.
+G_SCONF2	m	By your command.	Як нака́жете.
+G_SCONF3	m	I hear and obey.	Чу́ю й корюся.	vc=1
+G_SSEL1	m	Reporting.	Доповіда́ю.
+G_SSEL2	m	Yes, sir.	Са́ме так.
+G_SSEL3	m	My liege.	Мі́й воло́дарю.	vc=1
+H_ECONF1	m	Yes, sir.	Слу́хаюсь.
+H_ECONF2	m	Over and out.	Кіне́ць зв'язку́.
+H_ECONF3	m	No problem.	Без пробле́м.	vc=1
+H_ESEL1	m	Yes, sir.	Са́ме так.
+H_ESEL2	m	Awaiting orders.	Чека́ю нака́зів.
+H_ESEL3	m	Ready.	Гото́вий.
+H_ICONF1	m	For the Baron.	За баро́на!	vc=1
+H_ICONF2	m	As you wish.	Як забажа́єте.	vc=1
+H_ICONF3	m	Harkonnen out.	Харко́ннени, кіне́ць зв'язку́.
+H_ISEL1	m	Ready.	Гото́вий.
+H_ISEL2	m	Reporting.	Доповіда́ю.	vc=1
+H_ISEL3	m	Awaiting orders.	Чека́ю нака́зів.	vc=1
+H_VCONF1	m	Yes, sir.	Слу́хаюсь.	vc=1
+H_VCONF2	m	Orders received.	При́йнято.	vc=1
+H_VCONF3	m	Harkonnen out.	Харко́ннени, кіне́ць зв'язку́.	vc=1
+H_VSEL1	m	Yes, sir.	Са́ме так.	vc=1
+H_VSEL2	m	Standing by.	На зв'язку́.	vc=1
+H_VSEL3	m	My lord.	Мі́й па́не.	vc=1
+HI_1MIN	m	T-minus one.	Залиши́лася одна́ хвили́на.
+HI_2MIN	m	T-minus two.	Залиши́лося дві хвили́ни.
+HI_3MIN	m	T-minus three.	Залиши́лося три хвили́ни.
+HI_4MIN	m	T-minus four.	Залиши́лося чоти́ри хвили́ни.
+HI_5MIN	m	Delivery in T-minus five.	Доста́вка че́рез п'ять хвили́н.
+HI_ABORT	m	Mission aborted.	Мі́сію пере́рвано.	vc=1
+HI_ATACK	m	Our base is under attack!	На́шу ба́зу атаку́ють!
+HI_BDRDY	m	Construction complete.	Будівни́цтво заве́ршено.
+HI_BLOST	m	Building lost.	Буді́влю втра́чено.
+HI_BUILD	m	Building.	Буду́ємо.
+HI_CANCL	m	Cancelled.	Скасо́вано.	vc=1
+HI_CAPT	m	Enemy building captured.	Воро́жу буді́влю захо́плено.
+HI_DHRDY	m	Death Hand missile ready.	Раке́та Рука́ Сме́рті гото́ва.
+HI_DPLOY	m	Cannot deploy here.	Тут розгорну́тися не мо́жна.
+HI_ENEMY	m	Enemy unit approaching!	Наближа́ється воро́жий підро́зділ!	vc=1
+HI_GANEW	m	Unit repaired.	Підро́зділ відремонто́вано.	vc=1
+HI_GLOAD	m	Game loaded.	Гру заванта́жено.
+HI_GSAVE	m	Game saved.	Гру збере́жено.	vc=1
+HI_GUARD	m	Guarding.	Охороня́ю.
+HI_HATTK	m	Harvester under attack.	Комба́йн атаку́ють.
+HI_HOLD	m	On hold.	Призупи́нено.
+HI_LAUNC	m	Missile launch detected.	Ви́явлено за́пуск раке́ти.
+HI_MAP1A	m	Harkonnen arrived first.	Харко́ннени прибули́ пе́ршими.
+HI_MAP1B	m	The weak Atreides will be easy.	Слабкі́ Атре́йдеси - легка́ здо́бич.
+HI_MAP1C	m	The Ordos are coming closer.	О́рдоси наближа́ються.
+HI_MAP2A	m	Harkonnen spread out strong forces.	Харко́ннени розгорну́ли поту́жні си́ли.
+HI_MAP2B	m	Atreides advanced to meet the Harkonnen.	Атре́йдеси ви́ступили назу́стріч Харко́нненам.
+HI_MAP2C	m	Ordos stole more land.	О́рдоси вкра́ли ще бі́льше земе́ль.
+HI_MAP3A	m	Atreides did not stand a chance.	Атре́йдеси не ма́ли жо́дного ша́нсу.
+HI_MAP3B	m	The Harkonnen turned on the Ordos.	Харко́ннени ру́шили на О́рдосів.
+HI_MAP4A	m	An Ordos outpost was surrounded.	Аванпо́ст О́рдосів було́ ото́чено.
+HI_MAP4B	m	But the Atreides had grown strong.	Але́ Атре́йдеси ста́ли си́льними.
+HI_MAP5A	m	Atreides and Harkonnen traded land.	Атре́йдеси й Харко́ннени обміня́лися зе́млями.
+HI_MAP6A	m	Harkonnen destroyed most of the Ordos.	Харко́ннени зни́щили бі́льшість О́рдосів.
+HI_MAP6B	m	Atreides and Ordos stood together.	Атре́йдеси й О́рдоси об'єдна́лися.
+HI_MAP7A	m	Harkonnen split the allies.	Харко́ннени розколо́ли сою́зників.
+HI_MAP9	m	Soon, Ordos will be extinct.	Незаба́ром О́рдосів не ста́не.
+HI_MAP9A	m	Only Harkonnen will prevail.	Перемо́жуть лише́ Харко́ннени.
+HI_MEND	m	Repairing.	Ремо́нт.
+HI_MFAIL	m	Your mission is a failure.	Ва́шу мі́сію прова́лено.
+HI_MONEY	m	Insufficient funds.	Недоста́тньо ко́штів.
+HI_MWIN	m	Mission complete.	Мі́сію ви́конано.
+HI_NEWOP	m	New construction options.	Нові́ варіа́нти будівни́цтва.	vc=1
+HI_NROOM	m	No room for new unit.	Нема́є мі́сця для ново́го підро́зділу.
+HI_ORDER	m	Order placed.	Замо́влення при́йнято.
+HI_PLACE	m	Cannot build here.	Тут будува́ти не мо́жна.
+HI_POWER	m	Low power.	Ма́ло ене́ргії.
+HI_PREP	m	Death Hand missile prepping.	Раке́та Рука́ Сме́рті готу́ється.
+HI_PRMRY	m	Primary building selected.	Основну́ буді́влю обра́но.
+HI_REINF	m	Reinforcements have arrived.	Прибу́ло підкрі́плення.
+HI_RUN	m	Retreating.	Відступа́ємо.
+HI_SELL	m	Structure sold.	Буді́влю про́дано.
+HI_SILOS	m	Silos needed.	Потрі́бні схо́вища.
+HI_SPORT	m	Starport options.	Космопо́рт: нові́ поста́вки.
+HI_TRAIN	m	Training.	Навча́ння.
+HI_ULOST	m	Unit lost.	Підро́зділ втра́чено.
+HI_UNRDY	m	Unit ready.	Підро́зділ гото́вий.
+HI_UPGOP	m	Upgrade options.	Досту́пне полі́пшення.
+HI_UPGRD	m	Upgrading.	Полі́пшення.
+HI_WATTK	m	Worm attack!	Ата́ка черва́!
+HI_WSIGN	m	Wormsign!	Помі́чено черва́!
+O_ECONF1	m	Yes, sir.	Слу́хаюсь.
+O_ECONF2	m	Over and out.	Кіне́ць зв'язку́.	vc=1
+O_ECONF3	m	No problem.	Без пробле́м.	vc=1
+O_ESEL1	m	Yes, sir.	Са́ме так.
+O_ESEL2	m	Awaiting orders.	Чека́ю нака́зів.
+O_ESEL3	m	Ready.	Гото́вий.
+O_ICONF1	m	On our way.	Уже́ йде́мо.
+O_ICONF2	m	Very well.	Гара́зд.
+O_ICONF3	m	Ordos out.	О́рдоси, кіне́ць зв'язку́.
+O_ISEL1	m	Yes?	Так?
+O_ISEL2	m	Awaiting orders.	Чека́ю нака́зів.
+O_ISEL3	m	We are ready.	Ми гото́ві.	vc=1
+O_SCONF1	m	With pleasure.	Із задово́ленням.	vc=1 tempo=0.9
+O_SCONF2	-	(laughter)	
+O_SCONF3	m	Oh yes.	О, так.	vc=1 tempo=0.9
+O_SSEL1	m	Yes, Commander.	Так, команди́ре.	vc=1
+O_SSEL2	m	Yes.	Так?	vc=1 say=Так?
+O_SSEL3	m	I'm ready.	Гото́вий.
+O_VCONF1	m	Yes, sir.	Слу́хаюсь.
+O_VCONF2	m	Confirmed.	Підтве́рджено.
+O_VCONF3	m	Orders received.	При́йнято.
+O_VSEL1	m	Yes, sir.	Са́ме так.
+O_VSEL2	m	Standing by.	На зв'язку́.	vc=1
+O_VSEL3	m	Reporting.	Доповіда́ю.
+OI_1MIN	m	T-minus one.	Залиши́лася одна́ хвили́на.	vc=1
+OI_2MIN	m	T-minus two.	Залиши́лося дві хвили́ни.
+OI_3MIN	m	T-minus three.	Залиши́лося три хвили́ни.
+OI_4MIN	m	T-minus four.	Залиши́лося чоти́ри хвили́ни.
+OI_5MIN	m	Delivery in T-minus five.	Доста́вка че́рез п'ять хвили́н.
+OI_ABORT	m	Mission aborted.	Мі́сію пере́рвано.	vc=1
+OI_ATACK	m	Our base is under attack.	На́шу ба́зу атаку́ють.
+OI_BDRDY	m	Construction complete.	Будівни́цтво заве́ршено.
+OI_BLOST	m	Building lost.	Буді́влю втра́чено.
+OI_BUILD	m	Building.	Буду́ємо.
+OI_CANCL	m	Cancelled.	Скасо́вано.
+OI_CAPT	m	Enemy building captured.	Воро́жу буді́влю захо́плено.
+OI_DHRDY	m	Death Hand missile ready.	Раке́та Рука́ Сме́рті гото́ва.
+OI_DPLOY	m	Cannot deploy here.	Тут розгорну́тися не мо́жна.	vc=1
+OI_ENEMY	m	Enemy units approaching.	Наближа́ються воро́жі підро́зділи.	vc=1
+OI_GANEW	m	Unit repaired.	Підро́зділ відремонто́вано.	vc=1
+OI_GLOAD	m	Game loaded.	Гру заванта́жено.
+OI_GSAVE	m	Game saved.	Гру збере́жено.
+OI_GUARD	m	Guarding.	Охороня́ю.
+OI_HATTK	m	Harvester under attack.	Комба́йн атаку́ють.
+OI_HOLD	m	On hold.	Призупи́нено.
+OI_LAUNC	m	Missile launch detected.	Ви́явлено за́пуск раке́ти.
+OI_MAP1A	m	Ordos took the best land.	О́рдоси зайняли́ найкра́щі зе́млі.
+OI_MAP1B	m	Atreides are close by.	Атре́йдеси по́руч.
+OI_MAP1C	m	Harkonnen are a threat.	Харко́ннени - загро́за.
+OI_MAP2A	m	Ordos advanced without a challenge.	О́рдоси просу́нулися без о́пору.
+OI_MAP2B	m	The Harkonnen drew closer.	Харко́ннени підійшли́ бли́жче.
+OI_MAP2C	m	The Atreides spread too thin.	Атре́йдеси на́дто розпороши́лися.
+OI_MAP3A	m	All attacks were directed at the Harkonnen.	Усі́ ата́ки спрямува́ли на Харко́нненів.
+OI_MAP4A	m	Ordos took advantage of the Harkonnen while they fought the Atreides.	О́рдоси скориста́лися тим, що Харко́ннени воюва́ли з Атре́йдесами.
+OI_MAP5A	m	The Atreides had to be turned back.	Атре́йдесів тре́ба було́ відки́нути.
+OI_MAP6A	m	The Atreides and Harkonnen still fought amongst themselves.	Атре́йдеси й Харко́ннени й да́лі воюва́ли між собо́ю.
+OI_MAP7A	m	The Ordos conquer more Atreides land.	О́рдоси захо́плюють нові́ зе́млі Атре́йдесів.
+OI_MAP8A	m	The Atreides were pushed into Harkonnen land.	Атре́йдесів ви́тіснили на зе́млі Харко́нненів.
+OI_MAP9A	m	Soon, Ordos will rule all of Dune.	Незаба́ром О́рдоси пану́ватимуть над усі́єю Дю́ною.
+OI_MEND	m	Repairing.	Ремо́нт.
+OI_MFAIL	m	Your mission is a failure.	Ва́шу мі́сію прова́лено.
+OI_MONEY	m	Insufficient funds.	Недоста́тньо ко́штів.
+OI_MWIN	m	Mission complete.	Мі́сію ви́конано.
+OI_NEWOP	m	New construction options.	Нові́ варіа́нти будівни́цтва.
+OI_NROOM	m	No room for new unit.	Нема́є мі́сця для ново́го підро́зділу.
+OI_ORDER	m	Order placed.	Замо́влення при́йнято.
+OI_PLACE	m	Cannot build here.	Тут будува́ти не мо́жна.
+OI_POWER	m	Low power.	Ма́ло ене́ргії.
+OI_PREP	m	Death Hand missile prepping.	Раке́та Рука́ Сме́рті готу́ється.
+OI_PRMRY	m	Primary building selected.	Основну́ буді́влю обра́но.
+OI_REINF	m	Reinforcements have arrived.	Прибу́ло підкрі́плення.
+OI_RUN	m	Retreating.	Відступа́ємо.
+OI_SELL	m	Structure sold.	Буді́влю про́дано.
+OI_SILOS	m	Silos needed.	Потрі́бні схо́вища.
+OI_SPORT	m	Starport options.	Космопо́рт: нові́ поста́вки.
+OI_TRAIN	m	Training.	Навча́ння.
+OI_ULOST	m	Unit lost.	Підро́зділ втра́чено.
+OI_UNRDY	m	Unit ready.	Підро́зділ гото́вий.
+OI_UPGOP	m	Upgrade options.	Досту́пне полі́пшення.
+OI_UPGRD	m	Upgrading.	Полі́пшення.
+OI_WATTK	m	Worm attack!	Ата́ка черва́!
+OI_WSIGN	m	Worm sign.	Помі́чено черва́.

@@ -38,7 +38,7 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
     }
     // The Emperor announcer and unit replies E_VSELn / E_VCONFn (crew), E_ISELn / E_ICONFn (infantry)
     // (campaigns/emperor/voice/*.AUD, tools/voice/emperor_announcer.py + emperor_unit_radio.py; Session::unitVoice).
-    // A Russian speech language (Русский, Русский (AI), Русский (PS1)) takes voice/ru/<EVENT>.AUD first (German de/, French fr/, Spanish es/ likewise); an event
+    // A Russian speech language (Русский, Русский (AI), Русский (PS1)) takes voice/ru/<EVENT>.AUD first (German de/, French fr/, Spanish es/, Ukrainian uk/ likewise); an event
     // missing there keeps the English file.
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -60,7 +60,7 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
             using L = formats::lang::Id;
             const L v = activeLanguage().sel.voices;
             const char* sub = formats::lang::isRussian(v) ? "ru" : v == L::German ? "de" : v == L::French ? "fr"
-                              : v == L::Spanish ? "es" : nullptr;
+                              : v == L::Spanish ? "es" : v == L::Ukrainian ? "uk" : nullptr;
             if (sub) scan(findFileNoCase(dir, sub));
         }
         houseVoiceFiles_.assign(files.begin(), files.end());

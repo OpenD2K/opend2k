@@ -26,7 +26,7 @@
  "Щёлкните или нажмите Enter, чтобы вернуться в меню"},
 {"LV %d>%d", "NIV %d>%d", "ST %d>%d", "NV %d>%d", "УР %d>%d"},
 {"Upgrade %s", "Améliorer : %s", "%s aufrüsten", "Mejorar %s", "Улучшить: %s"},
-{"Level %d to %d", "Niveau %d à %d", "Stufe %d auf %d", "Nivel %d a %d", "Уровень %d → %d"},
+{"Level %d to %d", "Niveau %d à %d", "Stufe %d auf %d", "Nivel %d a %d", "С уровня %d на %d"},
 {"Upgrading %d%%", "Amélioration %d %%", "Aufrüstung %d %%", "Mejorando %d %%", "Улучшение %d%%"},
 {"%d in stock", "%d en stock", "%d auf Lager", "%d en stock", "в наличии: %d"},
 {"Building %d%%   Right: hold", "Construction %d %%   Droit : pause", "Bau %d %%   Rechts: Halt",

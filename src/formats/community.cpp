@@ -136,7 +136,8 @@ MissionNameParts parseCommunityMissionName(const std::string& name) {
     }
     // "Mission" in the languages of OpenD2K's own campaign texts (docs/campaign-localization.md).
     std::size_t missionWord = 0;
-    for (const char* w : {"Mission", "Misi\xC3\xB3n", "Mision", "\xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F"})
+    for (const char* w : {"Mission", "Misi\xC3\xB3n", "Mision", "\xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F",
+                          "\xD0\x9C\xD1\x96\xD1\x81\xD1\x96\xD1\x8F"})  // Миссия, Місія
         if (startsWithNoCase(rest, w)) missionWord = std::strlen(w);
     if (missionWord) {
         std::string r = trim(rest.substr(missionWord));

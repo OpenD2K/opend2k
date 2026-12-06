@@ -1,0 +1,80 @@
+# OpenD2K Ukrainian term list (docs/languages.md "OpenD2K Ukrainian text"). One fixed Ukrainian term per game term,
+# used by text_uk.tsv and the briefings. Columns: term (English Dune vocabulary) <TAB> Ukrainian <TAB> note.
+# Lines starting with '#' are comments. UTF-8.
+# --- Houses and factions ---
+House	Дім	"Дім Атрейдес", "Дім Харконнен", "Дім Ордос": the house name itself is not declined after "Дім"; genitive "Дому", plural "Доми".
+Atreides	Атрейдес	House name (singular label); people / army: "Атрейдеси", genitive plural "Атрейдесів".
+Harkonnen	Харконнен	House name; plural "Харконнени", genitive "Харконненів"; the Baron: "барон Харконнен".
+Ordos	Ордос	House name (game-only house); plural "Ордоси", genitive "Ордосів".
+Emperor	Імператор	Padishah Emperor; capitalised as a title. Imperial = "імперський" / "Імператорський палац".
+Sardaukar	сардаукари	Imperial troops; unit label capitalised "Сардаукар" (singular, as other unit names); genitive plural "сардаукарів".
+Fremen	фримени	Unit label "Фримени"; genitive "фрименів".
+Smugglers	контрабандисти	Faction label "Контрабандисти"; genitive "контрабандистів".
+Mercenaries	найманці	Faction label "Найманці"; genitive "найманців".
+Guild	Гільдія	The Spacing Guild; Starport trade.
+Bene Gesserit	Бене Ґессерит	Book spelling with "Ґ".
+Mentat	ментат	Lower case in running text.
+# --- World ---
+Arrakis	Арракіс	The planet; locative "на Арракісі".
+Dune	Дюна	The planet's popular name; also the game title in Ukrainian text where needed.
+spice	прянощі	Plural-only noun: genitive "прянощів" ("Завод прянощів"). UI short label "Прянощі". Chosen over "спайс" (fan/game jargon).
+Solaris	соляріс	Currency; "1000 солярисів". Labels: "Соляриси".
+sietch	січ	Fremen cave settlement; "Січ Табр"; genitive "січі".
+erg	ерг	Sand sea in map names.
+sandworm	піщаний черв	Unit label "Піщаний черв"; plural "черви"; Fremen name "Шаї-Хулуд".
+spice bloom	викид прянощів	Spice mound that bursts.
+Imperial Basin	Імперська улоговина	Map region name.
+Shield Wall	Захисний Вал	Mountain range (book term).
+Ix / Ixian	Ікс / іксіанський	Planet of machines; "Дослідницький центр Ікс".
+# --- Buildings ---
+Construction Yard	Будмайданчик	Short form for the sidebar; lower case "будмайданчик" in running text; genitive "будмайданчика".
+Concrete	Бетонна плита	Concrete slab; in prose "бетон", "бетонна основа".
+Wind Trap	Вітрова пастка	Gives power and water; accusative "Вітрову пастку".
+Refinery	Завод прянощів	Spice refinery; short and clear in the sidebar.
+Silo	Сховище	Spice silo.
+Barracks	Казарми	Plural-only; locative "у Казармах".
+Radar Outpost	Радарний пост	Label "Outpost" = "Радарний пост"; modified outpost = "Модифікований пост".
+Light Factory	Завод легкої техніки
+Heavy Factory	Завод важкої техніки
+High Tech Factory	Авіазавод	Builds aircraft (carryalls, ornithopters).
+Starport	Космопорт
+Repair Pad	Ремонтний майданчик
+Ix Research Center	Дослідницький центр Ікс
+Palace	Палац	"Палац Атрейдес", "Імператорський палац"; genitive "Палацу".
+Wall	Стіна
+Gun Turret	Гарматна вежа
+Rocket Turret	Ракетна вежа
+# --- Units ---
+Light Infantry	Легка піхота
+Trooper	Ракетник	Missile infantry; named by its weapon.
+Engineer	Інженер	Captures buildings; accusative "Інженера".
+Saboteur	Диверсант
+Grenadier	Гренадер
+Thumper Infantry	Піхотинець з калаталом	Thumper = "калатало".
+Trike	Трайк
+Quad	Квадроцикл
+Raider	Рейдер	Ordos trike; stealth version "Рейдер-невидимка".
+Combat Tank	Бойовий танк
+Siege Tank	Облоговий танк
+Missile Tank	Ракетний танк
+Sonic Tank	Звуковий танк	Plural "Звукові танки".
+Devastator	Спустошувач	Translated name.
+Deviator	Девіатор	Transliterated; its gas turns enemy vehicles.
+Harvester	Комбайн	Spice harvester; plural "комбайни".
+MCV	МБМ	Mobile Construction Vehicle = "мобільна будівельна машина"; deploys into a construction yard.
+Carryall	Транспортник	Carrier aircraft; plural "транспортники", genitive plural "транспортників".
+Ornithopter	Орнітоптер	The airstrike power = "Авіаудар".
+Frigate	Фрегат	Guild frigate delivering Starport orders.
+Death Hand	Рука Смерті	Harkonnen missile: "ракета «Рука Смерті»".
+# --- Game terms ---
+mission	місія	Genitive "місії".
+briefing	брифінг	Menu label; in prose "завдання".
+objective	завдання	"Завдання:" heads the goal line of a briefing.
+skirmish	сутичка	"Сутичка" for the skirmish mode.
+credits (money)	Кредити	UI money label; money amounts in briefing prose are given in solaris ("2500 солярисів").
+power	енергія
+tech level	рівень технологій
+crates	ящики
+worms	черви
+shroud	туман війни	The unexplored map ("Нерозвідана місцевість").
+stealth	невидимість

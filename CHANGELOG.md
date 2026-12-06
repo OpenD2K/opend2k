@@ -3,6 +3,16 @@
 All notable changes to OpenD2K. Versions follow `MAJOR.MINOR.PATCH`; while the major version is 0,
 any release may change settings or save games (old saves keep loading where possible).
 
+## Unreleased
+
+### Languages
+- **Українська (Ukrainian)**: OpenD2K's own Ukrainian text for the game, the Enhanced interface and the Emperor
+  campaign (Options → Language, or `--language uk`), with our own short briefings for all 27 campaign missions and descriptions of all units and buildings. The Emperor's battle announcer and unit replies speak
+  Ukrainian (generated with the local Piper TTS, voice uk_UA-ukrainian_tts-medium, CC0 dataset). Optional Ukrainian AI voices for all the original speech, generated locally with
+  `tools/voice/uk_ai_voices.py` into `Voices/uk-ai` (men's voices: mykyta, women's: tetiana). Cutscenes stay
+  English; Graphics: Original shows
+  English text (no bitmap font has the Ukrainian letters). See docs/languages.md.
+
 ## 0.0.5 — 2026-12-06
 
 ### Added
