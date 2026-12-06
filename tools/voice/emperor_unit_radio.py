@@ -11,9 +11,8 @@ Lines: tools/voice/emperor_unit_radio.tsv (en) / emperor_unit_radio_ru.tsv (ru);
 
 German / French / Spanish: --engine piper (Piper TTS, local; tools/voice/piper_take.py): male CC0 voices
 (de_DE-thorsten-high, fr_FR-gilles-low, es_ES-davefx-medium); SpeechKit has no male German and no French / Spanish voice.
-Ukrainian: --engine firered (FireRedTTS3, local; tools/voice/firered_take.py, the checkout + venv in --firered-home),
-cloned per set from the Russian replies (campaigns/emperor/voice/ru/, the voice cut from between the radio bursts, with
-their Russian text), so the Emperor's troops speak Ukrainian with a Russian accent; lines emperor_unit_radio_uk.tsv.
+Ukrainian: --engine piper too, uk_UA-ukrainian_tts-medium speaker 1 (mykyta, CC0 dataset), with the stress marks of
+emperor_unit_radio_uk.tsv; no SpeechKit-derived audio.
 
 Voices (Yandex SpeechKit v3 stock voices; the owner's picks):
   crew      en `john` speed 1.15, pitch -90 ("john-gruff", 2026-11-25); ru `zahar` (neutral) speed 1.15, pitch -80
@@ -88,13 +87,14 @@ SETS = {
     ('infantry', 'ru'): dict(voice=dict(voice='anton', role='neutral', speed=1.2), cache='raw-ru/inf-anton'),
 }
 # --engine piper (free, local, MIT; CC0 datasets, docs/ai-voices.md): male stock voices where SpeechKit has none.
-PIPER_VOICES = {'de': 'de_DE-thorsten-high', 'fr': 'fr_FR-gilles-low', 'es': 'es_ES-davefx-medium'}
+PIPER_VOICES = {'de': 'de_DE-thorsten-high', 'fr': 'fr_FR-gilles-low', 'es': 'es_ES-davefx-medium',
+                'uk': 'uk_UA-ukrainian_tts-medium'}
+PIPER_SPEAKER = {'uk': 1}  # multi-speaker model: 1 = mykyta
 PIPER_LENGTH = {'crew': 1.0, 'infantry': 0.9}  # Piper length_scale (< 1 = faster)
 PIPER_HOME = '/Volumes/T7/OpenD2K-work/emperor-voice/piper'
 RADIOS = {'crew': RADIO_CREW, 'infantry': RADIO_INF}
 SET_LETTER = {'crew': 'V', 'infantry': 'I'}
 LINES = {l: 'emperor_unit_radio%s.tsv' % ('' if l == 'en' else '_' + l) for l in ('en', 'ru', 'de', 'fr', 'es', 'uk')}
-FIRERED_HOME = os.path.expanduser('~/.cache/opend2k/firered-tts3')
 
 
 def sos(kind, f, order=4): return butter(order, f, kind, fs=SR, output='sos')
@@ -236,65 +236,19 @@ def frame(v, r, seed):
 
 def piper_take(rawdir, name, text, lang, kind, a):
     model = os.path.join(a.piper_home, 'voices', PIPER_VOICES[lang] + '.onnx')
-    want = dict(text=text, model=os.path.basename(model), length_scale=PIPER_LENGTH[kind])
+    spk = PIPER_SPEAKER.get(lang)
+    want = dict(text=text, model=os.path.basename(model), length_scale=PIPER_LENGTH[kind], **({'speaker': spk} if spk is not None else {}))
     cache, meta = os.path.join(rawdir, name + '.npy'), os.path.join(rawdir, name + '.json')
     if not a.resynth and os.path.exists(cache) and os.path.exists(meta) and json.load(open(meta, encoding='utf-8')) == want:
         return np.load(cache), False
     subprocess.run([os.path.join(a.piper_home, 'venv', 'bin', 'python'), os.path.join(HERE, 'piper_take.py'), model, rawdir,
-                    name, text, str(PIPER_LENGTH[kind])], check=True, capture_output=True)
+                    name, text, str(PIPER_LENGTH[kind])] + ([str(spk)] if spk is not None else []), check=True, capture_output=True)
     return np.load(cache), True
-
-
-def russian_reference(kind, a):
-    """The set's Russian replies as one FireRedTTS3 reference: (wav path, transcript path) in WORK."""
-    import soundfile as sf
-    ru_dir = os.path.join(REPO, 'campaigns', 'emperor', 'voice', 'ru')
-    lines = [ln for ln in speechkit.read_lines(os.path.join(HERE, LINES['ru'])) if ln[0].startswith(SET_LETTER[kind])]
-    parts, texts = [], []
-    for ev, text, _ in lines:
-        sr, s = aud.decode(open(os.path.join(ru_dir, ev + '.AUD'), 'rb').read())[:2]
-        x = np.asarray(s, np.float64) / 32768
-        hop = int(sr * 0.01)  # the longest loud stretch (gaps under 120 ms joined): the voice, not the bursts
-        e = np.array([np.sqrt((x[i:i + hop] ** 2).mean()) for i in range(0, len(x) - hop, hop)])
-        on = 20 * np.log10(e + 1e-9) > 20 * np.log10(e.max()) - 30
-        best, run, end = 0, 0, 0
-        for i in range(len(on)):
-            run = run + 1 if on[i:i + 12].any() else 0
-            if run > best:
-                best, end = run, i + 1
-        parts += [x[max(0, end - best) * hop:end * hop], np.zeros(int(0.3 * sr))]
-        texts.append(text)
-    os.makedirs(a.work, exist_ok=True)
-    wav, txt = os.path.join(a.work, f'ref-ru-{kind}.wav'), os.path.join(a.work, f'ref-ru-{kind}.txt')
-    y = np.concatenate(parts[:-1])
-    sf.write(wav, (y / np.abs(y).max() * 0.9).astype(np.float32), sr)
-    open(txt, 'w', encoding='utf-8').write(' '.join(texts))
-    return wav, txt
-
-
-def firered_takes(kind, lines, rawdir, a):
-    import tempfile
-    from uk_ai_voices import caps_stress
-    wav, txt = russian_reference(kind, a)
-    jobs = []
-    for ev, _text, spoken in lines:
-        out, want = os.path.join(rawdir, ev[1:]), dict(text=caps_stress(spoken), ref=os.path.basename(wav))
-        if a.resynth or not os.path.exists(out + '.json') or json.load(open(out + '.json', encoding='utf-8')) != want:
-            jobs.append(dict(out=out, text=want['text'], ref_wav=wav, ref_text=txt))
-    if jobs:
-        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8') as f:
-            json.dump(jobs, f, ensure_ascii=False)
-        subprocess.run([os.path.join(a.firered_home, '.venv', 'bin', 'python'), os.path.join(HERE, 'firered_take.py'),
-                        a.firered_home, f.name], check=True, env=dict(os.environ, FIRERED_WEIGHT_DTYPE='bfloat16'))
-        os.unlink(f.name)
-    return {ev: np.load(os.path.join(rawdir, ev[1:] + '.npy')) for ev, _, _ in lines}, len(jobs)
 
 
 def generate(kind, lang, a):
     if a.engine == 'piper':
         SETS[(kind, lang)] = dict(cache=f'raw-piper/{kind}-{PIPER_VOICES[lang]}')
-    if a.engine == 'firered':
-        SETS[(kind, lang)] = dict(cache=f'raw-firered/{kind}-ru-accent')
     cfg, r = SETS[(kind, lang)], RADIOS[kind]
     letter = SET_LETTER[kind]
     lines = [ln for ln in speechkit.read_lines(os.path.join(HERE, LINES[lang])) if ln[0].startswith(letter)]
@@ -307,12 +261,7 @@ def generate(kind, lang, a):
         os.makedirs(d, exist_ok=True)
     # the voice EQ is fitted to all lines of the set together, so every line is processed on each run
     takes, calls = [], 0
-    if a.engine == 'firered':
-        raw, calls = firered_takes(kind, lines, rawdir, a)
     for ev, _text, spoken in lines:
-        if a.engine == 'firered':
-            takes.append(trim(resample_poly(trim(raw[ev], SYNTH_SR), 147, 320), SR))
-            continue
         if a.engine == 'piper':
             x48, new = piper_take(rawdir, ev[1:], spoken, lang, kind, a)
         else:
@@ -342,17 +291,14 @@ def main():
     ap.add_argument('--lang', choices=['en', 'ru', 'de', 'fr', 'es', 'uk', 'all'], default='all')
     ap.add_argument('--out', help='output folder (default: campaigns/emperor/voice for en, .../voice/ru for ru)')
     ap.add_argument('--work', default=os.path.expanduser('~/.cache/opend2k/emperor-voice'))
-    ap.add_argument('--engine', choices=['yandex', 'piper', 'firered'], default='yandex')
-    ap.add_argument('--firered-home', default=FIRERED_HOME)
+    ap.add_argument('--engine', choices=['yandex', 'piper'], default='yandex')
     ap.add_argument('--piper-home', default=PIPER_HOME)
     ap.add_argument('--key', default=speechkit.DEFAULT_KEY)
     ap.add_argument('--resynth', action='store_true', help='call the API again even when a cached take exists')
     a = ap.parse_args()
     for lang in (['en', 'ru', 'de'] if a.lang == 'all' else [a.lang]):
         if a.engine == 'piper' and lang not in PIPER_VOICES:
-            sys.exit('--engine piper: de, fr, es only')
-        if (a.engine == 'firered') != (lang == 'uk'):
-            sys.exit('--lang uk needs --engine firered (and firered does uk only)')
+            sys.exit('--engine piper: de, fr, es, uk only')
         for kind in (['crew', 'infantry'] if a.kind == 'all' else [a.kind]):
             if a.engine == 'yandex' and (kind, lang) not in SETS:
                 sys.exit(f'no SpeechKit voice for {lang}')

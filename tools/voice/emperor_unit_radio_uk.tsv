@@ -1,9 +1,8 @@
-# The Emperor units' replies in Ukrainian (tools/voice/emperor_unit_radio.py --lang uk --engine firered): the same 12
+# The Emperor units' replies in Ukrainian (tools/voice/emperor_unit_radio.py --lang uk --engine piper): the same 12
 # events as emperor_unit_radio.tsv, file campaigns/emperor/voice/uk/<EVENT>.AUD, played as E_<EVENT> when the speech
-# language is Ukrainian. Spoken with a Russian accent on purpose (the Emperor's troops): FireRedTTS3 cloned from the
-# Russian replies in campaigns/emperor/voice/ru/, whose accent it carries over. Military wording as in
+# language is Ukrainian. Piper uk_UA-ukrainian_tts-medium, speaker mykyta (CC0 dataset). Military wording as in
 # uk_ai_voices.tsv («Слухаюсь», «Прийнято», no "так точно"). The third column is sent to the voice: the stressed
-# vowel marked with U+0301 (sent to FireRedTTS3 as a capital letter, uk_ai_voices.caps_stress).
+# vowel marked with U+0301.
 # event	text	spoken
 VSEL1	Екіпаж готовий.	Екіпа́ж гото́вий.
 VSEL2	Чекаємо наказу.	Чека́ємо нака́зу.
@@ -13,7 +12,7 @@ VCONF2	Як накажете.	Як нака́жете.
 VCONF3	За Імператора!	За Імпера́тора!
 ISEL1	Слухаю!	Слу́хаю!
 ISEL2	Готовий.	Гото́вий.
-ISEL3	Наказуйте!	Наказу́йте!
-ICONF1	Виконую.	Викону́ю.
+ISEL3	Наказуйте!	Нака́зуйте!
+ICONF1	Виконую.	Вико́ную.
 ICONF2	Слухаюсь!	Слу́хаюсь!
 ICONF3	Хай живе Імператор!	Хай живе́ Імпера́тор!

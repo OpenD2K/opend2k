@@ -22,7 +22,7 @@ disc in `src/formats/ps1_sound.*` (docs/ps1-assets.md "Speech slots → PC sampl
 
 **The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
 announcer and unit replies in `campaigns/emperor/voice/` (English) and `campaigns/emperor/voice/ru/` (Russian, same
-file names), plus `voice/de|fr|es/` (unit replies) and `voice/uk/` (Ukrainian announcer). `SoundBank` takes the Russian file first when the resolved speech language is one of the Russian ones
+file names), plus `voice/de|fr|es/` (unit replies) and `voice/uk/` (Ukrainian announcer and unit replies). `SoundBank` takes the Russian file first when the resolved speech language is one of the Russian ones
 (`lang::isRussian(activeLanguage().sel.voices)`: Русский (перевод), Русский (AI), Русский (PS1), also through the
 Advanced voices override), file by file, so a missing Russian line stays English; German / French / Spanish / Ukrainian
 speech takes `de/` / `fr/` / `es/` / `uk/` the same way.
@@ -182,7 +182,9 @@ Ukrainian dub; `resolve` takes the English `GAMESFX` folder), but Ukrainian coun
 whenever the text is) so that `SoundBank` plays the Emperor announcer from `campaigns/emperor/voice/uk/`: 47 lines
 generated with Piper TTS (local, MIT), voice `uk_UA-ukrainian_tts-medium` / mykyta, by
 `tools/voice/emperor_announcer.py --lang uk` from `emperor_announcer_uk.tsv` (stressed vowels marked with U+0301,
-which that voice needs). The Emperor unit replies stay English.
+which that voice needs), and the 12 Emperor unit replies, the same voice on the units' radio, by
+`tools/voice/emperor_unit_radio.py --lang uk --engine piper` from `emperor_unit_radio_uk.tsv`. No Ukrainian file is
+made from Yandex SpeechKit audio (its licence).
 
 **Ukrainian AI voices** (the original speech): `<pref path>/Voices/uk-ai/GAMESFX/*.AUD` (`Sources::ukVoicesDir`,
 `defaultAiVoicesDir("uk-ai")`; a portable build: `Voices/uk-ai` next to the program). When present, Ukrainian takes
