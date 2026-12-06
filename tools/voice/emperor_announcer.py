@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Generate the Emperor house's in-battle announcer (docs/emperor-campaign.md G7) with Yandex SpeechKit.
+"""Generate the Emperor house's in-battle announcer (docs/emperor-campaign.md G7) with Yandex SpeechKit or Piper.
 
-One AUD per announcer event, in two languages (--lang):
+One AUD per announcer event, in three languages (--lang):
   en  tools/voice/emperor_announcer.tsv, the stock English voice `john` with the "crisp" delivery picked by the
       owner (speed 1.2, pitch shift -25) -> campaigns/emperor/voice/<EVENT>.AUD;
   ru  tools/voice/emperor_announcer_ru.tsv, the stock Russian voice `madirus` (speed 1.1; it takes no role), picked
       by the owner 2026-11-26 -> campaigns/emperor/voice/ru/<EVENT>.AUD (played when the speech language is
-      Russian; SoundBank falls back to the English file for a missing one).
+      Russian; SoundBank falls back to the English file for a missing one);
+  uk  tools/voice/emperor_announcer_uk.tsv, Piper TTS (local, MIT; tools/voice/piper_take.py run with the venv in
+      --piper-home) voice uk_UA-ukrainian_tts-medium, speaker mykyta (length_scale 0.9), picked by the owner
+      2026-12-06 -> campaigns/emperor/voice/uk/<EVENT>.AUD (played when the speech language is Ukrainian). The TSV's
+      third column marks the stressed vowels (U+0301), which this voice needs.
 Every take is then processed the same way:
   1. silence trimmed (-42 dB under the peak, 30 ms pad, 5 ms fades), resampled 48 kHz -> 22050 Hz;
   2. light announcer processing: high-pass 140 Hz, low-pass 7 kHz, a small 2-4.5 kHz presence lift, a 2.5:1
@@ -21,14 +25,15 @@ Every take is then processed the same way:
 
 No game audio is used anywhere. The API key is read only from ~/.config/d2k/yandex_api_key (or --key) at run time,
 only for a take that is not cached, and is never printed or written (tools/voice/speechkit.py). Raw takes are
-cached in WORK/raw/ (en) and WORK/raw-ru/ann-madirus/ (ru): rerunning re-processes without API calls; --resynth
-calls the API again.
+cached in WORK/raw/ (en), WORK/raw-ru/ann-madirus/ (ru) and WORK/raw-uk/ann-mykyta/ (uk): rerunning re-processes
+without synthesis; --resynth synthesizes again. --piper-home holds venv/ (Python with piper-tts, numpy, scipy) and
+voices/<model>.onnx + .onnx.json (from huggingface.co/rhasspy/piper-voices).
 
-  uv run --no-project --with numpy --with scipy python -I tools/voice/emperor_announcer.py [--lang en|ru]
+  uv run --no-project --with numpy --with scipy python -I tools/voice/emperor_announcer.py [--lang en|ru|uk]
       [--out DIR] [--work ~/.cache/opend2k/emperor-voice] [--only REGEX] [--resynth]
-      [--pad EVENT=LEAD:TAIL ...] [--no-pad]
+      [--pad EVENT=LEAD:TAIL ...] [--no-pad] [--piper-home DIR]
 Needs: Python 3.10+, numpy, scipy."""
-import argparse, os, re, sys, wave
+import argparse, json, os, re, subprocess, sys, wave
 import numpy as np
 from scipy.signal import butter, resample_poly, sosfilt
 
@@ -45,7 +50,11 @@ LANGS = {
                raw='raw', out='', preview='preview'),
     'ru': dict(lines='emperor_announcer_ru.tsv', voice=dict(voice='madirus', speed=1.1),  # 2026-11-26
                raw=os.path.join('raw-ru', 'ann-madirus'), out='ru', preview='preview-ru'),
+    'uk': dict(lines='emperor_announcer_uk.tsv',  # Piper, 2026-12-06
+               piper=dict(model='uk_UA-ukrainian_tts-medium', speaker=1, length_scale=0.9),
+               raw=os.path.join('raw-uk', 'ann-mykyta'), out='uk', preview='preview-uk'),
 }
+PIPER_HOME = '/Volumes/T7/OpenD2K-work/emperor-voice/piper'  # as emperor_unit_radio.py
 TARGET_RMS_DB = -15.2   # the English announcer lines: mean active RMS (|x| > 0.01) -15.2 dBFS, peaks about -0.2 dBFS
 PEAK_DB = -0.3
 
@@ -115,6 +124,20 @@ def level(x):
     return x
 
 
+def piper_take(rawdir, name, text, p, home, resynth):
+    """The cached Piper take, as speechkit.take (the request in NAME.json; piper_take.py writes both files)."""
+    want = dict(text=text, model=p['model'] + '.onnx', length_scale=p['length_scale'], speaker=p['speaker'])
+    cache, meta = os.path.join(rawdir, name + '.npy'), os.path.join(rawdir, name + '.json')
+    if not resynth and os.path.exists(cache) and os.path.exists(meta):
+        with open(meta, encoding='utf-8') as f:
+            if json.load(f) == want:
+                return np.load(cache), False
+    subprocess.run([os.path.join(home, 'venv', 'bin', 'python'), os.path.join(HERE, 'piper_take.py'),
+                    os.path.join(home, 'voices', p['model'] + '.onnx'), rawdir, name, text, str(p['length_scale']),
+                    str(p['speaker'])], check=True, capture_output=True)
+    return np.load(cache), True
+
+
 def process(x48):
     x = trim(resample_poly(trim(x48, SYNTH_SR), 147, 320), SR)
     y = lp(hp(x, 140), 7000)
@@ -146,7 +169,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--lang', choices=sorted(LANGS), default='en')
     ap.add_argument('--lines', help="TSV of lines (default: the language's)")
-    ap.add_argument('--out', help='output folder (default: campaigns/emperor/voice for en, .../voice/ru for ru)')
+    ap.add_argument('--out', help='output folder (default: campaigns/emperor/voice for en, .../voice/<lang> otherwise)')
     ap.add_argument('--work', default=os.path.expanduser('~/.cache/opend2k/emperor-voice'))
     ap.add_argument('--key', default=speechkit.DEFAULT_KEY)
     ap.add_argument('--only', help='regex over event names')
@@ -154,6 +177,7 @@ def main():
     ap.add_argument('--pad', type=parse_pad, action='append', default=[], metavar='EVENT=LEAD:TAIL',
                     help='silence at the start / end of one line in ms, trim pad included (overrides PAD)')
     ap.add_argument('--no-pad', action='store_true', help='only the 30 ms trim pad on every line')
+    ap.add_argument('--piper-home', default=PIPER_HOME, help='venv/ + voices/ for the Piper languages (uk)')
     a = ap.parse_args()
     L = LANGS[a.lang]
     out = a.out or os.path.join(REPO, 'campaigns', 'emperor', 'voice', L['out'])
@@ -165,7 +189,10 @@ def main():
     pads = dict(PAD, **dict(a.pad))
     total = calls = 0
     for ev, text, spoken in lines:
-        x48, new = speechkit.take(rawdir, ev, spoken, L['voice'], a.key, a.resynth)
+        if 'piper' in L:
+            x48, new = piper_take(rawdir, ev, spoken, L['piper'], a.piper_home, a.resynth)
+        else:
+            x48, new = speechkit.take(rawdir, ev, spoken, L['voice'], a.key, a.resynth)
         calls += new
         y = process(x48)
         lead, tail = (TRIM_PAD_MS, TRIM_PAD_MS) if a.no_pad else pads.get(ev, PAD_DEFAULT)

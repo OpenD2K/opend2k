@@ -6,6 +6,8 @@
 #include <cctype>
 #include <filesystem>
 #include <functional>
+#include <optional>
+#include <vector>
 
 namespace d2k::formats::lang {
 
@@ -31,6 +33,7 @@ constexpr Info kInfo[kCount] = {
      "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB2\xD0\xBE\xD0\xB4)",
      "Russian (translation)", "Rus", 'e'},
     {Id::RussianAi, "ru-ai", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (AI, \xD0\xBE\xD1\x80\xD0\xB8\xD0\xB3\xD0\xB8\xD0\xBD\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD1\x8B\xD0\xB5 \xD0\xB3\xD0\xBE\xD0\xBB\xD0\xBE\xD1\x81\xD0\xB0)", "Russian (AI voices)", "Rus", 'e'},
+    {Id::Ukrainian, "uk", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0 (AI)", "Ukrainian (AI)", "Ukr", 'e'},
 };
 const Info& info(Id id) { return kInfo[static_cast<int>(id)]; }
 
@@ -92,6 +95,37 @@ std::string translit(std::uint32_t u) {
     if (u == 0x2013 || u == 0x2014) return "-";
     if (u == 0x2026) return "...";
     return "?";
+}
+
+bool gTranslitUkrainian = false;
+
+bool isLetter(std::uint32_t u) {
+    return (u < 0x80 && std::isalpha(int(u))) || (u >= 0xC0 && u <= 0x24F && u != 0xD7 && u != 0xF7) || (u >= 0x0400 && u <= 0x04FF);
+}
+
+// Ukrainian -> Latin, the national transliteration (Cabinet of Ministers resolution 55, 2010): Є Ї Й Ю Я are
+// Ye Yi Y Yu Ya at the start of a word and ie i i iu ia elsewhere, Ь is dropped, "зг" is "zgh". nullopt: not Cyrillic.
+std::optional<std::string> translitUk(std::uint32_t u, bool wordStart, std::uint32_t prev) {
+    const bool up = (u >= 0x0410 && u <= 0x042F) || u == 0x0404 || u == 0x0406 || u == 0x0407 || u == 0x0490;
+    const std::uint32_t l = u >= 0x0410 && u <= 0x042F ? u + 0x20 : u == 0x0490 ? 0x0491 : up ? u + 0x50 : u;
+    static const char* const kUk[32] = {"a", "b", "v", "h", "d", "e", "zh", "z", "y", "", "k", "l", "m", "n", "o", "p",
+                                        "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "", ""};
+    std::string t;
+    switch (l) {
+        case 0x0439: t = wordStart ? "y" : "i"; break;    // й
+        case 0x044E: t = wordStart ? "yu" : "iu"; break;  // ю
+        case 0x044F: t = wordStart ? "ya" : "ia"; break;  // я
+        case 0x0454: t = wordStart ? "ye" : "ie"; break;  // є
+        case 0x0457: t = wordStart ? "yi" : "i"; break;   // ї
+        case 0x0456: t = "i"; break;                      // і
+        case 0x0491: t = "g"; break;                      // ґ
+        case 0x0433: t = prev == 0x0437 || prev == 0x0417 ? "gh" : "h"; break;  // г (зг -> zgh)
+        default:
+            if (l >= 0x0430 && l <= 0x044F) t = kUk[l - 0x0430];
+            else return std::nullopt;
+    }
+    if (up && !t.empty()) t[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(t[0])));
+    return t;
 }
 
 // UTF-8 decoding (invalid bytes become U+FFFD).
@@ -203,11 +237,12 @@ const char* campaignSuffix(Id id) {
         case Id::German: return "de";
         case Id::Spanish: return "es";
         case Id::English: return "";
+        case Id::Ukrainian: return "uk";
         default: return "ru";
     }
 }
 
-int codepageOf(Id id) { return isRussian(id) ? 1251 : 1252; }
+int codepageOf(Id id) { return isRussian(id) || id == Id::Ukrainian ? 1251 : 1252; }
 
 std::string displayName(Id id, int cp, bool brief) {
     const char* n = brief && id == Id::RussianAi ? "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (AI)" : nativeName(id);
@@ -215,12 +250,24 @@ std::string displayName(Id id, int cp, bool brief) {
 }
 
 std::string toCodepage(const std::string& utf8, int cp) {
+    std::vector<std::uint32_t> cps;
+    forEachCodePoint(utf8, [&](std::uint32_t u) { cps.push_back(u); });
+    auto upperCyr = [](std::uint32_t u) { return (u >= 0x0400 && u <= 0x042F) || u == 0x0490; };
     std::string out;
-    forEachCodePoint(utf8, [&](std::uint32_t u) {
+    for (std::size_t i = 0; i < cps.size(); ++i) {
+        const std::uint32_t u = cps[i];
         const int b = encodeChar(u, cp);
-        if (b >= 0) out += static_cast<char>(b);
-        else out += translit(u);
-    });
+        if (b >= 0) { out += static_cast<char>(b); continue; }
+        const std::uint32_t prev = i ? cps[i - 1] : 0;
+        const bool inWord = isLetter(prev) || prev == '\'' || prev == 0x2019 || prev == 0x02BC;
+        const auto uk = gTranslitUkrainian ? translitUk(u, !inWord, prev) : std::nullopt;
+        if (!uk) { out += translit(u); continue; }
+        std::string t = *uk;
+        // a word in capitals stays in capitals (ЩУКА -> SHCHUKA, not ShchUKA)
+        if (t.size() > 1 && upperCyr(u) && ((i + 1 < cps.size() && upperCyr(cps[i + 1])) || upperCyr(prev)))
+            for (char& c : t) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        out += t;
+    }
     return out;
 }
 
@@ -256,6 +303,7 @@ namespace {
 bool gBitmapFontsCyrillic = false;
 }
 bool bitmapFontsCyrillic() { return gBitmapFontsCyrillic; }
+void setTranslitUkrainian(bool on) { gTranslitUkrainian = on; }
 void setBitmapFontsCyrillic(bool on) { gBitmapFontsCyrillic = on; }
 
 const char* ruTextCode(RuText t) {
@@ -454,6 +502,14 @@ Availability availability(Id id, const Sources& s) {
         else if (!a.text) a.needs = "no Russian text: update the AI voices download";
         else if (!a.movies) a.needs = "no Russian cutscenes in the translation folder (English ones play)";
         break;
+    case Id::Ukrainian:
+        // OpenD2K's own text_uk.tsv. Voices: the Ukrainian AI set (ukVoicesDir) when present, file by file, else the
+        // English speech; the Emperor announcer is Ukrainian either way (campaigns/emperor/voice/uk, SoundBank).
+        // Cutscenes: English.
+        a.text = !s.ukOwnText.empty();
+        a.voices = a.text;
+        if (!a.text) a.needs = "no Ukrainian text (assets/lang/uk/text_uk.tsv)";
+        break;
     }
     return a;
 }
@@ -496,6 +552,15 @@ Resolved resolve(const Selection& sel, const Sources& s) {
             r.sel.text = Id::English;
             r.codepage = 1252;
         }
+    } else if (text == Id::Ukrainian) {
+        // English fonts and sidebar art; Graphics: Original draws only bitmap fonts, none of which has the Ukrainian
+        // letters, so it stays English there.
+        if (sel.bitmapFontsOnly) {
+            r.sel.text = Id::English;
+            r.codepage = 1252;
+        } else {
+            r.ownTextTsv = s.ukOwnText;
+        }
     } else if (text != Id::English) {
         const std::string suf = info(text).suffix;
         r.textUib = gruntmodsText(s.dataDir, text);
@@ -513,6 +578,7 @@ Resolved resolve(const Selection& sel, const Sources& s) {
     if (voices == Id::RussianPc) r.voicesDir = s.translation.voicesDir;
     // The AI set alone: lines it lacks play in English (SoundBank's next folders), never the Stream dub.
     else if (voices == Id::RussianAi) r.voicesDir = s.aiVoicesDir;
+    else if (voices == Id::Ukrainian) r.voicesDir = s.ukVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.ukVoicesDir;
     else if (voices == Id::RussianPs1) {
         r.ps1Speech = s.ps1Image;
         // Lines the disc lacks (campaign-map briefings, game saved/loaded, Ordos saboteur): the

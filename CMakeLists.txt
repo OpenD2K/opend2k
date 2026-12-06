@@ -457,7 +457,10 @@ if(APPLE AND D2K_APP_BUNDLE)
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/option-clips"
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
-        COMMENT "Copying the built-in 3D models, terrain assets, previews and option clips into ${D2K_APP_NAME}.app")
+        # OpenD2K's own Ukrainian text (platform/language.hpp findOwnText; docs/languages.md "Ukrainian").
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/uk"
+            "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/uk"
+        COMMENT "Copying the built-in 3D models, terrain assets, previews, option clips and Ukrainian text into ${D2K_APP_NAME}.app")
     # OpenD2K's own missions (campaigns/: our mission scripts and text, no maps; platform/data_dir.hpp
     # builtinCampaignsDir, docs/emperor-campaign.md): Contents/Resources/campaigns.
     # A step of its own that follows the mission files, not a POST_BUILD step of the app: a commit that

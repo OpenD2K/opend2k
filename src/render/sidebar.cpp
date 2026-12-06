@@ -606,8 +606,7 @@ void Sidebar::drawTooltip(float x, float y, const game::World& w, int side, floa
         case Item::Cancel: lines = {{tr("Cancel"), gold}, {tr("Drop all picks"), hint}}; break;
         case Item::Upgrade: {
             const game::QueueState uq = w.upgradeQueue(side);
-                        // Game names are in the active code page: UTF-8 before mixing them with our labels.
-            const std::string name = formats::lang::toUtf8(buildingName(w, it.type), formats::lang::activeCodepage());
+            const std::string name = buildingName(w, it.type);  // already UTF-8
             lines.push_back({trf("Upgrade %s", name.c_str()), gold});
             lines.push_back({trf("Level %d to %d", it.level, it.level + 1) + "   $" + std::to_string(it.cost), gold});
             if (uq.active && uq.type == it.type) {

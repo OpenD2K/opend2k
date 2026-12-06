@@ -1715,7 +1715,7 @@ void testCampaignFolders() {
             if (e.is_directory(ec)) {
                 // voice/: OpenD2K's own generated speech (the announcer, tools/voice/emperor_announcer.py, and the unit
                 // replies VSELn / VCONFn / ISELn / ICONFn, tools/voice/emperor_unit_radio.py), Westwood AUD files named
-                // by event, nothing else; voice/ru|de|fr|es/ the same for that speech language (only events voice/ has).
+                // by event, nothing else; voice/ru|de|fr|es|uk/ the same for that speech language (only events voice/ has).
                 CHECK(name == "voice");
                 std::set<std::string> english;
                 auto checkVoice = [&](const fs::path& folder, bool ru) {
@@ -1723,7 +1723,7 @@ void testCampaignFolders() {
                     for (const auto& v : fs::directory_iterator(folder, ec)) {
                         const std::string vn = v.path().filename().string();
                         if (!ru && v.is_directory(ec)) {
-                            CHECK(vn == "ru" || vn == "de" || vn == "fr" || vn == "es");
+                            CHECK(vn == "ru" || vn == "de" || vn == "fr" || vn == "es" || vn == "uk");
                             continue;
                         }
                         CHECK(v.is_regular_file(ec) && vn.ends_with(".AUD") && vn.size() > 4);
@@ -1823,14 +1823,78 @@ void testCampaignFolders() {
     }
     CHECK(missions >= 2);
     // The Emperor campaign is translated into every game language, mission by mission.
-    for (const char* lg : {"fr", "de", "es", "ru"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
-    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d\n", missions,
-                localized["fr"], localized["de"], localized["es"], localized["ru"]);
+    for (const char* lg : {"fr", "de", "es", "ru", "uk"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
+    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d uk %d\n",
+                missions, localized["fr"], localized["de"], localized["es"], localized["ru"], localized["uk"]);
 #endif
 }
 
 // forEachDirEntry never throws: a missing folder and an unreadable one visit nothing (the range-for over
 // fs::directory_iterator(dir, ec) used to throw filesystem_error from operator++).
+// Українська (docs/languages.md "Ukrainian"): OpenD2K's own text only (text_uk.tsv over the English Text.UIB, CP1251),
+// English voices (the Emperor announcer in Ukrainian) and cutscenes, English in Graphics: Original (no bitmap font has its letters).
+void testUkrainian() {
+    namespace lang = d2k::formats::lang;
+    using lang::Id;
+    lang::Sources s;
+    CHECK(!lang::availability(Id::Ukrainian, s).any() && !lang::availability(Id::Ukrainian, s).needs.empty());
+    CHECK(lang::resolve({Id::Ukrainian, Id::Ukrainian, Id::Ukrainian}, s).sel.text == Id::English);
+    s.ukOwnText = "text_uk.tsv";
+    const lang::Availability a = lang::availability(Id::Ukrainian, s);
+    CHECK(a.text && a.voices && !a.movies && a.needs.empty());
+    lang::Selection sel{Id::Ukrainian, Id::Ukrainian, Id::Ukrainian};
+    const lang::Resolved r = lang::resolve(sel, s);
+    CHECK(r.sel.text == Id::Ukrainian && r.codepage == 1251 && r.ownTextTsv == "text_uk.tsv" && r.textUib.empty());
+    CHECK(r.fontFnt.empty() && r.uiR16.empty() && !r.bitmapCyrillic);
+    CHECK(r.sel.voices == Id::Ukrainian && r.voicesDir.empty() && r.movieLetter == 'e' && r.movieDirs.empty());
+    // A bitmap font without Cyrillic: Ukrainian by the national transliteration, word-start forms, all caps kept.
+    {
+        const std::string uk = lang::toCodepage("Ґанок Їжак Київ, згода й щука; ПРЯНОЩІ - Юрій з'їв яєць. Б'ємося!", 1251);
+        lang::setTranslitUkrainian(true);
+        CHECK(lang::recode(uk, 1251, 1252) == "Ganok Yizhak Kyiv, zghoda y shchuka; PRIANOSHCHI - Yurii z'iv yaiets. B'iemosia!");
+        lang::setTranslitUkrainian(false);
+        CHECK(lang::recode(lang::toCodepage("Щука", 1251), 1251, 1252) == "Shchuka");  // Russian table unchanged
+    }
+    s.ukVoicesDir = "uk-ai/GAMESFX";  // the Ukrainian AI voices, when generated
+    CHECK(lang::resolve(sel, s).voicesDir == "uk-ai/GAMESFX");
+    s.ukVoicesDir.clear();
+    sel.bitmapFontsOnly = true;
+    const lang::Resolved o = lang::resolve(sel, s);
+    CHECK(o.sel.text == Id::English && o.codepage == 1252 && o.ownTextTsv.empty());
+    CHECK(lang::fromCode("uk") == Id::Ukrainian && std::string(lang::code(Id::Ukrainian)) == "uk");
+    CHECK(std::string(lang::campaignSuffix(Id::Ukrainian)) == "uk" && !lang::isRussian(Id::Ukrainian));
+    CHECK(lang::displayName(Id::Ukrainian, 1251) == "\xD3\xEA\xF0\xE0\xBF\xED\xF1\xFC\xEA\xE0 (AI)");  // "Українська (AI)"
+    CHECK(lang::displayName(Id::Ukrainian, 1252) == "Ukrainian (AI)");
+    const std::string letters = "\xD1\x97\xD0\xB6\xD0\xB0\xD0\xBA \xD2\x91 \xD1\x94 \xD1\x96 \xD0\x87\xD0\x84\xD0\x86\xD2\x90";  // "їжак ґ є і ЇЄІҐ"
+    CHECK(lang::encodable(letters, 1251) && lang::toUtf8(lang::toCodepage(letters, 1251), 1251) == letters);
+#ifdef D2K_CAMPAIGNS_DIR
+    // The shipped text: every value converts to CP1251 as is, and it covers the keys of OpenD2K's Russian text.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(D2K_CAMPAIGNS_DIR).parent_path() / "assets" / "lang";
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const std::string uk = read(dir / "uk" / "text_uk.tsv"), ru = read(dir / "ru" / "text_ru.tsv");
+    if (uk.empty() || ru.empty()) {
+        std::puts("assets/lang not found, skipping the Ukrainian text checks");
+        return;
+    }
+    const lang::OwnText ut = lang::parseOwnText(uk), rt = lang::parseOwnText(ru);
+    // Every Russian key, in the Russian order; Ukrainian may add more (the briefings the Russian text lacks).
+    std::size_t ri = 0;
+    for (const auto& u : ut.entries) {
+        CHECK(!u.value.empty() && lang::encodable(u.value, 1251));
+        if (ri < rt.entries.size() && u.key == rt.entries[ri].key && u.occurrence == rt.entries[ri].occurrence) {
+            CHECK(u.value.find_first_not_of(' ') == rt.entries[ri].value.find_first_not_of(' '));  // leading spaces kept
+            ++ri;
+        }
+    }
+    CHECK(ri == rt.entries.size());
+    std::printf("Ukrainian text: %zu values (%zu beyond the Russian text)\n", ut.entries.size(), ut.entries.size() - ri);
+#endif
+}
+
 void testDirIterationNeverThrows() {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -1935,6 +1999,7 @@ int main() {
     testBuiltinMissionsSynthetic();
     testLocalizedIniSynthetic();
     testCampaignFolders();
+    testUkrainian();
     testLanguageSynthetic();
     testPs1SpeechSynthetic();
 
