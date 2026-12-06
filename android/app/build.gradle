@@ -75,6 +75,9 @@ android {
 def copyD2kAssets = tasks.register('copyD2kAssets', Sync) {
     from(rootProject.file('../assets/previews')) { into 'previews' }
     from(rootProject.file('../assets/option-clips')) { into 'option-clips' }
+    // lang/uk/ = the repository's assets/lang/uk (OpenD2K's own Ukrainian text; platform/language.cpp findOwnText copies
+    // it out of the APK).
+    from(rootProject.file('../assets/lang/uk')) { into 'lang/uk' }
     from(rootProject.file('../assets/terrain')) {
         into 'terrain'
         exclude '.gitignore'

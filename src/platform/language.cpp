@@ -91,6 +91,21 @@ std::string findOwnText(const std::string& code, const std::string& extraDir) {
     const std::string name = "text_" + code + ".tsv";
     // 1. A download that carries the text (the ru-ai voices: <ru-ai>/text_ru.tsv).
     if (!extraDir.empty() && file(fs::path(extraDir) / name)) return (fs::path(extraDir) / name).string();
+#if defined(__ANDROID__)
+    // Android: the text ships as the APK asset lang/<code>/<name> (android/app/build.gradle copyD2kAssets), which is
+    // not a file, so it is copied into <pref>/lang/<code>/ on each lookup (a small file; an updated app replaces it).
+    if (const std::string pref = prefPath(); !pref.empty()) {
+        std::size_t n = 0;
+        if (void* data = SDL_LoadFile(("lang/" + code + "/" + name).c_str(), &n)) {
+            const fs::path out = fs::path(pref) / "lang" / code / name;
+            fs::create_directories(out.parent_path(), ec);
+            const bool ok = SDL_SaveFile(out.string().c_str(), data, n);
+            SDL_free(data);
+            if (ok) return out.string();
+            SDL_Log("Own text: cannot write %s (%s)", out.string().c_str(), SDL_GetError());
+        }
+    }
+#endif
     // 2. The repository's assets/lang/<code> (development builds, the app's Resources/assets when bundled):
     //    next to the executable / up to 5 parents, then the working directory.
     const fs::path rel = fs::path("assets") / "lang" / code / name;
