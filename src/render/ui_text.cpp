@@ -195,7 +195,8 @@ const OptionHelp* optionHelp(const std::string& label) {
         map.clear();
         builtFor = lang;
         for (const HelpRow& h : kHelp) {
-            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : h.en;
+            // Ukrainian: in ui_text_uk.inc, keyed by the English text.
+            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : lang == 5 ? tr(h.en) : h.en;
             if (!text || !*text) text = h.en;
             const OptionHelp v{text, h.clip};
             // "Game speed (%d ticks/s)": matched without the bracket, in English and in the current language.

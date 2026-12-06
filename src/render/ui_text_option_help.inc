@@ -1,5 +1,6 @@
 // Hover descriptions of the option rows (render/ui_text.cpp optionHelp; shown by Ui over the label half of a row):
 // {label as passed to tr(), clip key (assets/option-clips/<key>.jpg/.txt; "" = none), English, French, German, Spanish, Russian}.
+// Ukrainian: ui_text_uk.inc, a row {English description, Ukrainian} per description.
 // One or two plain sentences: what the row does; "Not in the original game." for our own features, "Off = original
 // rules." for rules. A label with "%d" is matched without its bracket ("Game speed (60 ticks/s)").
 {"Language", "", "Picks the language of the text, the speech and the cutscenes in one step. The rows below let you mix them.",
