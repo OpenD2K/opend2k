@@ -455,7 +455,7 @@ Mat4 Renderer3D::fitLight(float mapW, float mapH, float& depthRange) const {
     Vec3 pts[16];
     int n = 0;
     const float W = float(cam_.viewW()), Hh = float(cam_.viewH());
-    const float sxs[4] = {0, W, 0, W}, sys[4] = {0, 0, Hh, Hh};
+    const float sxs[4] = {-cullMarginPx_, W + cullMarginPx_, -cullMarginPx_, W + cullMarginPx_}, sys[4] = {0, 0, Hh, Hh};
     for (int k = 0; k < 4; ++k) {
         Vec3 o, d;
         cam_.ray(sxs[k], sys[k], o, d);
@@ -497,9 +497,11 @@ void Renderer3D::setAtlas(render::TileAtlas& atlas) {
 }
 
 void Renderer3D::releaseTargets() {
-    if (sceneSdl_) SDL_DestroyTexture(sceneSdl_);
-    sceneSdl_ = nullptr;
-    for (SDL_GPUTexture** t : {&sceneTex_, &msaaTex_, &depthTex_}) {
+    for (SDL_Texture** t : {&sceneSdl_, &sceneSdl2_}) {
+        if (*t) SDL_DestroyTexture(*t);
+        *t = nullptr;
+    }
+    for (SDL_GPUTexture** t : {&sceneTex_, &sceneTex2_, &msaaTex_, &depthTex_}) {
         if (*t) SDL_ReleaseGPUTexture(dev_, *t);
         *t = nullptr;
     }
@@ -538,9 +540,21 @@ bool Renderer3D::ensureTargets(int w, int h) {
         releaseTargets();
         return false;
     }
-    // Hand the resolved picture to the SDL_Renderer (it does not take ownership).
+    sceneSdl_ = wrapScene(sceneTex_, w, h);
+    if (!sceneSdl_) {
+        SDL_Log("3D: scene texture failed: %s", SDL_GetError());
+        releaseTargets();
+        return false;
+    }
+    tw_ = w;
+    th_ = h;
+    return true;
+}
+
+// Hand a resolved picture to the SDL_Renderer (it does not take ownership).
+SDL_Texture* Renderer3D::wrapScene(SDL_GPUTexture* t, int w, int h) {
     SDL_PropertiesID p = SDL_CreateProperties();
-    SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, sceneTex_);
+    SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, t);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, hdrScene() ? SDL_PIXELFORMAT_RGBA64_FLOAT : SDL_PIXELFORMAT_ABGR8888);
     // The shaders write sRGB-coded values: SDL passes them through (no linear -> sRGB conversion
     // of a float texture) when the scene is drawn or sampled as usual (render/hdr.hpp).
@@ -548,18 +562,12 @@ bool Renderer3D::ensureTargets(int w, int h) {
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
-    sceneSdl_ = SDL_CreateTextureWithProperties(r_, p);
+    SDL_Texture* s = SDL_CreateTextureWithProperties(r_, p);
     SDL_DestroyProperties(p);
-    if (!sceneSdl_) {
-        SDL_Log("3D: scene texture failed: %s", SDL_GetError());
-        releaseTargets();
-        return false;
-    }
-    SDL_SetTextureBlendMode(sceneSdl_, SDL_BLENDMODE_NONE);
-    SDL_SetTextureScaleMode(sceneSdl_, SDL_SCALEMODE_NEAREST);
-    tw_ = w;
-    th_ = h;
-    return true;
+    if (!s) return nullptr;
+    SDL_SetTextureBlendMode(s, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(s, SDL_SCALEMODE_NEAREST);
+    return s;
 }
 
 // The session's atlas (upscaled tiles / art-pack tiles) -> one array layer per tile with a full
@@ -816,7 +824,7 @@ bool Renderer3D::pushBillboard(SDL_GPUTexture* t, const Vec3& base, float ox, fl
     if (!cam_.project(base, sx, sy)) return false;
     const float ppw = cam_.pixelsPerUnit(depth);
     const float ext = std::max({std::abs(ox), std::abs(ox + w), std::abs(oy), std::abs(oy + h)});
-    const float margin = ext * ppw + 8;
+    const float margin = ext * ppw + 8 + cullMarginPx_;
     if (sx < -margin || sy < -margin || sx > cam_.viewW() + margin || sy > cam_.viewH() + margin) return false;
     Inst in;
     in.tex = t;
@@ -915,7 +923,7 @@ void Renderer3D::decalTex(SDL_GPUTexture* t, float x0, float y0, float w, float 
     float sx = 0, sy = 0;
     if (!cam_.project(c, sx, sy)) return;
     const float ppw = cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(c)));
-    const float margin = (std::max(w, h) + 40) * ppw + 40;
+    const float margin = (std::max(w, h) + 40) * ppw + 40 + cullMarginPx_;
     if (sx < -margin || sy < -margin || sx > cam_.viewW() + margin || sy > cam_.viewH() + margin) return;
     Inst in;
     in.tex = t;
@@ -1270,11 +1278,8 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
                     // The sonic shot (flag 0x800): not its blue square but the lens it stands for, a
                     // 16 px disc magnifying the picture under it 1.5x (drawPostRefraction).
                     const Vec3 base{gx, terrain_.height(gx, gy) + float(game::fixToPixel(b.posZ)), gy};
-                    float sx = 0, sy = 0;
-                    if (!cam_.project(base, sx, sy)) continue;
-                    const float ppw = cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(base)));
                     const float half = float(sp->frame->width) * 0.5f;
-                    lenses_.push_back({sx + (half - float(sp->frame->x)) * ppw, sy + (half - float(sp->frame->y)) * ppw, half * ppw});
+                    lenses_.push_back({base, half - float(sp->frame->x), half - float(sp->frame->y), half});  // (drawPostRefraction)
                     continue;
                 }
                 if (b.flags & kShadow) decal(sp, false, gx - sp->frame->x, gy - sp->frame->y, kAlpha, -1, 0.5f, 0, 0, 0, 0);
@@ -1403,7 +1408,7 @@ void Renderer3D::addTrackMarks(const render::Effects& fx) {
             const float mx = 0.5f * (n.x + p->x), my = 0.5f * (n.y + p->y);
             float sx = 0, sy = 0;
             if (!cam_.project(Vec3{mx, terrain_.height(mx, my), my}, sx, sy)) continue;
-            const float m = margin * cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(Vec3{mx, 0, my}))) + 32;
+            const float m = margin * cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(Vec3{mx, 0, my}))) + 32 + cullMarginPx_;
             if (sx < -m || sy < -m || sx > cam_.viewW() + m || sy > cam_.viewH() + m) continue;
         }
         const TrackContact& tc = contactOf(n.type);
@@ -1585,7 +1590,7 @@ void Renderer3D::buildPointLights(const Options& o, int viewW, int viewH, SDL_GP
         float sx = 0, sy = 0;
         if (!cam_.project(p, sx, sy)) return 0.0f;
         const float rpx = std::max(1.0f, reach * cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(p))));
-        const float w = std::min(float(viewW), sx + rpx) - std::max(0.0f, sx - rpx);
+        const float w = std::min(float(viewW) + cullMarginPx_, sx + rpx) - std::max(-cullMarginPx_, sx - rpx);
         const float h = std::min(float(viewH), sy + rpx) - std::max(0.0f, sy - rpx);
         return w > 0 && h > 0 ? std::max(1.0f, w * h) : 0.0f;
     };
@@ -1826,7 +1831,7 @@ void Renderer3D::addHeadlightBeams(const render::SceneLights& l, float strength,
         float sx = 0, sy = 0;
         const Vec3 mid{mx, terrain_.height(mx, my) + lp.z, my};
         if (!cam_.project(mid, sx, sy)) continue;
-        const float m = lp.reach * 0.6f * cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(mid))) + 8;
+        const float m = lp.reach * 0.6f * cam_.pixelsPerUnit(std::max(1.0f, cam_.depthOf(mid))) + 8 + cullMarginPx_;
         if (sx < -m || sy < -m || sx > vw + m || sy > vh + m) continue;
         cand.push_back({&lp, (mx - pose.cx) * (mx - pose.cx) + (my - pose.cy) * (my - pose.cy)});
     }
@@ -2374,10 +2379,83 @@ namespace {
 int gFeatAB = -1;  // 0 none, 1 photo terrain, 2 ambient occlusion, 3 sand drift, 4 the sandstorm shroud's pass, 5 its puffs
 int gFeatFrame = 0;
 bool gFeatOff = false;
+// D2K_CLUTTER_AB=1 (measurement with D2K_GPU_TIMING=1): the clutter on and off in alternate 30-frame blocks of one run,
+// the GPU time logged per state - the cost without the drift between runs.
+const bool gClutterAB = [] {
+    const char* e = std::getenv("D2K_CLUTTER_AB");
+    return e && e[0] == '1';
+}();
+int gClutterABFrame = 0;
 }  // namespace
 
 void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW, int viewH, float dt, const Options& o) {
+    // D2K_STEREO_VIEWS="separation,convergence,prefix" (checks only; Camera3D::stereoEye, world scale 1): every frame is prepared for a stereo pair and, before
+    // the usual (centre) view on screen, drawn three more times into offscreen targets saved as <prefix>L.bmp, R.bmp
+    // and C.bmp - the left eye (slot 0), the right eye (slot 1), the centre camera (slot 0 again: waits for the
+    // renderer) - two independent pictures of one frame; separation 0: all three equal, bit for bit.
+    static const struct StereoCheck {
+        bool on = false;
+        float sep = 0, conv = 1;
+        std::string prefix;
+        StereoCheck() {
+            const char* e = std::getenv("D2K_STEREO_VIEWS");
+            if (!e || !*e) return;
+            char pre[512] = {};
+            on = std::sscanf(e, "%f,%f,%511s", &sep, &conv, pre) == 3;
+            prefix = pre;
+        }
+    } check;
+    if (!check.on) {
+        if (prepareFrame(w, want, viewW, viewH, dt, o)) drawView(w, o);
+        return;
+    }
+    Options so = o;
+    so.stereoSeparation = check.sep;
+    so.stereoWorldScale = 1;
+    so.stereoConvergence = check.conv;
+    if (!prepareFrame(w, want, viewW, viewH, dt, so)) return;
+    const Camera3D eyeL = cam_.stereoEye(-1, check.sep, 1, check.conv), eyeR = cam_.stereoEye(1, check.sep, 1, check.conv);
+    static SDL_Texture* targets[3] = {};
+    static int targetW = 0, targetH = 0;
+    if (targetW != viewW || targetH != viewH) {
+        for (SDL_Texture*& t : targets) {
+            if (t) SDL_DestroyTexture(t);
+            t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, viewW, viewH);
+        }
+        targetW = viewW;
+        targetH = viewH;
+    }
+    SDL_Texture* const screen = SDL_GetRenderTarget(r_);
+    const Camera3D* const cams[3] = {&eyeL, &eyeR, nullptr};
+    const int slots[3] = {0, 1, 0};
+    for (int i = 0; i < 3; ++i) {
+        if (!targets[i]) continue;
+        SDL_SetRenderTarget(r_, targets[i]);
+        SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+        SDL_RenderClear(r_);
+        drawView(w, so, cams[i], slots[i]);
+    }
+    static const char* const kNames[3] = {"L.bmp", "R.bmp", "C.bmp"};
+    for (int i = 0; i < 3; ++i) {
+        if (!targets[i]) continue;
+        SDL_SetRenderTarget(r_, targets[i]);
+        if (SDL_Surface* sfc = SDL_RenderReadPixels(r_, nullptr)) {
+            SDL_SaveBMP(sfc, (check.prefix + kNames[i]).c_str());
+            SDL_DestroySurface(sfc);
+        }
+    }
+    SDL_SetRenderTarget(r_, screen);
+    drawView(w, so);  // (the centre view on screen: slot 0 once more)
+}
+
+bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int viewW, int viewH, float dt, const Options& o) {
     const Uint64 t0 = SDL_GetTicksNS();
+    if (frame_.cmd) {  // (a prepared frame never drawn: its uploads are dropped)
+        SDL_CancelGPUCommandBuffer(frame_.cmd);
+        frame_.cmd = nullptr;
+    }
+    frame_.prepared = false;
+    frame_.slotsDrawn = 0;
     drawCalls_ = 0;
     frameDt_ = dt;
     // 3D resolution (docs/3d-mode.md "Performance"): the pass at a fraction of the view (whole
@@ -2387,7 +2465,7 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     const float rs = std::clamp(o.renderScale, 0.25f, rsMax);
     auto px = [](int v, float s) { return s >= 0.999f ? v : std::max(1, int(std::lround(float(v) * s))); };
     const int rw = std::min(px(viewW, rs), px(viewW, rsMax)), rh = std::min(px(viewH, rs), px(viewH, rsMax));
-    if (!ensureTargets(px(viewW, rsMax), px(viewH, rsMax))) return;
+    if (!ensureTargets(px(viewW, rsMax), px(viewH, rsMax))) return false;
     if (models_) models_->setEffects(o.effects);
     rw_ = rw;
     rh_ = rh;
@@ -2582,6 +2660,16 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     static const char* camGround = std::getenv("D2K_CAMERA_GROUND");
     cam_.update(pose, camGround ? float(std::atof(camGround)) : gsum / 25.0f, dt, snap);
     yawSteps_ = int(std::lround(cam_.pose().yaw / (2 * kPi) * 32)) & 31;
+    // Stereo: an eye sees a point at view depth d shifted by p * viewW / 2 * |1 - C / d| view px from the centre camera's
+    // picture (Camera3D::eyeCamera; p = the parallax at infinity, Camera3D::farParallax); for everything at least half
+    // the camera distance away (the ground and what stands on it, at any tilt) that is at most
+    // p * max(1, 2 * convergenceK - 1) in NDC x. The culls to the centre camera below keep that margin, so neither eye
+    // loses anything at its edges.
+    {
+        const float p = cam_.farParallax(o.stereoSeparation, o.stereoWorldScale, o.stereoConvergence);
+        cullMarginNdc_ = p > 0 ? p * std::max(1.0f, 2.0f * o.stereoConvergence - 1.0f) : 0.0f;
+    }
+    cullMarginPx_ = cullMarginNdc_ * float(viewW) * 0.5f;
 
     // The time of day turns the sun (render/lighting.hpp) and tints the sky, the haze and the
     // billboards; everything lit reads the colours from the point light block's head.
@@ -2768,27 +2856,25 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
 
     if (atlasDirty_) buildTileArray();  // its own command buffers, submitted before this frame's
     SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "3D frame");
-    if (!cmd) return;
+    if (!cmd) return false;
     // The sun's view (the shadow pass below) is known now: the rocks are culled to it and to the camera.
     const bool shadowPass = o.shadowMap && terrainVB_ && terrainIB_;
     float lightRange = 1;
     const Mat4 lightFit = shadowPass ? fitLight(float(w.width() * 32), float(w.height() * 32), lightRange) : Mat4{};
+    // (stereo: the culls' view widened by the eyes' margin - its x row scaled, a symmetric frustum through the centre eye)
+    Mat4 cullVP = cam_.viewProj();
+    if (cullMarginNdc_ > 0)
+        for (int c = 0; c < 4; ++c) cullVP.at(0, c) /= 1.0f + cullMarginNdc_;
     if (designed) {
-        designed_->cullRocks(cam_.viewProj(), shadowPass ? &lightFit : nullptr);
+        designed_->cullRocks(cullVP, shadowPass ? &lightFit : nullptr);
         designed_->prepare(cmd);
     }
-    // D2K_CLUTTER_AB=1 (measurement with D2K_GPU_TIMING=1): the clutter on and off in alternate 30-frame blocks of
-    // one run, the GPU time logged per state - the cost without the drift between runs.
-    static const bool clutterAB = [] {
-        const char* e = std::getenv("D2K_CLUTTER_AB");
-        return e && e[0] == '1';
-    }();
-    static int abFrame = 0;
-    const bool abOff = clutterAB && ((abFrame++ / 30) & 1);
+    // (D2K_CLUTTER_AB: see gClutterAB)
+    const bool abOff = gClutterAB && ((gClutterABFrame++ / 30) & 1);
     if (abOff) clutterOn_ = false;
     if (clutterOn_) {
         render::FrameProbe::Scope ps("3dClutterCull");
-        clutter_->cull(w, terrain_, cam_.viewProj(), shadowPass ? &lightFit : nullptr, cam_.pixelsPerUnit(cam_.distance()));
+        clutter_->cull(w, terrain_, cullVP, shadowPass ? &lightFit : nullptr, cam_.pixelsPerUnit(cam_.distance()));
         clutter_->prepare(cmd);
     }
 
@@ -2968,24 +3054,6 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     SDL_EndGPUCopyPass(cp);
     for (auto* tb : temps) SDL_ReleaseGPUTransferBuffer(dev_, tb);
 
-    // Render pass.
-    SDL_GPUColorTargetInfo cti{};
-    cti.texture = msaaTex_ ? msaaTex_ : sceneTex_;
-    cti.clear_color = SDL_FColor{0, 0, 0, 1};  // beyond the map: black, like the 2D border
-    cti.load_op = SDL_GPU_LOADOP_CLEAR;
-    cti.store_op = msaaTex_ ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
-    cti.resolve_texture = msaaTex_ ? sceneTex_ : nullptr;
-    SDL_GPUDepthStencilTargetInfo dti{};
-    dti.texture = depthTex_;
-    dti.clear_depth = 1;
-    dti.load_op = SDL_GPU_LOADOP_CLEAR;
-    dti.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    dti.clear_stencil = 0;
-    dti.stencil_load_op = depthFormat_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT ||
-                                  depthFormat_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT
-                              ? SDL_GPU_LOADOP_CLEAR
-                              : SDL_GPU_LOADOP_DONT_CARE;
-    dti.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     const Mat4& vp = cam_.viewProj();
     // (Reimagined: the haze starts nearer - aerial perspective over the far ground.)
     float fogStart = cam_.distance() * (terrain_.reimagined() ? 1.35f : 1.8f), fogEnd = cam_.distance() * 6.0f;
@@ -3026,7 +3094,8 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     }
     const float mapW = float(w.width() * 32), mapH = float(w.height() * 32);
     // Real 3D models (render3d/models.*): uploads now, meshes right after the terrain.
-    ModelFrame mf;
+    ModelFrame& mf = frame_.mf;  // (kept for drawView)
+    mf = ModelFrame{};
     const bool drawModels = models_ && models_->active();
     {  // (the wildlife's meshes are drawn with the same frame: filled with or without models)
         mf.world = &w;
@@ -3074,7 +3143,6 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     const bool surroundDraw = surroundOn_ && surroundVB_ && surroundIB_ && surroundTex_;
     const std::pair<std::uint32_t, std::uint32_t> surroundRange =
         surround_.drawRange(cam_.pixelsPerUnit(cam_.distance()) < 1.5f);
-    const Vec3 sunDir = sun_;
     float shadowU[4] = {0, 1.0f / float(kShadowSize), kShadowKeep, 0};
     Mat4 lightVP;
     shadowMs_ = 0;
@@ -3124,8 +3192,8 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     mf.shadowMap = shadowTex_;
     mf.shadowSampler = shadowSampler_;
     std::memcpy(mf.shadow, shadowU, sizeof shadowU);
-    const bool shadowOn = shadowU[0] > 0.5f;
-    CinematicFx::Frame cf;
+    CinematicFx::Frame& cf = frame_.cf;  // (kept for drawView)
+    cf = CinematicFx::Frame{};
     if (cine_ && cinematic) {
         cf.viewProj = vp;
         cf.eye = E;
@@ -3179,6 +3247,219 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     buildPointLights(o, viewW, viewH, cmd, dt, snap);
     mf.lights = &lightsU_;
     mf.lightGrid = lightBuf_.buffer();
+    // Sandstorm shroud (docs/3d-mode.md "Sandstorm shroud"; render3d/shroud_haze3d.*): its clock, whether the view needs
+    // the pass, and the frame's look - the lightning, the gusts and the clear discs on the ground the (centre) view
+    // shows - and the sand smoke's time-eased mask: once per frame (drawView draws it).
+    bool hazeWanted = o.sandstormShroud && o.showShroud && shroudTex != clearMask_ && terrainDepthPipe_ && terrainVB_ &&
+                      terrainIB_ && !std::getenv("D2K_SANDSTORM_OFF") && !(gFeatOff && gFeatAB == 4);
+    // The ground the view shows: where the screen's corner rays meet the storm's flat plane (far ones cut short: then
+    // false) - for the storm's lightning and gusts, and for leaving the pass out.
+    const auto stormQuad = [this](float quad[4][2]) {
+        const Vec3 eye = cam_.eye(), fwd = cam_.forward(), right = cam_.right(), up = cam_.up();
+        const float tanY = float(cam_.viewH()) * 0.5f / cam_.pixelsPerUnit(1.0f);
+        const float tanX = tanY * float(cam_.viewW()) / float(std::max(1, cam_.viewH()));
+        const float planeY = cam_.groundY(), reach = std::min(cam_.farDepth(), cam_.distance() * 3.0f);
+        static const float kNdc[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+        bool whole = true;
+        for (int k = 0; k < 4; ++k) {
+            // (stereo: widened by the eyes' parallax margin - the ground either eye's frustum shows)
+            const Vec3 r = fwd + right * (kNdc[k][0] * (1.0f + cullMarginNdc_) * tanX) + up * (kNdc[k][1] * tanY);
+            const float hit = r.y < -1e-4f ? (planeY - eye.y) / r.y : reach * 2.0f;
+            whole = whole && hit <= reach;
+            const float t = std::min(hit, reach);
+            quad[k][0] = eye.x + r.x * t;
+            quad[k][1] = eye.z + r.z * t;
+        }
+        return whole;
+    };
+    if (hazeWanted) {
+        if (hazeClock_ < 0) hazeClock_ = render::hazeClockStart();
+        // (D2K_STORM_FREEZE=1, checks only: the storm's clock stands still - with no wind, everything of the storm must move
+        // exactly like the ground when the camera moves)
+        static const bool freeze = [] {
+            const char* e = std::getenv("D2K_STORM_FREEZE");
+            return e && e[0] == '1';
+        }();
+        if (!freeze) hazeClock_ = std::fmod(hazeClock_ + double(dt), 3600.0);
+        // (the pass's pipeline and noise textures are made now - not when the storm first comes into view)
+        if (!haze_) haze_ = std::make_unique<ShroudHaze3D>(dev_);
+        haze_->ready(colorFormat_);
+        // No shroud anywhere near the view - all of it inside the map, the mask clear for eight cells round it (the
+        // storm's veils and gusts reach about five from the mask's own band): nothing of the storm would be drawn, so
+        // the pass is left out (with nothing to draw it still costs about 0.6 ms at 2560x1600: docs/3d-mode.md
+        // "Sandstorm shroud"). D2K_SANDSTORM_ALWAYS=1 (A/B): never left out.
+        static const bool always = [] {
+            const char* e = std::getenv("D2K_SANDSTORM_ALWAYS");
+            return e && e[0] == '1';
+        }();
+        float quad[4][2];
+        if (!always && shroud_ && stormQuad(quad)) {
+            float x0 = quad[0][0], x1 = x0, y0 = quad[0][1], y1 = y0;
+            for (int k = 1; k < 4; ++k) {
+                x0 = std::min(x0, quad[k][0]), x1 = std::max(x1, quad[k][0]);
+                y0 = std::min(y0, quad[k][1]), y1 = std::max(y1, quad[k][1]);
+            }
+            const float m = 8 * 32;
+            if (x0 >= 0 && y0 >= 0 && x1 <= float(w.width() * 32) && y1 <= float(w.height() * 32) &&
+                !shroud_->anyDark(x0 - m, y0 - m, x1 + m, y1 + m))
+                hazeWanted = false;
+        }
+    }
+    bool hazeReady = false;
+    render::HazeLook& look = frame_.look;
+    look = render::HazeLook{};
+    frame_.easedMask = nullptr;
+    if (hazeWanted) {
+        if (!haze_) haze_ = std::make_unique<ShroudHaze3D>(dev_);
+        hazeReady = haze_->ready(colorFormat_);  // (false: no pass - the black shroud)
+    }
+    if (hazeReady) {
+        const float baseSun[3] = {baseSun_.x, baseSun_.y, baseSun_.z};
+        look = render::hazeLook(o.light, hazeClock_, mapW, mapH, baseSun);
+        // (the night's grade deepens the blue of the lightning's light: a little less of it, so the flash stays the
+        // pale silver-blue it is in 2D)
+        look.flashCol[2] *= 1.0f - 0.13f * look.sun[2];
+        // The storm's lightning (render/storm_lightning.hpp) and the small gusts at its end (render/storm_gusts.hpp),
+        // on the ground the view shows.
+        float quad[4][2];
+        stormQuad(quad);
+        if (o.stormLightning) {
+            lightning_.update(hazeClock_, quad, w.width(), w.height(), [&w](int x, int y) { return w.shrouded(x, y); });
+            lightning_.apply(look);
+        }
+        gusts_.update(hazeClock_, quad, look.wind[0], look.wind[1], w.width(), w.height(), [&w](int x, int y) { return w.shrouded(x, y); });
+        gusts_.apply(look);
+        render::stormClearDiscs(w, t_, o.playerSide, quad, lightsU_.edge[0] > 0.5f, look);  // (own units stay readable at the edge)
+        // (smoke4: the sand smoke's mask eased over time - the base and the puffs dissolve a reveal over 2 .. 3 s, raggedly)
+        if (terrain_.reimagined() && !stormFlatEnv() && !stormRaymarchEnv()) {
+            ShroudHaze3D::View ev;
+            ev.maskW = shroudMaskW;
+            ev.maskH = shroudMaskH;
+            ev.dt = dt;
+            ev.maskSnap = shroud_ && shroud_->snapped();
+            frame_.easedMask = haze_->easeMask(cmd, shroudTex, colorFormat_, ev);
+        }
+    }
+
+    // The frame for drawView (one view for now).
+    frame_.t0 = t0;
+    frame_.viewW = viewW;
+    frame_.viewH = viewH;
+    frame_.cmd = cmd;
+    frame_.designed = designed;
+    frame_.aerial = aerial;
+    frame_.cinematic = cinematic;
+    frame_.clutterAbOff = abOff;
+    frame_.shroudTex = shroudTex;
+    frame_.shroudMaskW = shroudMaskW;
+    frame_.shroudMaskH = shroudMaskH;
+    frame_.quads = quads;
+    frame_.fogStart = fogStart;
+    frame_.fogEnd = fogEnd;
+    frame_.drawModels = drawModels;
+    frame_.drawWild = drawWild;
+    frame_.terrainRange = terrainRange;
+    frame_.surroundRange = surroundRange;
+    frame_.surroundDraw = surroundDraw;
+    frame_.lightVP = lightVP;
+    std::memcpy(frame_.shadowU, shadowU, sizeof shadowU);
+    frame_.hazeReady = hazeReady;
+    frame_.prepared = true;
+    return true;
+}
+
+void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D* view, int slot) {
+    if (!frame_.prepared) return;
+    slot = slot == 1 ? 1 : 0;
+    // Slot 1: its own scene target (made at the targets' size on first use).
+    if (slot == 1 && !sceneSdl2_) {
+        SDL_GPUTextureCreateInfo ci{};
+        ci.type = SDL_GPU_TEXTURETYPE_2D;
+        ci.width = Uint32(tw_);
+        ci.height = Uint32(th_);
+        ci.layer_count_or_depth = 1;
+        ci.num_levels = 1;
+        ci.format = colorFormat_;
+        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        sceneTex2_ = SDL_CreateGPUTexture(dev_, &ci);
+        sceneSdl2_ = sceneTex2_ ? wrapScene(sceneTex2_, tw_, th_) : nullptr;
+        if (!sceneSdl2_) {
+            SDL_Log("3D: second view's scene texture failed: %s", SDL_GetError());
+            if (sceneTex2_) SDL_ReleaseGPUTexture(dev_, sceneTex2_);
+            sceneTex2_ = nullptr;
+            slot = 0;
+        }
+    }
+    // The renderer reads a slot's picture only when it submits: a slot drawn again in this frame waits for it first.
+    if (frame_.slotsDrawn & (1u << slot)) submitRendererWork(r_);
+    frame_.slotsDrawn |= 1u << slot;
+    // The first view records into prepareFrame's command buffer (its uploads, shadow map, eased mask), later ones into
+    // their own (submitted after it: the GPU runs them in order, the shared depth / occlusion / half-size targets too).
+    SDL_GPUCommandBuffer* cmd = frame_.cmd ? frame_.cmd : gpuAcquire(dev_, "3D view");
+    frame_.cmd = nullptr;  // (submitted below)
+    if (!cmd) return;
+    // The view's scene target as sceneTex_ / sceneSdl_ for the passes and the post below.
+    struct SlotSwap {
+        Renderer3D& r;
+        bool on;
+        SlotSwap(Renderer3D& rr, bool o2) : r(rr), on(o2) {
+            if (!on) return;
+            SDL_ScaleMode m = SDL_SCALEMODE_NEAREST;
+            SDL_GetTextureScaleMode(r.sceneSdl_, &m);
+            SDL_SetTextureScaleMode(r.sceneSdl2_, m);
+            std::swap(r.sceneTex_, r.sceneTex2_);
+            std::swap(r.sceneSdl_, r.sceneSdl2_);
+        }
+        ~SlotSwap() {
+            if (!on) return;
+            std::swap(r.sceneTex_, r.sceneTex2_);
+            std::swap(r.sceneSdl_, r.sceneSdl2_);
+        }
+    } slotSwap(*this, slot == 1);
+    ViewScope viewScope(*this, view ? *view : cam_);
+    const Camera3D& rc = *rcam_;
+    ssaoOn_ = false;
+    const Uint64 t0 = frame_.t0;
+    const int viewW = frame_.viewW, viewH = frame_.viewH, rw = rw_, rh = rh_;
+    const bool designed = frame_.designed, aerial = frame_.aerial, cinematic = frame_.cinematic;
+    SDL_GPUTexture* const shroudTex = frame_.shroudTex;
+    const std::uint32_t quads = frame_.quads;
+    const float fogStart = frame_.fogStart, fogEnd = frame_.fogEnd;
+    const float mapW = float(w.width() * 32), mapH = float(w.height() * 32);
+    ModelFrame mf = frame_.mf;
+    mf.camera = &rc;
+    mf.viewProj = rc.viewProj();
+    mf.eye = rc.eye();
+    const bool drawModels = frame_.drawModels, drawWild = frame_.drawWild;
+    const auto terrainRange = frame_.terrainRange, surroundRange = frame_.surroundRange;
+    const bool surroundDraw = frame_.surroundDraw;
+    const Mat4& lightVP = frame_.lightVP;
+    const float (&shadowU)[4] = frame_.shadowU;
+    const bool shadowOn = shadowU[0] > 0.5f;
+    const Vec3 sunDir = sun_;
+    CinematicFx::Frame cf = frame_.cf;
+    cf.viewProj = rc.viewProj();
+    cf.eye = rc.eye();
+    const Mat4& vp = rc.viewProj();
+    const Vec3 E = rc.eye();
+    // Render pass (the scene).
+    SDL_GPUColorTargetInfo cti{};
+    cti.texture = msaaTex_ ? msaaTex_ : sceneTex_;
+    cti.clear_color = SDL_FColor{0, 0, 0, 1};  // beyond the map: black, like the 2D border
+    cti.load_op = SDL_GPU_LOADOP_CLEAR;
+    cti.store_op = msaaTex_ ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
+    cti.resolve_texture = msaaTex_ ? sceneTex_ : nullptr;
+    SDL_GPUDepthStencilTargetInfo dti{};
+    dti.texture = depthTex_;
+    dti.clear_depth = 1;
+    dti.load_op = SDL_GPU_LOADOP_CLEAR;
+    dti.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    dti.clear_stencil = 0;
+    dti.stencil_load_op = depthFormat_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT ||
+                                  depthFormat_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT
+                              ? SDL_GPU_LOADOP_CLEAR
+                              : SDL_GPU_LOADOP_DONT_CARE;
+    dti.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     // A half-size depth of the scene from the camera (terrain, rocks, models, animals through their depth-only
     // pipelines) into `target`: the ambient occlusion's pre-pass, also the Sandstorm shroud's (render3d/shroud_haze3d.*).
     auto viewDepthPass = [&](SDL_GPUTexture* target, float scale = 0.5f) {
@@ -3234,10 +3515,11 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         if (ssao_->ensure(tw_, th_, shadowFmt_)) {
             if (viewDepthPass(ssao_->depth())) {
                 Ssao::Params sp;
-                sp.tanY = float(cam_.viewH()) * 0.5f / cam_.pixelsPerUnit(1.0f);
-                sp.tanX = sp.tanY * float(cam_.viewW()) / float(std::max(1, cam_.viewH()));
-                sp.zNear = cam_.distance() * 0.05f;  // (Camera3D::rebuild's planes)
-                sp.zFar = cam_.farDepth();
+                sp.tanY = float(rc.viewH()) * 0.5f / rc.pixelsPerUnit(1.0f);
+                sp.tanX = sp.tanY * float(rc.viewW()) / float(std::max(1, rc.viewH()));
+                sp.ndcShiftX = rc.ndcShiftX();
+                sp.zNear = rc.distance() * 0.05f;  // (Camera3D::rebuild's planes)
+                sp.zFar = rc.farDepth();
                 sp.viewW = float(rw) * 0.5f;
                 sp.viewH = float(rh) * 0.5f;
                 // D2K_SSAO="radius,strength,bias,share,reach,sun,crease radius,crease strength,crease reach" (tuning;
@@ -3270,69 +3552,12 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
             }
         }
     }
-    // Sandstorm shroud (docs/3d-mode.md "Sandstorm shroud"; render3d/shroud_haze3d.*): the haze pass after the scene
-    // needs the surface depth - the ambient occlusion's when it ran, else the same pre-pass into its own target.
+    // Sandstorm shroud: the haze pass after the scene needs the surface depth - the ambient occlusion's when it ran, else
+    // the same pre-pass into its own target.
     SDL_GPUTexture* hazeDepth = nullptr;
     SDL_GPUTexture* hazeDepthFull = nullptr;  // (the sand smoke: a full-size depth for crisp silhouettes)
-    bool hazeWanted = o.sandstormShroud && o.showShroud && shroudTex != clearMask_ && terrainDepthPipe_ && terrainVB_ &&
-                      terrainIB_ && !std::getenv("D2K_SANDSTORM_OFF") && !(gFeatOff && gFeatAB == 4);
-    // The ground the view shows: where the screen's corner rays meet the storm's flat plane (far ones cut short: then
-    // false) - for the storm's lightning and gusts, and for leaving the pass out.
-    const auto stormQuad = [this](float quad[4][2]) {
-        const Vec3 eye = cam_.eye(), fwd = cam_.forward(), right = cam_.right(), up = cam_.up();
-        const float tanY = float(cam_.viewH()) * 0.5f / cam_.pixelsPerUnit(1.0f);
-        const float tanX = tanY * float(cam_.viewW()) / float(std::max(1, cam_.viewH()));
-        const float planeY = cam_.groundY(), reach = std::min(cam_.farDepth(), cam_.distance() * 3.0f);
-        static const float kNdc[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
-        bool whole = true;
-        for (int k = 0; k < 4; ++k) {
-            const Vec3 r = fwd + right * (kNdc[k][0] * tanX) + up * (kNdc[k][1] * tanY);
-            const float hit = r.y < -1e-4f ? (planeY - eye.y) / r.y : reach * 2.0f;
-            whole = whole && hit <= reach;
-            const float t = std::min(hit, reach);
-            quad[k][0] = eye.x + r.x * t;
-            quad[k][1] = eye.z + r.z * t;
-        }
-        return whole;
-    };
-    if (hazeWanted) {
-        if (hazeClock_ < 0) hazeClock_ = render::hazeClockStart();
-        // (D2K_STORM_FREEZE=1, checks only: the storm's clock stands still - with no wind, everything of the storm must move
-        // exactly like the ground when the camera moves)
-        static const bool freeze = [] {
-            const char* e = std::getenv("D2K_STORM_FREEZE");
-            return e && e[0] == '1';
-        }();
-        if (!freeze) hazeClock_ = std::fmod(hazeClock_ + double(dt), 3600.0);
-        // (the pass's pipeline and noise textures are made now - not when the storm first comes into view)
-        if (!haze_) haze_ = std::make_unique<ShroudHaze3D>(dev_);
-        haze_->ready(colorFormat_);
-        // No shroud anywhere near the view - all of it inside the map, the mask clear for eight cells round it (the
-        // storm's veils and gusts reach about five from the mask's own band): nothing of the storm would be drawn, so
-        // the pass is left out (with nothing to draw it still costs about 0.6 ms at 2560x1600: docs/3d-mode.md
-        // "Sandstorm shroud"). D2K_SANDSTORM_ALWAYS=1 (A/B): never left out.
-        static const bool always = [] {
-            const char* e = std::getenv("D2K_SANDSTORM_ALWAYS");
-            return e && e[0] == '1';
-        }();
-        float quad[4][2];
-        if (!always && shroud_ && stormQuad(quad)) {
-            float x0 = quad[0][0], x1 = x0, y0 = quad[0][1], y1 = y0;
-            for (int k = 1; k < 4; ++k) {
-                x0 = std::min(x0, quad[k][0]), x1 = std::max(x1, quad[k][0]);
-                y0 = std::min(y0, quad[k][1]), y1 = std::max(y1, quad[k][1]);
-            }
-            const float m = 8 * 32;
-            if (x0 >= 0 && y0 >= 0 && x1 <= float(w.width() * 32) && y1 <= float(w.height() * 32) &&
-                !shroud_->anyDark(x0 - m, y0 - m, x1 + m, y1 + m))
-                hazeWanted = false;
-        }
-    }
-    if (hazeWanted) {
-        if (!haze_) haze_ = std::make_unique<ShroudHaze3D>(dev_);
-        if (!haze_->ready(colorFormat_)) {
-            // (no pass: the black shroud)
-        } else if (ssaoOn_) {
+    if (frame_.hazeReady) {
+        if (ssaoOn_) {
             hazeDepth = ssao_->depth();
         } else if (SDL_GPUTexture* hd = haze_->ensureDepth(tw_, th_, shadowFmt_); hd && viewDepthPass(hd)) {
             hazeDepth = hd;
@@ -3518,14 +3743,16 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     if (pass && hazeDepth) {
         render::FrameProbe::Scope ps("3dSandstorm");
         ShroudHaze3D::View hv;
-        hv.eye = cam_.eye();
-        hv.fwd = cam_.forward();
-        hv.right = cam_.right();
-        hv.up = cam_.up();
-        hv.tanY = float(cam_.viewH()) * 0.5f / cam_.pixelsPerUnit(1.0f);
-        hv.tanX = hv.tanY * float(cam_.viewW()) / float(std::max(1, cam_.viewH()));
-        hv.zNear = cam_.distance() * 0.05f;  // (Camera3D::rebuild's planes)
-        hv.zFar = cam_.farDepth();
+        hv.eye = rc.eye();
+        hv.fwd = rc.forward();
+        hv.right = rc.right();
+        hv.up = rc.up();
+        hv.tanY = float(rc.viewH()) * 0.5f / rc.pixelsPerUnit(1.0f);
+        hv.tanX = hv.tanY * float(rc.viewW()) / float(std::max(1, rc.viewH()));
+        hv.ndcShiftX = rc.ndcShiftX();  // (a stereo eye's off-axis frustum: its rays and projections)
+        hv.slot = slot;                 // (the volume's temporal history: each eye its own)
+        hv.zNear = rc.distance() * 0.05f;  // (Camera3D::rebuild's planes)
+        hv.zFar = rc.farDepth();
         hv.viewW = float(rw);
         hv.viewH = float(rh);
         float dw = 0, dh = 0;
@@ -3541,27 +3768,12 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         hv.depthScale = 0.5f;
         // The haze plane at the camera's own ground height: the pattern depends only on the camera's pose, never on the
         // terrain under the shroud (a fixed height let the camera's terrain-following height change its scale).
-        hv.planeY = cam_.groundY();
+        hv.planeY = rc.groundY();
         const bool surround = lightsU_.edge[0] > 0.5f;
         hv.voidDark = 1.0f;  // (the void beyond the drawn land is black today: the haze goes on there - no tabletop in a void)
         hv.edgeFade = !surround;
         for (int k = 0; k < 4; ++k) hv.edge[k] = lightsU_.edge[k];
-        const float baseSun[3] = {baseSun_.x, baseSun_.y, baseSun_.z};
-        render::HazeLook look = render::hazeLook(o.light, hazeClock_, mapW, mapH, baseSun);
-        // (the night's grade deepens the blue of the lightning's light: a little less of it, so the flash stays the
-        // pale silver-blue it is in 2D)
-        look.flashCol[2] *= 1.0f - 0.13f * look.sun[2];
-        // The storm's lightning (render/storm_lightning.hpp) and the small gusts at its end (render/storm_gusts.hpp),
-        // on the ground the view shows.
-        float quad[4][2];
-        stormQuad(quad);
-        if (o.stormLightning) {
-            lightning_.update(hazeClock_, quad, w.width(), w.height(), [&w](int x, int y) { return w.shrouded(x, y); });
-            lightning_.apply(look);
-        }
-        gusts_.update(hazeClock_, quad, look.wind[0], look.wind[1], w.width(), w.height(), [&w](int x, int y) { return w.shrouded(x, y); });
-        gusts_.apply(look);
-        render::stormClearDiscs(w, t_, o.playerSide, quad, lightsU_.edge[0] > 0.5f, look);  // (own units stay readable at the edge)
+        const render::HazeLook& look = frame_.look;  // (the frame's: lightning, gusts, clear discs - prepareFrame)
         // 3D Reimagined: the storm as sand smoke - v5's flat storm as the opaque base, world-anchored soft puffs over it
         // (docs/3d-mode.md "Sand smoke"). D2K_STORM_RAYMARCH=1: the raymarched volume instead (docs/3d-mode.md
         // "Volumetric sandstorm"; comparison only); 3D Classic and D2K_STORM_FLAT=1: v5's storm draped over the ground.
@@ -3574,8 +3786,8 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
             hv.sunDir = baseSun_;
             hv.groundAt = [this](float x, float z) { return terrain_.height(x, z); };
             hv.groundGen = hazeGroundGen_;
-            hv.eyeAboveGround = cam_.eyeAboveGround();
-            hv.camDist = cam_.distance();
+            hv.eyeAboveGround = rc.eyeAboveGround();
+            hv.camDist = rc.distance();
             if (!raymarch) {
                 // The sand smoke lives in the world: under full shroud its floor (the base's plane, the puffs' ground) is
                 // the sand's own level, not the camera's eased ground height - so nothing of it rises or sinks with the
@@ -3606,12 +3818,12 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
                 // (each pixel's surface from the full-size depth when there is one: per-pixel silhouettes)
                 hv.fullTexW = float(tw_);
                 hv.fullTexH = float(th_);
-                hv.maskW = shroudMaskW;
-                hv.maskH = shroudMaskH;
-                hv.dt = dt;
+                hv.maskW = frame_.shroudMaskW;
+                hv.maskH = frame_.shroudMaskH;
+                hv.dt = frameDt_;
                 hv.maskSnap = shroud_ && shroud_->snapped();
-                // (smoke4: the mask eased over time - the base and the puffs dissolve a reveal over 2 .. 3 s, raggedly)
-                SDL_GPUTexture* eased = haze_->easeMask(cmd, shroudTex, colorFormat_, hv);
+                // (smoke4: the mask eased over time - prepareFrame)
+                SDL_GPUTexture* eased = frame_.easedMask;
                 ShroudHaze3D::View hb = hv;
                 hb.edgeHeightFall = 26.0f;  // (smoke3: no edge veils painted up a cliff face)
                 // (smoke4: a shallow view sees the band edge-on - its ramp widened by the pitch alone, world-anchored)
@@ -3631,9 +3843,9 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
                 drawn = true;
                 hv.fullTexW = float(tw_);
                 hv.fullTexH = float(th_);
-                hv.maskW = shroudMaskW;
-                hv.maskH = shroudMaskH;
-                hv.dt = dt;
+                hv.maskW = frame_.shroudMaskW;
+                hv.maskH = frame_.shroudMaskH;
+                hv.dt = frameDt_;
                 hv.maskSnap = shroud_ && shroud_->snapped();
                 static const bool puffsEnvOff = std::getenv("D2K_STORM_PUFFS_OFF") != nullptr;  // (checks: the base alone)
                 const bool puffsOff = puffsEnvOff || (gFeatOff && gFeatAB == 5);  // (D2K_STORM_PUFF_AB: the puffs' own cost)
@@ -3662,13 +3874,13 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         static double sum = 0, worst = 0;
         static int n = 0;
         const double ms = double(SDL_GetTicksNS() - s0) / 1e6;
-        if (clutterAB) {  // (see D2K_CLUTTER_AB above; the first 120 frames are warm-up)
+        if (gClutterAB) {  // (see D2K_CLUTTER_AB above; the first 120 frames are warm-up)
             static double abSum[2] = {}, abN[2] = {};
-            if (abFrame > 120) {
-                abSum[abOff ? 1 : 0] += ms;
-                abN[abOff ? 1 : 0] += 1;
+            if (gClutterABFrame > 120) {
+                abSum[frame_.clutterAbOff ? 1 : 0] += ms;
+                abN[frame_.clutterAbOff ? 1 : 0] += 1;
             }
-            if (abFrame % 600 == 0 && abN[0] > 0 && abN[1] > 0)
+            if (gClutterABFrame % 600 == 0 && abN[0] > 0 && abN[1] > 0)
                 SDL_Log("3D GPU pass A/B: clutter on %.2f ms, off %.2f ms, cost %.2f ms (%.0f + %.0f frames)", abSum[0] / abN[0],
                         abSum[1] / abN[1], abSum[0] / abN[0] - abSum[1] / abN[1], abN[0], abN[1]);
         }
@@ -3788,11 +4000,11 @@ float Renderer3D::drawSunGlare(int viewW, int viewH, const Options& o) {
     };
     const float low = smooth(0.9f, 0.66f, o.light->elK);
     if (low <= 0) return 0;
-    const Vec3 f = cam_.forward();
+    const Vec3 f = rcam_->forward();
     const float fh = std::hypot(f.x, f.z), sh = std::hypot(sun_.x, sun_.z);
     if (fh < 1e-4f || sh < 1e-4f) return 0;
     const float facing = std::max(0.0f, (f.x * sun_.x + f.z * sun_.z) / (fh * sh));
-    const float tilt = smooth(0.25f, 1.05f, cam_.pose().tilt);
+    const float tilt = smooth(0.25f, 1.05f, rcam_->pose().tilt);
     const float hdrK = hdrScene() && o.hdr ? 1.15f : 1.0f;
     const float k = std::pow(facing, 1.6f) * tilt * low * (0.75f + 0.25f * std::min(1.0f, o.light->bloom / 0.5f)) * hdrK;
     if (k < 0.01f) return 0;
@@ -3801,12 +4013,15 @@ float Renderer3D::drawSunGlare(int viewW, int viewH, const Options& o) {
     if (!glareGlowTex_ || !glareGhostTex_) return 0;
     // The sun's direction on the screen (x right, y down) from the view centre, and where that ray
     // leaves the frame.
-    float dx = dot(sun_, cam_.right()), dy = -dot(sun_, cam_.up());
+    float dx = dot(sun_, rcam_->right()), dy = -dot(sun_, rcam_->up());
     const float dl = std::hypot(dx, dy);
     if (dl < 1e-4f) return 0;
     dx /= dl;
     dy /= dl;
-    const float cx = viewW * 0.5f, cy = viewH * 0.5f;
+    float cx = viewW * 0.5f;
+    const float cy = viewH * 0.5f;
+    // (a stereo eye: the sun - at infinity - and the lens axis through its off-axis principal point)
+    if (rcam_->ndcShiftX() != 0) cx -= rcam_->ndcShiftX() * viewW * 0.5f;
     const float tEdge = std::min(std::fabs(dx) > 1e-4f ? cx / std::fabs(dx) : 1e9f, std::fabs(dy) > 1e-4f ? cy / std::fabs(dy) : 1e9f);
     const float ex = cx + dx * tEdge, ey = cy + dy * tEdge;
     const float m = float(std::min(viewW, viewH));
@@ -3864,7 +4079,12 @@ void Renderer3D::drawPostRefraction(int viewW, int viewH) {
     postI_.clear();
     constexpr int kSeg = 32;
     const SDL_FColor white{1, 1, 1, 1};
-    for (const Lens& l : lenses_) {
+    const Camera3D& rc = *rcam_;
+    for (const Lens& ln : lenses_) {
+        float sx = 0, sy = 0;
+        if (!rc.project(ln.base, sx, sy)) continue;
+        const float ppw = rc.pixelsPerUnit(std::max(1.0f, rc.depthOf(ln.base)));
+        const struct { float sx, sy, r; } l{sx + ln.dx * ppw, sy + ln.dy * ppw, ln.half * ppw};
         if (l.sx < -l.r || l.sy < -l.r || l.sx > viewW + l.r || l.sy > viewH + l.r) continue;
         const int c = int(postV_.size());
         postV_.push_back({{l.sx, l.sy}, white, {l.sx * iw, l.sy * ih}});
@@ -4042,7 +4262,7 @@ bool Renderer3D::pick(const game::World& w, float sx, float sy, float& wx, float
 bool Renderer3D::worldToScreen(float wx, float wy, float above, float& sx, float& sy) const {
     // (Beyond the map - the red cross of a click out there - the ground is the surrounding land's.)
     const bool outside = surroundOn_ && (wx < 0 || wy < 0 || wx > float(terrain_.cellsW() * 32) || wy > float(terrain_.cellsH() * 32));
-    return cam_.project(Vec3{wx, (outside ? surround_.height(wx, wy) : terrain_.height(wx, wy)) + above, wy}, sx, sy);
+    return rcam_->project(Vec3{wx, (outside ? surround_.height(wx, wy) : terrain_.height(wx, wy)) + above, wy}, sx, sy);
 }
 
 void Renderer3D::fillGroundRect(float x0, float y0, float x1, float y1, SDL_FColor fill, SDL_FColor outline) const {
@@ -4103,8 +4323,8 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
                          b.tileY * 32.0f + (n ? (float(sy) / float(n) + 0.5f) * 32 : fh * 16.0f)};
             }
             float sx = 0, sy = 0;
-            if (!cam_.project(c, sx, sy)) continue;
-            const float ppw = cam_.pixelsPerUnit(cam_.depthOf(c));
+            if (!rcam_->project(c, sx, sy)) continue;
+            const float ppw = rcam_->pixelsPerUnit(rcam_->depthOf(c));
             const float z = std::round(std::clamp(std::sqrt(ppw), 1.0f, 2.0f) * 2) / 2;
             const float halfW = std::max(10.0f, (fw * 16.0f - 3) * ppw), barH = std::round(3 * z);
             const float barY = sy - 4 * z - (mh >= 0 ? barH : 0);
@@ -4151,14 +4371,14 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
             const float h = t.isInfantry ? 9.0f * infScale_ : 14.0f;  // (infantry size: the bar grows with the figure)
             const Vec3 base{gx, terrain_.height(gx, gy) + float(game::fixToPixel(u.posZ) & 0xff) + flyerLift(terrain_, u), gy};
             float sx = 0, sy = 0;
-            if (!cam_.project(base, sx, sy)) continue;
-            const float ppw = cam_.pixelsPerUnit(cam_.depthOf(base));
+            if (!rcam_->project(base, sx, sy)) continue;
+            const float ppw = rcam_->pixelsPerUnit(rcam_->depthOf(base));
             const float z = std::round(std::clamp(std::sqrt(ppw), 1.0f, 2.0f) * 2) / 2;
             // Sprite height (h + 6), or above a 3D model's top when that is higher on screen.
             float lift = (h + 6 * (t.isInfantry ? infScale_ : 1.0f)) * ppw;
             const float mh = models_ && models_->active() ? models_->unitModelHeight(u.type) : -1.0f;
             float tx = 0, ty = 0;
-            if (mh >= 0 && cam_.project(Vec3{base.x, base.y + mh + 3, base.z}, tx, ty)) lift = std::max(lift, sy - ty + 2 * z);
+            if (mh >= 0 && rcam_->project(Vec3{base.x, base.y + mh + 3, base.z}, tx, ty)) lift = std::max(lift, sy - ty + 2 * z);
             if (showBar)
                 bar(sx, sy - lift - 3 * z, h * ppw, std::round(3 * z),
                     std::clamp(float(u.health) / float(t.hitPoints), 0.f, 1.f));

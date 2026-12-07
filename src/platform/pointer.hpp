@@ -17,7 +17,7 @@ namespace d2k::platform {
 // in the app (layout, hit tests, drawing) works in render output pixels. They differ on a Retina
 // display when the window has SDL_WINDOW_HIGH_PIXEL_DENSITY (Settings "Render resolution": Full
 // on an iPad / Retina Mac; 1 at Half = point resolution). The App converts every mouse event
-// with eventToPixels() as it arrives; code that reads SDL_GetMouseState() scales by this itself.
+// with eventToFrame() as it arrives; code that reads SDL_GetMouseState() scales by windowToFrame() itself.
 // windowToPixels: SDL window coordinates (events, SDL_GetMouseState, window size, safe area) -> output
 // pixels. pixelsPerPoint: output pixels per UI point (layout sizes). The same everywhere except Android,
 // where SDL's window coordinates ARE pixels and the screen density (pixels per dp) is only the display
@@ -37,8 +37,15 @@ inline float nativePixelsPerPoint(SDL_Window* win) {
     return ww > 0 && pw > 0 ? float(pw) / float(ww) : 1.0f;
 }
 inline float windowToPixels(SDL_Window* win) { return nativePixelsPerPoint(win) * renderScaleFactor(); }
-// The drawing's size in pixels: the renderer's output scaled by renderScaleFactor (= the logical presentation's size).
-inline void scaledOutputSize(SDL_Renderer* r, int& w, int& h) {
+// Stereo side-by-side output (platform/stereo.hpp): the frame every screen lays itself out in and draws (one eye's
+// picture: Full SBS half the output's width, Full TB half its height) while stereo is on; {0, 0} = the output itself (mono). Set by the App.
+inline SDL_Point& logicalFrameOverride() {
+    static SDL_Point p{0, 0};
+    return p;
+}
+// The output's drawing size in pixels: the renderer's output scaled by renderScaleFactor (= the logical presentation's
+// size) - what the App presents (with SBS: both eyes).
+inline void outputDrawingSize(SDL_Renderer* r, int& w, int& h) {
     w = h = 0;
     SDL_GetRenderOutputSize(r, &w, &h);
     const float k = renderScaleFactor();
@@ -47,11 +54,21 @@ inline void scaledOutputSize(SDL_Renderer* r, int& w, int& h) {
         h = std::max(1, int(std::lround(float(h) * k)));
     }
 }
+// The frame's size in pixels: the output's drawing size, or with SBS the logical frame (logicalFrameOverride).
+inline void scaledOutputSize(SDL_Renderer* r, int& w, int& h) {
+    if (const SDL_Point& l = logicalFrameOverride(); l.x > 0 && l.y > 0) {
+        w = l.x;
+        h = l.y;
+        return;
+    }
+    outputDrawingSize(r, w, h);
+}
 // SDL_GetCurrentRenderOutputSize that follows the fullscreen render scale (SDL's GPU renderer reports the full output even
-// with a logical presentation set): a render target's own size, else the drawing's size.
+// with a logical presentation set) and the SBS logical frame: a render target's own size, else the frame's size.
 inline bool currentRenderOutputSize(SDL_Renderer* r, int* w, int* h) {
     if (!r) return false;
-    if (renderScaleFactor() == 1.0f || SDL_GetRenderTarget(r)) return SDL_GetCurrentRenderOutputSize(r, w, h);
+    if ((renderScaleFactor() == 1.0f && logicalFrameOverride().x <= 0) || SDL_GetRenderTarget(r))
+        return SDL_GetCurrentRenderOutputSize(r, w, h);
     int ww = 0, hh = 0;
     scaledOutputSize(r, ww, hh);
     if (w) *w = ww;
@@ -68,27 +85,47 @@ inline float pixelsPerPoint(SDL_Window* win) {
 }
 inline float pixelsPerPoint(SDL_Renderer* r) { return r ? pixelsPerPoint(SDL_GetRenderWindow(r)) : 1.0f; }
 
-inline void eventToPixels(SDL_Event& e, float k) {
-    if (k == 1.0f) return;
+// Window coordinates -> the frame's pixels, per axis: {windowToPixels, windowToPixels} for a mono frame. With SBS
+// (logicalFrameOverride) the whole window maps onto ONE eye's logical frame, continuously - Full SBS: the window's
+// width onto the half-wide frame (x / 2), Full TB: its height onto the half-high frame (y / 2), Half SBS / TB and SBS
+// aspect: onto the whole-size frame (as mono). The pointer drawn into the
+// frame's flat / UI layer then shows in both halves at the same spot of each eye's picture, and the absolute position,
+// the motion deltas, the wheel position and a warp all follow one mapping (no jump where the window's halves meet).
+inline SDL_FPoint windowToFrame(SDL_Window* win) {
+    const float k = windowToPixels(win);
+    const SDL_Point& l = logicalFrameOverride();
+    if (l.x <= 0 || l.y <= 0 || !win) return SDL_FPoint{k, k};
+    int ww = 0, wh = 0;
+    SDL_GetWindowSize(win, &ww, &wh);
+    if constexpr (kAndroid) SDL_GetWindowSizeInPixels(win, &ww, &wh);  // (Android: window coordinates are pixels)
+    if (ww <= 0 || wh <= 0) return SDL_FPoint{k, k};
+    return SDL_FPoint{float(l.x) / float(ww), float(l.y) / float(wh)};
+}
+inline SDL_FPoint windowToFrame(SDL_Renderer* r) { return r ? windowToFrame(SDL_GetRenderWindow(r)) : SDL_FPoint{1.0f, 1.0f}; }
+
+inline void eventToPixels(SDL_Event& e, float kx, float ky) {
+    if (kx == 1.0f && ky == 1.0f) return;
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION:
-        e.motion.x *= k;
-        e.motion.y *= k;
-        e.motion.xrel *= k;
-        e.motion.yrel *= k;
+        e.motion.x *= kx;
+        e.motion.y *= ky;
+        e.motion.xrel *= kx;
+        e.motion.yrel *= ky;
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        e.button.x *= k;
-        e.button.y *= k;
+        e.button.x *= kx;
+        e.button.y *= ky;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        e.wheel.mouse_x *= k;
-        e.wheel.mouse_y *= k;
+        e.wheel.mouse_x *= kx;
+        e.wheel.mouse_y *= ky;
         break;
     default: break;
     }
 }
+inline void eventToPixels(SDL_Event& e, float k) { eventToPixels(e, k, k); }
+inline void eventToFrame(SDL_Event& e, SDL_FPoint k) { eventToPixels(e, k.x, k.y); }
 
 // Edge scrolling against the DISPLAY edges (fullscreen): a pointer at or beyond the content
 // edge, including inside the notch / menu-bar band above it, scrolls that way. The scroll zone

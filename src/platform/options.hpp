@@ -98,6 +98,11 @@ struct Options {
     // --msaa 1|2|4, --aniso 1|4|16, --vsync on|off|adaptive, --fps-limit 0|30|60|120.
     std::string quality, hdr, hdrOutput, vsync;
     std::string display;  // --display B,C,G,S: brightness, contrast, gamma x100, saturation (Settings)
+    // Stereo output (Settings::stereo; platform/stereo.hpp): --stereo off|sbs-full|sbs-half|sbs-aspect|tb-full|tb-half,
+    // --stereo-separation PERCENT (Eye separation), --stereo-convergence PERCENT (Convergence), --stereo-swap on|off
+    // (saved as settings); --stereo-scale PERCENT (World scale: this run only, never saved).
+    std::string stereo, stereoSwap;
+    int stereoSeparation = -1, stereoScale = -1, stereoConvergence = -1;
     int msaa = 0, aniso = 0, fpsLimit = -1;
     std::string resolution3d;  // --resolution3d auto|100|75|50 (Settings::resolution3d)
     std::string graphics;  // --graphics original|enhanced|3d (empty = the saved setting);

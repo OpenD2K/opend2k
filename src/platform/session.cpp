@@ -16,6 +16,7 @@
 #include "platform/ingame_pages.hpp"
 #include "platform/settings.hpp"
 #include "platform/sim_test.hpp"
+#include "platform/stereo.hpp"
 #include "platform/sound_bank.hpp"
 #include "platform/ui.hpp"
 #include "render/art_pack.hpp"
@@ -3031,10 +3032,10 @@ void Session::handleEvent(const SDL_Event& ev) {
     case SDL_EVENT_MOUSE_WHEEL: {
         // Zoom around the mouse cursor (or scroll the sidebar).
         float mx = 0, my = 0;
-        SDL_GetMouseState(&mx, &my);  // window points -> output pixels
-        const float ppp = windowToPixels(r_);
-        mx *= ppp;
-        my *= ppp;
+        SDL_GetMouseState(&mx, &my);  // window points -> the frame's pixels (platform/pointer.hpp windowToFrame)
+        const SDL_FPoint ppp = windowToFrame(r_);
+        mx *= ppp.x;
+        my *= ppp.y;
         if (sidebarLive(mx, my)) { sidebar_->scroll(mx, my, e.wheel.y); break; }
         if (overUi(mx, my)) break;
         if (view3d() && (SDL_GetModState() & SDL_KMOD_CTRL)) {  // 3D: Ctrl+wheel tilts
@@ -3091,9 +3092,10 @@ bool Session::trackpadWheel(const SDL_MouseWheelEvent& w) {
 // is "content moves down", so the view goes up; x > 0 moves the view right. One unit of the precise delta is
 // about 10 points of finger travel.
 void Session::panByScroll(const SDL_MouseWheelEvent& w) {
-    const float unit = 10.0f * windowToPixels(r_) * (float(settings_.scrollRate) / 20.0f);
+    const SDL_FPoint k = windowToFrame(r_);  // (points -> the frame's pixels per axis, as the pointer's motion)
+    const float unitX = 10.0f * k.x * (float(settings_.scrollRate) / 20.0f), unitY = 10.0f * k.y * (float(settings_.scrollRate) / 20.0f);
     const float zoom = classicUi() ? 1.0f : cam_.zoom;
-    panView(w.x * unit / zoom, -w.y * unit / zoom, true);
+    panView(w.x * unitX / zoom, -w.y * unitY / zoom, true);
 }
 
 // A pinch: `scale` is the change since the last update (> 1 zoom in), around the mouse cursor.
@@ -3102,9 +3104,9 @@ void Session::pinchZoom(float scale) {
     const float f = std::clamp(scale, 0.5f, 2.0f);
     float mx = 0, my = 0;
     SDL_GetMouseState(&mx, &my);
-    const float ppp = windowToPixels(r_);
-    mx *= ppp;
-    my *= ppp;
+    const SDL_FPoint ppp = windowToFrame(r_);
+    mx *= ppp.x;
+    my *= ppp.y;
     if (smoothCam() && !view3d()) {
         camSmooth_.cancelGlide();
         camSmooth_.zoomBy(f, cam_.zoom, mx, my, render::kMinZoom * ppp_, render::kMaxZoom2D * ppp_);
@@ -3224,7 +3226,7 @@ void Session::applyDemoInput(double dt) {
         SDL_Event ev{};
         if (it.kind == 2 && now > it.t && before < it.t + it.a) demoKeys_ |= std::uint8_t(it.keys);
         if (it.kind == 1 && it.t >= before && it.t < now) {
-            SDL_WarpMouseInWindow(SDL_GetRenderWindow(r_), it.b / windowToPixels(r_), it.c / windowToPixels(r_));
+            SDL_WarpMouseInWindow(SDL_GetRenderWindow(r_), it.b / windowToFrame(r_).x, it.c / windowToFrame(r_).y);
             const int n = int(std::lround(std::abs(it.a)));
             ev.type = SDL_EVENT_MOUSE_WHEEL;
             ev.wheel.y = it.a > 0 ? 1.0f : -1.0f;
@@ -3521,17 +3523,17 @@ void Session::layoutPhone(int ptW, int ptH) {
     // Safe area (notch / Dynamic Island / home indicator), window points -> output pixels.
     // SDL's safe area is in window coordinates (windowToPixels: = points except on Android, where they are pixels).
     SDL_Rect sa{0, 0, ptW, ptH};
-    float saScale = ppp_;
+    SDL_FPoint saScale{ppp_, ppp_};
     if (SDL_Window* win = SDL_GetRenderWindow(r_); win && SDL_GetWindowSafeArea(win, &sa) && sa.w > 0 && sa.h > 0)
-        saScale = windowToPixels(win);
+        saScale = windowToFrame(win);  // (SBS: the window onto one eye's frame)
     else
         sa = SDL_Rect{0, 0, ptW, ptH};
     if (cfg_.safeInsets) {
         const auto& in = *cfg_.safeInsets;
         sa = SDL_Rect{int(in[0]), int(in[1]), std::max(1, ptW - int(in[0] + in[2])), std::max(1, ptH - int(in[1] + in[3]))};
-        saScale = ppp_;
+        saScale = SDL_FPoint{ppp_, ppp_};
     }
-    safe_ = SDL_FRect{sa.x * saScale, sa.y * saScale, sa.w * saScale, sa.h * saScale};
+    safe_ = SDL_FRect{sa.x * saScale.x, sa.y * saScale.y, sa.w * saScale.x, sa.h * saScale.y};
     render::PhoneHud::Params p;
     p.outW = outW_;
     p.outH = outH_;
@@ -4311,8 +4313,47 @@ void Session::renderFrame(Ui& ui) {
         }
         if (classicTarget_) SDL_SetRenderTarget(r_, classicTarget_);
     }
-    SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+    // Stereo SBS (platform/stereo.hpp): the 3D view is drawn once per eye into the eye layers - the world (the 3D picture,
+    // its overlays, the world-anchored markers) - and the rest of the frame into the UI layer, cleared transparent, which
+    // lies over both. The classic peek and an offscreen preview stay flat.
+    StereoOutput* eyes = view3d() && !peek && !classic && cfg_.outputW <= 0 ? stereoFrame() : nullptr;
+    if (eyes && (!eyes->eye(0) || !eyes->eye(1))) eyes = nullptr;
+    if (eyes) {  // the UI layer is the frame's target from here on
+        SDL_Texture* ui = eyes->uiLayer();
+        render::setScreenTarget(ui);
+        SDL_SetRenderTarget(r_, ui);
+    }
+    SDL_SetRenderDrawColor(r_, 0, 0, 0, eyes ? 0 : 255);
     SDL_RenderClear(r_);
+    if (eyes) SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);  // (as in a mono frame from here)
+    // One eye's pass: its layer as the render target (and as the "screen" of code that returns to it), the battlefield's
+    // clip; the frame's target back afterwards.
+    struct EyePass {
+        SDL_Renderer* r;
+        SDL_Texture* prevTarget;
+        SDL_Texture* prevScreen;
+        EyePass(SDL_Renderer* rr, SDL_Texture* eye, const SDL_Rect& clip, bool clear)
+            : r(rr), prevTarget(SDL_GetRenderTarget(rr)), prevScreen(render::screenTarget()) {
+            render::setScreenTarget(eye);
+            SDL_SetRenderTarget(r, eye);
+            if (clear) {  // black, as a mono frame's battlefield (the draw colour kept)
+                Uint8 cr = 0, cg = 0, cb = 0, ca = 0;
+                SDL_GetRenderDrawColor(r, &cr, &cg, &cb, &ca);
+                SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+                SDL_RenderClear(r);
+                SDL_SetRenderDrawColor(r, cr, cg, cb, ca);
+            }
+            SDL_SetRenderClipRect(r, &clip);
+        }
+        ~EyePass() {
+            render::setScreenTarget(prevScreen);
+            SDL_SetRenderTarget(r, prevTarget);
+        }
+        EyePass(const EyePass&) = delete;
+        EyePass& operator=(const EyePass&) = delete;
+    };
+    render3d::Camera3D eyeCam[2];  // SBS: the eyes' cameras of this frame (eyeCams: made from the prepared centre camera)
+    bool eyeCams = false;
     if (classic) {
         const SDL_Rect bf = classic_->battlefield();
         SDL_SetRenderViewport(r_, &bf);
@@ -4507,17 +4548,46 @@ void Session::renderFrame(Ui& ui) {
             o3.shakeX = fx->shakeX();
             o3.shakeY = fx->shakeY();
         }
-        {
-            render::FrameProbe::Scope ps("3dRender");
-            view3d()->render(world, pose, viewW, viewH, frameDt, o3);
+        if (!eyes) {
+            {
+                render::FrameProbe::Scope ps("3dRender");
+                view3d()->render(world, pose, viewW, viewH, frameDt, o3);
+            }
+            {
+                render::FrameProbe::Scope ps("3dOverlays");
+                view3d()->drawOverlays(world, o3);
+            }
+            frameCpuNs_ = updateStartNs_ ? SDL_GetTicksNS() - updateStartNs_ : 0;
+            if (render::FrameProbe::get().on) render::FrameProbe::get().add("3dScale%", Uint64(o3.renderScale * 100.0f * 1e6f));
+            if (render::Effects* fx = mapRenderer_->effects()) fx->drawPost(viewW, viewH);
+        } else {
+            // SBS: the frame prepared once (everything that steps with the frame time, picked with the centre camera, culled
+            // with both eyes' margin), then drawn by each eye with its camera into its layer (slot = the eye's scene target).
+            o3.stereoSeparation = eyes->separation();
+            o3.stereoWorldScale = eyes->worldScale();
+            o3.stereoConvergence = eyes->convergence();
+            {
+                render::FrameProbe::Scope ps("3dRender");
+                eyeCams = view3d()->prepareFrame(world, pose, viewW, viewH, frameDt, o3);
+            }
+            for (int e = 0; eyeCams && e < 2; ++e)
+                eyeCam[e] = view3d()->camera().stereoEye(e ? 1 : -1, o3.stereoSeparation, o3.stereoWorldScale, o3.stereoConvergence);
+            for (int e = 0; e < 2; ++e) {
+                EyePass pass(r_, eyes->eye(e), mapClip, true);
+                if (eyeCams) {
+                    render::FrameProbe::Scope ps("3dRender");
+                    view3d()->drawView(world, o3, &eyeCam[e], e);
+                }
+                {
+                    render::FrameProbe::Scope ps("3dOverlays");
+                    render3d::Renderer3D::ViewScope vs(*view3d(), eyeCams ? eyeCam[e] : view3d()->camera());
+                    view3d()->drawOverlays(world, o3);
+                }
+                if (render::Effects* fx = mapRenderer_->effects()) fx->drawPost(viewW, viewH);
+            }
+            frameCpuNs_ = updateStartNs_ ? SDL_GetTicksNS() - updateStartNs_ : 0;
+            if (render::FrameProbe::get().on) render::FrameProbe::get().add("3dScale%", Uint64(o3.renderScale * 100.0f * 1e6f));
         }
-        {
-            render::FrameProbe::Scope ps("3dOverlays");
-            view3d()->drawOverlays(world, o3);
-        }
-        frameCpuNs_ = updateStartNs_ ? SDL_GetTicksNS() - updateStartNs_ : 0;
-        if (render::FrameProbe::get().on) render::FrameProbe::get().add("3dScale%", Uint64(o3.renderScale * 100.0f * 1e6f));
-        if (render::Effects* fx = mapRenderer_->effects()) fx->drawPost(viewW, viewH);
     } else if (peek) {
         // Classic view: the original-graphics battlefield. The Modern effects keep running unseen
         // (so they do not jump when the view returns); the designed terrain chunks stay baked.
@@ -4630,45 +4700,62 @@ void Session::renderFrame(Ui& ui) {
         }
     }
     if (smooth) motion_.restore(world);
-    if (!mapRenderer_->classicSelection && !peek) {  // Enhanced / 3D order markers (Original: puffs in MapRenderer)
-        if (view3d())
-            orderFeedback_.drawModern(r_, world, [&](float x, float y, float& sx, float& sy) {
-                return view3d()->worldToScreen(x, y, 0, sx, sy);
-            });
-        else
-            orderFeedback_.drawModern(r_, world, [&](float x, float y, float& sx, float& sy) {
-                sx = (x - cam.x) * cam.zoom;
-                sy = (y - cam.y) * cam.zoom;
-                return true;
-            });
-        if (net_) {  // co-op partner markers and map pings
+    // The world's markers: SBS - drawn in each eye (projected with its camera); the order feedback stepped once after.
+    auto worldMarkers = [&] {
+        if (!mapRenderer_->classicSelection && !peek) {  // Enhanced / 3D order markers (Original: puffs in MapRenderer)
             if (view3d())
-                drawNetMarkers(ui, [&](float x, float y, float& sx, float& sy) { return view3d()->worldToScreen(x, y, 0, sx, sy); }, 1.0f);
+                orderFeedback_.drawModern(r_, world, [&](float x, float y, float& sx, float& sy) {
+                    return view3d()->worldToScreen(x, y, 0, sx, sy);
+                });
             else
-                drawNetMarkers(ui, [&](float x, float y, float& sx, float& sy) {
+                orderFeedback_.drawModern(r_, world, [&](float x, float y, float& sx, float& sy) {
                     sx = (x - cam.x) * cam.zoom;
                     sy = (y - cam.y) * cam.zoom;
                     return true;
-                }, cam.zoom);
+                });
+            if (net_) {  // co-op partner markers and map pings
+                if (view3d())
+                    drawNetMarkers(ui, [&](float x, float y, float& sx, float& sy) { return view3d()->worldToScreen(x, y, 0, sx, sy); }, 1.0f);
+                else
+                    drawNetMarkers(ui, [&](float x, float y, float& sx, float& sy) {
+                        sx = (x - cam.x) * cam.zoom;
+                        sy = (y - cam.y) * cam.zoom;
+                        return true;
+                    }, cam.zoom);
+            }
         }
-    }
-    if (!paused_) orderFeedback_.update(frameDt);
-    drawPlacement(world);
-    if (settings_.rallyPoints && view3d()) {  // 3D: the same flag, projected onto the terrain
-        drawRallyPoint(
-            r_, world, playerSide_,
-            [&](float x, float y, float& sx, float& sy) { return view3d()->worldToScreen(x, y, 0, sx, sy); },
-            std::max(1.0f, view3d()->pixelsPerWorld(cam_.x + viewW / (2 * cam_.zoom), cam_.y + viewH / (2 * cam_.zoom))));
-    }
-    if (cheatMenu_ && cheatMenu_->placing() && mouseX_ < viewW_ && mouseY_ >= 0 && view3d()) {
-        float wx = 0, wy = 0;
-        screenToWorld(mouseX_, mouseY_, wx, wy, false);
-        cheatMenu_->drawPlacement(
-            ui, world, wx, wy,
-            [&](int tx, int ty, SDL_FColor fill, SDL_FColor outline) {
-                view3d()->fillGroundRect(tx * 32.0f, ty * 32.0f, tx * 32.0f + 32, ty * 32.0f + 32, fill, outline);
-            },
-            [&](float x, float y, float& sx, float& sy) { return view3d()->worldToScreen(x, y, 0, sx, sy); });
+    };
+    auto groundMarkers = [&] {
+        drawPlacement(world);
+        if (settings_.rallyPoints && view3d()) {  // 3D: the same flag, projected onto the terrain
+            drawRallyPoint(
+                r_, world, playerSide_,
+                [&](float x, float y, float& sx, float& sy) { return view3d()->worldToScreen(x, y, 0, sx, sy); },
+                std::max(1.0f, view3d()->pixelsPerWorld(cam_.x + viewW / (2 * cam_.zoom), cam_.y + viewH / (2 * cam_.zoom))));
+        }
+        if (cheatMenu_ && cheatMenu_->placing() && mouseX_ < viewW_ && mouseY_ >= 0 && view3d()) {
+            float wx = 0, wy = 0;
+            screenToWorld(mouseX_, mouseY_, wx, wy, false);
+            cheatMenu_->drawPlacement(
+                ui, world, wx, wy,
+                [&](int tx, int ty, SDL_FColor fill, SDL_FColor outline) {
+                    view3d()->fillGroundRect(tx * 32.0f, ty * 32.0f, tx * 32.0f + 32, ty * 32.0f + 32, fill, outline);
+                },
+                [&](float x, float y, float& sx, float& sy) { return view3d()->worldToScreen(x, y, 0, sx, sy); });
+        }
+    };
+    if (!eyes) {
+        worldMarkers();
+        if (!paused_) orderFeedback_.update(frameDt);
+        groundMarkers();
+    } else {
+        for (int e = 0; e < 2; ++e) {
+            EyePass pass(r_, eyes->eye(e), mapClip, false);
+            render3d::Renderer3D::ViewScope vs(*view3d(), eyeCams ? eyeCam[e] : view3d()->camera());
+            worldMarkers();
+            groundMarkers();
+        }
+        if (!paused_) orderFeedback_.update(frameDt);
     }
     if (settings_.rallyPoints && !view3d())  // selected factory's rally point (not original)
         drawRallyPoint(r_, world, playerSide_, classic ? std::floor(cam_.x) : cam_.x, classic ? std::floor(cam_.y) : cam_.y,
@@ -5179,7 +5266,9 @@ void Session::drawPauseOptions(Ui& ui) {
     // The scroll range is this tab's own rows (not the tallest tab's): no scroll bar when they fit.
     const int tabRows = tab == static_cast<int>(OptionsTab::General) ? kGeneralGameRows + 3
                         : tab == static_cast<int>(OptionsTab::Controls) ? kControlsOptionRows
-                        : tab == static_cast<int>(OptionsTab::Rules) ? kRulesOptionRows : kRows;
+                        : tab == static_cast<int>(OptionsTab::Rules) ? kRulesOptionRows
+                                                                           : pauseGraphicsRows_ >= 0 ? pauseGraphicsRows_  // (as last drawn: Stereo adds rows)
+                                                                                           : kRows + stereoRowCount(settings_);
     const float tabContentH = tabRows * (rh + gap) - gap + 8 * s;
     const float y = ui.beginScroll(view, pauseOptionsScroll_, tabContentH, std::max(4.0f, 5 * s)) + 4 * s;
     auto row = [&](int i) { return SDL_FRect{box.x + 20 * s, y + i * (rh + gap), w - 46 * s, rh}; };
@@ -5195,7 +5284,7 @@ void Session::drawPauseOptions(Ui& ui) {
     } else if (tab == static_cast<int>(OptionsTab::Rules)) {
         rulesOptionRows(ui, settings_, row);
     } else {
-        inGameGraphicsRows(ui, settings_, row);
+        pauseGraphicsRows_ = inGameGraphicsRows(ui, settings_, row);
     }
     ui.endScroll();
     // Enhanced / 3D, Graphics tab: "Adjust on the battlefield" (the live adjust mode) beside Back.
@@ -5220,13 +5309,15 @@ void Session::openLiveAdjust() {
     if (!settings_.enhanced()) return;  // the display adjustments are Enhanced / 3D only
     pauseOptions_ = true;
     liveAdjust_ = true;
-    liveAdjustStart_ = LiveAdjustValues{settings_.brightness, settings_.contrast,  settings_.gamma,
-                                        settings_.saturation, settings_.naturalGrade, settings_.effectsIntensity};
+    liveAdjustStart_ = LiveAdjustValues{settings_.brightness,       settings_.contrast,          settings_.gamma,
+                                        settings_.saturation,       settings_.stereoSeparation, settings_.stereoConvergence,
+                                        settings_.naturalGrade,     settings_.effectsIntensity};
     pauseOpened_ = true;  // the focus starts on the first control
 }
 
 // The live adjust bar: the battlefield above it is the frame itself (paused, undimmed), so every change shows at
-// once. One row when everything fits, else two (sliders | the rest), the sliders in a 2 x 2 grid on narrow screens.
+// once. One row when everything fits, else the sliders in rows of as many as fit (4: a 2 x 2 grid on narrow screens),
+// then the rest. Stereo 3D on (platform/stereo.hpp): Eye separation and Convergence too, after the picture sliders.
 void Session::drawLiveAdjust(Ui& ui) {
     if (pauseOpened_) {
         ui.resetFocus(0);
@@ -5243,7 +5334,8 @@ void Session::drawLiveAdjust(Ui& ui) {
     // The display adjustments need the half-float canvas pass, which Direct3D 12 does not get (render3d::gpuHdrOk).
     const bool picture = render3d::gpuHdrOk();
     const bool grade = settings_.threeD();
-    const int nSliders = picture ? 4 : 0, nChoices = 1 + (grade ? 1 : 0);
+    const bool depth = settings_.threeD() && settings_.stereo != Settings::Stereo::Off && stereoFrame() != nullptr;
+    const int nSliders = (picture ? 4 : 0) + (depth ? 2 : 0), nChoices = 1 + (grade ? 1 : 0);
     const float rh = 34 * s, gap = 8 * s, pad = 10 * s;
     // The battlefield's part of the screen (the Enhanced sidebar stays as it is; phones: the safe area).
     const float x0 = phone_ ? safe_.x : 0.0f, x1 = phone_ ? safe_.x + safe_.w : float(std::max(viewW_, 64));
@@ -5253,8 +5345,15 @@ void Session::drawLiveAdjust(Ui& ui) {
     const float sliderMin = 400 * s, choiceMin = 230 * s, buttonW = 110 * s;
     const float oneRow = nSliders * sliderMin + nChoices * choiceMin + 2 * buttonW + (nSliders + nChoices + 1) * gap;
     const bool single = oneRow <= avail;
-    const bool grid = !single && nSliders > 0 && nSliders * sliderMin + (nSliders - 1) * gap > avail;  // 2 x 2 sliders
-    const int sliderRows = nSliders == 0 ? 0 : grid ? 2 : 1;
+    // Slider rows: the fewest whose rows fit (at most two sliders a row on the narrowest screens).
+    int sliderRows = nSliders == 0 ? 0 : 1;
+    const int maxSliderRows = std::max(1, (nSliders + 1) / 2);
+    while (!single && sliderRows > 0 && sliderRows < maxSliderRows) {
+        const int perRow = (nSliders + sliderRows - 1) / sliderRows;
+        if (perRow * sliderMin + (perRow - 1) * gap <= avail) break;
+        ++sliderRows;
+    }
+    const int perSliderRow = sliderRows > 0 ? (nSliders + sliderRows - 1) / sliderRows : 0;
     const int rows = single ? 1 : sliderRows + 1;
     const float barH = rows * rh + (rows - 1) * gap + 2 * pad;
     const SDL_FRect bar{std::round(x0 + 8 * s), std::round(bottom - barH - 8 * s), std::round(x1 - x0 - 16 * s), std::round(barH)};
@@ -5282,8 +5381,8 @@ void Session::drawLiveAdjust(Ui& ui) {
         wts.push_back(buttonW);
         layoutRow(0, wts);
     } else {
-        if (sliderRows == 1) layoutRow(0, std::vector<float>(std::size_t(nSliders), 1.0f));
-        else if (sliderRows == 2) { layoutRow(0, {1.0f, 1.0f}); layoutRow(1, {1.0f, 1.0f}); }
+        for (int r = 0, left = nSliders; r < sliderRows; ++r, left -= perSliderRow)
+            layoutRow(r, std::vector<float>(std::size_t(std::min(perSliderRow, left)), 1.0f));
         std::vector<float> wts(std::size_t(nChoices), choiceMin);
         wts.push_back(buttonW);
         wts.push_back(buttonW);
@@ -5301,6 +5400,10 @@ void Session::drawLiveAdjust(Ui& ui) {
         ui.slider(cells[c++], render::tr("Saturation"), settings_.saturation, Settings::kMinDisplayAdjust,
                   Settings::kMaxDisplayAdjust, settings_.saturation > 0 ? "+" + std::to_string(settings_.saturation) : std::to_string(settings_.saturation));
     }
+    if (depth) {  // the stereo depth: live on the 3D view behind the bar
+        stereoSeparationSlider(ui, settings_, cells[c++]);
+        stereoConvergenceSlider(ui, settings_, cells[c++]);
+    }
     if (grade) {  // docs/3d-mode.md "Realistic grade" (Reimagined)
         int g = settings_.naturalGrade ? 1 : 0;
         if (ui.choice(cells[c++], render::tr("Colour grade"), g, {render::tr("Vivid"), render::tr("Realistic")})) settings_.naturalGrade = g == 1;
@@ -5313,11 +5416,13 @@ void Session::drawLiveAdjust(Ui& ui) {
     }
     const LiveAdjustValues& a = liveAdjustStart_;
     const bool changed = settings_.brightness != a.brightness || settings_.contrast != a.contrast || settings_.gamma != a.gamma ||
-                         settings_.saturation != a.saturation || settings_.naturalGrade != a.naturalGrade ||
+                         settings_.saturation != a.saturation || settings_.stereoSeparation != a.stereoSeparation ||
+                         settings_.stereoConvergence != a.stereoConvergence || settings_.naturalGrade != a.naturalGrade ||
                          settings_.effectsIntensity != a.effectsIntensity;
     if (ui.button(cells[c++], render::tr("Reset"), ButtonStyle::Normal, changed)) {
         settings_.brightness = a.brightness, settings_.contrast = a.contrast, settings_.gamma = a.gamma;
         settings_.saturation = a.saturation, settings_.naturalGrade = a.naturalGrade, settings_.effectsIntensity = a.effectsIntensity;
+        settings_.stereoSeparation = a.stereoSeparation, settings_.stereoConvergence = a.stereoConvergence;
     }
     settings_.noteGraphicsEdit(before);
     if (ui.button(cells[c++], render::tr("Done"), ButtonStyle::Primary) || ui.takeBack()) close();

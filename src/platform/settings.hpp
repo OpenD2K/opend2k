@@ -457,6 +457,47 @@ struct Settings {
     int fullscreenScale = 100;
     static int fullscreenScaleFrom(int v) { return v >= 88 ? 100 : v >= 71 ? 75 : v >= 58 ? 67 : 50; }
     static constexpr int kFullscreenScales[4] = {100, 75, 67, 50};
+    // Stereo 3D output (not part of a preset, render only; platform/stereo.hpp): side by side or top-bottom for a VR
+    // headset's theatre / a 3D display / free viewing ("stereo" off | sbs-full | sbs-half | sbs-aspect | tb-full |
+    // tb-half). Full SBS / TB: each eye a half of the output at its own pixels (the game lays itself out in it: W/2 x H,
+    // W x H/2); Half SBS / TB: each eye the whole frame (W x H) squeezed into a half (the viewer stretches it back);
+    // SBS aspect: each eye the whole frame shrunk to W/2 x H/2, its true aspect, letterboxed. The 3D view draws one
+    // picture per eye; the UI, menus, movies and the 2D views are flat (the same in both eyes). The depth controls
+    // (render3d/camera3d.hpp Camera3D::stereoEye), in percent:
+    //   "stereoSeparation"  Eye separation 0..200, default 50: the distance between the eyes' cameras, linear -
+    //                       B = 0.06 * camera distance * separation / world scale (50 % = 3 % of the camera distance);
+    //                       0 = a flat picture in the stereo format;
+    //   "stereoConvergence" Convergence 50..200, default 100: the screen-depth (zero-parallax) plane in percent of the
+    //                       camera distance, moved by the projections' shift alone; the cameras' distance and the
+    //                       objects' relative parallax stay;
+    //   "stereoSwap"        the right eye's picture in the left / top place.
+    // World scale (divides the separation): the command line only (--stereo-scale), this run only - not here.
+    // (The keys of the earlier models - stereoWorldScalePct, stereoConvergencePct, stereoSwapEyes - are not read.)
+    enum class Stereo { Off, FullSbs, HalfSbs, SbsAspect, FullTb, HalfTb };  // (StereoOutput::Layout's order)
+    Stereo stereo = Stereo::Off;
+    int stereoSeparation = 50, stereoConvergence = 100;
+    bool stereoSwap = false;
+    static constexpr int kMinStereoSeparation = 0, kMaxStereoSeparation = 200, kMinStereoConvergence = 50,
+                         kMaxStereoConvergence = 200;
+    static constexpr int kMinStereoScale = 25, kMaxStereoScale = 400;  // --stereo-scale (not a setting)
+    static const char* stereoName(Stereo v) {
+        switch (v) {
+        case Stereo::FullSbs: return "sbs-full";
+        case Stereo::HalfSbs: return "sbs-half";
+        case Stereo::SbsAspect: return "sbs-aspect";
+        case Stereo::FullTb: return "tb-full";
+        case Stereo::HalfTb: return "tb-half";
+        default: return "off";
+        }
+    }
+    static Stereo stereoFrom(const std::string& v) {
+        if (v == "sbs-full" || v == "full") return Stereo::FullSbs;
+        if (v == "sbs-half" || v == "half") return Stereo::HalfSbs;
+        if (v == "sbs-aspect") return Stereo::SbsAspect;
+        if (v == "tb-full") return Stereo::FullTb;
+        if (v == "tb-half") return Stereo::HalfTb;
+        return Stereo::Off;
+    }
     float musicVolume = 0.35f; // 0..1
     // Skirmish music: false = the original (arakatak.aud, looped all game), true = not original: after
     // that track, a random other one of the house's list as in the campaign (music.hpp).
