@@ -47,11 +47,14 @@ const formats::lang::Sources& languageSources();
 // Russian only when it can be drawn: Graphics: Original without Cyrillic bitmap fonts is English text already,
 // formats::lang::resolve). formats::loadMissionIni(path, suffix), docs/campaign-localization.md.
 std::string campaignTextSuffix();
+std::string uiTextLanguage(const Settings& settings);
 
 // Loaders in the active language:
 // Text.UIB (or a mission's TextUib at `basePath`) with the language's values merged by key (for
 // Russian: the Fargus text with the fixes overlay applied first, Settings::russianTextFixes).
-formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath = {});
+// Pass an output code page for Unicode previews that can render the author's text directly.
+formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath = {},
+                                  int outputCodepage = 0);
 // FONT.FNT (col = false) / FONTCOL.FNT (col = true) with the language's character map.
 formats::Font loadGameFont(const std::string& dataDir, bool col);
 // UI_ENG.R16 or the language's ui_<lng>.r16.

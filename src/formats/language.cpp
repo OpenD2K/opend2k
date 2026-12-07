@@ -31,6 +31,7 @@ constexpr Info kInfo[kCount] = {
      "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB2\xD0\xBE\xD0\xB4)",
      "Russian (translation)", "Rus", 'e'},
     {Id::RussianAi, "ru-ai", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (AI, \xD0\xBE\xD1\x80\xD0\xB8\xD0\xB3\xD0\xB8\xD0\xBD\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD1\x8B\xD0\xB5 \xD0\xB3\xD0\xBE\xD0\xBB\xD0\xBE\xD1\x81\xD0\xB0)", "Russian (AI voices)", "Rus", 'e'},
+    {Id::ChineseSimplified, "zh-CN", "简体中文", "Simplified Chinese", "", 'e'},
 };
 const Info& info(Id id) { return kInfo[static_cast<int>(id)]; }
 
@@ -190,8 +191,9 @@ const char* nativeName(Id id) { return info(id).native; }
 const char* englishName(Id id) { return info(id).english; }
 
 std::optional<Id> fromCode(const std::string& c) {
+    const std::string lower = lowerStr(c);
     for (const Info& i : kInfo)
-        if (lowerStr(c) == i.code) return i.id;
+        if (lower == lowerStr(i.code)) return i.id;
     return std::nullopt;
 }
 
@@ -202,12 +204,16 @@ const char* campaignSuffix(Id id) {
         case Id::French: return "fr";
         case Id::German: return "de";
         case Id::Spanish: return "es";
+        case Id::ChineseSimplified: return code(id);
         case Id::English: return "";
         default: return "ru";
     }
 }
 
-int codepageOf(Id id) { return isRussian(id) ? 1251 : 1252; }
+int codepageOf(Id id) {
+    if (id == Id::ChineseSimplified) return kUtf8;
+    return isRussian(id) ? 1251 : 1252;
+}
 
 std::string displayName(Id id, int cp, bool brief) {
     const char* n = brief && id == Id::RussianAi ? "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (AI)" : nativeName(id);
@@ -215,6 +221,7 @@ std::string displayName(Id id, int cp, bool brief) {
 }
 
 std::string toCodepage(const std::string& utf8, int cp) {
+    if (cp == kUtf8) return utf8;
     std::string out;
     forEachCodePoint(utf8, [&](std::uint32_t u) {
         const int b = encodeChar(u, cp);
@@ -225,12 +232,14 @@ std::string toCodepage(const std::string& utf8, int cp) {
 }
 
 bool encodable(const std::string& utf8, int cp) {
+    if (cp == kUtf8) return true;
     bool ok = true;
     forEachCodePoint(utf8, [&](std::uint32_t u) { ok = ok && encodeChar(u, cp) >= 0; });
     return ok;
 }
 
 std::string toUtf8(const std::string& bytes, int cp) {
+    if (cp == kUtf8) return bytes;
     std::string out;
     for (unsigned char b : bytes) {
         const std::uint32_t u = decodeByte(b, cp);
@@ -243,14 +252,14 @@ std::string upper(std::string s, int cp) {
     for (auto& ch : s) {
         const unsigned char c = static_cast<unsigned char>(ch);
         if (c >= 'a' && c <= 'z') ch = static_cast<char>(c - 32);
-        else if (c >= 0xE0 && (cp == 1251 || (c != 0xF7 && c != 0xFF))) ch = static_cast<char>(c - 32);  // а-я / à-þ
+        else if (c >= 0xE0 && (cp == 1251 || (cp == 1252 && c != 0xF7 && c != 0xFF))) ch = static_cast<char>(c - 32);
         else if (cp == 1251 && c == 0xB8) ch = static_cast<char>(0xA8);                 // ё
     }
     return s;
 }
 
 int activeCodepage() { return gActiveCodepage; }
-void setActiveCodepage(int cp) { gActiveCodepage = cp == 1251 ? 1251 : 1252; }
+void setActiveCodepage(int cp) { gActiveCodepage = cp == 1251 || cp == kUtf8 ? cp : 1252; }
 
 namespace {
 bool gBitmapFontsCyrillic = false;
@@ -351,8 +360,15 @@ int detectCodepage(const std::string& bytes) {
 }
 
 std::string sourceToUtf8(const std::string& bytes, int cp) {
-    if (cp == kUtf8) return bytes;
     return toUtf8(bytes, cp);
+}
+
+std::string expandUibBreaks(const std::string& text, int cp) {
+    std::string expanded = text;
+    const std::string marker = cp == kUtf8 ? "\xC2\xAC" : "\xAC";
+    for (std::size_t pos = expanded.find(marker); pos != std::string::npos; pos = expanded.find(marker, pos + 1))
+        expanded.replace(pos, marker.size(), 1, '\n');
+    return expanded;
 }
 
 std::string recode(const std::string& bytes, int from, int to) {
@@ -419,6 +435,9 @@ Availability availability(Id id, const Sources& s) {
         a.text = !s.dataDir.empty();
         a.voices = !s.dataDir.empty();
         a.movies = true;
+        break;
+    case Id::ChineseSimplified:
+        a.text = !s.zhOwnText.empty();
         break;
     case Id::French:
     case Id::German:
@@ -496,6 +515,8 @@ Resolved resolve(const Selection& sel, const Sources& s) {
             r.sel.text = Id::English;
             r.codepage = 1252;
         }
+    } else if (text == Id::ChineseSimplified) {
+        r.ownTextTsv = s.zhOwnText;
     } else if (text != Id::English) {
         const std::string suf = info(text).suffix;
         r.textUib = gruntmodsText(s.dataDir, text);
@@ -521,7 +542,8 @@ Resolved resolve(const Selection& sel, const Sources& s) {
     }
     else r.voicesDir = gruntmodsVoices(s.dataDir, voices);
     // Cutscenes.
-    const Id movies = sel.movies;
+    const Id movies = sel.movies == Id::ChineseSimplified ? Id::English : sel.movies;
+    r.sel.movies = movies;
     r.movieLetter = info(movies).movie;
     if ((movies == Id::RussianPc || movies == Id::RussianAi) && !s.translation.moviesDir.empty())
         r.movieDirs.push_back(s.translation.moviesDir);
@@ -551,6 +573,8 @@ StringTable mergeTranslation(const StringTable& base, const StringTable& english
     StringTable out = base;
     const auto tOcc = occurrences(translated);
     const auto bOcc = occurrences(base);
+    const bool standardTable = &base == &english;
+    const auto eOcc = standardTable ? decltype(occurrences(english)){} : occurrences(english);
     std::unordered_map<std::string, std::size_t> seen;
     for (auto& [k, v] : out.entries) {
         const std::size_t n = seen[k]++;
@@ -563,8 +587,10 @@ StringTable mergeTranslation(const StringTable& base, const StringTable& english
         if (nb > 1 && t->second.size() != nb) continue;
         const std::string& tv = *t->second[nb > 1 ? n : 0];
         if (tv.empty() && !v.empty()) continue;  // empty in the translation: keep
-        const std::string* e = english.find(k);
-        if (&base == &english || !e || *e == v) v = tv;
+        const auto e = eOcc.find(k);
+        // With a mission-specific table, compare the same occurrence. If the count changed,
+        // we cannot know which original occurrence the mission author kept.
+        if (standardTable || (e != eOcc.end() && e->second.size() == nb && *e->second[n] == v)) v = tv;
     }
     for (const auto& [k, v] : translated.entries)
         if (!out.index.count(k)) appendKey(out, k, v);

@@ -12,6 +12,7 @@ static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mi
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 namespace d2k::platform {
 
@@ -127,8 +128,7 @@ void Ui::handleEvent(const SDL_Event& e) {
         break;
     case SDL_EVENT_MOUSE_WHEEL: wheel_ += e.wheel.y; break;
     case SDL_EVENT_TEXT_INPUT:
-        // Typed UTF-8 -> the bytes the game font draws (CP1252 / CP1251, formats/language.hpp).
-        if (e.text.text) typed_ += formats::lang::toCodepage(e.text.text, formats::lang::activeCodepage());
+        if (e.text.text) typed_ += e.text.text;
         break;
     case SDL_EVENT_KEY_DOWN:
         anyKey_ = true;
@@ -451,34 +451,71 @@ float Ui::text(const std::string& s, float x, float y, Colour c, float scale, Al
     return w;
 }
 
-float Ui::wrapped(const std::string& s, const SDL_FRect& r, Colour c, float scale, float scrollY, bool draw) {
-    const float lineH = textHeight(scale) + 3 * scale;
+std::string Ui::takeTextInput(bool utf8) {
+    std::string text;
+    text.swap(typed_);
+    if (utf8) return text;
+    return formats::lang::toCodepage(text, formats::lang::activeCodepage());
+}
+
+std::vector<std::string> Ui::textLines(const std::string& s, float width, float scale) const {
     std::vector<std::string> lines;
+    const bool chinese = render::TtfFont::hasCjk(s);
+    auto wide = [](Uint32 ch) { return ch >= 0x3000 && ch <= 0x323AF; };
+    const std::u32string_view opening = U"（〔［｛〈《「『【〖‘“(";
+    const std::u32string_view closing = U"，。！？；：、％）〕］｝〉》」』】〗’”…,.!?;:%)";
     std::size_t start = 0;
     while (start <= s.size()) {
         std::size_t nl = s.find('\n', start);
         if (nl == std::string::npos) nl = s.size();
-        const std::string para = s.substr(start, nl - start);
         std::string line, word;
+        bool spaced = false;
         auto pushWord = [&]() {
             if (word.empty()) return;
-            const std::string cand = line.empty() ? word : line + " " + word;
-            if (!line.empty() && textWidth(cand, scale) > r.w) {
-                lines.push_back(line);
+            const std::string cand = line.empty() ? word : line + (spaced ? " " : "") + word;
+            if (!line.empty() && textWidth(cand, scale) > width) {
+                lines.push_back(std::move(line));
                 line = word;
             } else {
                 line = cand;
             }
             word.clear();
         };
-        for (char ch : para) {
-            if (ch == ' ') pushWord();
-            else word += ch;
+        const char* p = s.data() + start;
+        std::size_t remaining = nl - start;
+        Uint32 previous = 0;
+        while (remaining > 0) {
+            const char* byte = p;
+            Uint32 ch;
+            if (chinese && *p != '\0') ch = SDL_StepUTF8(&p, &remaining);
+            else {
+                ch = static_cast<unsigned char>(*p++);
+                --remaining;
+            }
+            if (ch == 0) continue;
+            if (ch == ' ') {
+                pushWord();
+                spaced = true;
+            } else {
+                if (chinese && !word.empty() && (wide(previous) || wide(ch)) &&
+                    opening.find(previous) == opening.npos && closing.find(ch) == closing.npos) {
+                    pushWord();
+                    spaced = false;
+                }
+                word.append(byte, p);
+            }
+            previous = ch;
         }
         pushWord();
         lines.push_back(line);
         start = nl + 1;
     }
+    return lines;
+}
+
+float Ui::wrapped(const std::string& s, const SDL_FRect& r, Colour c, float scale, float scrollY, bool draw) {
+    const float lineH = textHeight(scale) + 3 * scale;
+    const auto lines = textLines(s, r.w, scale);
     if (!draw) return float(lines.size()) * lineH;
     SDL_Rect old;
     const bool hadClip = SDL_RenderClipEnabled(r_);

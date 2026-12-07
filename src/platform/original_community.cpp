@@ -4,8 +4,10 @@
 //   D2K_COMMUNITYCAMPAIGN   one campaign: its missions with progress, the briefing, Start
 // Reached from the "Community" button of the Select Mission page (loadmis.uil).
 
+#include "formats/language.hpp"
 #include "platform/community_menu.hpp"
 #include "platform/original_menus.hpp"
+#include "render/ui_text.hpp"
 
 #include <algorithm>
 
@@ -158,7 +160,7 @@ void OriginalMenus::enterCommunity(const std::string& menu, UilState& s) {
     } else {
         if (communityCampaign_ >= int(catalog_->community.size())) return;
         const auto& c = catalog_->community[std::size_t(communityCampaign_)];
-        const auto rows = communityRows(*catalog_, c, prog);
+        const auto rows = communityRows(*catalog_, c, prog, formats::lang::activeCodepage() == formats::lang::kUtf8);
         for (const auto& r : rows) {
             l.rows.push_back(r.status.empty() ? r.text : r.text + "  - " + r.status);
             l.dim.push_back(r.locked);
@@ -183,6 +185,7 @@ void OriginalMenus::fillCommunityInfo(const std::string& menu, UilState& s, bool
     if (!catalog_ || sel < 0) return;
     static const formats::CommunityProgress kNone;
     const formats::CommunityProgress& prog = progress_ ? *progress_ : kNone;
+    const bool translated = formats::lang::activeCodepage() == formats::lang::kUtf8;
     auto add = [&](const std::string& t, bool dim) {
         for (auto& line : wrapLines(t, kInfoW)) {
             b.rows.push_back(line);
@@ -195,10 +198,10 @@ void OriginalMenus::fillCommunityInfo(const std::string& menu, UilState& s, bool
         if (sel >= int(catalog_->community.size())) return;
         const auto& c = catalog_->community[std::size_t(sel)];
         add(c.name, false);
-        add(communityProgressText(c, prog), true);
+        add(communityProgressText(c, prog, translated), true);
         b.rows.push_back("");
         b.dim.push_back(false);
-        for (const auto& l : communityCampaignInfo(*catalog_, c)) add(l, false);
+        for (const auto& l : communityCampaignInfo(*catalog_, c, translated)) add(l, false);
         return;
     }
     if (menu == "D2K_COMMUNITY") {
@@ -206,17 +209,29 @@ void OriginalMenus::fillCommunityInfo(const std::string& menu, UilState& s, bool
         m = &catalog_->custom[std::size_t(sel)];
     } else {
         if (communityCampaign_ >= int(catalog_->community.size())) return;
-        const auto rows = communityRows(*catalog_, catalog_->community[std::size_t(communityCampaign_)], prog);
+        const auto rows = communityRows(*catalog_, catalog_->community[std::size_t(communityCampaign_)], prog, translated);
         if (sel >= int(rows.size())) return;
-        m = &catalog_->custom[std::size_t(rows[std::size_t(sel)].mission)];
-        state = rows[std::size_t(sel)].locked ? "Locked - win the previous mission first" : rows[std::size_t(sel)].status;
+        const auto& row = rows[std::size_t(sel)];
+        m = &catalog_->custom[std::size_t(row.mission)];
+        if (row.locked) {
+            const char* message = "Locked - win the previous mission first";
+            state = translated ? render::tr(message) : message;
+        } else {
+            state = row.status;
+        }
     }
     add(m->name.empty() ? m->map : m->name, false);
-    add(m->author.empty() ? missionMapLabel(*m) : "by " + m->author + "  (" + missionMapLabel(*m) + ")", true);
+    const std::string map = missionMapLabel(*m);
+    if (m->author.empty()) {
+        add(map, true);
+    } else {
+        const std::string author = translated ? render::trf("by %s", m->author.c_str()) : "by " + m->author;
+        add(author + "  (" + map + ")", true);
+    }
     if (!state.empty()) add(state, true);
     b.rows.push_back("");
     b.dim.push_back(false);
-    add(communityBriefingText(*m), false);
+    add(communityBriefingText(*m, translated), false);
 }
 
 void OriginalMenus::communityOverrides(const std::string& menu, UilOverrides& ov) {
@@ -225,12 +240,17 @@ void OriginalMenus::communityOverrides(const std::string& menu, UilOverrides& ov
     const int sel = it == states_.end() || !it->second.lists.count("mainList") ? -1 : it->second.lists.at("mainList").sel;
     static const formats::CommunityProgress kNone;
     const formats::CommunityProgress& prog = progress_ ? *progress_ : kNone;
+    const bool translated = formats::lang::activeCodepage() == formats::lang::kUtf8;
+    const char* start = translated ? render::tr("Start") : "Start";
     if (menu == "D2K_COMMUNITY") {
-        ov.text["title"] = "COMMUNITY CAMPAIGNS & MAPS";
+        ov.text["title"] = translated ? render::tr("Community campaigns & maps") : "COMMUNITY CAMPAIGNS & MAPS";
         // The active tab in brackets.
-        ov.text["tabCampaigns"] = communityTab_ == 0 ? "[ Campaigns ]" : "Campaigns";
-        ov.text["tabMaps"] = communityTab_ == 1 ? "[ Maps & Missions ]" : "Maps & Missions";
-        ov.text["start"] = communityTab_ == 0 ? "Open" : "Start";
+        auto tab = [](const char* title, bool active) -> std::string {
+            return active ? std::string("[ ") + title + " ]" : title;
+        };
+        ov.text["tabCampaigns"] = tab(translated ? render::tr("Campaigns") : "Campaigns", communityTab_ == 0);
+        ov.text["tabMaps"] = tab(translated ? render::tr("Maps & missions") : "Maps & Missions", communityTab_ == 1);
+        ov.text["start"] = communityTab_ == 0 ? (translated ? render::tr("Open campaign") : "Open") : start;
         const int n = catalog_ ? int(communityTab_ == 0 ? catalog_->community.size() : catalog_->custom.size()) : 0;
         if (sel < 0 || sel >= n) ov.disabled.insert("start");
         return;
@@ -244,7 +264,7 @@ void OriginalMenus::communityOverrides(const std::string& menu, UilOverrides& ov
     for (auto& ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     ov.text["title"] = t + "  (" + std::to_string(formats::communityWonSteps(c, prog)) + "/" +
                        std::to_string(formats::communityRequiredSteps(c)) + ")";
-    ov.text["start"] = "Start";
+    ov.text["start"] = start;
     const auto rows = communityRows(*catalog_, c, prog);
     if (sel < 0 || sel >= int(rows.size()) || rows[std::size_t(sel)].locked) ov.disabled.insert("start");
 }

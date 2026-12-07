@@ -22,6 +22,7 @@
 #include "platform/cd_import.hpp"
 #include "platform/installer_import.hpp"
 #include "platform/language.hpp"
+#include "platform/community_menu.hpp"
 #include "platform/log_file.hpp"
 #include "platform/menu.hpp"
 #include "platform/movies.hpp"
@@ -669,7 +670,7 @@ void App::netConnectFrame() {
         if (!startGame(gs)) {
             if (netConnect_) {
                 if (!netConnect_->isHost()) netConnect_->abort("could not start: " + startError_);
-                giveUp(render::trf("Could not start the network game: %s", startError_.c_str()));
+                giveUp(render::trf("Could not start the network game: %s", saveErrorText(startError_).c_str()));
             }
         }
         return;
@@ -1266,6 +1267,7 @@ bool App::loadData(const std::string& dir) {
     // The language first: it picks the font, texts, speech and cutscene files (platform/language.hpp).
     applyLanguage(settings_, dir, opt_.ps1Image, appMoviesDir(opt_.gameDataRoot));
     languageKey_ = languageKey(settings_);
+    render::setUiLanguage(uiTextLanguage(settings_));
     try {
         font_ = loadGameFont(dir, false);
     } catch (const std::exception& e) {
@@ -1425,9 +1427,9 @@ bool App::startReplay(const std::string& path, std::string& error) {
     }
     GameStart st = gameStartOf(pendingReplay_->start);
     st.replay = true;
-    st.title = std::string(render::tr("Replay")) + " - " + (pendingReplay_->title.empty() ? st.map : pendingReplay_->title);
+    st.title = std::string(render::tr("Replay")) + " - " + uiUtf8(pendingReplay_->title.empty() ? st.map : pendingReplay_->title);
     if (!startGame(st)) {
-        error = startError_;
+        error = saveErrorText(startError_);
         return false;
     }
     return true;
@@ -1450,8 +1452,7 @@ bool App::loadSavedGame(int slot, std::string& error) {
         // Saved on the territory map (UISaveGame FUN_00474e20 outside a battle): no world, back to
         // that map (FUN_00475740: LOADMISSION -> MAINMENU, GLOBE), also from inside a battle.
         if (meta.campaignHouse < 0 || meta.campaignHouse > 2 || meta.missionNumber < 1 || meta.missionNumber > 9) {
-            error = "Bad campaign-map save (house " + std::to_string(meta.campaignHouse) + ", mission " +
-                    std::to_string(meta.missionNumber) + ")";
+            error = render::trf("Bad campaign-map save (house %d, mission %d)", meta.campaignHouse, meta.missionNumber);
             return false;
         }
         session_.reset();
@@ -1463,14 +1464,17 @@ bool App::loadSavedGame(int slot, std::string& error) {
     const int ticksAfter = opt_.ticks;  // --load N --ticks M: M ticks after loading
     opt_.ticks = 0;
     if (!startGame(gameStartOf(meta))) {
-        error = "Could not load the game data for " + meta.map + (startError_.empty() ? std::string() : ": " + startError_);
+        const auto map = uiUtf8(meta.map);
+        error = startError_.empty()
+                    ? render::trf("Could not load the game data for %s", map.c_str())
+                    : render::trf("Could not load the game data for %s: %s", map.c_str(), saveErrorText(startError_).c_str());
         return false;
     }
     try {
         session_->applySave(meta, section);
     } catch (const std::exception& e) {
         session_.reset();
-        error = std::string("Could not restore the save: ") + e.what();
+        error = render::trf("Could not restore the save: %s", saveErrorText(e.what()).c_str());
         return false;
     }
     if (ticksAfter > 0) session_->runTicks(ticksAfter);
@@ -1823,6 +1827,9 @@ int App::run() {
         }
     } else {
         SDL_Log("No Dune 2000 data folder found");
+        applyLanguage(settings_, {}, opt_.ps1Image, appMoviesDir(opt_.gameDataRoot));
+        languageKey_ = languageKey(settings_);
+        render::setUiLanguage(uiTextLanguage(settings_));
         menu_->triedDataDirs = tried;
         const bool wantsDataPage = !opt_.menuScreenshot.empty() && opt_.menuPage.rfind("datadir", 0) == 0;
         if ((opt_.smoke || !opt_.menuScreenshot.empty()) && !wantsDataPage) {
@@ -1834,7 +1841,7 @@ int App::run() {
     // Safe start mode after a failed start (not for --safe-mode / Shift: the player asked for it): say so once, in the
     // front end's language.
     if (safeMode_ && safeReason_ == "the last start did not finish" && menu_) {
-        render::setUiLanguage(settings_.languageText.empty() ? settings_.language : settings_.languageText);
+        render::setUiLanguage(uiTextLanguage(settings_));
         menu_->showNotice(render::tr("The last start failed - started in safe mode. Check Options \xe2\x86\x92 Graphics."));
     }
 
@@ -1873,7 +1880,7 @@ int App::run() {
         start.playAsSide = opt_.playAs;
         if (opt_.skirmish) {
             start.skirmish = true;
-            start.title = "Skirmish - " + opt_.map;
+            start.title = std::string(render::tr("Skirmish")) + " - " + opt_.map;
             start.sk.playerHouse = settings_.skirmishHouse;
             start.sk.aiPlayers = opt_.skirmishAi > 0 ? std::clamp(opt_.skirmishAi, 1, 7) : settings_.skirmishAi;
             start.sk.techLevel = settings_.skirmishTech;
@@ -2104,7 +2111,7 @@ int App::run() {
         beginFrame();
         watchdog::phase("draw (menu / game / movie)");
         // Our own labels (render/ui_text.hpp) follow the text language.
-        render::setUiLanguage(settings_.languageText.empty() ? settings_.language : settings_.languageText);
+        render::setUiLanguage(uiTextLanguage(settings_));
         if (movies_->active()) {
             if (menu_ && !session_) menu_->pollNetDuringMovie();  // (a cutscene watched from the lobby: stay connected)
             if (session_ && session_->endMovieActive()) session_->update();  // (the end movie of a co-op game: the lockstep goes on)
@@ -2141,7 +2148,7 @@ int App::run() {
                 if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_)) SDL_WaitForGPUIdle(dev);
                 if (opt_.smoke || !opt_.menuScreenshot.empty() || !opt_.screenshot.empty()) return 1;
                 menu_->open(MenuPage::Main);
-                menu_->showNotice(render::trf("%s stopped: %s", title.c_str(), gameError.c_str()));
+                menu_->showNotice(render::trf("%s stopped: %s", uiUtf8(title).c_str(), uiUtf8(gameError).c_str()));
             }
         } else if (netConnect_) {
             netConnectFrame();
@@ -2159,11 +2166,16 @@ int App::run() {
             }
             // A new language (Options, the original SETTINGS page, the data-folder page): reload
             // the front end's font, texts, sounds and movie names, back on the options page.
-            if (!dataDir_.empty() && languageKey(settings_) != languageKey_ && res.kind == MenuResult::None) {
+            if (languageKey(settings_) != languageKey_ && res.kind == MenuResult::None) {
                 const bool fromDataPage = menu_->page() == MenuPage::DataDir;
                 const bool fromArtPack = menu_->page() == MenuPage::ArtPack;  // (the AI voices were downloaded)
                 persistSettings();
-                if (loadData(dataDir_)) menu_->open(fromDataPage ? MenuPage::DataDir : fromArtPack ? MenuPage::ArtPack : MenuPage::Options);
+                if (dataDir_.empty()) {
+                    applyLanguage(settings_, {}, opt_.ps1Image, appMoviesDir(opt_.gameDataRoot));
+                    languageKey_ = languageKey(settings_);
+                } else if (loadData(dataDir_)) {
+                    menu_->open(fromDataPage ? MenuPage::DataDir : fromArtPack ? MenuPage::ArtPack : MenuPage::Options);
+                }
             }
             if (res.kind == MenuResult::DataDirChosen && loadData(res.dataDir)) {
                 settings_.dataDir = res.dataDir;
@@ -2181,13 +2193,13 @@ int App::run() {
             }
             if (res.kind == MenuResult::WatchReplay) {
                 std::string err;
-                if (!startReplay(res.path, err)) menu_->showNotice(render::trf("Could not play the replay: %s", err.c_str()));
+                if (!startReplay(res.path, err)) menu_->showNotice(render::trf("Could not play the replay: %s", uiUtf8(err).c_str()));
             }
             if (res.kind == MenuResult::Start) {
                 persistSettings();
                 if (!startGame(res.start))
-                    menu_->showNotice(render::trf("Could not start %s: %s", res.start.title.empty() ? res.start.map.c_str() : res.start.title.c_str(),
-                                                  startError_.c_str()));
+                    menu_->showNotice(render::trf("Could not start %s: %s", uiUtf8(res.start.title.empty() ? res.start.map : res.start.title).c_str(),
+                                                  saveErrorText(startError_).c_str()));
             }
         }
 

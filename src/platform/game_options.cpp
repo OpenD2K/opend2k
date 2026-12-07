@@ -972,32 +972,40 @@ int languageOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     // Offered: every language with at least one part available, plus the current pick.
     std::vector<lang::Id> ids;
     std::vector<std::string> labels;
+    const auto selected = lang::fromCode(s.language);
     for (lang::Id id : lang::kAll) {
-        if (!lang::availability(id, src).any() && s.language != lang::code(id)) continue;
+        if (!lang::availability(id, src).any() && selected != id) continue;
         ids.push_back(id);
-        labels.push_back(lang::displayName(id, cp, true));  // brief: the long Russian (AI) name doesn't fit the row
+        labels.push_back(id == lang::Id::ChineseSimplified && !src.zhOwnText.empty()
+                             ? lang::nativeName(id)
+                             : lang::displayName(id, cp, true));
     }
     int cur = 0;
     for (std::size_t i = 0; i < ids.size(); ++i)
-        if (s.language == lang::code(ids[i])) cur = int(i);
+        if (selected == ids[i]) cur = int(i);
     if (!ids.empty() && ui.choice(row(0), tr("Language"), cur, labels)) {
         s.language = lang::code(ids[std::size_t(cur)]);
         s.languageText = s.languageVoices = s.languageMovies = "";  // one pick switches everything
     }
     // Advanced: each part from any language ("Same" = the language above).
-    static const char* const kShort[lang::kCount] = {"EN", "FR", "DE", "ES", "RU PS1", "RU PC", "RU AI"};
+    static const char* const kShort[lang::kCount] = {"EN", "FR", "DE", "ES", "RU PS1", "RU PC", "RU AI", "简体中文"};
     auto part = [&](const SDL_FRect& r, const char* label, std::string& value, bool lang::Availability::*has) {
         std::vector<std::string> opts = {tr("Same")};
-        std::vector<std::string> codes = {""};
+        std::vector<std::optional<lang::Id>> codes = {std::nullopt};
+        const auto selectedPart = lang::fromCode(value);
         for (lang::Id id : lang::kAll) {
-            if (!(lang::availability(id, src).*has) && value != lang::code(id)) continue;
-            opts.push_back(kShort[static_cast<int>(id)]);
-            codes.push_back(lang::code(id));
+            if (!(lang::availability(id, src).*has) && selectedPart != id) continue;
+            opts.push_back(id == lang::Id::ChineseSimplified && src.zhOwnText.empty()
+                               ? lang::englishName(id) : kShort[static_cast<int>(id)]);
+            codes.push_back(id);
         }
         int i = 0;
         for (std::size_t k = 0; k < codes.size(); ++k)
-            if (codes[k] == value) i = int(k);
-        if (ui.choice(r, tr(label), i, opts)) value = codes[std::size_t(i)];
+            if (codes[k] == selectedPart) i = int(k);
+        if (ui.choice(r, tr(label), i, opts)) {
+            const auto code = codes[std::size_t(i)];
+            value = code ? lang::code(*code) : "";
+        }
     };
     const SDL_FRect r1 = row(1), r2 = row(2);
     const float half = std::floor(r1.w / 2);

@@ -45,6 +45,7 @@ struct MissionNameParts {
     int part = 0;          // "(part k)": k (consecutive steps)
     int option = 0;        // "(Option k)" or the letter after the number (a = 1): alternatives
     bool bonus = false;
+    bool chineseMissionWord = false;
 };
 MissionNameParts parseCommunityMissionName(const std::string& name);
 
@@ -70,6 +71,7 @@ struct CommunityCampaign {
     std::string builtin;
     bool allOpen = false;
     std::vector<CommunityStep> steps;
+    std::string alternateProgressId;  // alternate spelling used by earlier builds for a named series
     int missionCount() const;
 };
 
@@ -89,6 +91,7 @@ struct CommunityProgress {
     void markWon(const std::string& campaign, const std::string& stem);
 };
 
+bool communityMissionWon(const CommunityCampaign& c, const std::string& stem, const CommunityProgress& p);
 bool communityStepWon(const CommunityCampaign& c, int step, const CommunityProgress& p);
 bool communityStepUnlocked(const CommunityCampaign& c, int step, const CommunityProgress& p);
 int communityWonSteps(const CommunityCampaign& c, const CommunityProgress& p);  // non-bonus steps won

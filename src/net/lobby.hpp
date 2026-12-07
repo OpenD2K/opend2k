@@ -248,7 +248,13 @@ public:
     // Tells the clients the lobby closed (a few times).
     void close();
     std::vector<std::uint8_t> beacon(std::uint16_t port) const;
-    const std::vector<std::string>& log() const { return log_; }
+    struct LogEntry {
+        enum class Kind { Hosting, Starting, Joined, Left, Disconnected, Removed, Refused };
+        Kind kind;
+        std::string subject;
+        std::string detail;
+    };
+    const std::vector<LogEntry>& log() const { return log_; }
     // The file transfer messages (net/file_transfer.hpp) from a row's machine go here instead of the lobby.
     void setTransferHandler(std::function<void(int peer, MsgType, std::span<const std::uint8_t>)> h) { xfer_ = std::move(h); }
     // Command line (--host --players N): start as soon as this many humans are here and ready.
@@ -278,7 +284,7 @@ private:
     bool dirty_ = true, started_ = false;
     std::uint32_t readyResetAt_ = 0;  // the version of the last rule change that cleared Ready
     game::MpStart start_;
-    std::vector<std::string> log_;
+    std::vector<LogEntry> log_;
 };
 
 class LobbyClient {

@@ -2,6 +2,8 @@
 
 #include "render/side_colour.hpp"
 #include "render/build_icons.hpp"
+#include "render/ttf_font.hpp"
+#include "formats/language.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -497,12 +499,32 @@ void ClassicSidebar::drawCredits(const game::World& w, int side) {
     }
 }
 
+int ClassicSidebar::textWidth(const std::string& text) const {
+    if (TtfFont::needsBitmapFallback(text)) {
+        if (!unicode_) unicode_ = TtfFont::makeRegular(r_);
+        return int(unicode_->width(text, assets_.fontCol ? assets_.fontCol->height : 12));
+    }
+    if (!assets_.fontCol) return 0;
+    const int cp = formats::lang::activeCodepage();
+    return assets_.fontCol->textWidth(cp == formats::lang::kUtf8 ? formats::lang::forBitmapFont(text, 1252) : text);
+}
+
 void ClassicSidebar::drawText(const std::string& text, int x, int y, const SDL_Color* tint) {
     const formats::Font* f = assets_.fontCol;
+    if (TtfFont::needsBitmapFallback(text)) {
+        if (!unicode_) unicode_ = TtfFont::makeRegular(r_);
+        const Colour colour = tint ? Colour{tint->r, tint->g, tint->b, tint->a} : Colour{255, 235, 180, 255};
+        const float height = f ? float(f->height) : 12.0f;
+        if (!tint) unicode_->draw(text, float(x + 1), float(y + 1), height, {0, 0, 0, 200});
+        unicode_->draw(text, float(x), float(y), height, colour);
+        return;
+    }
     const Tex& atlas = tint ? textMask_ : textAtlas_;
     if (!f || !atlas.t) return;
     if (tint) SDL_SetTextureColorMod(atlas.t, tint->r, tint->g, tint->b);
-    for (unsigned char ch : text) {
+    const int cp = formats::lang::activeCodepage();
+    const auto bytes = cp == formats::lang::kUtf8 ? formats::lang::forBitmapFont(text, 1252) : text;
+    for (unsigned char ch : bytes) {
         const formats::Glyph* g = f->glyphFor(ch);
         if (!g) { x += f->spaceWidth; continue; }
         const SDL_Rect& rc = glyphRects_[std::size_t(g - f->glyphs.data())];

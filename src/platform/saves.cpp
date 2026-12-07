@@ -1,5 +1,6 @@
 #include "platform/saves.hpp"
 
+#include "platform/community_menu.hpp"
 #include "platform/safe_fs.hpp"
 #include "platform/settings.hpp"
 #include "render/ui_text.hpp"
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string_view>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -49,7 +51,7 @@ std::vector<std::uint8_t> readSaveSlot(int slot, std::string& error) {
     std::vector<std::uint8_t> bytes;
     std::string why;
     if (!safefs::readAll(safefs::u8(path), bytes, &why)) {
-        error = "cannot open " + path + (why.empty() ? "" : " (" + why + ")");
+        error = why.empty() ? "cannot open " + path : why;
         return {};
     }
     if (bytes.empty()) error = path + " is empty";
@@ -85,17 +87,17 @@ std::vector<SaveSlot> listSaveSlots(bool withAutoSaves) {
 // battle save; 2026-11-28: a Windows 7 player could not save at all): the bytes go to a temporary file of this
 // process, flushed to the disk with every error checked, READ BACK and compared, moved over the slot, and the slot
 // is read back and compared again (platform/safe_fs.hpp: it judges the result, not only error codes, and uses Win32
-// calls on Windows). A failure leaves the old save as it was and reports "Could not save to <path>: <reason>".
+// calls on Windows). A failure keeps the old save and places the reason first in the UI message.
 bool writeSaveSlot(int slot, const std::vector<std::uint8_t>& bytes, std::string& error) {
     const std::string path = slotPath(slot);
     if (path.empty()) {
-        error = "no folder for save games";
+        error = render::tr("no folder for save games");
         return false;
     }
     std::string why;
     if (safefs::writeFileVerified(safefs::u8(path), bytes, why)) return true;
-    error = "Could not save to " + path + ": " + why;
-    SDL_Log("%s", error.c_str());
+    SDL_Log("Could not save to %s: %s", path.c_str(), why.c_str());
+    error = render::trf("%s (save file: %s)", saveErrorText(why).c_str(), uiUtf8(path).c_str());
     return false;
 }
 
@@ -136,12 +138,48 @@ std::string slotTitle(const SaveSlot& s, bool translated) {
                               : std::to_string(s.index + 1) + ". ";
     if (!s.used) return n + (translated ? render::tr("(empty)") : "(empty)");
     if (!s.valid) return n + (translated ? render::tr("(unreadable save)") : "(unreadable save)");
-    return n + (s.meta.name.empty() ? s.meta.map : s.meta.name);
+    const auto& name = s.meta.name.empty() ? s.meta.map : s.meta.name;
+    return n + (translated ? uiUtf8(name) : name);
+}
+
+std::string saveErrorText(const std::string& error) {
+    constexpr std::string_view prefix = "unsupported save game version ";
+    constexpr std::string_view separator = " (expected ";
+    if (error.starts_with(prefix) && error.ends_with(')')) {
+        const auto split = error.find(separator, prefix.size());
+        if (split != std::string::npos) {
+            const auto version = error.substr(prefix.size(), split - prefix.size());
+            const auto expected = error.substr(split + separator.size(), error.size() - split - separator.size() - 1);
+            return render::trf("unsupported save game version %s (expected %s)", version.c_str(), expected.c_str());
+        }
+    }
+    constexpr std::string_view openPrefix = "cannot open ", readPrefix = "read error in ";
+    if (error.starts_with(openPrefix))
+        return render::trf("cannot open %s", uiUtf8(error.substr(openPrefix.size())).c_str());
+    if (error.starts_with(readPrefix))
+        return render::trf("read error in %s", uiUtf8(error.substr(readPrefix.size())).c_str());
+    constexpr std::string_view createFolder = "cannot create the folder ", createFile = "cannot create ", replace = "cannot replace ";
+    if (error.starts_with(createFolder))
+        return render::trf("cannot create the folder %s", uiUtf8(error.substr(createFolder.size())).c_str());
+    if (error.starts_with(createFile))
+        return render::trf("cannot create %s", uiUtf8(error.substr(createFile.size())).c_str());
+    if (error.starts_with(replace))
+        return render::trf("cannot replace %s", uiUtf8(error.substr(replace.size())).c_str());
+    constexpr std::string_view mapPrefix = "map ", missingSuffix = " not found";
+    if (error.starts_with(mapPrefix) && error.ends_with(missingSuffix) && error.size() > mapPrefix.size() + missingSuffix.size()) {
+        const auto map = error.substr(mapPrefix.size(), error.size() - mapPrefix.size() - missingSuffix.size());
+        return render::trf("map %s not found", uiUtf8(map).c_str());
+    }
+    constexpr std::string_view emptySuffix = " is empty";
+    if (error.ends_with(emptySuffix))
+        return render::trf("%s is empty", uiUtf8(error.substr(0, error.size() - emptySuffix.size())).c_str());
+    const char* text = render::tr(error.c_str());
+    return text == error.c_str() ? uiUtf8(error) : text;
 }
 
 std::string slotDetail(const SaveSlot& s) {
     if (!s.used) return {};
-    if (!s.valid) return s.error;
+    if (!s.valid) return saveErrorText(s.error);
     const std::time_t t = static_cast<std::time_t>(s.meta.savedAt);
     std::tm tm{};
 #if defined(_WIN32)

@@ -63,6 +63,7 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/terrain" DESTINATION assets)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/previews" DESTINATION assets)
 # The looping clips of the option descriptions (platform/option_clips.hpp).
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/option-clips" DESTINATION assets)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN" DESTINATION assets/lang)
 # OpenD2K's own missions (our mission scripts, text and maps; platform/data_dir.hpp builtinCampaignsDir):
 # next to the program. Only what the game reads - the text specs stay in the repository. *.AUD: the Emperor voice
 # (campaigns/emperor/voice[/ru|de|fr|es], our own generated speech; docs/emperor-campaign.md G7).

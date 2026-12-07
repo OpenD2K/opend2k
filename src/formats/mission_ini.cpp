@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <string_view>
 
 namespace d2k::formats {
 
@@ -126,7 +127,7 @@ MissionIni loadMissionIni(const std::string& path) {
 }
 
 namespace {
-constexpr const char* kLocalizedSuffixes[] = {"fr", "de", "es", "ru"};
+constexpr const char* kLocalizedSuffixes[] = {"fr", "de", "es", "ru", "zh-cn"};
 
 // Every value of the file as UTF-8 (the file's own code page: UTF-8 or Latin / Cyrillic).
 IniFile ini8(const IniFile& in) {
@@ -152,9 +153,11 @@ IniFile mergeLocalizedIni(const IniFile& baseIn, const IniFile& overlayIn) {
         IniSection& dst = base[name];
         for (const auto& [k, v] : it->second) {
             if (v.empty()) continue;
+            const auto key = lower(k);
+            if (std::string_view(name) == "basic" && key != "name" && key != "briefing") continue;
             bool done = false;
             for (auto& [bk, bv] : dst)
-                if (lower(bk) == lower(k)) {
+                if (lower(bk) == key) {
                     bv = v;
                     done = true;
                     break;
@@ -194,6 +197,11 @@ std::string missionBriefingText(const std::string& raw) {
         if (c == '_') c = '\n';
     while (!out.empty() && (out.front() == '\n' || out.front() == ' ')) out.erase(out.begin());
     return out;
+}
+
+std::string missionBriefingUtf8(const MissionIni& mission) {
+    const auto text = missionBriefingText(lang::expandUibBreaks(mission.briefing, mission.codepage));
+    return lang::sourceToUtf8(text, mission.codepage);
 }
 
 std::string customCampaignDir(const std::string& dataDir, const std::string& campaignFolder) {

@@ -10982,6 +10982,10 @@ void testLobby() {
     CHECK(ms.campaign() && ms.players.size() == 2 && ms.sideOf(0) == 0 && ms.sideOf(1) == 4 && ms.humanMask() == 0b10001 &&
           ms.pausesPerPlayer == 2 && ms.seed == 9 && m.state.set.dayNight == kDayNightDusk && ms.dayNight == kDayNightDusk);
     CHECK(encodeStart(decodeStart(encodeStart(ms))) == encodeStart(ms) && decodeStart(encodeStart(ms)).dayNight == kDayNightDusk);
+    auto localized = st;
+    localized.players[1].name = "一二三四五六七八九十甲";
+    const auto localizedState = net::decodeLobbyState(net::encodeLobbyState(localized, 1, 3));
+    CHECK(localizedState.state.players[1].name == "一二三四五六七八九十");
     {
         net::LanGame g;
         g.port = 47100;

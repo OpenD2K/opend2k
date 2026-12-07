@@ -2,6 +2,8 @@
 
 #include "formats/io.hpp"
 #include "formats/language.hpp"
+#include "platform/community_menu.hpp"
+#include "platform/text_input.hpp"
 #include "formats/mission_ini.hpp"
 #include "platform/ingame_pages.hpp"
 #include "platform/movies.hpp"
@@ -345,7 +347,9 @@ CampaignAction CampaignScreens::startPending() {
         if (stem != want) continue;
         a.kind = CampaignAction::Start;
         a.start.map = list[i].map;
-        a.start.title = std::string(kHouseNames[house_]) + " - " + list[i].shortName;
+        const bool chinese = formats::lang::activeCodepage() == formats::lang::kUtf8;
+        a.start.title = chinese ? originalMissionTitle(list[i], render::tr(kHouseNames[house_]))
+                                : std::string(kHouseNames[house_]) + " - " + list[i].shortName;
         a.start.campaignHouse = house_;
         a.start.missionIndex = static_cast<int>(i);
         a.start.sk.difficulty = settings_.skirmishDifficulty;  // gDifficultyLevel (skill.uil)
@@ -719,8 +723,10 @@ void CampaignScreens::drawHighScores() {
         UilView::text(ui_, st_, std::to_string(i + 1), 90, y, white);
         const game::HighScore& h = highScores_[i];
         if (!h.used) continue;
-        std::string name = h.name;
-        if (editing_ && i == newEntry_ && (SDL_GetTicks() / 400) % 2 == 0) name += "_";
+        const bool editName = editing_ && i == newEntry_;
+        const float cursorW = editName ? ui_.textWidth("_", st_.s) : 0.0f;
+        std::string name = ui_.ellipsize(h.name, (210 - 110 - 4) * st_.s - cursorW, st_.s);
+        if (editName && (SDL_GetTicks() / 400) % 2 == 0) name += "_";
         UilView::text(ui_, st_, name, 110, y, white);
         UilView::text(ui_, st_, res_.text("Rank" + std::to_string(std::clamp(h.rank, 0, 11) + 1)), 210, y, white);
         UilView::text(ui_, st_, h.house >= 0 && h.house < 3 ? res_.text(kHouseKey[h.house]) : std::string(), 370, y, white);
@@ -790,9 +796,8 @@ CampaignAction CampaignScreens::drawScore(const formats::UilPage& page) {
 
     if (editing_ && newEntry_ >= 0) {
         std::string& name = highScores_[newEntry_].name;
-        name += ui_.takeTextInput();
-        for (int n = ui_.takeBackspaces(); n > 0 && !name.empty(); --n) name.pop_back();
-        if (name.size() > 15) name.resize(15);
+        appendInputCharacters(name, ui_.takeTextInput(true), 15);
+        for (int n = ui_.takeBackspaces(); n > 0 && !name.empty(); --n) eraseInputCharacter(name);
         ui_.takeBack();  // Backspace edits the name here
         if (ui_.takeActivate()) commitName();
         if (!hit.empty()) {

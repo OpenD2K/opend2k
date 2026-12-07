@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,8 @@ struct DesyncReport {
     std::vector<std::uint8_t> start;   // encodeStart
     int localPlayer = 0;
     std::uint64_t localHash = 0;
+    int peerPlayer = -1;
+    std::optional<std::uint64_t> peerHash;  // present when we compared the hashes ourselves
 };
 
 class NetSession {
@@ -201,7 +204,7 @@ private:
     };
     void handleTick(LinkState& l, std::span<const std::uint8_t> d, std::uint64_t now);
     void markLeft(int player, std::uint32_t tick, NetEvent::Kind why, const std::string& reason);
-    void enterDesync(std::uint32_t tick, const std::string& detail);
+    void enterDesync(std::uint32_t tick, const std::string& detail, int peerPlayer, std::optional<std::uint64_t> peerHash = {});
     void end(const std::string& reason);
     void compare(LinkState& l, std::uint32_t tick, std::uint64_t theirs);
     std::vector<std::uint8_t> buildPacket(const LinkState& l, std::uint64_t now) const;

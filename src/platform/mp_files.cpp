@@ -3,6 +3,7 @@
 #include "platform/mp_files.hpp"
 
 #include "formats/io.hpp"
+#include "platform/community_menu.hpp"
 #include "platform/safe_fs.hpp"
 #include "platform/saves.hpp"
 #include "platform/settings.hpp"
@@ -151,7 +152,7 @@ std::vector<ReplayEntry> listReplays() {
             for (const game::MpPlayer& pl : r.start.players)
                 if (pl.human) {
                     ++e.players;
-                    e.names += (e.names.empty() ? "" : ", ") + pl.name;
+                    e.names += (e.names.empty() ? "" : ", ") + uiUtf8(pl.name);
                 }
             e.valid = true;
         } catch (const std::exception& x) {

@@ -28,6 +28,8 @@ namespace d2k::platform {
 // A message the network layer (src/net, English only, no UI text) produced, in the UI language: the exact
 // text or one of its known patterns ("... (%s)") through the multiplayer rows of render/ui_text; unknown text stays.
 std::string trNet(const std::string& english);
+// Prefer portable UTF-8 for newly sent UI text when it fits the existing wire field.
+std::string multiplayerWireText(const std::string& text, std::size_t maxBytes);
 // A region's shown name (America / Europe / Asia translated; an id or an address stays).
 std::string trRegion(const net::OnlineRegion& r);
 
@@ -36,7 +38,7 @@ std::string trRegion(const net::OnlineRegion& r);
 std::uint64_t mpRulesHash(const std::string& dataDir);
 // The content fingerprint of a lobby choice (formats/content_manifest.hpp): the map / mission and everything it loads.
 // 0 = this machine cannot load it (a file is missing) or nothing to check (a saved game).
-std::uint64_t mpContentHash(const std::string& dataDir, const net::LobbySettings& set);
+std::uint64_t mpContentHash(const std::string& dataDir, const net::LobbySettings& set, std::string* verifiedOverlay = nullptr);
 // The files behind it (the file transfer's offer; `overlay`: a download folder, platform/mp_downloads.hpp).
 formats::ContentManifest mpContent(const std::string& dataDir, bool mission, const std::string& file, const std::string& campaignId,
                                    const std::string& overlay = {});
@@ -147,6 +149,8 @@ public:
         std::string error;            // Failed / MissingOriginal: why (English, net layer)
     };
     Transfer transfer() const;
+    std::uint64_t downloadRevision() const { return downloadRevision_; }
+    const std::string& lobbyContentOverlay() const { return lobbyContentOverlay_; }  // path used by the last content check
     // Joiner: the host can send its choice's files and this machine's differ (and nothing is running).
     bool canRequestFiles() const;
     void requestFiles(std::uint64_t nowMs);  // "Get files from host"
@@ -170,6 +174,8 @@ private:
     net::LobbySettings receiverSet_;
     std::uint64_t failedFp_ = 0, rowSentAt_ = 0;
     bool receiverSeen_ = false;  // its end was handled
+    std::uint64_t downloadRevision_ = 0;
+    std::string lobbyContentOverlay_;
     Transfer last_;
     std::optional<Transfer> fake_;
 

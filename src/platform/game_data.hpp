@@ -145,6 +145,9 @@ struct GameData {
 // Throws std::runtime_error with a readable message when something required is missing.
 GameData loadGameData(const std::string& dataDir, const GameStart& start);
 
+// The received mission's INI, using a local translation for a matching built-in base INI.
+formats::MissionIni loadDownloadedMissionIni(const std::string& dataDir, const std::string& overlay, const std::string& map);
+
 game::Rules rulesOf(const GameData& g);
 // Applies a [Vars] section (rules.ini or a mission .ini) to the VARS.BIN variables and the
 // patch rules; `missionFile` = the mission's own .ini (InfiniteSpice is only read from it).

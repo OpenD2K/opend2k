@@ -58,7 +58,7 @@ std::string portableMoviesDir() { return portablePath("Movies"); }
 namespace {
 // Android: the campaigns ship as APK assets (android/app/build.gradle copyD2kAssets), which cannot be listed or opened
 // as a folder, so they are unpacked once per build into <pref>/campaigns-builtin/ from the asset campaigns/index.txt
-// (path TAB size per file). The stamp file holds the index + the version; a different one re-unpacks everything.
+// (path TAB SHA-256 per file). The stamp holds the index and version so even same-size edits re-unpack the files.
 std::string unpackAndroidCampaigns() {
     std::size_t len = 0;
     char* idx = static_cast<char*>(SDL_LoadFile("campaigns/index.txt", &len));

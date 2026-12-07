@@ -1132,6 +1132,59 @@ void testCommunitySynthetic() {
         CHECK(back.won == pr.won && back.isWon("test", "t3b"));
         std::filesystem::remove(path);
     }
+    const auto chinese = buildCommunityCampaigns({{"Z1", "沙海 - 任务 1", {}, 0, {}, {}},
+                                                  {"Z2", "沙海 - 任务 2", {}, 0, {}, {}}}, "");
+    CHECK(chinese.size() == 1);
+    if (chinese.size() == 1) {
+        const auto& campaign = chinese.front();
+        const auto path = std::filesystem::temp_directory_path() / "d2k_chinese_campaign_progress.ini";
+        CommunityProgress progress;
+        progress.markWon(campaign.id, "Z1");
+        CHECK(progress.save(path.string()));
+        const auto reopened = CommunityProgress::load(path.string());
+        CHECK(reopened.isWon(campaign.id, "Z1") && communityStepUnlocked(campaign, 1, reopened));
+        std::filesystem::remove(path);
+    }
+    const auto sameNumber = buildCommunityCampaigns({{"Z1", "沙海2 - 任务 1", {}, 0, {}, {}},
+                                                     {"Z2", "沙海2 - 任务 2", {}, 0, {}, {}},
+                                                     {"Y1", "沙丘2 - 任务 1", {}, 0, {}, {}},
+                                                     {"Y2", "沙丘2 - 任务 2", {}, 0, {}, {}}}, "");
+    CHECK(sameNumber.size() == 2 && sameNumber[0].id != sameNumber[1].id);
+    const auto mixed = buildCommunityCampaigns({{"Z1A", "沙海2 - Mission 1a", {}, 0, {}, {}},
+                                                {"Z1B", "沙海2 - Mission 1b", {}, 0, {}, {}},
+                                                {"Z2", "沙海2 - 任务 2", {}, 0, {}, {}},
+                                                {"Y1A", "沙丘2 - Mission 1a", {}, 0, {}, {}},
+                                                {"Y1B", "沙丘2 - Mission 1b", {}, 0, {}, {}},
+                                                {"Y2", "沙丘2 - 任务 2", {}, 0, {}, {}},
+                                                {"X1", "沙地3 - Mission 1", {}, 0, {}, {}},
+                                                {"X2", "沙地3 - Mission 2", {}, 0, {}, {}},
+                                                {"X3", "沙地3 - 任务 3", {}, 0, {}, {}}}, "");
+    const auto oldId = std::find_if(mixed.begin(), mixed.end(), [](const auto& c) { return c.name == "沙地3"; });
+    CHECK(mixed.size() == 3 && oldId != mixed.end());
+    if (oldId != mixed.end()) {
+        CommunityProgress oldProgress;
+        oldProgress.markWon("3", "X1");
+        CHECK(communityMissionWon(*oldId, "X1", oldProgress));
+        CHECK(communityStepUnlocked(*oldId, 1, oldProgress));
+        CHECK(!communityMissionWon(*oldId, "X2", oldProgress));
+    }
+    std::set<std::string> ids;
+    for (const auto& campaign : mixed) ids.insert(campaign.id);
+    CHECK(ids.size() == mixed.size());
+
+    std::vector<CommunityMissionRef> growing{{"G1", "沙海2 - 任务 1", {}, 0, {}, {}},
+                                             {"G2", "沙海2 - Mission 2", {}, 0, {}, {}}};
+    const auto beforeExpansion = buildCommunityCampaigns(growing, "");
+    CHECK(beforeExpansion.size() == 1);
+    growing.push_back({"G3", "沙海2 - Mission 3", {}, 0, {}, {}});
+    const auto afterExpansion = buildCommunityCampaigns(growing, "");
+    CHECK(afterExpansion.size() == 1);
+    if (beforeExpansion.size() == 1 && afterExpansion.size() == 1) {
+        CommunityProgress progress;
+        progress.markWon(beforeExpansion.front().id, "G1");
+        CHECK(beforeExpansion.front().id == afterExpansion.front().id);
+        CHECK(communityStepUnlocked(afterExpansion.front(), 1, progress));
+    }
 }
 
 // Community campaigns from the installed Gruntmods data (skipped without it).
@@ -1225,6 +1278,26 @@ std::string uibBytes(const std::vector<std::pair<std::string, std::string>>& ent
 void testLanguageSynthetic() {
     namespace lang = d2k::formats::lang;
     using d2k::formats::StringTable;
+    {
+        using namespace d2k::formats;
+        const auto id = lang::fromCode("zh-cn");
+        CHECK(id && *id == lang::Id::ChineseSimplified);
+        lang::Sources sources;
+        sources.zhOwnText = "text_zh-CN.tsv";
+        const auto resolved = lang::resolve({lang::Id::ChineseSimplified, lang::Id::ChineseSimplified,
+                                             lang::Id::ChineseSimplified}, sources);
+        CHECK(resolved.codepage == lang::kUtf8 && resolved.ownTextTsv == sources.zhOwnText);
+        CHECK(resolved.sel.voices == lang::Id::English && resolved.sel.movies == lang::Id::English && resolved.movieLetter == 'e');
+        CHECK(lang::expandUibBreaks("本关¬下一段", resolved.codepage) == "本关\n下一段");
+        CHECK(lang::expandUibBreaks("First\xAC" "Second", 1252) == "First\nSecond");
+        StringTable english;
+        english.entries = {{"Keep", "English"}, {"Brief", "Brief"}, {"Keep", "Second"}};
+        const auto overlay = lang::parseOwnText("Brief\t本关目标\nKeep#2\t第二项\n");
+        const auto translated = lang::applyOwnText(english, overlay, resolved.codepage);
+        const std::vector<std::pair<std::string, std::string>> expected = {
+            {"Keep", "English"}, {"Brief", "本关目标"}, {"Keep", "第二项"}};
+        CHECK(translated.entries == expected);
+    }
     // UTF-8 <-> code pages.
     const std::string ru = "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9";  // "Русский"
     CHECK(lang::toCodepage(ru, 1251) == "\xD0\xF3\xF1\xF1\xEA\xE8\xE9");
@@ -1306,10 +1379,11 @@ void testLanguageSynthetic() {
         const StringTable m = lang::mergeTranslation(base, base, tr);
         CHECK(m.entries.size() == 5 && m.entries[0].second == "a" && m.entries[1].second == "\xC1" && m.entries[2].second == "c");
         CHECK(*m.find("VersionNumber") == "V 1.06" && m.find("D") && *m.find("D") == "\xC4" && m.findNoCase("d"));
-        const auto mb = uibBytes({{"B", "mission text"}, {"C", "c"}});
+        const auto mb = uibBytes({{"B", "mission text"}, {"C", "c"}, {"D", ""}});
         const StringTable mission = d2k::formats::parseUib(std::vector<std::uint8_t>(mb.begin(), mb.end()));
         const StringTable mm = lang::mergeTranslation(mission, base, tr);
         CHECK(*mm.find("B") == "mission text");
+        CHECK(mm.find("D")->empty());  // The language's extra key cannot fill an author's empty value.
         // Repeated keys merge by position when both tables repeat them equally often, else stay.
         const auto rb = uibBytes({{"K", "e1"}, {"K", "e2"}, {"C", "x"}, {"C", "y"}, {"C", "z"}});
         const StringTable rbase = d2k::formats::parseUib(std::vector<std::uint8_t>(rb.begin(), rb.end()));
@@ -1318,6 +1392,12 @@ void testLanguageSynthetic() {
         const StringTable rm = lang::mergeTranslation(rbase, rbase, rtr);
         CHECK(rm.entries[0].second == "r1" && rm.entries[1].second == "r2");
         CHECK(rm.entries[2].second == "x" && rm.entries[3].second == "y" && rm.entries[4].second == "z");
+        const auto unchanged = lang::mergeTranslation(StringTable(rbase), rbase, rtr);
+        CHECK(unchanged.entries[1].second == "r2");
+        StringTable changed = rbase;
+        changed.entries[1].second = "e1";  // A mission can deliberately use the first value again.
+        const auto preserved = lang::mergeTranslation(changed, rbase, rtr);
+        CHECK(preserved.entries[0].second == "r1" && preserved.entries[1].second == "e1");
         // The fixes overlay replaces by key (all occurrences), appends new keys, ignores empty values.
         const auto ob = uibBytes({{"B", "\xC2"}, {"K", "fix"}, {"E", "new"}, {"D", ""}});
         const StringTable ov = d2k::formats::parseUib(std::vector<std::uint8_t>(ob.begin(), ob.end()));
@@ -1664,9 +1744,10 @@ void testLocalizedIniSynthetic() {
     const std::string base = (root / "M1.ini").string();
     writeFile(root / "M1.ini", "[Basic]\nName=Demo - Mission 1: Harbour\nSideId=3\nBriefing=One.__Two.\n[Text]\n9001=Hello\n9002=Bye\n");
     // Partial overlay (UTF-8): Name and message 9001 only; the briefing and 9002 fall back to the base file.
-    writeFile(root / "M1.de.ini", "[Basic]\nName=Demo - Mission 1: Hafen \xC3\xBC" "ber\n[Text]\n9001=Hallo\n");
+    writeFile(root / "M1.de.ini", "[Basic]\nName=Demo - Mission 1: Hafen \xC3\xBC" "ber\nSideId=7\n[Text]\n9001=Hallo\n");
     writeFile(root / "M1.ru.ini", "[Basic]\nBriefing=\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.__\xD0\x94\xD0\xB2\xD0\xB0.\n");
-    CHECK(isLocalizedIniName("E5V1.de.ini") && isLocalizedIniName("e5v1.RU.INI") && !isLocalizedIniName("E5V1.ini") &&
+    CHECK(isLocalizedIniName("E5V1.de.ini") && isLocalizedIniName("e5v1.RU.INI") && isLocalizedIniName("E5V1.zh-CN.ini") &&
+          !isLocalizedIniName("E5V1.ini") &&
           !isLocalizedIniName("campaign.ini") && !isLocalizedIniName("E5V1.de.MIS"));
     CHECK(!localizedIniPath(base, "de").empty() && localizedIniPath(base, "fr").empty() && localizedIniPath(base, "").empty());
     const MissionIni en = loadMissionIni(base, "");
@@ -1678,6 +1759,9 @@ void testLocalizedIniSynthetic() {
           de.text.at(9001) == "Hallo" && de.text.at(9002) == "Bye" && de.sideId == 3);
     const MissionIni ru = loadMissionIni(base, "ru");
     CHECK(ru.name == en.name && ru.briefing == "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.__\xD0\x94\xD0\xB2\xD0\xB0." && ru.text == en.text);
+    CHECK(missionBriefingUtf8(parseMissionIni(parseIni("[Basic]\nBriefing=守住前哨。¬等待援军。__援军已到。\n"))) ==
+          "守住前哨。\n等待援军。\n\n援军已到。");
+    CHECK(missionBriefingUtf8(parseMissionIni(parseIni("[Basic]\nBriefing=\xAC\nTextUibBriefingKey=Brief\n"))).empty());
     // The base file in Latin-1 stays right next to a UTF-8 overlay.
     writeFile(root / "M2.ini", "[Basic]\nName=Caf\xE9 - Mission 1\n[Text]\n9001=Gr\xE2" "ce\n9002=ok\n");
     writeFile(root / "M2.fr.ini", "[Text]\n9002=d'accord \xC3\xA9\n");
@@ -1692,6 +1776,8 @@ void testLocalizedIniSynthetic() {
     CHECK(parseCommunityMissionName("La Mano Oculta - Misi\xC3\xB3n 5: Escala").valid &&
           parseCommunityMissionName("La Mano Oculta - Misi\xC3\xB3n 5: Escala").number == 5);
     CHECK(parseCommunityMissionName("\xD0\xA1\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD0\xB0\xD1\x8F - \xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F 7: X").number == 7);
+    const auto zh = parseCommunityMissionName("幕后之手 - 任务 7：试炼");
+    CHECK(zh.valid && zh.series == "幕后之手" && zh.number == 7);
     std::error_code ec;
     fs::remove_all(root, ec);
 }
@@ -1748,7 +1834,7 @@ void testCampaignFolders() {
                 // <stem>.<fr|de|es|ru>.ini: UTF-8 texts with exactly the keys of the English <stem>.ini, per [Basic] /
                 // [Text] (docs/campaign-localization.md); the merged file is a valid mission name.
                 const std::string stem0 = e.path().stem().stem().string();
-                const std::string suffix = low.substr(low.size() - 6, 2);
+                const std::string suffix = e.path().stem().extension().string().substr(1);
                 const std::string basePath = findFileNoCase(dir.path().string(), stem0 + ".ini");
                 CHECK(!basePath.empty());
                 if (basePath.empty()) continue;
@@ -1823,9 +1909,9 @@ void testCampaignFolders() {
     }
     CHECK(missions >= 2);
     // The Emperor campaign is translated into every game language, mission by mission.
-    for (const char* lg : {"fr", "de", "es", "ru"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
-    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d\n", missions,
-                localized["fr"], localized["de"], localized["es"], localized["ru"]);
+    for (const char* lg : {"fr", "de", "es", "ru", "zh-CN"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
+    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d zh-CN %d\n",
+                missions, localized["fr"], localized["de"], localized["es"], localized["ru"], localized["zh-CN"]);
 #endif
 }
 

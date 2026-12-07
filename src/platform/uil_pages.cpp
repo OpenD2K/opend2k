@@ -1,8 +1,10 @@
 #include "platform/uil_pages.hpp"
 
+#include "formats/language.hpp"
 #include "platform/movies.hpp"
 #include "platform/settings.hpp"
 #include "platform/ui.hpp"
+#include "render/ui_text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -106,14 +108,17 @@ void UilPageStack::cycleResolution() {
 }
 
 void UilPageStack::optionsOverrides(UilOverrides& ov) const {
-    ov.text["extQueueText"] = "Extended queue";
-    ov.text["cheatsText"] = "Cheats";
-    ov.text["modernFxText"] = "Modern effects";
-    ov.text["hdArtText"] = "HD art";
-    ov.text["rallyText"] = "Rally points";
-    ov.text["orderLimitText"] = "Unlimited orders";
-    ov.text["unitLimitText"] = "Unlimited units";
-    ov.text["resolution"] = "Res: " + Settings::resolutionLabel(settings_.resolution);
+    const bool translated = formats::lang::activeCodepage() == formats::lang::kUtf8;
+    auto label = [translated](const char* text) { return translated ? render::tr(text) : text; };
+    ov.text["extQueueText"] = label("Extended queue");
+    ov.text["cheatsText"] = label("Cheats");
+    ov.text["modernFxText"] = label("Modern effects");
+    ov.text["hdArtText"] = label("HD art");
+    ov.text["rallyText"] = label("Rally points");
+    ov.text["orderLimitText"] = label("Unlimited orders");
+    ov.text["unitLimitText"] = label("Unlimited units");
+    const std::string resolution = Settings::resolutionLabel(settings_.resolution);
+    ov.text["resolution"] = std::string(label("Res: ")) + label(resolution.c_str());
 }
 
 void UilPageStack::setStack(const std::vector<std::string>& menus) {
@@ -345,32 +350,7 @@ void UilPageStack::applyOptions(const UilEvents& ev, UilState& s) {
 }
 
 std::vector<std::string> UilPageStack::wrapLines(const std::string& s, float w) const {
-    std::vector<std::string> out;
-    std::size_t start = 0;
-    while (start <= s.size()) {
-        std::size_t nl = s.find('\n', start);
-        if (nl == std::string::npos) nl = s.size();
-        std::string line, word;
-        auto push = [&]() {
-            if (word.empty()) return;
-            const std::string cand = line.empty() ? word : line + " " + word;
-            if (!line.empty() && ui_.textWidth(cand, 1) > w) {
-                out.push_back(line);
-                line = word;
-            } else {
-                line = cand;
-            }
-            word.clear();
-        };
-        for (char c : s.substr(start, nl - start)) {
-            if (c == ' ') push();
-            else word += c;
-        }
-        push();
-        out.push_back(line);
-        start = nl + 1;
-    }
-    return out;
+    return ui_.textLines(s, w);
 }
 
 }  // namespace d2k::platform

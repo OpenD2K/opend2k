@@ -22,11 +22,14 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace d2k::render {
+
+class TtfFont;
 
 struct ClassicAction {
     enum Kind {
@@ -117,9 +120,10 @@ public:
     // Draws `text` in FONTCOL (game pixels; caller sets the render scale). Used for the timer,
     // messages and Ready/Hold.
     void drawText(const std::string& text, int x, int y, const SDL_Color* tint = nullptr);
-    int textWidth(const std::string& text) const { return assets_.fontCol ? assets_.fontCol->textWidth(text) : 0; }
+    int textWidth(const std::string& text) const;
 
 private:
+    mutable std::unique_ptr<TtfFont> unicode_;
     void drawQueueCount(const game::World& w, int side, int type, int house, int x, int y);
     struct Tex {
         SDL_Texture* t = nullptr;

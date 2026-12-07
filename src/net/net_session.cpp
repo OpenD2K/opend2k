@@ -2,6 +2,7 @@
 
 #include "net/net_session.hpp"
 
+#include "common/utf8.hpp"
 #include "game/savegame.hpp"
 #include "net/protocol.hpp"
 
@@ -305,7 +306,7 @@ void NetSession::handleTick(LinkState& l, std::span<const std::uint8_t> d, std::
     // Sync hashes.
     for (const auto& [t, h] : hashes) compare(l, t, h);
     if (theirDesync != 0 && desyncTick_ == 0)
-        enterDesync(theirDesync, playerName(l.link.player) + " reports a desync at tick " + std::to_string(theirDesync));
+        enterDesync(theirDesync, playerName(l.link.player) + " reports a desync at tick " + std::to_string(theirDesync), l.link.player);
 }
 
 void NetSession::compare(LinkState& l, std::uint32_t tick, std::uint64_t theirs) {
@@ -326,7 +327,7 @@ void NetSession::compare(LinkState& l, std::uint32_t tick, std::uint64_t theirs)
     std::snprintf(buf, sizeof buf, "tick %u: %s has %016llx, %s has %016llx", tick, playerName(cfg_.localPlayer).c_str(),
                   static_cast<unsigned long long>(mine->second), playerName(l.link.player).c_str(),
                   static_cast<unsigned long long>(theirs));
-    enterDesync(tick, buf);
+    enterDesync(tick, buf, l.link.player, theirs);
 }
 
 void NetSession::markLeft(int player, std::uint32_t tick, NetEvent::Kind why, const std::string& reason) {
@@ -338,7 +339,7 @@ void NetSession::markLeft(int player, std::uint32_t tick, NetEvent::Kind why, co
     // A pending pause request may now have every vote it needs: checked in the next step (deterministic).
 }
 
-void NetSession::enterDesync(std::uint32_t tick, const std::string& detail) {
+void NetSession::enterDesync(std::uint32_t tick, const std::string& detail, int peerPlayer, std::optional<std::uint64_t> peerHash) {
     if (desyncTick_ != 0 || state_ == State::Ended) return;
     desyncTick_ = tick;
     state_ = State::Desync;
@@ -348,6 +349,8 @@ void NetSession::enterDesync(std::uint32_t tick, const std::string& detail) {
     report_.start = game::encodeStart(cfg_.start);
     report_.orders = game::encodeOrders(executed_);
     report_.localHash = hashAt(tick);
+    report_.peerPlayer = peerPlayer;
+    report_.peerHash = peerHash;
     report_.world.clear();
     for (const auto& [t, bytes] : snapshots_)
         if (t <= tick) {
@@ -832,7 +835,7 @@ bool NetSession::leaveDone(std::uint64_t now) const {
 void NetSession::sendChat(const std::string& text) {
     if (text.empty() || state_ == State::Ended) return;
     const auto me = static_cast<std::size_t>(cfg_.localPlayer);
-    chat_[me].push_back(text.substr(0, 120));
+    chat_[me].push_back(opend2k::clipUtf8(text, 120));
     newData_ = true;
 }
 

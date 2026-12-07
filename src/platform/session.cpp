@@ -1,4 +1,5 @@
 #include "platform/session.hpp"
+#include "platform/language.hpp"
 
 #include "render/side_colour.hpp"
 #include "platform/audio.hpp"
@@ -838,7 +839,9 @@ void Session::autoSaveTick() {
         if (!autoSavedWon_) {
             autoSavedWon_ = true;
             const game::SaveMeta m = saveMetaOf(data_->start, playerSide_);
-            write((m.name.empty() ? m.map : m.name) + " - " + render::tr("won"));
+            const std::string& name = m.name.empty() ? m.map : m.name;
+            const bool chinese = formats::lang::activeCodepage() == formats::lang::kUtf8;
+            write((chinese ? uiUtf8(name) : name) + " - " + render::tr("won"));
         }
         return;
     }
@@ -4775,7 +4778,7 @@ void Session::renderFrame(Ui& ui) {
     // Enhanced in-game UI (docs/enhanced-graphics.md "In-game UI"): the right-hand column (minimap,
     // command buttons, production panel) and the top readouts.
     skin_->setHouse(world.sides()[playerSide_].house);
-    render::setUiLanguage(settings_.languageText.empty() ? settings_.language : settings_.languageText);
+    render::setUiLanguage(uiTextLanguage(settings_));
     if (phone_) {
         renderPhoneUi(world);
         if (tacticalPaused_ && !paused_)
@@ -5089,7 +5092,7 @@ void Session::drawPauseSlots(Ui& ui) {
             slots_ = listSaveSlots();
             slotStatus_ = render::trf("Saved to slot %d", slotSel_ + 1);
         } else {
-            slotStatus_ = std::string(render::tr("Save failed:")) + " " + render::tr(err);
+            slotStatus_ = std::string(render::tr("Save failed:")) + " " + err;
         }
     } else {
         loadSlot_ = slotSel_;

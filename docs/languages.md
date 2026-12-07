@@ -1,14 +1,44 @@
 # Languages
 
 One setting picks the game language: **English / Français / Deutsch / Español / Русский (PS1) /
-Русский (перевод) / Русский (AI, оригинальные голоса)**. It switches text, fonts, the sidebar art, speech and cutscenes together. An
-optional *Advanced* mix takes each of Text / Voices / Cutscenes from any language. Everything comes from
-the player's own files at runtime. Nothing of it is in the repository. The one exception is the optional
-download of OpenD2K's own Russian AI voices (below), which contains only voice files made for OpenD2K.
+Русский (перевод) / Русский (AI, оригинальные голоса) / 简体中文**. It switches text, fonts, the sidebar art, speech and cutscenes together. An
+optional *Advanced* mix picks the Text, Voices and Cutscenes languages independently. The player's game
+data supplies the original assets. OpenD2K also provides its own Chinese and Russian text and optional
+Russian voices.
 
 Code: `src/formats/language.*` (model, detection, file resolution, encodings; no SDL, tested by
 `formats_test`), `src/platform/language.*` (the active language and the loaders), speech from the PS1
 disc in `src/formats/ps1_sound.*` (docs/ps1-assets.md "Speech slots → PC sample names").
+
+## Simplified Chinese (简体中文)
+
+Choose **简体中文** on the initial data import screen or under **Options → Language**. You can also start the
+game with `--text-language zh-CN` to change only the text. In Original graphics, use **Options → Language**
+on the settings page. The bundled translation covers
+the OpenD2K menus and HUD, the original campaigns' briefings and messages, and the nine Emperor missions. Voices,
+cutscenes, untranslated keys and text printed into original artwork keep the English assets by default. In Enhanced
+Options, the Advanced language controls still let you select other installed voices and cutscenes.
+In Simplified Chinese, clear a name or save description stored in an older encoding before entering
+non-ASCII characters. Edits to those fields preserve the old bytes unless the changed text could be
+misread as UTF-8. In that case the game saves the displayed characters as UTF-8.
+New player names are saved as UTF-8. Online and LAN names use UTF-8 when it fits the existing network
+fields. Longer names can use the current interface's legacy code page if its display decoder reads
+the entire name back correctly. Clients using another code page may display legacy bytes differently.
+Room passwords are independent of the interface language. Updated clients preserve ASCII and
+Windows-1252 password compatibility and use a separate UTF-8 encoding for other passwords. This
+keeps different letters from sharing a password byte sequence between updated clients. For rooms shared with an older
+Russian client, use an ASCII password. Chinese and Cyrillic passwords need updated clients on both ends.
+LAN and Internet room lists display the host's advertised title. In the lobby, known stock maps and
+matching campaign missions can display local titles. When a host resumes a campaign save, guests see
+the advertised mission title because the save hash does not verify the host's current briefing.
+The lobby also leaves the briefing blank for guests when the mission requests a custom text table
+outside its shared mod files.
+
+`assets/lang/zh-CN/text_zh-CN.tsv` contains UTF-8 values over the player's `Text.UIB`. Keep the original keys,
+any `#n` suffix for a repeated key, format placeholders, and leading spaces. Use `¬` for a hard line break.
+Long briefings and unit descriptions are original Chinese summaries. The terminology is in `glossary.tsv`.
+The Emperor's `*.zh-CN.ini` files override only mission text. The bundled Chinese font supplies glyphs in both
+the TrueType and original bitmap interfaces. These files are included in desktop, iOS and Android packages.
 
 ## Where each language's files come from
 
@@ -19,6 +49,7 @@ disc in `src/formats/ps1_sound.*` (docs/ps1-assets.md "Speech slots → PC sampl
 | Русский (перевод) | translation folder: `Ui_data/Text.uib` (CP1251), `font.fnt`, `fontcol.fnt`, `Bin/Font.bin` | `UI_RUS.R16` (in the Gruntmods data) | translation `GAMESFX/*.AUD` ("Stream" dub) | translation `MOVIES/*_E.vqa` (Russian dub) |
 | Русский (PS1) | as Русский (перевод) (English without the folder) | `UI_RUS.R16` | the Russian PS1 disc's speech banks | the Russian PS1 disc's STR movies first |
 | Русский (AI) | as Русский (перевод) (+ the text fixes), or OpenD2K's own text (`text_ru.tsv`, below) | `UI_RUS.R16` | OpenD2K's AI voice set `<pref>/Voices/ru-ai/GAMESFX/*.AUD` (optional download), else English | as Русский (перевод) |
+| 简体中文 | Bundled UTF-8 overlay and Noto Sans SC; the player's English `Text.UIB` supplies the base table | `UI_ENG.R16` | English | English |
 
 **The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
 announcer and unit replies in `campaigns/emperor/voice/` (English) and `campaigns/emperor/voice/ru/` (Russian, same
@@ -205,7 +236,7 @@ The strings we write ourselves go through `lang::toCodepage(utf8, cp)`:
   Some OpenD2K controls on the Original pages also use these strings with the Cyrillic bitmap fonts.
 
 ## Settings and UI
-`settings.ini`: `language=en|fr|de|es|ru-ps1|ru-pc|ru-ai`, the Advanced overrides
+`settings.ini`: `language=en|fr|de|es|ru-ps1|ru-pc|ru-ai|zh-CN`, the Advanced overrides
 `languageText` / `languageVoices` / `languageMovies` (empty = follow `language`), `translationDir`,
 `aiVoicesDir` (empty = `<pref path>/Voices/ru-ai`) and `russianText=fargus|fixes|opend2k`.
 - **Enhanced Options:** a *Language* row offers every language with at least one part available. Below

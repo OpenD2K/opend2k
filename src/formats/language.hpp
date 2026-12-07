@@ -39,15 +39,16 @@
 
 namespace d2k::formats::lang {
 
-enum class Id { English, French, German, Spanish, RussianPs1, RussianPc, RussianAi };
-constexpr int kCount = 7;
-constexpr std::array<Id, kCount> kAll = {Id::English, Id::French, Id::German, Id::Spanish, Id::RussianPs1, Id::RussianPc, Id::RussianAi};
+enum class Id { English, French, German, Spanish, RussianPs1, RussianPc, RussianAi, ChineseSimplified };
+constexpr int kCount = 8;
+constexpr std::array<Id, kCount> kAll = {Id::English, Id::French, Id::German, Id::Spanish, Id::RussianPs1,
+                                        Id::RussianPc, Id::RussianAi, Id::ChineseSimplified};
 
 const char* code(Id id);                       // settings value: "en", "fr", "de", "es", "ru-ps1", "ru-pc", "ru-ai"
 std::optional<Id> fromCode(const std::string& code);
 const char* nativeName(Id id);                 // UTF-8: "Français", "Русский (PS1)", ...
 const char* englishName(Id id);                // ASCII: "French", "Russian (PS1)", ...
-int codepageOf(Id textLanguage);               // 1252 or 1251
+int codepageOf(Id textLanguage);               // 1252, 1251 or UTF-8
 // The Russian languages: their text is the translation's (Fargus, + the fixes overlay).
 bool isRussian(Id id);
 // The file-name suffix of OpenD2K's own localized texts (campaigns/<name>/E1V1.<suffix>.ini): "" for English, "fr", "de", "es",
@@ -59,7 +60,7 @@ const char* campaignSuffix(Id id);
 std::string displayName(Id id, int codepage, bool brief = false);
 
 // ---- encodings ---------------------------------------------------------------------------
-// UTF-8 -> CP1251 / CP1252 bytes. Characters the code page lacks are transliterated (é -> e in
+// UTF-8 -> CP1251 / CP1252 bytes (or UTF-8 unchanged). Unsupported characters are transliterated (é -> e in
 // CP1251, Ж -> Zh in CP1252) or become '?'.
 std::string toCodepage(const std::string& utf8, int codepage);
 std::string toUtf8(const std::string& bytes, int codepage);
@@ -84,6 +85,8 @@ bool isUtf8(const std::string& s);
 int detectCodepage(const std::string& bytes);
 // `bytes` in code page `cp` (kUtf8 = already UTF-8) as UTF-8.
 std::string sourceToUtf8(const std::string& bytes, int cp);
+// Decode the Text.UIB hard break (U+00AC) in the source encoding.
+std::string expandUibBreaks(const std::string& text, int cp);
 // `bytes` from code page `from` to code page `to` (either may be kUtf8); characters `to` lacks
 // are transliterated (â -> a for CP1251).
 std::string recode(const std::string& bytes, int from, int to);
@@ -146,6 +149,7 @@ struct Sources {
     std::string ruFixesDir;        // OpenD2K's Russian text fixes (a folder with Text.uib, CP1251) applied
                                    // over the translation's text ("" = none; findRuFixes)
     std::string ruOwnText;         // OpenD2K's own Russian text (text_ru.tsv, "" = none; platform findOwnRuText)
+    std::string zhOwnText;         // OpenD2K's bundled Simplified Chinese text ("" = unavailable)
     std::string ps1Image;          // PS1 disc image (.cue/.bin; "" = none)
     bool ps1Russian = false;       // the image is the Russian PS1 disc with speech banks
     std::string aiVoicesRoot;      // where the Russian AI voices are looked for (shown in hints; may not exist)
@@ -177,7 +181,7 @@ struct Resolved {
     std::string textUib;     // "" = the base Text.UIB only
     std::string textOverlayUib;  // applied over textUib by key before the merge ("" = none): the
                                  // Russian text fixes (docs/russian-translation-review.md)
-    std::string ownTextTsv;  // OpenD2K's own Russian text (text_ru.tsv) instead of textUib ("" = none)
+    std::string ownTextTsv;  // OpenD2K's UTF-8 translation instead of textUib ("" = none)
     RuText ruText = RuText::Fixes;  // the Russian text actually used (when sel.text is Russian)
     bool bitmapCyrillic = false;    // the bitmap fonts have Cyrillic glyphs (the Fargus fonts)
     std::string fontFnt, fontColFnt, fontBin;  // "" = the data folder's FONT.FNT / FONTCOL.FNT / bin/FONT.BIN

@@ -76,8 +76,8 @@ for comparison). Right: the same battle in OpenD2K's Enhanced 2D mode with the r
   patch's extended mission events. Play any mission as any side.
 - **Time of day and lighting** (optional, Enhanced and 3D): dawn, dusk, night or a day–night cycle, modern
   lighting with lamps and headlights at night, HDR rendering and HDR displays, quality settings.
-- **Languages**: English, French, German, Spanish (from the game data), and Russian (the PC translation or
-  the Russian PlayStation dub).
+- **Languages**: English, French, German and Spanish (from the game data), Russian (including PC and
+  PlayStation voice options), and Simplified Chinese text (简体中文). [Language settings](docs/languages.md).
 - **Android, iPad and iPhone**: touch controls and a phone layout. Android: a sideloaded APK. iPad / iPhone:
   an unsigned IPA to sideload, or built from source with your own Apple ID ([docs/ios.md](docs/ios.md)).
 

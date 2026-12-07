@@ -1,4 +1,5 @@
 #include "render/ui_text.hpp"
+#include "formats/language.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -117,7 +118,23 @@ constexpr Row kRows[] = {
 #include "render/ui_text_multiplayer.inc"
 };
 
-int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru
+constexpr int kChinese = 5;
+int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 zh-CN
+
+using TranslationTable = std::unordered_map<std::string_view, const char*>;
+const TranslationTable& chineseText() {
+    static const TranslationTable text = {
+#include "render/ui_text_zh_cn.inc"
+    };
+    return text;
+}
+
+const TranslationTable& chineseHelp() {
+    static const TranslationTable help = {
+#include "render/ui_text_option_help_zh_cn.inc"
+    };
+    return help;
+}
 
 // Hover descriptions of the option rows (ui_text_option_help.inc).
 struct HelpRow {
@@ -146,6 +163,9 @@ const std::unordered_map<std::string_view, const Row*>& table() {
 
 void setUiLanguage(const std::string& code) {
     lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : 0;
+    // Called per frame; only look up remaining codes that could be zh-CN.
+    if (lang == 0 && code.size() == 5 && formats::lang::fromCode(code) == formats::lang::Id::ChineseSimplified)
+        lang = kChinese;
 }
 
 int uiLanguage() { return lang; }
@@ -155,9 +175,17 @@ std::string trf(const char* englishFormat, ...) {
     char buf[1024];
     va_list ap;
     va_start(ap, englishFormat);
-    std::vsnprintf(buf, sizeof buf, f, ap);
+    const int size = std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    return buf;
+    if (size < 0) return {};
+    if (static_cast<std::size_t>(size) < sizeof buf) return std::string(buf, static_cast<std::size_t>(size));
+
+    std::string result(static_cast<std::size_t>(size) + 1, '\0');
+    va_start(ap, englishFormat);
+    std::vsnprintf(result.data(), result.size(), f, ap);
+    va_end(ap);
+    result.resize(static_cast<std::size_t>(size));
+    return result;
 }
 
 namespace {
@@ -178,6 +206,9 @@ const OptionHelp* optionHelp(const std::string& label) {
         builtFor = lang;
         for (const HelpRow& h : kHelp) {
             const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : h.en;
+            if (lang == kChinese) {
+                if (auto it = chineseHelp().find(h.label); it != chineseHelp().end()) text = it->second;
+            }
             if (!text || !*text) text = h.en;
             const OptionHelp v{text, h.clip};
             // "Game speed (%d ticks/s)": matched without the bracket, in English and in the current language.
@@ -196,6 +227,10 @@ const OptionHelp* optionHelp(const std::string& label) {
 
 const char* tr(const char* english) {
     if (lang == 0 || !english) return english;
+    if (lang == kChinese) {
+        const auto it = chineseText().find(english);
+        return it == chineseText().end() ? english : it->second;
+    }
     const auto& t = table();
     const auto it = t.find(english);
     if (it == t.end()) return english;

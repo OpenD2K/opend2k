@@ -2,6 +2,7 @@
 
 #include "formats/io.hpp"
 #include "platform/app_update.hpp"
+#include "platform/community_menu.hpp"
 #include "platform/window_mode.hpp"
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
@@ -32,7 +33,7 @@ std::string lower(std::string s) {
 }
 
 const char* trBitmapUi(const char* english) {
-    return formats::lang::activeCodepage() == 1251 ? render::tr(english) : english;
+    return formats::lang::activeCodepage() != 1252 ? render::tr(english) : english;
 }
 
 // A copy of a widget with a new name / position / text.
@@ -346,10 +347,13 @@ void OriginalMenus::enter(const std::string& menu, UilState& s) {
         UilList& l = s.lists["langList"];
         l = {};
         const int cp = formats::lang::activeCodepage();
+        const auto selected = formats::lang::fromCode(settings_.language);
         for (formats::lang::Id id : formats::lang::kAll) {
-            l.rows.push_back(formats::lang::displayName(id, cp));
+            l.rows.push_back(id == formats::lang::Id::ChineseSimplified && !languageSources().zhOwnText.empty()
+                                 ? formats::lang::nativeName(id)
+                                 : formats::lang::displayName(id, cp));
             l.dim.push_back(!formats::lang::availability(id, languageSources()).any());
-            if (settings_.language == formats::lang::code(id)) l.sel = int(l.rows.size()) - 1;
+            if (selected == id) l.sel = int(l.rows.size()) - 1;
         }
         if (l.sel < 0) l.sel = 0;
         languageInfoFor_ = -1;
@@ -373,7 +377,7 @@ void OriginalMenus::enter(const std::string& menu, UilState& s) {
                 l.sel = int(slots_.size());
             }
             slots_.push_back(sl);
-            l.rows.push_back(slotTitle(sl) + "  " + slotDetail(sl));
+            l.rows.push_back(slotTitle(sl, formats::lang::activeCodepage() == formats::lang::kUtf8) + "  " + slotDetail(sl));
             l.dim.push_back(!sl.valid);
             l.white.push_back(sl.valid && !isCampaignMapSave(sl));  // FUN_00475a00: battle saves in White
         }
@@ -478,7 +482,7 @@ void OriginalMenus::openCustomMissions(int sel) {
 }
 
 void OriginalMenus::enterSkirmish(UilState& s) {
-    s.edits["nameEdit"] = settings_.playerName;
+    s.setEdit("nameEdit", settings_.playerName);
     s.focus = "nameEdit";  // EDITBOXFOCUS
     UilList& maps = s.lists["mapList"];
     if (catalog_) {
@@ -529,6 +533,7 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
         ov.disabled.insert("serialModem");  // (no serial / modem play; Network and Internet open our Multiplayer pages)
     } else if (menu == "SKIRMISH") {
         ov.hidden.insert("tooltip");
+        ov.utf8Edits.insert("nameEdit");
         ov.text["sideName"] = trBitmapUi(kHouseNames[std::clamp(settings_.skirmishHouse, 0, 2)]);
         // GetStringIfValue..Init gNetCrates / gNetWorms
         ov.text["crates"] = res_.text(settings_.skirmishCrates ? "CratesOn" : "CratesOff");
@@ -550,12 +555,13 @@ void OriginalMenus::overrides(const std::string& menu, UilOverrides& ov) {
         ov.text["modernMouseText"] = trBitmapUi("Modern mouse");
         ov.text["cutscenesText"] = trBitmapUi("Cutscenes");
         // Half-width: the value alone ("Auto", "1280x800") after a short label.
-        ov.text["resolution"] = ui_.ellipsize(trBitmapUi("Res: ") + Settings::resolutionLabel(resolution()), 74, 1);
+        const std::string resolutionValue = Settings::resolutionLabel(resolution());
+        const char* resolutionText = formats::lang::activeCodepage() == formats::lang::kUtf8
+                                         ? render::tr(resolutionValue) : resolutionValue.c_str();
+        ov.text["resolution"] = ui_.ellipsize(std::string(trBitmapUi("Res: ")) + resolutionText, 74, 1);
         ov.text["artPack"] = ui_.ellipsize(formats::lang::toCodepage(render::tr("Art pack"), formats::lang::activeCodepage()), 74, 1);
         ov.text["gameSettings"] = ui_.ellipsize(res_.text("GameSettings"), 74, 1);  // half-width button
-        // Our label, in the text language when the font can write it ("Язык").
-        ov.text["language"] = formats::lang::activeCodepage() == 1251 ? formats::lang::toCodepage("\xD0\xAF\xD0\xB7\xD1\x8B\xD0\xBA", 1251)
-                                                                       : std::string("Language");
+        ov.text["language"] = trBitmapUi("Language");
         ov.text["dataFolder"] = trBitmapUi("Data Folder");
     } else if (menu == "OPTIONS") {
         ov.hidden.insert("Debug");
@@ -750,9 +756,7 @@ void OriginalMenus::startSkirmish() {
     s = {};
     s.map = m->file;
     s.skirmish = true;
-    std::string name = m->name;
-    if (const auto p = name.find(" ("); p != std::string::npos) name = name.substr(0, p);
-    s.title = "Skirmish - " + name;
+    s.title = std::string(trBitmapUi("Skirmish")) + " - " + uiUtf8(splitMapLabel(*m).first);
     s.sk.playerHouse = settings_.skirmishHouse;
     // gNetAIPlayers 1..5 on the page; a map has spawn points for maxPlayers - 1 opponents.
     s.sk.aiPlayers = std::clamp(settings_.skirmishAi, 1, std::max(1, m->maxPlayers - 1));
@@ -922,7 +926,9 @@ void OriginalMenus::playAsOverrides(const std::string& menu, UilOverrides& ov) {
     // "As: Harkonnen", "As: Ordos 2" when sides share a house.
     int same = 0;
     for (const auto& p : playAs_) same += p.house == o.house;
-    std::string t = std::string("As: ") + houseName(o.house);
+    std::string t = formats::lang::activeCodepage() == formats::lang::kUtf8
+                        ? std::string(render::tr("Play as")) + "：" + render::tr(houseName(o.house))
+                        : std::string("As: ") + houseName(o.house);
     if (same > 1) t += " " + std::to_string(o.side);
     ov.text["playAs"] = t;
 }
