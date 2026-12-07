@@ -38,6 +38,19 @@ struct SidebarAction {
 std::string unitDisplayName(const game::World& w, const formats::StringTable* strings, int type);
 std::string buildingDisplayName(const game::World& w, const formats::StringTable* strings, int type);
 
+// The gamepad's build ring (platform/gamepad.hpp, docs/gamepad.md "Build ring"): one of the sidebar's items, taken from
+// the same lists the panel shows (Sidebar::ringItems), so the ring follows the panel's prerequisites / tech rules.
+struct BuildRingItem {
+    enum Kind { Building, Unit, Upgrade, Port } kind = Unit;
+    int type = -1, group = -1;
+    int iconFrame = -1, cost = 0, level = 0;
+    int stock = 0, ordered = 0;  // starport
+    bool available = true;       // starport: can be picked now
+};
+// The ring's pages: Units (the Infantry + Vehicles tabs), Buildings, Special (palace weapons and upgrades: the Special
+// tab without the starport) and Starport (the Special tab's starport section, while a starport is usable).
+enum class BuildRingPage { Units, Buildings, Special, Starport, Count };
+
 class Sidebar {
 public:
     Sidebar(UiSkin& skin, SpriteCache& sprites) : skin_(skin), sprites_(sprites) {}
@@ -67,6 +80,27 @@ public:
     // Not original: Extended production queue mode (Settings::productionQueue) - busy factories'
     // unit icons are not greyed; queued types show their count / an infinity mark.
     bool extendedQueue = false;
+    // Gamepad panel mode (platform/gamepad.hpp): this frame's tabs and visible items (icons, purchase / cancel rows),
+    // kind 0 = item, 1 = tab; the open tab.
+    struct NavRect {
+        SDL_FRect r{};
+        int kind = 0;
+    };
+    std::vector<NavRect> navRects() const;
+    int tabIndex() const { return int(tab_); }
+    bool tabUsable(int i, const game::World& w, int side) const { return i >= 0 && i < 4 && !items(Tab(i), w, side).empty(); }
+    // Opens tab i as a click on it would (StarportCancel when leaving the starport with picks).
+    SidebarAction selectTab(int i, const game::World& w, int side);
+    // The build ring (gamepad): a page's items (what the panel's tab shows, in its order; no headers / rows) and what a
+    // click with `button` on one of them does - the same rules as click() on its icon. The ring never changes the
+    // panel's tab, scroll or starport section.
+    std::vector<BuildRingItem> ringItems(BuildRingPage p, const game::World& w, int side) const;
+    SidebarAction ringClick(const BuildRingItem& it, int button, const game::World& w, int side) const;
+    // The starport's PURCHASE as its row would do it (none while nothing is picked or a frigate is on its way).
+    SidebarAction ringPurchase(const game::World& w, int side) const;
+    // One ring slot drawn like the panel's icon (bezel, clock wedge + progress line, READY / HOLD, queue count, price;
+    // starport: stock and picks), into rc (output pixels).
+    void drawRingIcon(const SDL_FRect& rc, const BuildRingItem& it, const game::World& w, int side, bool hot);
 
 private:
     enum class Section { None, Palace, Upgrades, Starport };
@@ -81,6 +115,9 @@ private:
     };
     void jump(Section s) { tab_ = Tab::Special; section_ = s; jumpPending_ = true; }
     std::vector<Item> items(Tab t, const game::World& w, int side) const;
+    // click()'s rule for one item (onCancel: the Cancel row's button was hit).
+    SidebarAction itemAction(const Item& it, int button, const game::World& w, int side, bool onCancel) const;
+    static Item fromRing(const BuildRingItem& r);
     std::vector<game::BuildOption> upgradeList(const game::World& w, int side) const;
     void drawTabs(const game::World& w, int side, float mouseX, float mouseY);
     void drawItem(const Item& it, const game::World& w, int side, bool hover);

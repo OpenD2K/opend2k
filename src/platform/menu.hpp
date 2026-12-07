@@ -11,6 +11,7 @@
 #include "platform/game_data.hpp"
 #include "platform/downloads_watch.hpp"
 #include "platform/installer_import.hpp"
+#include "platform/key_bindings_page.hpp"
 #include "platform/mp_files.hpp"
 #include "platform/original_menus.hpp"
 #include "platform/saves.hpp"
@@ -22,6 +23,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -40,6 +42,10 @@ namespace d2k::platform {
 
 class NetConnect;
 class Ui;
+namespace wifi {
+class Server;
+struct Received;
+}
 class Movies;
 class GraphicsPreviews;
 struct Settings;
@@ -54,7 +60,10 @@ struct Settings;
 // Welcome: the first-run page (menu_artpack.cpp): what OpenD2K is, the look (Original / Enhanced /
 // 3D) and the art pack offer; shown once per install after the game data is set up.
 enum class MenuPage { Main, Campaign, Missions, Briefing, Custom, Skirmish, Options, DataDir, Load, Original, Community,
-                      CommunityCampaign, Movies, Graphics, ArtPack, Updates, Welcome, Multiplayer, Lobby, MpResult, Difficulty };
+                      CommunityCampaign, Movies, Graphics, ArtPack, Updates, Welcome, Multiplayer, Lobby, MpResult, Difficulty, Keys,
+                      WifiReceive };
+// WifiReceive: "Receive files over Wi-Fi" (menu_wifi.cpp, platform/wifi_receive.hpp, docs/wifi-receive.md), reached from
+// the data page; works without game data like DataDir.
 
 struct MenuResult {
     // NetStart: a multiplayer lobby started its game; the App takes the connection (Menu::takeNet).
@@ -157,6 +166,7 @@ private:
     MenuResult pageSkirmish();
     MenuResult pageOptions();
     MenuResult pageGraphics();  // Options -> Graphics (preset tabs + Custom)
+    MenuResult pageKeys();      // Options -> Controls -> Key bindings (platform/key_bindings_page.hpp)
     MenuResult pageDataDir();
     MenuResult pageLoad();
     MenuResult pageOriginal();
@@ -169,6 +179,11 @@ private:
     MenuResult pageMpResult();  // after a network game: the outcome, the numbers, the lobby rules it was played with
     void pollNet(MenuResult& res);
     MenuResult lobbyBriefingPage(const std::string& map, const net::LobbyState* phase);
+    bool lobbyHasMatchingContent();
+    const MissionInfo* lobbyDownloadedMission(const std::string& map);
+    std::string lobbyDownloadedOverlay_, lobbyDownloadedMap_, lobbyDownloadedLanguage_;
+    std::uint64_t lobbyDownloadedRevision_ = 0;
+    MissionInfo lobbyDownloadedMission_;
     MenuResult lobbyMoviePage(const std::string& map, const net::LobbyState& phase);
     std::string missionMovie(const std::string& map, int& house) const;
 
@@ -177,8 +192,10 @@ public:
     void pollNetDuringMovie();  // (a cutscene watched from the lobby: stay connected; a cancelled or started phase stops it)
 
 private:
+    enum class TextFieldLimit { Bytes, Characters, LocalizedBytes };
     bool textField(const SDL_FRect& r, const std::string& label, std::string& value, int id, std::size_t maxLen,
-                   bool placeholder = false);
+                   bool placeholder = false, TextFieldLimit limit = TextFieldLimit::Bytes, std::size_t utf8MaxLen = 0);
+    std::string localFieldText(int id, const std::string& value) const;
     void stopTextInput();
     struct MpMission {
         std::string map, title, campaignId, group;  // group: the list heading ("Original", "Community - <campaign>", ...)
@@ -186,11 +203,12 @@ private:
     const std::vector<MpMission>& mpMissions() const;
     // The multiplayer maps: the original ones, then the community's (docs/multiplayer.md "Community content").
     struct MpMap {
-        std::string file, stem, name, detail, group;
+        std::string file, stem, name, detail, group, stockName;
         int maxPlayers = 8;
         bool community = false;
     };
     const std::vector<MpMap>& mpMaps();
+    std::string mpMapTitle(const std::string& title, const std::string& file, bool host);
     // A list with group headings (rows of a disabled kind); `sel` indexes the entries, not the rows.
     struct MpEntry {
         std::string text, detail, group;
@@ -239,6 +257,11 @@ private:
     float lobbyRulesH_ = 0;  // the rules panel's content height last frame (the co-op reasons wrap)
     std::string mpPortText_, mpChat_;
     int editField_ = -1;     // the text field typed into (-1 none)
+    struct LegacyFieldValue {
+        std::string value;
+        int codepage;
+    };
+    std::map<int, LegacyFieldValue> legacyFieldValues_;  // keep input encoding across focus changes
     std::string mpPreviewFile_;
     bool mpPreviewOnly_ = false;  // --menu-page lobby-*: a drawn lobby without a network
     std::unique_ptr<NetConnect> previewNet_[2];  // screenshot lobbies (host + client over 127.0.0.1)
@@ -279,8 +302,8 @@ private:
     bool openWelcomePreview(const std::string& name);
     bool welcomeWants3d_ = false;  // 3D picked on the welcome page: the 3D preset once the pack is installed
     int welcomeWanted3d_ = 2;      // which one (Settings::GraphicsPreset as int: ThreeD or ThreeDClassic)
-    // The welcome page's "Cutscenes (optional)" box (stage units): status, Get cutscenes (the
-    // Gruntmods page), Add cutscene installer... (the data-folder page's import), the progress.
+    // The welcome page's "Cutscenes (optional)" box (stage units): status,
+    // Add cutscene installer... (the data-folder page's import), the progress.
     void welcomeCutscenes(MenuResult& res, float x, float y, float w, float h);
     int previewCutscenes_ = -1;  // --menu-page welcome-cutscenes-*: the found count to show (-1 = real)
     // Phones (phoneUi): the welcome page in two steps, 0 "Choose your look" (three large cards) and 1
@@ -321,7 +344,9 @@ private:
     // campaign (campaigns/emperor) on the community-campaign pages of the current look. Without its
     // files (a build shipped without the folder, or game data without its base maps): the
     // community campaigns list, where the Mercenaries button leads too.
-    void openEmperorCampaign();
+    void openEmperorCampaign();  // the Emperor's territory map (else its list)
+    void openEmperorList();      // the Emperor's mission list (the community campaign page)
+    bool isEmperorMission(const GameStart& start) const;  // a mission of the Emperor's campaign (its globe)
     int emperorCampaignIndex() const;  // in Catalog::community, -1 = not available
     void openOriginal(const std::vector<std::string>& stack);
     bool takeFolderResult(MenuResult& res);
@@ -334,6 +359,9 @@ private:
     std::vector<PlayAsOption> playAs_;
     std::string playAsMap_;
     int playAsSel_ = 0;
+    // "Your house" (not original): the briefing's choice, 0 = the house of the side played (the mission's), then the
+    // other two great houses (yourHouseChoices). Reset with the "Play as" choice for every mission.
+    int yourHouseSel_ = 0;
     void requestFolder();
     void requestInstaller();  // SDL file dialog for the Gruntmods installer (.exe)
     // SDL file dialog for the original CD (platform/cd_import.hpp): an .iso / .cue / .bin image or the
@@ -376,6 +404,7 @@ private:
     // and the previews rendered from the data (GraphicsPreviews).
     int graphicsTab_ = 1;
     float graphicsScroll_ = 0;
+    KeyEditorState keyEditor_;  // Options -> Controls -> Key bindings
     float optionsListH_ = 0;   // the Options page rows as last drawn (page units): its scroll height (the estimate ran short)
     float graphicsListH_ = 0;  // the Custom tab's rows as last drawn (page units): the scroll area's height
     GraphicsPreviews* previews_ = nullptr;  // the App's (platform/preset_previews.hpp)
@@ -401,6 +430,7 @@ private:
     bool lobbyBriefing_ = false;  // co-op lobby: the local Briefing overlay (menu_multiplayer.cpp); never networked
     float lobbyBriefScroll_ = 0;
     int unitsChoice_ = 3;
+    bool skirmishPlayersTab_ = false;  // phone layout: the Players table in place of the preview and choices
     std::vector<SaveSlot> slots_;  // Load page (read when the page opens)
     bool loadFromGlobe_ = false;   // Load page opened from the territory map: Back returns there
     int slotSel_ = 0;
@@ -421,12 +451,41 @@ private:
     std::unique_ptr<InstallerImportTask> import_;
     bool importCancelled_ = false;
     bool previewImport_ = false;  // --menu-page datadir-progress (screenshot of the progress view)
-    std::string importInfo_;      // e.g. "Added 43 cutscene files"
-    // "Get the free Gruntmods Edition" (desktop data-folder page): the Downloads folder is checked every 2 s while
-    // the page is open (without game data, or once that button was pressed this run) for the installer the player
-    // downloaded himself; "Found: <name> - Unpack" imports it (platform/downloads_watch.hpp).
+    struct {
+        const char* key = "";
+        std::string moviesDir;
+        std::size_t files = 0;
+    } importInfo_;
+    std::string importInfoText() const;
+    std::string dataDirErrorText() const;
+    // Desktop data-folder page without game data: the Downloads folder is checked every 2 s while the page is open
+    // for a Gruntmods Edition installer the player already has; "Found: <name> - Unpack" imports it
+    // (platform/downloads_watch.hpp).
     GruntmodsDownloadWatch downloadsWatch_;
-    bool downloadsWanted_ = false;
+
+    // "Receive files over Wi-Fi" (menu_wifi.cpp): the server runs only while MenuPage::WifiReceive is open.
+    MenuResult pageWifiReceive();
+    void startWifiReceive();
+    void stopWifiReceive();
+    std::string wifiReceivedDir() const;  // <pref path>/Received
+    void wifiRefreshSaves();               // the page's "Your saved games" list
+    void wifiHandle(const wifi::Received& f, MenuResult& res);
+    void wifiPollImport(MenuResult& res);
+    void wifiFinish(int id, bool ok, const std::string& message);
+    void wifiBuildQr(const std::string& url);
+    bool openWifiPreview(const std::string& name);  // --menu-page wifi[-receiving|-unpacking|-done|-error|-noaddress]
+    std::unique_ptr<wifi::Server> wifi_;
+    std::string wifiError_, wifiAddress_, wifiMessage_, wifiPendingCue_;
+    bool wifiMessageOk_ = true;
+    Uint64 wifiAddressAt_ = 0;
+    int wifiImportId_ = 0;                      // the upload whose installer / CD import_ unpacks (0 = none)
+    std::vector<std::string> wifiDeleteAfter_;  // received files removed once that import ends
+    int wifiCutscenes_ = 0;                     // loose VQA files received on this page
+    std::vector<std::uint8_t> wifiQr_;          // QR modules (row-major) of wifiQrFor_
+    int wifiQrSize_ = 0;
+    std::string wifiQrFor_;
+    int wifiPreview_ = 0;         // screenshots: 1 receiving, 2 unpacking, 3 done, 4 error, 5 no address
+    bool wifiAutoShown_ = false;  // TV without game data: the page was opened by itself once
 };
 
 }  // namespace d2k::platform

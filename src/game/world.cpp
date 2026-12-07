@@ -179,7 +179,8 @@ World::World(int width, int height, Rules rules, int mySide)
 }
 
 World::World(const formats::MapFile& map, const formats::MisFile& mission, const formats::TileAtr& tileAtr,
-             const formats::TileData& tileData, Rules rules, int mySide, int scriptSide, int difficultyLevel)
+             const formats::TileData& tileData, Rules rules, int mySide, int scriptSide, int difficultyLevel,
+             int yourHouse)
     : width_(map.width), height_(map.height), rules_(rules), mySide_(mySide & 7) {
     difficulty = std::clamp(difficultyLevel, 0, 2);  // gDifficultyLevel, read by ActivateAI (initEconomy)
     cells_.resize(static_cast<std::size_t>(width_) * height_);
@@ -190,6 +191,7 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         setupPlayAs(mission);
     }
     loadMissionEvents(mission);   // Mission__LoadObjectives: events, conditions, timer
+    if (yourHouse >= 0) setupYourHouse(yourHouse);  // "Your house" (not original): no RNG, before the map objects
     spawnMapObjects(map, tileAtr, tileData);
     if (ext_.active) extInitMap(map, tileAtr);  // community patch: backup tiles (setupmapstuff.c)
     initEconomy(true);
@@ -220,6 +222,11 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         rules_.unlimitedObjects = (setup.mpRules & mp_rules::kUnlimitedUnits) != 0;  // lobby rule, not the caller's
         setMpRules(setup.mpRules);
     }
+    // Computer players with a colour chosen in the lobby (not original; none = the original's draws).
+    for (std::size_t i = 0; i < setup.aiColors.size(); ++i) {
+        const std::size_t side = static_cast<std::size_t>(humans) + i;
+        if (side < fixedColours.size() && setup.aiColors[i] >= 0) fixedColours[side] = setup.aiColors[i] & 7;
+    }
     assignSkirmishColours(fixedColours, setup.humans.empty() ? 1 : humans);
     if (setup.crates) {  // CratesPerPlayer: only with more than one network player
         const formats::Vars& v = vars();
@@ -231,14 +238,20 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         Side& side = sides_[s];
         side.techLevel = setup.techLevel & 0xFF;
         std::uint32_t credits = setup.startingCredits;
-        if (!isHuman(s)) credits = difficulty == 1 ? 0x2904u : difficulty == 2 ? 14000u : 7000u;
+        if (!isHuman(s)) {
+            const std::size_t ai = static_cast<std::size_t>(s - humans);
+            if (s >= humans && ai < setup.aiDifficulties.size() && setup.aiDifficulties[ai] >= 0)
+                setSideDifficulty(s, std::clamp(setup.aiDifficulties[ai], 0, 2));
+            const int level = sideDifficulty(s);
+            credits = level == 1 ? 0x2904u : level == 2 ? 14000u : 7000u;
+        }
         side.startingCredits = credits;
         side.cash = static_cast<std::int32_t>(credits);
     }
     sides_[mySide_].house = setup.playerHouse;  // UNCERTAIN: other non-AI sides keep the .MIS house
     for (int h = 0; h < static_cast<int>(setup.humans.size()) && h < kMaxSides; ++h)
         sides_[h].house = std::clamp(setup.humans[static_cast<std::size_t>(h)].house, 0, 2);
-    if (!setup.humans.empty()) applyTeams(setup, humans);
+    if (!setup.humans.empty() || setup.playerTeam != 0 || !setup.aiTeams.empty()) applyTeams(setup, humans);
     aiInit(&mission);
     timerValue_ = mission.timeLimit;  // (MP maps have no events)
     spawnMapObjects(map, tileAtr, tileData, &setup);
@@ -309,6 +322,24 @@ void World::orderAttackTile(int side, int unitIndex, int tileX, int tileY) {
 
 const Unit* World::unitAt(int pixelX, int pixelY, int& sideOut, int& indexOut) const {
     return getUnitOnTile(pixelX, pixelY, sideOut, indexOut, false);
+}
+
+int World::selectedUnitNear(int side, int pixelX, int pixelY, int radius) const {
+    if (side < 0 || side >= kMaxSides) return -1;
+    int us = -1, ui = -1;
+    if (const Unit* u = unitAt(pixelX, pixelY, us, ui); u && us == side && u->selected && !(u->flags & kExcluded)) return ui;
+    const Side& s = sides_[side];
+    int best = -1, bestD = radius + 1;
+    for (int i = s.firstUnit; i != -1; i = s.nextObject(i)) {
+        const Unit& u = s.units[i];
+        if (!u.selected || !u.alive || u.state == UnitState::Dead || (u.flags & kExcluded)) continue;
+        const int d = std::max(std::abs(fixToPixel(u.posX) - pixelX), std::abs(fixToPixel(u.posY) - pixelY));
+        if (d < bestD) {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
 }
 
 // GetBuildingOnTile_0 0x4a5640: the owner's (cell flags & 7) first non-concrete building

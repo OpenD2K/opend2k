@@ -35,6 +35,12 @@
 #include <unordered_map>
 #include <vector>
 
+#include "render/data_frame_layout.hpp"
+
+namespace d2k::formats {
+struct Templates;
+}
+
 namespace d2k::render {
 
 struct ModArt;
@@ -93,6 +99,9 @@ public:
     // the base tileset of that name has the same pixels. Set right after open().
     void setModArt(const ModArt* m) { mod_ = m; }
     const ModArt* modArt() const { return mod_; }
+    // The install's DATA.R16 numbering (its Templates.bin): older data (the 1998 CD's 1.00) is mapped onto the 1.06
+    // numbering the packs use (render/data_frame_layout.hpp, GitHub #69). Set right after open().
+    void setDataLayout(const formats::Templates& t);
 
     bool hasFrame(int frame) const;
     // Building life (docs/enhanced-graphics.md "Building life"): a redesign pack may hold a loop of overlay
@@ -134,7 +143,9 @@ public:
 private:
     std::string folder_, title_, root_;
     const ModArt* mod_ = nullptr;
+    framelayout::Map layout_;
     int packFrame(int frame) const;
+    int baseFrame(int frame) const;  // a DATA.R16 frame (mission's) -> the pack's: ModArt, then the data version
     int scale_ = 1;
     bool deriveShadows_ = true, deriveHouse_ = true;
     std::set<int> frames_, houseMasks_, shadowMasks_, glowMasks_;

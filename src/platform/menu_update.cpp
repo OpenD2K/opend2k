@@ -18,6 +18,8 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <system_error>
 #include <ctime>
 
 namespace d2k::platform {
@@ -36,6 +38,16 @@ const char* platformLabel(const std::string& os) {
     if (os == "android") return "Android";
     if (os == "ios") return "iOS / iPadOS";
     return "?";
+}
+
+// Running inside a Flatpak sandbox (the Flathub build): flatpak sets FLATPAK_ID and mounts /.flatpak-info.
+bool inFlatpak() {
+    static const bool v = [] {
+        const char* id = SDL_getenv("FLATPAK_ID");
+        std::error_code ec;
+        return (id && *id) || std::filesystem::exists("/.flatpak-info", ec);
+    }();
+    return v;
 }
 
 // The state the page shows: Checking while `held` (Menu::checkingShown: at least kCheckShowMs after a press).
@@ -195,7 +207,10 @@ MenuResult Menu::pageUpdates() {
                 textAt(render::trf("OpenD2K %s is available.", ("v" + s.release.version).c_str()), y, kGood, ts);
             }
             y += lineH;
-            y += ui_.wrapped(tr(plat.os == "ios"
+            // Flatpak (Flathub): updated by the software manager, never by hand (docs/flathub.md).
+            const bool flatpak = inFlatpak();
+            y += ui_.wrapped(tr(flatpak ? "Update it in your software manager (Flathub); your game data, settings and saves are kept."
+                                : plat.os == "ios"
                                     ? "Install it the same way as this app (see the release page)."
                                     : "Download it and replace this app. Game data, settings, saves and art packs stay in the app "
                                       "data folder: nothing has to be downloaded or imported again."),
@@ -203,10 +218,12 @@ MenuResult Menu::pageUpdates() {
                      st_.s +
                  2;
             checkedLine();
-            std::string label = tr("Download");
-            if (s.asset >= 0) label += " (" + formatBytes(s.release.assets[std::size_t(s.asset)].size) + ")";
-            if (ui_.button(st_.r(bx, y, 150, bh), label, ButtonStyle::Primary)) SDL_OpenURL(AppUpdateChecker::downloadUrl(s).c_str());
-            bx += 156;
+            if (!flatpak) {
+                std::string label = tr("Download");
+                if (s.asset >= 0) label += " (" + formatBytes(s.release.assets[std::size_t(s.asset)].size) + ")";
+                if (ui_.button(st_.r(bx, y, 150, bh), label, ButtonStyle::Primary)) SDL_OpenURL(AppUpdateChecker::downloadUrl(s).c_str());
+                bx += 156;
+            }
             if (ui_.button(st_.r(bx, y, 130, bh), tr("Release notes"))) SDL_OpenURL(AppUpdateChecker::releasePage(s).c_str());
             bx += 136;
         } else if (s.haveRelease) {

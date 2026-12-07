@@ -18,8 +18,10 @@ struct MissionInfo {
     std::string map;        // "A1V1.MAP" (file name as found)
     std::string name;       // [Basic] Name=, e.g. "Original Campaign - Atreides Mission 1a"
     std::string shortName;  // "Mission 1a"
+    bool standardName = false;  // a stock original-campaign label, including the Gruntmods form
     std::string author;
     std::string briefing;   // plain text, '\n' separated paragraphs
+    bool briefingNeedsUnverifiedUib = false;  // requested custom table is outside the fingerprinted mods folder
     int side = 0;           // SideId
     int house = 0;          // 0 Atreides, 1 Harkonnen, 2 Ordos (campaign); SideId-derived otherwise
     int number = 0;         // MissionNumber
@@ -42,6 +44,8 @@ struct SkirmishMap {
     std::string name;  // "The Minor Erg (MED 2-4 player)"
     std::string file;  // file name in maps/
     int maxPlayers = 8;
+    bool localizedName = false;  // stock name from the text table, which may include a size/player annotation
+    std::string stockName;  // canonical label from the English Text.UIB, empty for an authored name
 };
 
 struct Catalog {
@@ -56,5 +60,6 @@ struct Catalog {
 };
 
 extern const char* const kHouseNames[3];
+std::string uibBriefingUtf8(const std::string& text, int codepage);
 
 }  // namespace d2k::platform

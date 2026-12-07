@@ -5,8 +5,15 @@
 # Linux needs SDL's build dependencies (X11 / Wayland / audio dev packages; docs/building.md).
 include(FetchContent)
 set(D2K_SDL_VERSION "3.4.20")
-set(SDL_SHARED ON CACHE BOOL "" FORCE)
-set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+if(ANDROID AND D2K_ANDROID_TESTS)
+    # adb shell test binaries (docs/android.md "Checks on a device ABI"): self-contained - an emulator's ARM
+    # translation does not search LD_LIBRARY_PATH for a shell executable's libraries.
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+else()
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+endif()
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)

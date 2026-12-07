@@ -58,8 +58,10 @@ std::string portableMoviesDir() { return portablePath("Movies"); }
 namespace {
 // Android: the campaigns ship as APK assets (android/app/build.gradle copyD2kAssets), which cannot be listed or opened
 // as a folder, so they are unpacked once per build into <pref>/campaigns-builtin/ from the asset campaigns/index.txt
-// (path TAB size per file). The stamp file holds the index + the version; a different one re-unpacks everything.
+// (path TAB SHA-256 per file). The stamp holds the index and version so even same-size edits re-unpack the files.
 std::string unpackAndroidCampaigns() {
+    // The command-line d2k of D2K_ANDROID_TESTS (adb shell) has no Java VM: SDL's asset reads would crash.
+    if (std::getenv("D2K_ANDROID_CLI")) return {};
     std::size_t len = 0;
     char* idx = static_cast<char*>(SDL_LoadFile("campaigns/index.txt", &len));
     if (!idx) {
@@ -268,6 +270,12 @@ std::string discoverDataDir(const std::string& cliDir, const std::string& savedD
     if (const std::string p = portablePath("Dune 2000/data"); !p.empty())
         if (auto d = attempt(p); !d.empty()) return d;
     if (auto d = attempt(savedDir); !d.empty()) return d;
+    // Apple TV personal build (docs/tvos.md, CMake D2K_TVOS_BUNDLE_DATA): the owner's own game folder copied into the
+    // app bundle at build time as <bundle>/GameData/Dune 2000 (read-only; tvOS has no Files app to copy it in).
+    if constexpr (kTVOS) {
+        if (const char* base = SDL_GetBasePath())
+            if (auto d = attempt((fs::path(base) / "GameData").string()); !d.empty()) return d;
+    }
     // Next to the executable. Inside "Dune 2000.app/Contents/MacOS" (SDL_GetBasePath returns
     // Contents/Resources/ for bundles) walk up to the folder that holds the .app.
     if (const char* base = SDL_GetBasePath()) {

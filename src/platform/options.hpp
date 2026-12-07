@@ -36,6 +36,7 @@ struct Options {
     std::string httpGetUrl, httpGetOut;
     std::string map;      // --map NAME: go straight into that mission (empty = main menu)
     int playAs = -1;      // --play-as SIDE: play the --map mission as that side (GameStart::playAsSide)
+    int yourHouse = -1;   // --your-house atreides|harkonnen|ordos (or 0..2): GameStart::yourHouse ("Your house")
     std::string tileset;  // --tileset NAME.R16 (empty = take it from the map's mission file)
     std::string screenshot;
     // --record DIR (with --frames N, --record-fps F): deterministic recording - every frame
@@ -64,6 +65,7 @@ struct Options {
     int strikeSide = -1;   // --strike-side S --strike-from N: from tick N the seat's idle armed units attack side S's units
     int strikeFrom = 0;
     int ticks = 0;         // --ticks N: simulate N ticks before showing/screenshotting
+    int cdRules = -1;      // --cd-rules 1.00|1.06: the 1998 CD's data with its own / the 1.06 rules (docs/cd-vs-106.md)
     int movement = -1;     // --movement original|modern ("Unit movement" of the games started; -1 = Settings)
     bool battle = false;   // --battle: every armed ground unit attacks the nearest enemy (demo)
     bool vfxDemo = false;  // --vfx-demo: a weapon effects gallery around --at (render checks; changes the world)
@@ -85,11 +87,16 @@ struct Options {
     std::string vehicleWrecks;  // --vehicle-wrecks on|off (Reimagined; docs/3d-mode.md "Vehicle wrecks")
     std::string headlights;     // --headlights warm|natural (docs/3d-mode.md "Headlight beams")
     std::string photoTerrain;      // --photo-terrain on|off (Reimagined; docs/3d-mode.md "Photo terrain")
+    // --stereo off|sbs|sbs-aspect|tb (+ --stereo-separation 0..100, --stereo-convergence 50..200, --stereo-scale 25..400,
+    // --stereo-swap): Stereo 3D (VR), Graphics: 3D (docs/3d-mode.md "Stereo 3D (VR)"; screenshot modes).
+    std::string stereo, stereoSeparation, stereoConvergence, stereoScale;
+    bool stereoSwap = false;
     std::string ambientOcclusion;  // --ambient-occlusion on|off (Reimagined; docs/3d-mode.md "Ambient occlusion")
     int gameSpeed = -1;         // --game-speed 0..100 (the GameSpeed of this run; -1 = the setting's)
     std::string mapSurroundings;  // --map-surroundings off|band|full (on = band) (Reimagined; docs/3d-mode.md "World beyond the map")
     std::string sandDrift;     // --sand-drift on|off (Reimagined; docs/3d-mode.md "Sand drift")
     std::string tiltWithZoom;  // --tilt-with-zoom on|off (3D; docs/3d-mode.md "Tilt with zoom"; screenshot modes)
+    std::string zoomLimit;     // --zoom-limit free|wider|original (Enhanced / 3D; Settings::zoomLimit; screenshot modes)
     std::string aerialHaze;    // --aerial-haze on|off (Reimagined; docs/3d-mode.md "Aerial haze": depth haze + bloom)
     std::string timeOfDay;  // --time-of-day day|dawn|dusk|night|cycle (Enhanced / 3D; docs/enhanced-graphics.md "Lighting")
     std::string lighting;   // --lighting classic|modern (Enhanced / 3D; docs/enhanced-graphics.md "Lighting")
@@ -142,6 +149,8 @@ struct Options {
     // --mp-selftest: headless lockstep check - two Worlds from one start and one order stream,
     // hashes compared every 100 ticks (needs the game data; --map picks the multiplayer map).
     bool mpSelftest = false;
+    // --wifi-receive-selftest: headless check of the Wi-Fi receiver (platform/wifi_receive.hpp) over 127.0.0.1.
+    bool wifiSelftest = false;
     // Networked multiplayer (docs/multiplayer.md Phase B; docs/multiplayer-testing.md):
     // --host [--port N] --map 2PLAY1.MAP [--players N] [--skirmish-ai N] [--mp-rules LIST]: wait for
     // N-1 players on UDP port N (default 47100), then start; --join HOST[:PORT]: connect and play.
@@ -237,6 +246,13 @@ struct Options {
     // --safe-insets L,T,R,B: pretend the window has these safe-area insets (points; e.g. an iPhone
     // 12 Pro Max in landscape: 47,0,47,21) for phone-layout screenshots.
     std::string touchLayout, phoneUiSize;
+    // --gamepad-script FILE (one-frame runs, tests): a virtual gamepad driven by the script (platform/gamepad.hpp).
+    std::string gamepadScript;
+    // --pad-preset default|ps1: the gamepad layout for this run (Settings::pad; one-frame runs, tests).
+    std::string padPreset;
+    // --gpu-probe FILE: build the pipelines FILE lists and log which the GPU accepts, then quit (render3d/gpu_probe.hpp);
+    // --gpu-probe-dump DIR: write the built-in MSL sources to DIR and quit.
+    std::string gpuProbe, gpuProbeDump;
     // --phone-menus D: the front end's phone layouts (Menu::phoneUi) on a desktop, D output pixels per
     // dp (e.g. 1 at --window 844x390, 2.8125 for a 450 dpi Android phone at 2340x1080); with
     // --safe-insets the welcome page keeps out of the notch too.

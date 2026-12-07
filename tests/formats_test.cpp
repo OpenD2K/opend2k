@@ -15,6 +15,7 @@
 #include "formats/community.hpp"
 #include "formats/mission_ini.hpp"
 #include "formats/aud.hpp"
+#include "formats/cyrillic_font.hpp"
 #include "formats/font.hpp"
 #include "formats/soundrs.hpp"
 #include "formats/uib.hpp"
@@ -31,6 +32,7 @@
 #include "formats/sha256.hpp"
 #include "formats/zip_reader.hpp"
 #include "formats/fs_safe.hpp"
+#include "render/ui_text.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -259,6 +261,20 @@ void testArtPackManifest() {
                   {"name":"future","version":"1","size":5,"sha256":")" + sha + R"(","file":"f.zip","install":"somewhere"}]})",
                                "http://127.0.0.1:8765/artpack-manifest.json", m, err));
     CHECK(m.extras.size() == 1 && m.extras[0].name == "ru-ai-voices" && m.extras[0].install == kInstallAiVoices && !m.extras[0].for3d);
+    // The Ukrainian AI voices (0.0.5+) have their own install kind: Voices/uk-ai, never the Russian folder (an older
+    // game drops the unknown kind instead of installing the set into Voices/ru-ai).
+    CHECK(parseArtPackManifest(R"({"name":"p","version":"1","size":5,"sha256":")" + sha + R"(","file":"p.zip",
+        "extras":[{"name":"ru-ai-voices","version":"0.0.5","size":7,"sha256":")" + sha + R"(","file":"v.zip","install":"ai-voices"},
+                  {"name":"uk-ai-voices","version":"0.0.5","size":6,"sha256":")" + sha + R"(","file":"u.zip","install":"ai-voices-uk"}]})",
+                               "http://127.0.0.1:8765/artpack-manifest.json", m, err));
+    CHECK(m.extras.size() == 2 && m.extras[1].name == "uk-ai-voices" && m.extras[1].install == kInstallAiVoicesUk && !m.extras[1].for3d);
+    CHECK(std::string(aiVoicesSet(m.extras[0].install)) == "ru-ai" && std::string(aiVoicesSet(m.extras[1].install)) == "uk-ai");
+    CHECK(aiVoicesSet("") == nullptr && aiVoicesSet("somewhere") == nullptr);
+    // The Simplified Chinese AI voices (0.0.5+): their own kind and folder too.
+    CHECK(parseArtPackManifest(R"({"name":"p","version":"1","size":5,"sha256":")" + sha + R"(","file":"p.zip",
+        "extras":[{"name":"zh-ai-voices","version":"0.0.5","size":6,"sha256":")" + sha + R"(","file":"z.zip","install":"ai-voices-zh"}]})",
+                               "http://127.0.0.1:8765/artpack-manifest.json", m, err));
+    CHECK(m.extras.size() == 1 && m.extras[0].install == kInstallAiVoicesZh && std::string(aiVoicesSet(m.extras[0].install)) == "zh-ai");
     // Refused: bad names (path traversal via the folder name), bad hash, no size, newer format, junk.
     for (const char* bad : {R"({"name":"../evil","version":"1","size":5,"sha256":"%s","file":"p.zip"})",
                             R"({"name":"a/b","version":"1","size":5,"sha256":"%s","file":"p.zip"})",
@@ -1132,6 +1148,59 @@ void testCommunitySynthetic() {
         CHECK(back.won == pr.won && back.isWon("test", "t3b"));
         std::filesystem::remove(path);
     }
+    const auto chinese = buildCommunityCampaigns({{"Z1", "沙海 - 任务 1", {}, 0, {}, {}},
+                                                  {"Z2", "沙海 - 任务 2", {}, 0, {}, {}}}, "");
+    CHECK(chinese.size() == 1);
+    if (chinese.size() == 1) {
+        const auto& campaign = chinese.front();
+        const auto path = std::filesystem::temp_directory_path() / "d2k_chinese_campaign_progress.ini";
+        CommunityProgress progress;
+        progress.markWon(campaign.id, "Z1");
+        CHECK(progress.save(path.string()));
+        const auto reopened = CommunityProgress::load(path.string());
+        CHECK(reopened.isWon(campaign.id, "Z1") && communityStepUnlocked(campaign, 1, reopened));
+        std::filesystem::remove(path);
+    }
+    const auto sameNumber = buildCommunityCampaigns({{"Z1", "沙海2 - 任务 1", {}, 0, {}, {}},
+                                                     {"Z2", "沙海2 - 任务 2", {}, 0, {}, {}},
+                                                     {"Y1", "沙丘2 - 任务 1", {}, 0, {}, {}},
+                                                     {"Y2", "沙丘2 - 任务 2", {}, 0, {}, {}}}, "");
+    CHECK(sameNumber.size() == 2 && sameNumber[0].id != sameNumber[1].id);
+    const auto mixed = buildCommunityCampaigns({{"Z1A", "沙海2 - Mission 1a", {}, 0, {}, {}},
+                                                {"Z1B", "沙海2 - Mission 1b", {}, 0, {}, {}},
+                                                {"Z2", "沙海2 - 任务 2", {}, 0, {}, {}},
+                                                {"Y1A", "沙丘2 - Mission 1a", {}, 0, {}, {}},
+                                                {"Y1B", "沙丘2 - Mission 1b", {}, 0, {}, {}},
+                                                {"Y2", "沙丘2 - 任务 2", {}, 0, {}, {}},
+                                                {"X1", "沙地3 - Mission 1", {}, 0, {}, {}},
+                                                {"X2", "沙地3 - Mission 2", {}, 0, {}, {}},
+                                                {"X3", "沙地3 - 任务 3", {}, 0, {}, {}}}, "");
+    const auto oldId = std::find_if(mixed.begin(), mixed.end(), [](const auto& c) { return c.name == "沙地3"; });
+    CHECK(mixed.size() == 3 && oldId != mixed.end());
+    if (oldId != mixed.end()) {
+        CommunityProgress oldProgress;
+        oldProgress.markWon("3", "X1");
+        CHECK(communityMissionWon(*oldId, "X1", oldProgress));
+        CHECK(communityStepUnlocked(*oldId, 1, oldProgress));
+        CHECK(!communityMissionWon(*oldId, "X2", oldProgress));
+    }
+    std::set<std::string> ids;
+    for (const auto& campaign : mixed) ids.insert(campaign.id);
+    CHECK(ids.size() == mixed.size());
+
+    std::vector<CommunityMissionRef> growing{{"G1", "沙海2 - 任务 1", {}, 0, {}, {}},
+                                             {"G2", "沙海2 - Mission 2", {}, 0, {}, {}}};
+    const auto beforeExpansion = buildCommunityCampaigns(growing, "");
+    CHECK(beforeExpansion.size() == 1);
+    growing.push_back({"G3", "沙海2 - Mission 3", {}, 0, {}, {}});
+    const auto afterExpansion = buildCommunityCampaigns(growing, "");
+    CHECK(afterExpansion.size() == 1);
+    if (beforeExpansion.size() == 1 && afterExpansion.size() == 1) {
+        CommunityProgress progress;
+        progress.markWon(beforeExpansion.front().id, "G1");
+        CHECK(beforeExpansion.front().id == afterExpansion.front().id);
+        CHECK(communityStepUnlocked(afterExpansion.front(), 1, progress));
+    }
 }
 
 // Community campaigns from the installed Gruntmods data (skipped without it).
@@ -1225,6 +1294,33 @@ std::string uibBytes(const std::vector<std::pair<std::string, std::string>>& ent
 void testLanguageSynthetic() {
     namespace lang = d2k::formats::lang;
     using d2k::formats::StringTable;
+    {
+        using namespace d2k::formats;
+        const auto id = lang::fromCode("zh-cn");
+        CHECK(id && *id == lang::Id::ChineseSimplified);
+        lang::Sources sources;
+        sources.zhOwnText = "text_zh-CN.tsv";
+        const auto resolved = lang::resolve({lang::Id::ChineseSimplified, lang::Id::ChineseSimplified,
+                                             lang::Id::ChineseSimplified}, sources);
+        CHECK(resolved.codepage == lang::kUtf8 && resolved.ownTextTsv == sources.zhOwnText);
+        // Speech: Chinese (the Emperor's own Chinese lines; the original speech from the Chinese AI set when present,
+        // else English, SoundBank file by file); cutscenes English.
+        CHECK(resolved.sel.voices == lang::Id::ChineseSimplified && resolved.voicesDir.empty());
+        CHECK(resolved.sel.movies == lang::Id::English && resolved.movieLetter == 'e');
+        sources.zhVoicesDir = "zh-ai/GAMESFX";
+        CHECK(lang::resolve({lang::Id::ChineseSimplified, lang::Id::ChineseSimplified, lang::Id::ChineseSimplified}, sources)
+                  .voicesDir == "zh-ai/GAMESFX");
+        sources.zhVoicesDir.clear();
+        CHECK(lang::expandUibBreaks("本关¬下一段", resolved.codepage) == "本关\n下一段");
+        CHECK(lang::expandUibBreaks("First\xAC" "Second", 1252) == "First\nSecond");
+        StringTable english;
+        english.entries = {{"Keep", "English"}, {"Brief", "Brief"}, {"Keep", "Second"}};
+        const auto overlay = lang::parseOwnText("Brief\t本关目标\nKeep#2\t第二项\n");
+        const auto translated = lang::applyOwnText(english, overlay, resolved.codepage);
+        const std::vector<std::pair<std::string, std::string>> expected = {
+            {"Keep", "English"}, {"Brief", "本关目标"}, {"Keep", "第二项"}};
+        CHECK(translated.entries == expected);
+    }
     // UTF-8 <-> code pages.
     const std::string ru = "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9";  // "Русский"
     CHECK(lang::toCodepage(ru, 1251) == "\xD0\xF3\xF1\xF1\xEA\xE8\xE9");
@@ -1296,6 +1392,45 @@ void testLanguageSynthetic() {
         CHECK(f.textWidth(word) == ((0x80 & 0x3f) | 1) + 1 + ((0xBF & 0x3f) | 1) + 1);
     }
 
+    // OpenD2K's own Cyrillic glyphs (formats/cyrillic_font.hpp): a Latin font gets ours for the CP1251 letters, 1-bit
+    // for the text font, the FONTCOL scheme for the coloured one, on glyph codes no other character uses.
+    {
+        using namespace d2k::formats;
+        auto latin = [](int height) {
+            Font f;
+            f.firstChar = 33; f.height = height; f.spaceWidth = 5; f.spacing = 1;
+            f.glyphs.resize(0xFF - 33 + 1);
+            for (int c = 33; c < 0xC0; ++c) f.glyphs[std::size_t(c - 33)] = Glyph{3, height, std::vector<std::uint8_t>(std::size_t(3 * height), 1)};
+            for (int i = 0; i < 256; ++i) f.charMap[std::size_t(i)] = std::uint8_t(i < 0x20 ? 0x20 : i);
+            f.charMap[0xC0] = 0x80;  // like the English FONT.BIN: an accented letter drawn with glyph 0x80
+            f.charMap[0xB0] = 0xB0;  // a sign CP1251 shares (°): stays
+            return f;
+        };
+        CHECK(ownCyrillicGlyphCount() == 66 + 8 + 3);  // А-Я а-я Ё ё, Є є І і Ї ї Ґ ґ, № « »
+        Font f = latin(14);
+        const Glyph* degree = f.glyphFor(0xB0);
+        addOwnCyrillic(f, false);
+        CHECK(f.glyphFor(0xB0) == degree && f.glyphFor('A')->width == 3);  // ASCII and shared signs untouched
+        CHECK(f.charMap[0xC1] == 0xC1 && f.charMap[0xC0] != 0x80);  // own codes when free; 0x80 no longer needed
+        bool distinct = true;
+        std::set<const Glyph*> seen;
+        for (unsigned c : {0xC0u, 0xFFu, 0xA8u, 0xB8u, 0xAAu, 0xBAu, 0xB2u, 0xB3u, 0xAFu, 0xBFu, 0xA5u, 0xB4u, 0xB9u, 0xABu, 0xBBu}) {
+            const Glyph* g = f.glyphFor(static_cast<unsigned char>(c));
+            CHECK(g && g->height == 14);
+            distinct = distinct && seen.insert(g).second && g != degree;
+        }
+        CHECK(distinct);
+        CHECK(f.glyphFor(0xB3)->width == 1);  // і: a dot and a stem
+        Font col = latin(17);
+        addOwnCyrillic(col, true);
+        const Glyph* g = col.glyphFor(0xCD);  // Н: stems at x 0 and 5, ink row 2 = index 3, its shadow index 1
+        CHECK(g && g->width == 7 && g->height == 17 && g->pixels[2 * 7 + 0] == 3 && g->pixels[2 * 7 + 1] == 1 &&
+              g->pixels[10 * 7 + 0] == 11 && g->pixels[11 * 7 + 0] == 1);
+        Font small = latin(10);  // not the 14-row grid: left alone
+        addOwnCyrillic(small, false);
+        CHECK(small.charMap[0xC1] == 0xC1 && small.glyphs[0xC1 - 33].width == 0);
+    }
+
     // Merging a translation: base order kept, missing / empty keys stay English, extra keys
     // appended, the version stays the data's; a mission's own value survives.
     {
@@ -1306,10 +1441,11 @@ void testLanguageSynthetic() {
         const StringTable m = lang::mergeTranslation(base, base, tr);
         CHECK(m.entries.size() == 5 && m.entries[0].second == "a" && m.entries[1].second == "\xC1" && m.entries[2].second == "c");
         CHECK(*m.find("VersionNumber") == "V 1.06" && m.find("D") && *m.find("D") == "\xC4" && m.findNoCase("d"));
-        const auto mb = uibBytes({{"B", "mission text"}, {"C", "c"}});
+        const auto mb = uibBytes({{"B", "mission text"}, {"C", "c"}, {"D", ""}});
         const StringTable mission = d2k::formats::parseUib(std::vector<std::uint8_t>(mb.begin(), mb.end()));
         const StringTable mm = lang::mergeTranslation(mission, base, tr);
         CHECK(*mm.find("B") == "mission text");
+        CHECK(mm.find("D")->empty());  // The language's extra key cannot fill an author's empty value.
         // Repeated keys merge by position when both tables repeat them equally often, else stay.
         const auto rb = uibBytes({{"K", "e1"}, {"K", "e2"}, {"C", "x"}, {"C", "y"}, {"C", "z"}});
         const StringTable rbase = d2k::formats::parseUib(std::vector<std::uint8_t>(rb.begin(), rb.end()));
@@ -1318,6 +1454,12 @@ void testLanguageSynthetic() {
         const StringTable rm = lang::mergeTranslation(rbase, rbase, rtr);
         CHECK(rm.entries[0].second == "r1" && rm.entries[1].second == "r2");
         CHECK(rm.entries[2].second == "x" && rm.entries[3].second == "y" && rm.entries[4].second == "z");
+        const auto unchanged = lang::mergeTranslation(StringTable(rbase), rbase, rtr);
+        CHECK(unchanged.entries[1].second == "r2");
+        StringTable changed = rbase;
+        changed.entries[1].second = "e1";  // A mission can deliberately use the first value again.
+        const auto preserved = lang::mergeTranslation(changed, rbase, rtr);
+        CHECK(preserved.entries[0].second == "r1" && preserved.entries[1].second == "e1");
         // The fixes overlay replaces by key (all occurrences), appends new keys, ignores empty values.
         const auto ob = uibBytes({{"B", "\xC2"}, {"K", "fix"}, {"E", "new"}, {"D", ""}});
         const StringTable ov = d2k::formats::parseUib(std::vector<std::uint8_t>(ob.begin(), ob.end()));
@@ -1477,9 +1619,7 @@ void testLanguageSynthetic() {
         const lang::Resolved ro = lang::resolve(os, vo);
         CHECK(ro.sel.text == lang::Id::RussianAi && ro.codepage == 1251 && ro.ruText == lang::RuText::OpenD2K);
         CHECK(ro.ownTextTsv == vo.ruOwnText && ro.textUib.empty() && ro.textOverlayUib.empty() && ro.fontFnt.empty() && !ro.bitmapCyrillic);
-        os.bitmapFontsOnly = true;  // Graphics: Original without Cyrillic bitmap fonts: English text
-        const lang::Resolved roo = lang::resolve(os, vo);
-        CHECK(roo.sel.text == lang::Id::English && roo.codepage == 1252 && roo.ownTextTsv.empty() && roo.voicesDir == ai.aiVoicesDir);
+        // (Graphics: Original keeps this text too: the game's fonts get OpenD2K's own Cyrillic glyphs, loadGameFont.)
         // With the translation folder: the chosen source; OpenD2K's text keeps the Fargus fonts (Original works).
         lang::Sources both = ai;
         both.ruOwnText = vo.ruOwnText;
@@ -1664,9 +1804,10 @@ void testLocalizedIniSynthetic() {
     const std::string base = (root / "M1.ini").string();
     writeFile(root / "M1.ini", "[Basic]\nName=Demo - Mission 1: Harbour\nSideId=3\nBriefing=One.__Two.\n[Text]\n9001=Hello\n9002=Bye\n");
     // Partial overlay (UTF-8): Name and message 9001 only; the briefing and 9002 fall back to the base file.
-    writeFile(root / "M1.de.ini", "[Basic]\nName=Demo - Mission 1: Hafen \xC3\xBC" "ber\n[Text]\n9001=Hallo\n");
+    writeFile(root / "M1.de.ini", "[Basic]\nName=Demo - Mission 1: Hafen \xC3\xBC" "ber\nSideId=7\n[Text]\n9001=Hallo\n");
     writeFile(root / "M1.ru.ini", "[Basic]\nBriefing=\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.__\xD0\x94\xD0\xB2\xD0\xB0.\n");
-    CHECK(isLocalizedIniName("E5V1.de.ini") && isLocalizedIniName("e5v1.RU.INI") && !isLocalizedIniName("E5V1.ini") &&
+    CHECK(isLocalizedIniName("E5V1.de.ini") && isLocalizedIniName("e5v1.RU.INI") && isLocalizedIniName("E5V1.zh-CN.ini") &&
+          !isLocalizedIniName("E5V1.ini") &&
           !isLocalizedIniName("campaign.ini") && !isLocalizedIniName("E5V1.de.MIS"));
     CHECK(!localizedIniPath(base, "de").empty() && localizedIniPath(base, "fr").empty() && localizedIniPath(base, "").empty());
     const MissionIni en = loadMissionIni(base, "");
@@ -1678,6 +1819,9 @@ void testLocalizedIniSynthetic() {
           de.text.at(9001) == "Hallo" && de.text.at(9002) == "Bye" && de.sideId == 3);
     const MissionIni ru = loadMissionIni(base, "ru");
     CHECK(ru.name == en.name && ru.briefing == "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82.__\xD0\x94\xD0\xB2\xD0\xB0." && ru.text == en.text);
+    CHECK(missionBriefingUtf8(parseMissionIni(parseIni("[Basic]\nBriefing=守住前哨。¬等待援军。__援军已到。\n"))) ==
+          "守住前哨。\n等待援军。\n\n援军已到。");
+    CHECK(missionBriefingUtf8(parseMissionIni(parseIni("[Basic]\nBriefing=\xAC\nTextUibBriefingKey=Brief\n"))).empty());
     // The base file in Latin-1 stays right next to a UTF-8 overlay.
     writeFile(root / "M2.ini", "[Basic]\nName=Caf\xE9 - Mission 1\n[Text]\n9001=Gr\xE2" "ce\n9002=ok\n");
     writeFile(root / "M2.fr.ini", "[Text]\n9002=d'accord \xC3\xA9\n");
@@ -1692,6 +1836,8 @@ void testLocalizedIniSynthetic() {
     CHECK(parseCommunityMissionName("La Mano Oculta - Misi\xC3\xB3n 5: Escala").valid &&
           parseCommunityMissionName("La Mano Oculta - Misi\xC3\xB3n 5: Escala").number == 5);
     CHECK(parseCommunityMissionName("\xD0\xA1\xD0\xBA\xD1\x80\xD1\x8B\xD1\x82\xD0\xB0\xD1\x8F - \xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F 7: X").number == 7);
+    const auto zh = parseCommunityMissionName("幕后之手 - 任务 7：试炼");
+    CHECK(zh.valid && zh.series == "幕后之手" && zh.number == 7);
     std::error_code ec;
     fs::remove_all(root, ec);
 }
@@ -1715,7 +1861,7 @@ void testCampaignFolders() {
             if (e.is_directory(ec)) {
                 // voice/: OpenD2K's own generated speech (the announcer, tools/voice/emperor_announcer.py, and the unit
                 // replies VSELn / VCONFn / ISELn / ICONFn, tools/voice/emperor_unit_radio.py), Westwood AUD files named
-                // by event, nothing else; voice/ru|de|fr|es/ the same for that speech language (only events voice/ has).
+                // by event, nothing else; voice/ru|de|fr|es|uk/ the same for that speech language (only events voice/ has).
                 CHECK(name == "voice");
                 std::set<std::string> english;
                 auto checkVoice = [&](const fs::path& folder, bool ru) {
@@ -1723,7 +1869,7 @@ void testCampaignFolders() {
                     for (const auto& v : fs::directory_iterator(folder, ec)) {
                         const std::string vn = v.path().filename().string();
                         if (!ru && v.is_directory(ec)) {
-                            CHECK(vn == "ru" || vn == "de" || vn == "fr" || vn == "es");
+                            CHECK(vn == "ru" || vn == "de" || vn == "fr" || vn == "es" || vn == "uk" || vn == "zh-CN");
                             continue;
                         }
                         CHECK(v.is_regular_file(ec) && vn.ends_with(".AUD") && vn.size() > 4);
@@ -1748,7 +1894,7 @@ void testCampaignFolders() {
                 // <stem>.<fr|de|es|ru>.ini: UTF-8 texts with exactly the keys of the English <stem>.ini, per [Basic] /
                 // [Text] (docs/campaign-localization.md); the merged file is a valid mission name.
                 const std::string stem0 = e.path().stem().stem().string();
-                const std::string suffix = low.substr(low.size() - 6, 2);
+                const std::string suffix = e.path().stem().extension().string().substr(1);
                 const std::string basePath = findFileNoCase(dir.path().string(), stem0 + ".ini");
                 CHECK(!basePath.empty());
                 if (basePath.empty()) continue;
@@ -1823,10 +1969,104 @@ void testCampaignFolders() {
     }
     CHECK(missions >= 2);
     // The Emperor campaign is translated into every game language, mission by mission.
-    for (const char* lg : {"fr", "de", "es", "ru"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
-    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d\n", missions,
-                localized["fr"], localized["de"], localized["es"], localized["ru"]);
+    for (const char* lg : {"fr", "de", "es", "ru", "uk", "zh-CN"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
+    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d uk %d zh-CN %d\n",
+                missions, localized["fr"], localized["de"], localized["es"], localized["ru"], localized["uk"], localized["zh-CN"]);
 #endif
+}
+
+// Українська (docs/languages.md "Ukrainian"): OpenD2K's own text only (text_uk.tsv over the English Text.UIB, CP1251),
+// English voices (the Emperor announcer in Ukrainian) and cutscenes, English in Graphics: Original (no bitmap font has its letters).
+void testUkrainian() {
+    namespace lang = d2k::formats::lang;
+    using lang::Id;
+    lang::Sources s;
+    CHECK(!lang::availability(Id::Ukrainian, s).any() && !lang::availability(Id::Ukrainian, s).needs.empty());
+    CHECK(lang::resolve({Id::Ukrainian, Id::Ukrainian, Id::Ukrainian}, s).sel.text == Id::English);
+    s.ukOwnText = "text_uk.tsv";
+    const lang::Availability a = lang::availability(Id::Ukrainian, s);
+    CHECK(a.text && a.voices && !a.movies && a.needs.empty());
+    lang::Selection sel{Id::Ukrainian, Id::Ukrainian, Id::Ukrainian};
+    const lang::Resolved r = lang::resolve(sel, s);
+    CHECK(r.sel.text == Id::Ukrainian && r.codepage == 1251 && r.ownTextTsv == "text_uk.tsv" && r.textUib.empty());
+    CHECK(r.fontFnt.empty() && r.uiR16.empty() && !r.bitmapCyrillic);
+    CHECK(r.sel.voices == Id::Ukrainian && r.voicesDir.empty() && r.movieLetter == 'e' && r.movieDirs.empty());
+    // A bitmap font without Cyrillic: Ukrainian by the national transliteration, word-start forms, all caps kept.
+    {
+        const std::string uk = lang::toCodepage("Ґанок Їжак Київ, згода й щука; ПРЯНОЩІ - Юрій з'їв яєць. Б'ємося!", 1251);
+        lang::setTranslitUkrainian(true);
+        CHECK(lang::recode(uk, 1251, 1252) == "Ganok Yizhak Kyiv, zghoda y shchuka; PRIANOSHCHI - Yurii z'iv yaiets. B'iemosia!");
+        lang::setTranslitUkrainian(false);
+        CHECK(lang::recode(lang::toCodepage("Щука", 1251), 1251, 1252) == "Shchuka");  // Russian table unchanged
+    }
+    s.ukVoicesDir = "uk-ai/GAMESFX";  // the Ukrainian AI voices, when generated
+    CHECK(lang::resolve(sel, s).voicesDir == "uk-ai/GAMESFX");
+    s.ukVoicesDir.clear();
+    // Graphics: Original keeps Ukrainian too (OpenD2K's own Cyrillic bitmap glyphs, formats/cyrillic_font.hpp).
+    const lang::Resolved o = lang::resolve(sel, s);
+    CHECK(o.sel.text == Id::Ukrainian && o.codepage == 1251);
+    CHECK(lang::fromCode("uk") == Id::Ukrainian && std::string(lang::code(Id::Ukrainian)) == "uk");
+    CHECK(std::string(lang::campaignSuffix(Id::Ukrainian)) == "uk" && !lang::isRussian(Id::Ukrainian));
+    CHECK(lang::displayName(Id::Ukrainian, 1251) == "\xD3\xEA\xF0\xE0\xBF\xED\xF1\xFC\xEA\xE0");  // "Українська"
+    CHECK(lang::displayName(Id::Ukrainian, 1252) == "Ukrainian");
+    CHECK(lang::fromCode("ua") == Id::Ukrainian && lang::fromCode("UA") == Id::Ukrainian);  // the alias
+    const std::string letters = "\xD1\x97\xD0\xB6\xD0\xB0\xD0\xBA \xD2\x91 \xD1\x94 \xD1\x96 \xD0\x87\xD0\x84\xD0\x86\xD2\x90";  // "їжак ґ є і ЇЄІҐ"
+    CHECK(lang::encodable(letters, 1251) && lang::toUtf8(lang::toCodepage(letters, 1251), 1251) == letters);
+    // The Enhanced / 3D interface (render/ui_text_uk.inc): every English label and hover description has a Ukrainian
+    // row, and no row is left over from a renamed key.
+    {
+        const std::vector<std::string> gaps = d2k::render::ukrainianCoverageGaps();
+        for (const std::string& g : gaps) std::fprintf(stderr, "Ukrainian UI text missing: %s\n", g.c_str());
+        CHECK(gaps.empty());
+    }
+#ifdef D2K_CAMPAIGNS_DIR
+    // The shipped text: every value converts to CP1251 as is, and it covers the keys of OpenD2K's Russian text.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(D2K_CAMPAIGNS_DIR).parent_path() / "assets" / "lang";
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const std::string uk = read(dir / "uk" / "text_uk.tsv"), ru = read(dir / "ru" / "text_ru.tsv");
+    if (uk.empty() || ru.empty()) {
+        std::puts("assets/lang not found, skipping the Ukrainian text checks");
+        return;
+    }
+    const lang::OwnText ut = lang::parseOwnText(uk), rt = lang::parseOwnText(ru);
+    // Every Russian key, in the Russian order; Ukrainian may add more (the briefings the Russian text lacks).
+    std::size_t ri = 0;
+    for (const auto& u : ut.entries) {
+        CHECK(!u.value.empty() && lang::encodable(u.value, 1251));
+        if (ri < rt.entries.size() && u.key == rt.entries[ri].key && u.occurrence == rt.entries[ri].occurrence) {
+            CHECK(u.value.find_first_not_of(' ') == rt.entries[ri].value.find_first_not_of(' '));  // leading spaces kept
+            ++ri;
+        }
+    }
+    CHECK(ri == rt.entries.size());
+    std::printf("Ukrainian text: %zu values (%zu beyond the Russian text)\n", ut.entries.size(), ut.entries.size() - ri);
+#endif
+}
+
+// 简体中文 (docs/languages.md "Simplified Chinese"): OpenD2K's own UTF-8 text (text_zh-CN.tsv over the English Text.UIB),
+// English voices and cutscenes; the Enhanced / 3D interface rows (render/ui_text_zh_cn.inc + the option descriptions in
+// ui_text_option_help_zh_cn.inc) cover every English label and description, with no row left over from a renamed key.
+void testChinese() {
+    namespace lang = d2k::formats::lang;
+    using lang::Id;
+    lang::Sources s;
+    CHECK(!lang::availability(Id::ChineseSimplified, s).any());
+    CHECK(lang::resolve({Id::ChineseSimplified, Id::ChineseSimplified, Id::ChineseSimplified}, s).sel.text == Id::English);
+    s.zhOwnText = "text_zh-CN.tsv";
+    const lang::Resolved r = lang::resolve({Id::ChineseSimplified, Id::ChineseSimplified, Id::ChineseSimplified}, s);
+    CHECK(r.sel.text == Id::ChineseSimplified && r.codepage == lang::kUtf8 && r.ownTextTsv == "text_zh-CN.tsv");
+    // Speech: Chinese (the Emperor's Chinese lines; the original speech from the zh-ai set, else English).
+    CHECK(r.fontFnt.empty() && r.uiR16.empty() && r.sel.voices == Id::ChineseSimplified && r.movieLetter == 'e');
+    CHECK(lang::fromCode("zh-CN") == Id::ChineseSimplified && lang::fromCode("ZH-cn") == Id::ChineseSimplified);
+    CHECK(lang::fromCode("uk") == Id::Ukrainian && lang::fromCode("ua") == Id::Ukrainian);  // (the Ukrainian alias stays)
+    CHECK(std::string(lang::campaignSuffix(Id::ChineseSimplified)) == "zh-CN" && lang::codepageOf(Id::Ukrainian) == 1251);
+    const std::vector<std::string> gaps = d2k::render::coverageGaps("zh-CN");
+    for (const std::string& g : gaps) std::fprintf(stderr, "Chinese UI text missing: %s\n", g.c_str());
+    CHECK(gaps.empty());
 }
 
 // forEachDirEntry never throws: a missing folder and an unreadable one visit nothing (the range-for over
@@ -1935,6 +2175,8 @@ int main() {
     testBuiltinMissionsSynthetic();
     testLocalizedIniSynthetic();
     testCampaignFolders();
+    testUkrainian();
+    testChinese();
     testLanguageSynthetic();
     testPs1SpeechSynthetic();
 
@@ -2001,6 +2243,12 @@ int main() {
     auto font = loadFont(data + "/FONT.FNT", data + "/bin/FONT.BIN");
     CHECK(font.height == 14 && font.firstChar == 33 && font.glyphFor('A') != nullptr);
     CHECK(font.glyphFor(' ') == nullptr);
+    {  // the game's Latin fonts get our Cyrillic glyphs (Graphics: Original with CP1251 text, no Fargus folder)
+        auto ru = font;
+        addOwnCyrillic(ru, false);
+        CHECK(ru.glyphFor('A') == &ru.glyphs[std::size_t('A' - ru.firstChar)] && ru.textWidth("\xCF\xF0\xE8") > 10);
+        CHECK(ru.glyphFor(0xC0) != ru.glyphFor(0xC1) && ru.glyphFor(0xB3) && ru.glyphFor(0xB3) != ru.glyphFor('i'));
+    }
 
     auto rs = SoundArchive::load(data + "/GAMESFX/SOUND.RS");
     CHECK(rs.size() == 57);

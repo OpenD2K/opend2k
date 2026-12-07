@@ -34,14 +34,10 @@ namespace d2k::platform {
 class Audio;
 struct Settings;
 
-// The cutscenes are not in the Gruntmods Edition game installer: they are separate free installers
+// The cutscenes are not in the Gruntmods Edition game installer: they come as separate installers
 // ("Dune_2000_Gruntmods_Edition_Cutscenes.exe" = English, "Dune_Gruntmods_Edition_<French|German|
-// Italian|Spanish>_Cutscenes.exe") listed on this page (checked 2026-11): one "Download Dune 2000:
-// Gruntmods Edition <Language> Cutscenes" heading per language, each with a "Download <Language>
-// Cutscenes (Downloaded Size ... MB)" button under it (English first, also as a torrent); the page
-// opens on a note about the game launcher's button. It is linked as "Cutscenes and Extra Content"
-// in the site's menu (gruntmods.com/dune_2000_gruntmods_edition/ itself has no cutscene button).
-inline constexpr const char* kCutsceneDownloadPage = "https://gruntmods.com/cutscenes-and-extra-content";
+// Italian|Spanish>_Cutscenes.exe"), read by the data-folder page's import like the game installer. No link to where
+// to get them (owner 2026-12-06, GitHub #68).
 
 class Movies {
 public:

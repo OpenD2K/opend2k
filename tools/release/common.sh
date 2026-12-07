@@ -64,5 +64,6 @@ stage_docs() {
     cp "$REPO/third_party/LICENSES.md" "$dst/licenses/THIRD-PARTY.md"
     cp "$REPO/third_party/fonts/play/OFL.txt" "$dst/licenses/Play-Font-OFL.txt"
     cp "$REPO/third_party/cgltf/LICENSE" "$dst/licenses/cgltf-LICENSE.txt"
+    cp "$REPO/third_party/qrcodegen/LICENSE" "$dst/licenses/qrcodegen-LICENSE.txt"
     cp "$REPO/third_party/lzma/README.md" "$dst/licenses/LZMA-SDK-README.md"
 }

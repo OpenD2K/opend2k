@@ -40,6 +40,12 @@ public:
     void update(const CameraPose& want, float groundY, float dt, bool snap);
     // Screen shake (world px added to the look-at point after the easing; Modern effects).
     void setShake(float x, float y) { shakeX_ = x; shakeY_ = y; }
+    // Stereo 3D (docs/3d-mode.md "Stereo 3D (VR)"): one eye of a stereo pair - the eye moved `shift` world px along
+    // the screen-right vector (parallel axes) with an off-axis (asymmetric) frustum whose zero-parallax plane lies
+    // `convergence` world px along the view direction. 0 = the mono camera (the exact matrices of before). Applied
+    // on the next rebuild (update()); rebuilds at once when the camera already has a pose.
+    void setStereo(float shift, float convergence);
+    float stereoShift() const { return stereoShift_; }
 
     const CameraPose& pose() const { return cur_; }
     const Mat4& viewProj() const { return viewProj_; }
@@ -74,6 +80,8 @@ private:
     float groundY_ = 0;
     float eyeAbove_ = 0;
     float shakeX_ = 0, shakeY_ = 0;
+    float stereoShift_ = 0, stereoConv_ = 0;
+    float stereoNdc_ = 0;  // the frustum's horizontal shift in NDC (ray() undoes it)
     bool init_ = false;
     Mat4 view_, proj_, viewProj_;
     Vec3 eye_, fwd_, right_, up_;

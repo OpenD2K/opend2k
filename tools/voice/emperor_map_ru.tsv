@@ -1,0 +1,16 @@
+# The Emperor's territory-map announcer lines (Russian; tools/voice/emperor_announcer.py --map --lang ru,
+# docs/emperor-campaign.md section 12): OpenD2K's own wording, one line per map E1..E9 plus the final map (MAP10),
+# like the original's AI_/HI_/OI_MAPnX lines (campaign.uib record[n] speech). File campaigns/emperor/voice/ru/MAP<n>.AUD,
+# sample E_MAP<n> (campaigns/emperor/campaign.ini Speech<House>=).
+# Yandex SpeechKit reads "+" before a vowel as the stress (owner 2026-12-07: харкОнненов, Ордосы).
+# event	text
+MAP1	Великие Дома высадились на Арракисе. Рука трона остаётся скрытой.
+MAP2	Аванпост без знамени удерживает глубокую пустыню.
+MAP3	Пост Харк+онненов уничтожен. Свидетелей не осталось.
+MAP4	+Ордосы разбиты. Герцог не знает, кого благодарить.
+MAP5	Улики обращены в пепел. Имперские войска удерживают север.
+MAP6	Порт Гильдии в наших руках. Имперские войска высаживаются крупными силами.
+MAP7	Космопорт принадлежит трону. Герцог отдаёт свою южную скалу.
+MAP8	Императорский дворец на Арракисе. Трону больше незачем скрываться.
+MAP9	Дома отброшены туда, откуда начинали. Львиный трон устоит.
+MAP10	Арракис принадлежит Императору.

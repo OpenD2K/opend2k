@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpenD2K
+GenericName=Real-time strategy game
+Comment=Native rebuild of Dune 2000 that plays from your own copy of the game
+Exec=opend2k
+Icon=com.opend2k.OpenD2K
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=Dune;Dune 2000;RTS;strategy;Westwood;Atreides;Harkonnen;Ordos;
+StartupWMClass=com.opend2k.OpenD2K
+StartupNotify=true

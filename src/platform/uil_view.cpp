@@ -2,8 +2,10 @@
 #include "platform/pointer.hpp"
 
 #include "platform/language.hpp"
+#include "platform/text_input.hpp"
 
 #include "formats/io.hpp"
+#include "formats/language.hpp"
 #include "platform/ui.hpp"
 
 #include <algorithm>
@@ -11,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <string_view>
 
 namespace d2k::platform {
 
@@ -33,32 +36,7 @@ void vline(Ui& ui, const UiStage& st, float x, float y, float h, render::Colour 
 
 // Splits text into lines of at most `w` page pixels ('\n' breaks).
 std::vector<std::string> wrapLines(Ui& ui, const std::string& s, float w) {
-    std::vector<std::string> lines;
-    std::size_t start = 0;
-    while (start <= s.size()) {
-        std::size_t nl = s.find('\n', start);
-        if (nl == std::string::npos) nl = s.size();
-        const std::string para = s.substr(start, nl - start);
-        std::string line, word;
-        auto push = [&]() {
-            if (word.empty()) return;
-            const std::string cand = line.empty() ? word : line + " " + word;
-            if (!line.empty() && ui.textWidth(cand, 1) > w) {
-                lines.push_back(line);
-                line = word;
-            } else {
-                line = cand;
-            }
-            word.clear();
-        };
-        for (char ch : para) {
-            if (ch == ' ') push();
-            else word += ch;
-        }
-        push();
-        lines.push_back(line);
-        start = nl + 1;
-    }
+    auto lines = ui.textLines(s, w);
     while (!lines.empty() && lines.back().empty()) lines.pop_back();
     return lines;
 }
@@ -107,9 +85,9 @@ void OriginalUi::setSmooth(bool smooth) {
     images_.clear();
 }
 
-const render::Texture* OriginalUi::image(const std::string& name) {
+const render::Texture* OriginalUi::image(const std::string& name, float hue) {
     if (isNone(name) || gfxDir_.empty()) return nullptr;
-    const std::string key = lower(name);
+    const std::string key = hue >= 0 ? lower(name) + "#hue" + std::to_string(int(hue)) : lower(name);
     auto it = images_.find(key);
     if (it == images_.end()) {
         auto t = std::make_unique<render::Texture>();
@@ -118,7 +96,7 @@ const render::Texture* OriginalUi::image(const std::string& name) {
             if (dir.empty() || *t) continue;
             for (const char* ext : {".tga", ".bmp"}) {
                 if (formats::findFileNoCase(dir, name + ext).empty()) continue;
-                *t = render::Texture::load(r_, dir, name + ext, smooth_, true);
+                *t = render::Texture::load(r_, dir, name + ext, smooth_, true, hue);
                 if (*t) break;
             }
         }
@@ -127,15 +105,15 @@ const render::Texture* OriginalUi::image(const std::string& name) {
     return *it->second ? it->second.get() : nullptr;
 }
 
-const render::Texture* OriginalUi::imageIn(const std::string& sub, const std::string& name) {
+const render::Texture* OriginalUi::imageIn(const std::string& sub, const std::string& name, float hue) {
     if (gfxDir_.empty()) return nullptr;
-    const std::string key = lower(sub + "/" + name);
+    const std::string key = hue >= 0 ? lower(sub + "/" + name) + "#hue" + std::to_string(int(hue)) : lower(sub + "/" + name);
     auto it = images_.find(key);
     if (it == images_.end()) {
         auto t = std::make_unique<render::Texture>();
         const std::string dir = formats::findFileNoCase(gfxDir_, sub);
         if (!dir.empty() && !formats::findFileNoCase(dir, name + ".bmp").empty())
-            *t = render::Texture::load(r_, dir, name + ".bmp", smooth_, true);
+            *t = render::Texture::load(r_, dir, name + ".bmp", smooth_, true, hue);
         it = images_.emplace(key, std::move(t)).first;
     }
     return *it->second ? it->second.get() : nullptr;
@@ -182,10 +160,8 @@ std::string OriginalUi::text(const std::string& key) const {
     if (!v) return {};
     std::string out;
     out.reserve(v->size());
-    for (unsigned char c : *v) {
-        if (c == 0xAC) out += '\n';  // '¬' (Latin-1) = line break
-        else if (c != '\r') out += static_cast<char>(c);
-    }
+    for (char c : formats::lang::expandUibBreaks(*v, formats::lang::activeCodepage()))
+        if (c != '\r') out += c;
     return out;
 }
 
@@ -637,6 +613,12 @@ void UilView::drawList(OriginalUi& res, Ui& ui, const formats::UilWidget& w, con
         ui.image(t->get(), st.r(x + lw - aw, y + lh - ah, aw, ah));
 }
 
+void UilState::setEdit(const std::string& widget, const std::string& value) {
+    edits[widget] = value;
+    if (legacyInput(value)) legacyEdits.insert(widget);
+    else legacyEdits.erase(widget);
+}
+
 void UilView::drawEdit(OriginalUi& res, Ui& ui, const formats::UilWidget& w, const UiStage& st,
                        const UilOverrides& ov, UilState* state, float mx, float my) {
     const bool inert = ov.disabled.count(w.name) > 0 || ov.inert || !state;
@@ -650,21 +632,31 @@ void UilView::drawEdit(OriginalUi& res, Ui& ui, const formats::UilWidget& w, con
     if (!inert) {
         if (inside(mx, my, float(w.x), float(w.y), float(w.w), float(w.h)) && ui.mousePressed()) state->focus = w.name;
         if (focused) {
-            std::string typed = ui.takeTextInput();
             int bs = ui.takeBackspaces();
             // Backspace / Space are also the Ui's back / activate keys: typing, not commands.
             if (bs > 0) ui.takeBack();
-            if (typed.find(' ') != std::string::npos) ui.takeActivate();
-            bool changed = false;
-            for (; bs > 0 && !s.empty(); --bs) { s.pop_back(); changed = true; }
-            for (char c : typed) {
-                const unsigned char u = static_cast<unsigned char>(c);
-                if (u < 32 || (u >= 127 && u < 0xC0)) continue;  // printable ASCII + accented / Cyrillic letters
-                if (ui.textWidth(s + c, 1) > float(w.w) - 10 || s.size() >= 40) break;
-                s += c;
-                changed = true;
+            bool legacy = state->legacyEdits.count(w.name) != 0;
+            for (; bs > 0 && !s.empty(); --bs) eraseInputCharacter(s, legacy);
+            if (s.empty()) {
+                state->legacyEdits.erase(w.name);
+                legacy = false;
             }
-            if (changed) {
+            const int activeCp = formats::lang::activeCodepage();
+            const bool utf8 = ov.utf8Edits.count(w.name) != 0 && (!legacy || activeCp == formats::lang::kUtf8);
+            const std::string typed = ui.takeTextInput(utf8);
+            if (typed.find(' ') != std::string::npos) ui.takeActivate();
+            const int cp = utf8 ? formats::lang::kUtf8 : activeCp;
+            const bool localBytes = cp != formats::lang::kUtf8 && (legacy || !formats::lang::isUtf8(s));
+            appendInput(s, typed, utf8 && !legacy ? 4 * 40 : 40, [&](const std::string& value) {
+                return (!utf8 || legacy || inputCharacterCount(value) <= 40) && ui.textWidth(value, 1) <= float(w.w) - 10;
+            }, true, cp, legacy);
+            if (legacy && s != state->edits[w.name] && formats::lang::isUtf8(s) && ov.utf8Edits.count(w.name)) {
+                s = formats::lang::toUtf8(s, activeCp == formats::lang::kUtf8 ? 1252 : activeCp);
+                state->legacyEdits.erase(w.name);
+            } else if (localBytes && hasNonAscii(s)) {
+                state->legacyEdits.insert(w.name);
+            }
+            if (s != state->edits[w.name]) {
                 state->edits[w.name] = s;
                 events_.edited = w.name;
             }

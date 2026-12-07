@@ -16,7 +16,10 @@ namespace d2k::game {
 // PlayMentatSound's house prefix (the advisor's lines in the player's own game data): Atreides S_, Harkonnen H_, Ordos O_.
 // Not original: the Emperor uses the Harkonnen advisor (docs/emperor-campaign.md G7) and the Mercenaries the Ordos one
 // (their buildings and units are Ordos'); the other houses play nothing (nullptr).
-inline const char* mentatPrefixForHouse(int house) {
+// emperorAnnouncer: the Emperor's own announcer E_ (campaigns/emperor/voice/<lang>, SoundBank) instead - for a speech
+// language the player's game data has no speech in (Ukrainian), where H_ would be English (owner 2026-12-06).
+inline const char* mentatPrefixForHouse(int house, bool emperorAnnouncer = false) {
+    if (house == 3 && emperorAnnouncer) return "E_";
     switch (house) {
         case 0: return "S_";
         case 1: case 3: return "H_";

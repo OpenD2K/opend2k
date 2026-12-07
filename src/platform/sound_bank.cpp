@@ -38,7 +38,7 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
     }
     // The Emperor announcer and unit replies E_VSELn / E_VCONFn (crew), E_ISELn / E_ICONFn (infantry)
     // (campaigns/emperor/voice/*.AUD, tools/voice/emperor_announcer.py + emperor_unit_radio.py; Session::unitVoice).
-    // A Russian speech language (Русский, Русский (AI), Русский (PS1)) takes voice/ru/<EVENT>.AUD first (German de/, French fr/, Spanish es/ likewise); an event
+    // A Russian speech language (Русский, Русский (AI), Русский (PS1)) takes voice/ru/<EVENT>.AUD first (German de/, French fr/, Spanish es/, Ukrainian uk/, Simplified Chinese zh-CN/ likewise); an event
     // missing there keeps the English file.
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -60,8 +60,17 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
             using L = formats::lang::Id;
             const L v = activeLanguage().sel.voices;
             const char* sub = formats::lang::isRussian(v) ? "ru" : v == L::German ? "de" : v == L::French ? "fr"
-                              : v == L::Spanish ? "es" : nullptr;
-            if (sub) scan(findFileNoCase(dir, sub));
+                              : v == L::Spanish ? "es" : v == L::Ukrainian ? "uk" : v == L::ChineseSimplified ? "zh-CN" : nullptr;
+            if (sub) {
+                const std::string langDir = findFileNoCase(dir, sub);
+                std::size_t translated = 0;
+                if (!langDir.empty())
+                    formats::forEachDirEntry(langDir, [&](const fs::directory_entry& e) { translated += e.is_regular_file(ec); });
+                scan(langDir);
+                // Ukrainian / Chinese: the original game has no speech in them, so the Emperor takes this announcer
+                // instead of the (English) Harkonnen advisor (Session::mentatPrefix).
+                emperorAnnouncer_ = (v == L::Ukrainian || v == L::ChineseSimplified) && translated > 0;
+            }
         }
         houseVoiceFiles_.assign(files.begin(), files.end());
     }

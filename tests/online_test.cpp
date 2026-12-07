@@ -239,10 +239,11 @@ void testRefusals(Server& s) {
     CHECK(host.t.open(s.address, err) && join.t.open(s.address, err));
     OnlineRoom room;
     room.isPublic = false;
-    room.password = "right";
+    room.password = "é";
     host.t.host(room);
     run(s, {&host}, 100);
-    join.t.join(host.t.roomCode(), "wrong");
+    // The passwords used the same legacy byte in two different code pages.
+    join.t.join(host.t.roomCode(), "й");
     run(s, {&host, &join}, 100);
     CHECK(join.t.status() == InternetTransport::Status::Failed && join.t.error() == "Wrong password");
     Client bad;

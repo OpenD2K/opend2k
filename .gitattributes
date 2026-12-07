@@ -12,9 +12,9 @@
 android/gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
-# Translated campaign texts (<stem>.<fr|de|es|ru>.ini): UTF-8 with LF everywhere (formats_test checks it;
-# a Windows checkout with core.autocrlf would otherwise give them CRLF).
-campaigns/**/*.de.ini text eol=lf
-campaigns/**/*.es.ini text eol=lf
-campaigns/**/*.fr.ini text eol=lf
-campaigns/**/*.ru.ini text eol=lf
+# Campaign texts (every <stem>[.<lang>].ini, incl. uk / zh-CN) and our own language tables: UTF-8 with LF everywhere
+# (formats_test checks it; a Windows checkout with core.autocrlf would otherwise give them CRLF - found on the
+# Legion's 0.0.6-test2 build).
+campaigns/**/*.ini text eol=lf
+assets/lang/**/*.tsv text eol=lf
+assets/lang/**/*.txt text eol=lf

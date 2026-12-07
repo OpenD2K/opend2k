@@ -7,6 +7,7 @@
 // 1.06p+) run the community event system instead (mission_ext.cpp, docs/extended-events.md).
 
 #include "game/world.hpp"
+#include "game/your_house.hpp"
 
 #include <cstring>
 
@@ -405,6 +406,35 @@ void World::setupPlayAs(const formats::MisFile& mission) {
     if (used < 64) aiDefaults(s);
     ai_[s].b(0) = static_cast<std::uint8_t>(s);
     ai_[s].b(1) = 1;
+}
+
+// --- Your house (not original; docs/play-as.md "Your house", your_house.hpp) ---------------------
+
+// After the .MIS houses and events are in, before the map objects: the human side takes `house`, a side
+// that had it takes the human side's house, and the units the vanilla events give a changed side
+// (Reinforcement, Starport Delivery, Unit Spawn) become its new house's. No RNG is drawn.
+void World::setupYourHouse(int house) {
+    std::array<int, kMaxSides> houses{};
+    for (int s = 0; s < kMaxSides; ++s) houses[static_cast<std::size_t>(s)] = sides_[s].house;
+    houseSwapped_ = swapHouses(houses, mySide_ & 7, house);
+    if (!houseSwapped_) return;
+    for (int s = 0; s < kMaxSides; ++s) sides_[s].house = houses[static_cast<std::size_t>(s)];
+    for (MisEvent& e : events_) {
+        if (e.type != 0 && e.type != 1 && e.type != 18) continue;
+        const int side = e.side & 7;
+        for (int n = 0; n < e.amount && n < 25; ++n)
+            e.data[static_cast<std::size_t>(n)] = static_cast<std::uint8_t>(yourHouseUnit(side, e.data[static_cast<std::size_t>(n)]));
+    }
+}
+
+int World::yourHouseUnit(int side, int type) const {
+    if (!((houseSwapped_ >> (side & 7)) & 1) || !rules_.templates) return type;
+    return yourHouseUnitType(*rules_.templates, type, sides_[side & 7].house);
+}
+
+int World::yourHouseBuilding(int side, int type) const {
+    if (!((houseSwapped_ >> (side & 7)) & 1) || !rules_.templates) return type;
+    return yourHouseBuildingType(*rules_.templates, type, sides_[side & 7].house);
 }
 
 bool World::playAsHostile(int other) const {

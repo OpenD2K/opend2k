@@ -276,6 +276,19 @@ bool Menu::openArtPackPreview(const std::string& name) {
         e.isExtra = true;
         e.install = formats::kInstallAiVoices;
         m.extras.push_back(e);
+        e.name = "uk-ai-voices";
+        e.title = "Ukrainian AI voices";
+        e.description = "Ukrainian voices created with AI, similar to the original (unofficial fan work).";
+        e.version = "0.0.5";
+        e.size = 4'500'000;
+        e.install = formats::kInstallAiVoicesUk;
+        m.extras.push_back(e);
+        e.name = "zh-ai-voices";
+        e.title = "Chinese AI voices";
+        e.description = "Simplified Chinese voices created with AI, similar to the original (unofficial fan work).";
+        e.size = 3'500'000;
+        e.install = formats::kInstallAiVoicesZh;
+        m.extras.push_back(e);
     }
     auto& dl = ArtPackDownloader::instance();
     const std::string getPrefix = "artpack-live-get-";
@@ -427,15 +440,19 @@ MenuResult Menu::pageArtPack() {
             // Russian AI voices) says where it is used.
             const bool mainDone = s.installedNames.empty() || (s.haveManifest && std::find(s.installedNames.begin(), s.installedNames.end(),
                                                                                            s.manifest.name) != s.installedNames.end());
-            const bool voicesDone = s.haveManifest && std::any_of(s.installedNames.begin(), s.installedNames.end(), [&](const std::string& n) {
-                                        const formats::ArtPackManifest* e = s.manifest.item(n);
-                                        return e && e->install == formats::kInstallAiVoices;
-                                    });
+            auto voicesDone = [&](const char* install) {
+                return s.haveManifest && std::any_of(s.installedNames.begin(), s.installedNames.end(), [&](const std::string& n) {
+                           const formats::ArtPackManifest* e = s.manifest.item(n);
+                           return e && e->install == install;
+                       });
+            };
             const bool models = ArtPackDownloader::installed(settings_.artPack).hasModels;
             std::string msg = !mainDone ? std::string(tr("Installed."))
                               : tr(models ? "Installed. The redesigned art and the 3D models are selected (Options > Graphics)."
                                           : "Installed. The redesigned art is selected (Options > Graphics).");
-            if (voicesDone) msg += std::string(" ") + tr("Russian AI voices: Options > Language > Русский (AI).");
+            if (voicesDone(formats::kInstallAiVoices)) msg += std::string(" ") + tr("Russian AI voices: Options > Language > Русский (AI).");
+            if (voicesDone(formats::kInstallAiVoicesUk)) msg += std::string(" ") + tr("Ukrainian AI voices: Options > Language > Українська.");
+            if (voicesDone(formats::kInstallAiVoicesZh)) msg += std::string(" ") + tr("Chinese AI voices: Options > Language > 简体中文.");
             y += ui_.wrapped(msg, st_.r(x, y, w, 36), Colour{150, 220, 120, 255}, small) / st_.s + 6;
         } else if (s.state == State::Failed || s.state == State::CheckFailed) {
             const std::string what = tr(s.state == State::Failed ? "Download failed" : "Could not check for the latest version");
@@ -605,8 +622,7 @@ bool Menu::openWelcomePreview(const std::string& nameIn) {
             previewImport_ = true;
         } else if (v == "added") {
             previewCutscenes_ = total;
-            importInfo_ = render::trf("Added %d cutscene files to %%s", 43);
-            if (const auto at = importInfo_.find("%s"); at != std::string::npos) importInfo_.replace(at, 2, "Movies");
+            importInfo_ = {.moviesDir = "Movies", .files = 43};
         } else {
             return false;
         }
@@ -723,7 +739,7 @@ MenuResult Menu::pageWelcome() {
     const float headH = ui_.textHeight(ui_.textScale * 0.95f) / st_.s + 3, rowH = 5 + 20 + 2 + 5;
     const float artNeed = 5 + headH + (installed && !busy ? 24.f : busy ? 40.f : measure(offer, artW - 16, small)) + rowH;
     const float cutNeed = 5 + headH +
-                          measure(tr("Not included in the game files: a separate free download from Gruntmods, one installer per language."),
+                          measure(tr("Not part of the game files: add the cutscene installer (.exe) or the .VQA files of your own copy."),
                                   cutW - 16, small) +
                           2 + measure(tr("A PS1 disc image also works: Options > Game data folder."), cutW - 16, small * 0.9f) + rowH;
     const float ph = std::clamp(360 - y - 8 - std::max(artNeed, cutNeed) - cardTextH, cw * 5 / 16, cw * 9 / 16);
@@ -833,8 +849,8 @@ MenuResult Menu::pageWelcome() {
 }
 
 // The welcome page's cutscenes box. The Gruntmods Edition installer has no cutscenes (they are
-// separate free installers per language, kCutsceneDownloadPage), so a new player is told where to
-// get them. "Add cutscene installer..." is the data-folder page's import: the SDL file dialog on
+// separate installers per language), so a new player is told they are a separate part of their copy
+// (no download link: owner 2026-12-06, GitHub #68). "Add cutscene installer..." is the data-folder page's import: the SDL file dialog on
 // desktops and Android (the system picker), and on iOS the cutscene installers found in the app's
 // Documents (Files app), as documentsSection lists them. A PS1 disc image also works (data folder page).
 void Menu::welcomeCutscenes(MenuResult& res, float x, float y, float w, float h) {
@@ -900,22 +916,18 @@ void Menu::welcomeCutscenes(MenuResult& res, float x, float y, float w, float h)
     const Colour noteC = cb.noteColour;
     if (!note.empty()) ui_.wrapped(note, st_.r(bx, by, bw, btnY - by), noteC, small * 0.9f);
     if (all) return;
-    const float b2 = (bw - 6) / 2;
-    const SDL_FRect get = st_.r(bx, btnY, b2, btnH), add = st_.r(bx + b2 + 6, btnY, b2, btnH);
-    // The Gruntmods page: one "Download <Language> Cutscenes" button per language (movies.hpp).
-    if (ui_.button(get, ui_.ellipsize(tr("Get cutscenes"), get.w - 8, small), ButtonStyle::Primary, true, 0.85f))
-        SDL_OpenURL(kCutsceneDownloadPage);
+    const SDL_FRect add = st_.r(bx, btnY, bw, btnH);
     if constexpr (kIOS) {
         if (!iosInstaller.empty() &&
             ui_.button(add,
                        ui_.ellipsize(std::string(tr("Add cutscenes from")) + " " + std::filesystem::path(iosInstaller).filename().string(),
                                      add.w - 8, small),
-                       ButtonStyle::Normal, true, 0.85f)) {
+                       ButtonStyle::Primary, true, 0.85f)) {
             std::lock_guard lock(folderMutex_);
             pickedInstaller_ = iosInstaller;
             installerPicked_ = true;
         }
-    } else if (ui_.button(add, ui_.ellipsize(tr("Add cutscene installer..."), add.w - 8, small), ButtonStyle::Normal, true, 0.85f)) {
+    } else if (ui_.button(add, ui_.ellipsize(tr("Add cutscene installer..."), add.w - 8, small), ButtonStyle::Primary, true, 0.85f)) {
         requestInstaller();
     }
 }
@@ -935,13 +947,13 @@ Menu::CutsceneBoxText Menu::cutsceneBoxText(bool all) {
             if (isCutsceneInstallerName(f)) cb.iosInstaller = f;
     }
     cb.text = all ? "All the original cutscenes are here: they play in the campaign, between the missions."
-                  : "Not included in the game files: a separate free download from Gruntmods, one installer per language.";
+                  : "Not part of the game files: add the cutscene installer (.exe) or the .VQA files of your own copy.";
     cb.noteColour = theme::kDim;
     if (!dataDirError.empty()) {
-        cb.note = tr(dataDirError);
+        cb.note = dataDirErrorText();
         cb.noteColour = theme::kBad;
-    } else if (!importInfo_.empty()) {
-        cb.note = importInfo_;
+    } else if (auto info = importInfoText(); !info.empty()) {
+        cb.note = std::move(info);
         cb.noteColour = Colour{150, 220, 120, 255};
     } else if (!all) {
         // (the Files app names the device: "On My iPhone" / "On My iPad")
@@ -1034,8 +1046,7 @@ float Menu::welcomeCutscenesPhone(MenuResult& res, const SDL_FRect& r, bool draw
     y += ui_.wrapped(tr(cb.text), {x, y, w, 10000}, theme::kText, body, 0, draw) + gap * 0.5f;
     if (!cb.note.empty()) y += ui_.wrapped(cb.note, {x, y, w, 10000}, cb.noteColour, small, 0, draw) + gap * 0.5f;
     if (all) return y + pad - r.y;
-    // Buttons: Get cutscenes (the Gruntmods page) and the import (desktop / Android: the file picker;
-    // iOS: the installer found in Files), side by side when both labels fit, else one above the other.
+    // The import button (desktop / Android: the file picker; iOS: the installer found in Files, none until one is).
     std::string addLabel;
     if constexpr (kIOS) {
         if (!cb.iosInstaller.empty())
@@ -1043,19 +1054,11 @@ float Menu::welcomeCutscenesPhone(MenuResult& res, const SDL_FRect& r, bool draw
     } else {
         addLabel = tr("Add cutscene installer...");
     }
-    const std::string getLabel = tr("Get cutscenes");
-    const float half = (w - gap) / 2, inner = 16 * d;
-    const bool stacked = !addLabel.empty() && (ui_.textWidth(getLabel, label) > half - inner || ui_.textWidth(addLabel, label) > half - inner);
-    const float buttonsH = stacked ? 2 * bh + gap : bh;
-    if (draw) {
-        const float by = r.y + r.h - pad - buttonsH;
-        SDL_FRect get{x, by, w, bh}, add{x, by + bh + gap, w, bh};
-        if (!addLabel.empty() && !stacked) {
-            get.w = add.w = half;
-            add = {x + half + gap, by, half, bh};
-        }
-        if (ui_.button(get, ui_.ellipsize(getLabel, get.w - inner, label), ButtonStyle::Primary)) SDL_OpenURL(kCutsceneDownloadPage);
-        if (!addLabel.empty() && ui_.button(add, ui_.ellipsize(addLabel, add.w - inner, label))) {
+    const float inner = 16 * d;
+    const float buttonsH = addLabel.empty() ? 0.0f : bh;
+    if (draw && !addLabel.empty()) {
+        const SDL_FRect add{x, r.y + r.h - pad - buttonsH, w, bh};
+        if (ui_.button(add, ui_.ellipsize(addLabel, add.w - inner, label), ButtonStyle::Primary)) {
             if constexpr (kIOS) {
                 std::lock_guard lock(folderMutex_);
                 pickedInstaller_ = cb.iosInstaller;

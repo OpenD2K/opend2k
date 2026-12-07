@@ -17,10 +17,13 @@
 
 namespace d2k::game {
 
-constexpr int kCampaignHouses = 3;
+constexpr int kCampaignHouses = 3;     // the houses of campaign.uib
+constexpr int kEmperorHouse = 3;       // OpenD2K's Emperor campaign (not original): a fourth table, from
+                                       // campaigns/emperor/campaign.ini (parseEmperorCampaign)
+constexpr int kTableHouses = 4;
 constexpr int kCampaignRecords = 10;  // record 0 = initial territories, 1..9 = missions
 constexpr int kRegionCount = 27;
-constexpr int kNoOwner = 3;
+constexpr int kNoOwner = 4;  // (the original uses 3: our 3 is the Emperor's violet)
 
 // One 0x104-byte record (offsets into the record).
 struct CampaignRecord {
@@ -28,21 +31,59 @@ struct CampaignRecord {
     std::array<std::string, 2> mission;   // +0x02/+0x07 "a1v1" / "a1v2" ("" when region is 0)
     std::array<int, 2> arrowDir{};        // +0x0C/+0x10 North..NorthWest = 0..7 (unused by the game)
     std::array<int, 2> pointerX{}, pointerY{};  // +0x14/+0x18, +0x1C/+0x20 (0,0 = region centre)
-    std::array<std::array<int, 3>, 3> changes{};  // +0x24/+0x27/+0x2A territories that go to A/H/O
+    // +0x24/+0x27/+0x2A territories that go to A/H/O; [3] = to the Emperor (our table only)
+    std::array<std::array<int, 3>, 4> changes{};
     float scoreMultiplier = 1.0f;         // +0x30 (Campaign.txt column 17 * 0.01)
-    std::array<int, 3> revealHouse{};     // +0x34/+0x38/+0x3C order the new territories appear in
-    std::array<std::string, 3> revealSound;  // +0x40/+0x7C/+0xB8 speech per reveal group ("NONE")
+    // +0x34/+0x38/+0x3C order the new territories appear in; [3] = a fourth group (our table only, -1 = none)
+    std::array<int, 4> revealHouse{0, 0, 0, -1};
+    std::array<std::string, 4> revealSound{"NONE", "NONE", "NONE", "NONE"};  // +0x40/+0x7C/+0xB8 speech per group
     std::string music;                    // +0xF4 track of the mission
     int enemyHouse = 0;                   // +0x100 house of the score screen's enemy bars
 };
 
 struct CampaignTable {
-    std::array<std::array<CampaignRecord, kCampaignRecords>, kCampaignHouses> rec{};
-    bool loaded = false;
-    const CampaignRecord& at(int house, int index) const;  // index clamped to 0..9
+    std::array<std::array<CampaignRecord, kCampaignRecords>, kTableHouses> rec{};
+    bool loaded = false;          // campaign.uib (houses 0..2)
+    bool emperorLoaded = false;   // our Emperor table (house 3)
+    // The Emperor's final map (not original; [Final] of campaign.ini): shown as MissionNumber 10 after the
+    // score page of E9, before the credits. Its change lists / reveal order / speech work like a record's;
+    // `emperorFinalAll` = every region still not violet goes to the Emperor. (The Houses end with their
+    // victory movie instead: MVE_<HOUSE>_END -> score -> CREDITS, re/notes/campaign-flow.md section 2.)
+    CampaignRecord emperorFinal{};
+    bool emperorFinalAll = false;
+    bool emperorHasFinal = false;
+    const CampaignRecord& at(int house, int index) const;  // house 0..3, index clamped to 0..9
     // campaign.uib bytes (3 x 10 x 0x104); throws std::runtime_error when too short.
     static CampaignTable parse(std::span<const std::uint8_t> data);
 };
+
+// OpenD2K's Emperor campaign (not original; docs/emperor-campaign.md "The territory map"): the text of
+// campaigns/emperor/campaign.ini -> house 3 of `t` (records 0..9 with the fields of campaign.uib):
+//   [Territories] ToAtreides= ToHarkonnen= ToOrdos= ToEmperor= (record 0, the start)
+//                 RevealOrder=Emperor,Harkonnen,Ordos,Atreides (order the new territories appear in)
+//   [Mission<n>]  Mission=E<n>V1 Territory=1..27 Pointer=x,y (0,0 = the region's centre)
+//                 ToAtreides= ToHarkonnen= ToOrdos= ToEmperor= (what changes hands once it is won)
+//                 Multiplier= ScoreEnemy=Atreides|Harkonnen|Ordos
+//                 SpeechEmperor= SpeechHarkonnen= SpeechOrdos= SpeechAtreides= (the record's speech per reveal
+//                 group: a sample name such as E_MAP3, played with the first new territory of that House's group
+//                 on the map of THIS MissionNumber, i.e. while the previous mission's changes appear - as the
+//                 original plays record[n]+0x40.. on map n)
+//   [Final]       ToEmperor=All (or lists) + Speech<House>= (the final map, MissionNumber 10; optional)
+// At most three territories per list (as in campaign.uib). False + `error` when a value is bad
+// (house 3 is then left unloaded).
+bool parseEmperorCampaign(const std::string& ini, CampaignTable& t, std::string* error = nullptr);
+// Prev / Next on the territory map (Globe.uil; FUN_0042d0e0 / FUN_0042d110 step MissionNumber -/+ 1 in 1..9).
+// Not original: Next stops at `reached`, the furthest map the player got to by winning (or loading), so it
+// cannot skip a mission (Discord "Campaing rewind", 2026-12-04). Returns the new MissionNumber (unchanged when
+// the step is not allowed).
+// `last` = the last map: 9, or 10 for the Emperor's final map (lastGlobeMission).
+int globeStep(int missionNumber, int dir, int reached, int last = kCampaignRecords - 1);
+// The last MissionNumber the territory map shows for `house`: 9 (the original), 10 when the Emperor's table has
+// a final map.
+int lastGlobeMission(const CampaignTable& t, int house);
+
+// The MissionNumber (1..9) of an Emperor mission stem ("E4V1") in the loaded table, 0 = none.
+int emperorMissionNumber(const CampaignTable& t, const std::string& stem);
 
 // Territory shapes (0x4be3f4, 0x48 bytes each: blit x, y of Regions\<h><n>.BMP, point count,
 // up to 7 POINTs) in 640x400 screen coordinates.
@@ -58,15 +99,16 @@ bool pointInRegion(int region, int x, int y);
 
 // CreateGlobe 0x42bc60 for the player's house and MissionNumber n (1..9): owners after
 // records 0..n-2, then record n-1 applied as "fresh" (shown appearing one by one).
+// The Emperor's final map (n = 10, lastGlobeMission): records 0..8, then record 9 and [Final] as fresh.
 struct GlobeState {
-    std::array<int, kRegionCount> owner{};      // 0..2 house, kNoOwner = no picture
+    std::array<int, kRegionCount> owner{};      // 0..2 house, 3 Emperor, kNoOwner = no picture
     std::array<int, kRegionCount> ownerBefore{}; // owner before the fresh changes
     std::array<bool, kRegionCount> fresh{};
 };
 GlobeState globeState(const CampaignTable& t, int house, int missionNumber);
 
 // FUN_0042c6b0: the fresh territories in the order they appear: first those now owned by
-// record[n].revealHouse[0] (lowest index first), then [1], then [2]. The first territory of
+// record[n].revealHouse[0] (lowest index first), then [1], then [2] (then [3]). The first territory of
 // each group plays record[n].revealSound[group] unless it is "NONE".
 struct RevealStep {
     int region = 0;       // 1..27

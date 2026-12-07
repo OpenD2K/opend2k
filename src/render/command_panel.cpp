@@ -201,4 +201,11 @@ std::vector<UiSkin::TipLine> CommandPanel::tooltipAt(float x, float y, const gam
     }
 }
 
+std::vector<SDL_FRect> CommandPanel::navButtons(const game::World& w, int side) const {
+    std::vector<SDL_FRect> v;
+    for (int b = 0; b < kCount; ++b)
+        if (enabled(b, w, side)) v.push_back(buttonRect(b));
+    return v;
+}
+
 }  // namespace d2k::render

@@ -6,7 +6,18 @@
 #   Both:    `cmake --install build --prefix <dir>` makes a portable folder:
 #            <dir>/d2k[.exe] (+ OpenD2K.exe), SDL3 runtime, assets/models, assets/terrain, assets/previews, licenses/,
 #            README.md, CHANGELOG.md, LICENSE.txt (tools/release/package_*.sh zip / tar it).
+#   Flatpak: -DD2K_FLATPAK=ON (Linux, packaging/flatpak, docs/flathub.md) installs into the Flatpak prefix /app instead:
+#            the same folder under lib/opend2k/ (the program finds its assets next to itself, SDL_GetBasePath), a
+#            bin/opend2k script that starts it, and the desktop entry, AppStream metainfo and icons under share/ with the app id
+#            com.opend2k.OpenD2K. SDL3 is its own Flatpak module there (not copied next to the program).
 # No original game data is ever installed or copied.
+
+option(D2K_FLATPAK "Linux: install for a Flatpak (/app; packaging/flatpak, docs/flathub.md)" OFF)
+if(D2K_FLATPAK)
+    set(D2K_INSTALL_DIR "lib/opend2k")
+else()
+    set(D2K_INSTALL_DIR ".")
+endif()
 
 set(D2K_EXTRA_APP_TARGETS "")
 if(WIN32)
@@ -47,27 +58,71 @@ else()
     set_target_properties(d2k PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 
-install(TARGETS d2k ${D2K_EXTRA_APP_TARGETS} RUNTIME DESTINATION .)
-if(TARGET SDL3-shared)  # built by cmake/FetchSDL.cmake
-    install(TARGETS SDL3-shared RUNTIME DESTINATION . LIBRARY DESTINATION . NAMELINK_SKIP)
+install(TARGETS d2k ${D2K_EXTRA_APP_TARGETS} RUNTIME DESTINATION ${D2K_INSTALL_DIR})
+if(D2K_FLATPAK)
+    # SDL3 is installed into /app/lib by its own manifest module.
+elseif(TARGET SDL3-shared)  # built by cmake/FetchSDL.cmake
+    install(TARGETS SDL3-shared RUNTIME DESTINATION ${D2K_INSTALL_DIR} LIBRARY DESTINATION ${D2K_INSTALL_DIR} NAMELINK_SKIP)
 elseif(TARGET SDL3::SDL3-shared)  # installed SDL3 (vcpkg, SDL's VC package, distro package)
-    install(IMPORTED_RUNTIME_ARTIFACTS SDL3::SDL3-shared RUNTIME DESTINATION . LIBRARY DESTINATION .)
+    install(IMPORTED_RUNTIME_ARTIFACTS SDL3::SDL3-shared RUNTIME DESTINATION ${D2K_INSTALL_DIR} LIBRARY DESTINATION ${D2K_INSTALL_DIR})
 endif()
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/models" DESTINATION assets)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/models" DESTINATION ${D2K_INSTALL_DIR}/assets)
 if(NOT WIN32)  # Linux: the icon for a .desktop entry / file managers (tools/make_icons.py)
-    install(FILES "${CMAKE_SOURCE_DIR}/assets/icon/png/opend2k-256.png" DESTINATION . RENAME opend2k.png)
+    install(FILES "${CMAKE_SOURCE_DIR}/assets/icon/png/opend2k-256.png" DESTINATION ${D2K_INSTALL_DIR} RENAME opend2k.png)
 endif()
 # Designed 3D terrain: rock meshes + CC0 textures (tools/fetch_terrain_assets.py; licences in it).
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/terrain" DESTINATION assets)
-# The pre-rendered Graphics / welcome page previews (platform/preset_previews.hpp; assets/LICENSES.md).
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/previews" DESTINATION assets)
-# The looping clips of the option descriptions (platform/option_clips.hpp).
-install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/option-clips" DESTINATION assets)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/terrain" DESTINATION ${D2K_INSTALL_DIR}/assets)
+# The pre-rendered Graphics / welcome page previews (platform/preset_previews.hpp; assets/LICENSES.md) and the looping
+# clips of the option descriptions (platform/option_clips.hpp). Some show the original 1998 art (watermarked; owner-
+# approved for the GitHub releases). D2K_SHIP_ORIGINAL_ART_PREVIEWS=OFF (default for the Flatpak, owner 2026-12-06)
+# leaves those out: the game renders the missing previews itself from the player's own data, a missing clip leaves
+# the description text only.
+if(D2K_FLATPAK)
+    set(_d2k_orig_prev_default OFF)
+else()
+    set(_d2k_orig_prev_default ON)
+endif()
+option(D2K_SHIP_ORIGINAL_ART_PREVIEWS "Ship the previews / option clips that show the original 1998 art" ${_d2k_orig_prev_default})
+if(D2K_SHIP_ORIGINAL_ART_PREVIEWS)
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/previews" DESTINATION ${D2K_INSTALL_DIR}/assets)
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/option-clips" DESTINATION ${D2K_INSTALL_DIR}/assets
+            PATTERN "original-art.txt" EXCLUDE)
+else()
+    # Previews: drop the pictures index.json marks "watermark": true, and write an index without them.
+    file(READ "${CMAKE_SOURCE_DIR}/assets/previews/index.json" _idx)
+    string(JSON _n LENGTH "${_idx}" pictures)
+    set(_excl "")
+    math(EXPR _last "${_n} - 1")
+    foreach(_i RANGE ${_last} 0 -1)  # (backwards: removing keeps the lower indices valid)
+        string(JSON _wm GET "${_idx}" pictures ${_i} watermark)
+        if(_wm)
+            string(JSON _f GET "${_idx}" pictures ${_i} file)
+            list(APPEND _excl PATTERN "${_f}" EXCLUDE)
+            string(JSON _idx REMOVE "${_idx}" pictures ${_i})
+        endif()
+    endforeach()
+    file(WRITE "${CMAKE_BINARY_DIR}/previews-no-original/index.json" "${_idx}")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/previews" DESTINATION ${D2K_INSTALL_DIR}/assets
+            PATTERN "index.json" EXCLUDE ${_excl})
+    install(FILES "${CMAKE_BINARY_DIR}/previews-no-original/index.json" DESTINATION ${D2K_INSTALL_DIR}/assets/previews)
+    # Option clips: the keys listed in original-art.txt.
+    file(STRINGS "${CMAKE_SOURCE_DIR}/assets/option-clips/original-art.txt" _clips REGEX "^[^#]")
+    set(_cexcl PATTERN "original-art.txt" EXCLUDE)
+    foreach(_k IN LISTS _clips)
+        string(STRIP "${_k}" _k)
+        list(APPEND _cexcl PATTERN "${_k}.jpg" EXCLUDE PATTERN "${_k}.txt" EXCLUDE)
+    endforeach()
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/option-clips" DESTINATION ${D2K_INSTALL_DIR}/assets ${_cexcl})
+endif()
+# OpenD2K's own Ukrainian text (platform/language.hpp findOwnText; docs/languages.md "Ukrainian").
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/uk" DESTINATION ${D2K_INSTALL_DIR}/assets/lang)
+# The Simplified Chinese text + Noto Sans SC (platform/bundled_asset.hpp; docs/languages.md).
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN" DESTINATION ${D2K_INSTALL_DIR}/assets/lang)
 # OpenD2K's own missions (our mission scripts, text and maps; platform/data_dir.hpp builtinCampaignsDir):
 # next to the program. Only what the game reads - the text specs stay in the repository. *.AUD: the Emperor voice
-# (campaigns/emperor/voice[/ru|de|fr|es], our own generated speech; docs/emperor-campaign.md G7).
+# (campaigns/emperor/voice[/ru|de|fr|es|uk], our own generated speech; docs/emperor-campaign.md G7).
 if(EXISTS "${CMAKE_SOURCE_DIR}/campaigns")
-    install(DIRECTORY "${CMAKE_SOURCE_DIR}/campaigns" DESTINATION . FILES_MATCHING PATTERN "*.ini" PATTERN "*.MIS"
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/campaigns" DESTINATION ${D2K_INSTALL_DIR} FILES_MATCHING PATTERN "*.ini" PATTERN "*.MIS"
             PATTERN "*.MAP" PATTERN "*.AUD")
     # Guard (0.0.5: the pattern list above lacked *.MAP, so the Windows / Linux packages shipped the Emperor
     # campaign without its maps; #65): every file under campaigns/ except the *.txt text specs must be installed.
@@ -75,7 +130,7 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/campaigns")
         file(GLOB_RECURSE _src RELATIVE \"${CMAKE_SOURCE_DIR}\" \"${CMAKE_SOURCE_DIR}/campaigns/*\")
         set(_missing \"\")
         foreach(_f IN LISTS _src)
-            if(NOT _f MATCHES \"\\\\.txt$\" AND NOT EXISTS \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/\${_f}\")
+            if(NOT _f MATCHES \"\\\\.txt$\" AND NOT EXISTS \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${D2K_INSTALL_DIR}/\${_f}\")
                 list(APPEND _missing \"\${_f}\")
             endif()
         endforeach()
@@ -84,20 +139,39 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/campaigns")
         endif()
     ")
 endif()
-install(FILES "${CMAKE_SOURCE_DIR}/third_party/fonts/play/OFL.txt" DESTINATION licenses RENAME Play-Font-OFL.txt)
-install(FILES "${CMAKE_SOURCE_DIR}/third_party/cgltf/LICENSE" DESTINATION licenses RENAME cgltf-LICENSE.txt)
+install(FILES "${CMAKE_SOURCE_DIR}/third_party/fonts/play/OFL.txt" DESTINATION ${D2K_INSTALL_DIR}/licenses RENAME Play-Font-OFL.txt)
+install(FILES "${CMAKE_SOURCE_DIR}/third_party/cgltf/LICENSE" DESTINATION ${D2K_INSTALL_DIR}/licenses RENAME cgltf-LICENSE.txt)
+install(FILES "${CMAKE_SOURCE_DIR}/third_party/qrcodegen/LICENSE" DESTINATION ${D2K_INSTALL_DIR}/licenses RENAME qrcodegen-LICENSE.txt)
 # Third-party notices for everything compiled in (stb and the LZMA SDK are public domain; listed anyway).
-install(FILES "${CMAKE_SOURCE_DIR}/third_party/lzma/README.md" DESTINATION licenses RENAME LZMA-SDK-README.md)
-install(FILES "${CMAKE_SOURCE_DIR}/third_party/LICENSES.md" DESTINATION licenses RENAME THIRD-PARTY.md OPTIONAL)
-install(FILES "${CMAKE_SOURCE_DIR}/assets/LICENSES.md" DESTINATION assets OPTIONAL)
+install(FILES "${CMAKE_SOURCE_DIR}/third_party/lzma/README.md" DESTINATION ${D2K_INSTALL_DIR}/licenses RENAME LZMA-SDK-README.md)
+install(FILES "${CMAKE_SOURCE_DIR}/third_party/LICENSES.md" DESTINATION ${D2K_INSTALL_DIR}/licenses RENAME THIRD-PARTY.md OPTIONAL)
+install(FILES "${CMAKE_SOURCE_DIR}/assets/LICENSES.md" DESTINATION ${D2K_INSTALL_DIR}/assets OPTIONAL)
 foreach(_doc README.md CHANGELOG.md)
     if(EXISTS "${CMAKE_SOURCE_DIR}/${_doc}")
-        install(FILES "${CMAKE_SOURCE_DIR}/${_doc}" DESTINATION .)
+        install(FILES "${CMAKE_SOURCE_DIR}/${_doc}" DESTINATION ${D2K_INSTALL_DIR})
     endif()
 endforeach()
 # OpenD2K's own licence (GPL-3.0-or-later) next to the program.
-install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . RENAME LICENSE.txt)
-install(FILES "${CMAKE_SOURCE_DIR}/LICENSE-EXCEPTION.md" DESTINATION . OPTIONAL)
+install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION ${D2K_INSTALL_DIR} RENAME LICENSE.txt)
+install(FILES "${CMAKE_SOURCE_DIR}/LICENSE-EXCEPTION.md" DESTINATION ${D2K_INSTALL_DIR} OPTIONAL)
 if(TARGET SDL3-shared AND EXISTS "${sdl3_SOURCE_DIR}/LICENSE.txt")
-    install(FILES "${sdl3_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME SDL3-LICENSE.txt)
+    install(FILES "${sdl3_SOURCE_DIR}/LICENSE.txt" DESTINATION ${D2K_INSTALL_DIR}/licenses RENAME SDL3-LICENSE.txt)
+endif()
+
+if(D2K_FLATPAK)
+    set(_appid "com.opend2k.OpenD2K")
+    set(_fp "${CMAKE_SOURCE_DIR}/packaging/flatpak")
+    install(FILES "${_fp}/${_appid}.desktop" DESTINATION share/applications)
+    install(FILES "${_fp}/${_appid}.metainfo.xml" DESTINATION share/metainfo)
+    install(FILES "${CMAKE_SOURCE_DIR}/assets/icon/opend2k.svg" DESTINATION share/icons/hicolor/scalable/apps
+            RENAME "${_appid}.svg")
+    foreach(_px 16 24 32 48 64 128 256 512)
+        install(FILES "${CMAKE_SOURCE_DIR}/assets/icon/png/opend2k-${_px}.png"
+                DESTINATION "share/icons/hicolor/${_px}x${_px}/apps" RENAME "${_appid}.png")
+    endforeach()
+    # bin/opend2k: starts ${CMAKE_INSTALL_PREFIX}/lib/opend2k/d2k, which finds its assets next to itself
+    # (SDL_GetBasePath). A script, not a symlink: flatpak-builder did not accept a symlinked command.
+    file(WRITE "${CMAKE_BINARY_DIR}/generated/opend2k"
+         "#!/bin/sh\nexec \"${CMAKE_INSTALL_PREFIX}/${D2K_INSTALL_DIR}/d2k\" \"$@\"\n")
+    install(PROGRAMS "${CMAKE_BINARY_DIR}/generated/opend2k" DESTINATION bin)
 endif()

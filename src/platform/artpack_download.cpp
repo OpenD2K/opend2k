@@ -73,7 +73,7 @@ namespace {
 // The AI voice folder holds a set that this download did not write (the player generated it): never replaced.
 bool foreignVoiceSet(const formats::ArtPackManifest& m, const std::string& dest) {
     std::error_code ec;
-    return m.install == formats::kInstallAiVoices && !dest.empty() && fs::exists(dest, ec) &&
+    return formats::aiVoicesSet(m.install) && !dest.empty() && fs::exists(dest, ec) &&
            !fs::exists(fs::path(dest) / "installed.ini", ec);
 }
 const char* const kForeignVoiceSet = "a voice set that was not downloaded is already in ";
@@ -343,7 +343,7 @@ bool ArtPackDownloader::installItem(const formats::ArtPackManifest& m) {
     fs::remove(part, ec);
     fs::remove(dl, ec);  // only when empty
     render::ArtPack::invalidate();
-    if (m.install == formats::kInstallAiVoices) noteAiVoicesChanged();
+    if (formats::aiVoicesSet(m.install)) noteAiVoicesChanged();
     SDL_Log("Art pack %s %s installed in %s", m.name.c_str(), m.version.c_str(), installDir(m).c_str());
     return true;
 }
@@ -598,7 +598,7 @@ InstalledArtPack ArtPackDownloader::installed(const std::string& name) {
     }
     if (!r.installed) {  // a hand install in the wrong place: say what is wrong (Options -> Art pack shows it)
         const std::string user = render::ArtPack::userDir();
-        if (!user.empty() && name != "ru-ai-voices") {
+        if (!user.empty() && name != "ru-ai-voices" && name != "uk-ai-voices" && name != "zh-ai-voices") {
             const render::packlayout::Detection d = render::packlayout::detect(fs::path(user), name);
             if (d.layout == render::packlayout::Layout::TooShallow || d.layout == render::packlayout::Layout::MissingMarker) {
                 r.misplacedDir = safefs::toUtf8(d.path);
@@ -617,17 +617,18 @@ bool ArtPackDownloader::updateAvailable() const {
 }
 
 std::string ArtPackDownloader::installDir(const formats::ArtPackManifest& item) {
-    if (item.install == formats::kInstallAiVoices) return defaultAiVoicesDir();
+    if (const char* set = formats::aiVoicesSet(item.install)) return defaultAiVoicesDir(set);
     const std::string user = render::ArtPack::userDir();
     return user.empty() ? std::string() : (fs::path(user) / item.name).string();
 }
 
 InstalledArtPack ArtPackDownloader::installed(const formats::ArtPackManifest& item) {
-    if (item.install != formats::kInstallAiVoices) return installed(item.name);
+    const char* set = formats::aiVoicesSet(item.install);
+    if (!set) return installed(item.name);
     // The AI voice folder: the download's installed.ini, or a set the player generated (version unknown).
     InstalledArtPack r;
     r.name = item.name;
-    const std::string dir = defaultAiVoicesDir();
+    const std::string dir = defaultAiVoicesDir(set);
     std::error_code ec;
     if (dir.empty() || !fs::is_directory(dir, ec)) return r;
     const fs::path ini = fs::path(dir) / "installed.ini";

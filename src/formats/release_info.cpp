@@ -176,7 +176,9 @@ bool parseReleaseInfo(const std::string& text, const std::string& sourceUrl, Rel
 
 PlatformId currentPlatform() {
     PlatformId p;
-#if defined(__APPLE__) && defined(TARGET_OS_IOS) && TARGET_OS_IOS
+#if defined(__APPLE__) && defined(TARGET_OS_TV) && TARGET_OS_TV
+    p.os = "tvos";
+#elif defined(__APPLE__) && defined(TARGET_OS_IOS) && TARGET_OS_IOS
     p.os = "ios";
 #elif defined(__APPLE__)
     p.os = "macos";

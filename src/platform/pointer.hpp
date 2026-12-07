@@ -102,7 +102,7 @@ struct ScreenEdges {
 inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true) {
     e = {};
     if (!fullscreen) {
-        if (kTouchPlatform || !win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
+        if (kDevicePlatform || !win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
         float mx = 0, my = 0;
         SDL_GetMouseState(&mx, &my);
         int ww = 0, wh = 0;
@@ -117,7 +117,7 @@ inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true)
     }
     // iPad: the "pointer" is mostly the last touch (a finger on the sidebar is at the right
     // edge); touch scrolls with gestures instead (platform/touch_controls.hpp).
-    if (kTouchPlatform) return false;
+    if (kDevicePlatform) return false;
     if (!win || SDL_GetKeyboardFocus() != win) return false;
     float gx = 0, gy = 0;
     SDL_GetGlobalMouseState(&gx, &gy);
@@ -144,7 +144,7 @@ inline bool cursorPosition(SDL_Window* win, bool fullscreen, float& x, float& y)
     // Touch platforms (Android, iPad): a connected mouse does not always give the window the "mouse focus"
     // (Android sends no enter event), so the cursor was never drawn although the mouse worked. The App only
     // calls this while realMouse_ (a real, non-touch mouse event was seen), so SDL's last mouse position is right.
-    if (SDL_GetMouseFocus() == win || kTouchPlatform) {
+    if (SDL_GetMouseFocus() == win || kDevicePlatform) {
         SDL_GetMouseState(&x, &y);
         return true;
     }

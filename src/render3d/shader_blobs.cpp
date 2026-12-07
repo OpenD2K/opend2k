@@ -12,8 +12,11 @@
 
 #include <cstddef>
 #include <cstring>
+#include <cstdlib>
 #include <initializer_list>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 
 namespace d2k::render3d {
 
@@ -131,6 +134,20 @@ const Entry& entryFor(ShaderId id) {
 }
 #undef D2K_SHADER
 
+// The shaders createShader made (for liteTwin): what to build again. A released shader's entry stays until its address
+// is reused by a later createShader, which overwrites it (only live shaders are ever looked up).
+struct Made {
+    ShaderId id;
+    Uint32 samplers, uniforms, storage;
+    bool lite;
+};
+std::mutex gMadeMutex;
+std::unordered_map<SDL_GPUShader*, Made> gMade;
+bool gLite = [] {
+    const char* e = std::getenv("D2K_MSL_LITE");
+    return e && e[0] == '1';
+}();
+
 SDL_GPUShaderFormat pickFormat(SDL_GPUDevice* dev) {
     const SDL_GPUShaderFormat have = dev ? SDL_GetGPUShaderFormats(dev) & builtShaderFormats() : 0;
     for (SDL_GPUShaderFormat f : {SDL_GPU_SHADERFORMAT_MSL, SDL_GPU_SHADERFORMAT_DXIL, SDL_GPU_SHADERFORMAT_SPIRV})
@@ -148,11 +165,29 @@ SDL_GPUShaderFormat builtShaderFormats() {
     return f;
 }
 
+const char* builtinMslFor(const char* entry) {
+    for (int i = 0; i <= static_cast<int>(ShaderId::Haze3dPfzFs); ++i)
+        if (std::strcmp(entryFor(static_cast<ShaderId>(i)).name, entry) == 0) return entryFor(static_cast<ShaderId>(i)).msl;
+    return nullptr;
+}
+
 bool deviceHasShaders(SDL_GPUDevice* dev) { return pickFormat(dev) != SDL_GPU_SHADERFORMAT_INVALID; }
 
-SDL_GPUShader* createShader(SDL_GPUDevice* dev, ShaderId id, Uint32 samplers, Uint32 uniforms, Uint32 storageBuffers) {
+bool mslLite() { return gLite; }
+
+bool enableMslLite(const char* why) {
+    if (gLite) return false;
+    gLite = true;
+    SDL_Log("3D: this GPU gets the lite MSL shader variants (%s)", why);
+    return true;
+}
+
+namespace {
+
+SDL_GPUShader* create(SDL_GPUDevice* dev, ShaderId id, Uint32 samplers, Uint32 uniforms, Uint32 storageBuffers, bool lite) {
     const Entry& e = entryFor(id);
     const SDL_GPUShaderFormat format = pickFormat(dev);
+    std::string liteSrc;
     SDL_GPUShaderCreateInfo ci{};
     ci.entrypoint = e.name;
     ci.format = format;
@@ -163,6 +198,12 @@ SDL_GPUShader* createShader(SDL_GPUDevice* dev, ShaderId id, Uint32 samplers, Ui
     if (format == SDL_GPU_SHADERFORMAT_MSL) {
         ci.code = reinterpret_cast<const Uint8*>(e.msl);
         ci.code_size = std::strlen(e.msl);
+        lite = lite && std::strstr(e.msl, "D2K_LITE");
+        if (lite) {
+            liteSrc = std::string("#define D2K_LITE 1\n") + e.msl;
+            ci.code = reinterpret_cast<const Uint8*>(liteSrc.c_str());
+            ci.code_size = liteSrc.size();
+        }
     } else if (format == SDL_GPU_SHADERFORMAT_SPIRV) {
         ci.code = e.spirv.code;
         ci.code_size = e.spirv.size;
@@ -176,8 +217,30 @@ SDL_GPUShader* createShader(SDL_GPUDevice* dev, ShaderId id, Uint32 samplers, Ui
         return nullptr;
     }
     SDL_GPUShader* s = SDL_CreateGPUShader(dev, &ci);
-    if (!s) SDL_Log("3D: shader %s failed: %s", e.name, SDL_GetError());
+    if (!s) SDL_Log("3D: shader %s%s failed: %s", e.name, lite ? " (lite)" : "", SDL_GetError());
+    if (s && format == SDL_GPU_SHADERFORMAT_MSL) {
+        const std::lock_guard<std::mutex> lock(gMadeMutex);
+        gMade[s] = Made{id, samplers, uniforms, storageBuffers, lite};
+    }
     return s;
+}
+
+}  // namespace
+
+SDL_GPUShader* createShader(SDL_GPUDevice* dev, ShaderId id, Uint32 samplers, Uint32 uniforms, Uint32 storageBuffers) {
+    return create(dev, id, samplers, uniforms, storageBuffers, gLite);
+}
+
+SDL_GPUShader* liteTwin(SDL_GPUDevice* dev, SDL_GPUShader* shader) {
+    Made m{};
+    {
+        const std::lock_guard<std::mutex> lock(gMadeMutex);
+        const auto it = gMade.find(shader);
+        if (it == gMade.end() || it->second.lite) return nullptr;
+        m = it->second;
+    }
+    if (!std::strstr(entryFor(m.id).msl, "D2K_LITE")) return nullptr;
+    return create(dev, m.id, m.samplers, m.uniforms, m.storage, true);
 }
 
 }  // namespace d2k::render3d

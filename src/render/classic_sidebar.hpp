@@ -22,11 +22,14 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace d2k::render {
+
+class TtfFont;
 
 struct ClassicAction {
     enum Kind {
@@ -47,6 +50,8 @@ struct ClassicAction {
     int type = -1;
     int x = 0, y = 0;
 };
+
+struct BuildRingItem;  // render/sidebar.hpp
 
 class ClassicSidebar {
 public:
@@ -113,13 +118,27 @@ public:
     void forceTooltipRest() { tipForce_ = true; }
     // UI sounds the original queues (S_ICONSCROLL, S_ENDSCROLL, BUTTON); drained by the session.
     std::vector<std::string> takeSounds() { return std::move(sounds_); }
+    // Gamepad panel mode (platform/gamepad.hpp), game pixels: the shown buttons, the icon slots of the two strips (or the
+    // starport / upgrade page's 2x4 slots; strip = 0 left, 1 right) and the radar box.
+    struct NavRect {
+        SDL_Rect r{};
+        int kind = 0;  // 0 icon, 1 button, 2 radar
+        int strip = 0;
+    };
+    std::vector<NavRect> navRects(const game::World& w, int side);
+    // The gamepad's build ring (Graphics: Original): one item's icon at (x, y) in game pixels (the caller sets the render
+    // scale / viewport), drawn as its strip / page draws it (grey, clock overlay, Ready / Hold with the frame, the queue
+    // count; starport: the picked digit). kRingIconW x kRingIconH.
+    static constexpr int kRingIconW = 60, kRingIconH = 47;
+    void drawRingIcon(const BuildRingItem& it, int x, int y, const game::World& w, int side);
 
     // Draws `text` in FONTCOL (game pixels; caller sets the render scale). Used for the timer,
     // messages and Ready/Hold.
     void drawText(const std::string& text, int x, int y, const SDL_Color* tint = nullptr);
-    int textWidth(const std::string& text) const { return assets_.fontCol ? assets_.fontCol->textWidth(text) : 0; }
+    int textWidth(const std::string& text) const;
 
 private:
+    mutable std::unique_ptr<TtfFont> unicode_;
     void drawQueueCount(const game::World& w, int side, int type, int house, int x, int y);
     struct Tex {
         SDL_Texture* t = nullptr;

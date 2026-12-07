@@ -1,4 +1,6 @@
 #include "platform/game_options.hpp"
+#include "formats/content_manifest.hpp"
+#include "platform/key_bindings_page.hpp"
 
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
@@ -247,6 +249,13 @@ void infantrySizeChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     if (ui.choice(r, tr("Infantry size"), v, trList({"0.8x", "Original", "1.25x", "1.5x"}))) s.infantryScale = kScales[v];
 }
 
+// Zoom-out limit (Settings::zoomLimit; render/zoom_limit.hpp; Nixon / Polf-h7t, an option: TAK02): Free | Wider (1.5x the
+// 1998 battlefield across) | Original (the 1998 battlefield's area). Enhanced and 3D (Original graphics has no zoom).
+void zoomLimitChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int v = static_cast<int>(s.zoomLimit);
+    if (ui.choice(r, tr("Zoom-out limit"), v, trList({"Free", "Wider", "Original"}))) s.zoomLimit = static_cast<Settings::ZoomLimit>(v);
+}
+
 void shroudChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int sh = s.shroud == Settings::Shroud::Soft ? 1 : 0;
     if (ui.choice(r, tr("Shroud"), sh, trList({"Classic", "Soft"})))
@@ -376,7 +385,7 @@ void classicViewChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 // The touch layout (Auto / Phone / Tablet; docs/ios.md "Phone layout") and the phone UI size.
 void touchLayoutChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int tl = static_cast<int>(s.touchLayout);
-    if (ui.choice(r, tr("Touch UI"), tl, trList({"Auto", "Phone", "Tablet"}))) s.touchLayout = static_cast<Settings::TouchLayout>(tl);
+    if (ui.choice(r, tr("Screen layout"), tl, trList({"Auto", "Phone", "Tablet", "TV"}))) s.touchLayout = static_cast<Settings::TouchLayout>(tl);
 }
 void phoneUiSizeChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int z = static_cast<int>(s.phoneUiSize);
@@ -458,11 +467,12 @@ void displayAdjustRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         ui.fill(SDL_FRect{std::floor(pr.x + (i + 1 + int(std::size(kGrey))) * cw), pr.y, std::ceil(cw) - 1, pr.h}, kColours[i]);
 }
 
-// Not original, per-game rules (new games): the starport frigate retries a blocked delivery (PR #44) and buildings /
+// Not original, per-game rules (new games): the starport frigate retries a blocked delivery (PR #44; a carryall delivery
+// over a building's exit tile goes to the nearest free tile instead of hovering for ever) and buildings /
 // concrete may go on map row 0 (issue #28, as the community patch). Their hover descriptions come from the option
 // help table (render/ui_text_option_help.inc), like every row's.
 void ruleToggles(Ui& ui, Settings& s, const SDL_FRect& r0, const SDL_FRect& r1) {
-    ui.toggle(r0, tr("Starport: retry blocked deliveries"), s.starportRetry);
+    ui.toggle(r0, tr("Retry blocked deliveries"), s.starportRetry);
     ui.toggle(r1, tr("Build on the top row of the map"), s.buildTopRow);
 }
 
@@ -487,7 +497,7 @@ int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
 }
 
 // Options -> Controls.
-int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row) {
+int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, const std::function<void()>& openKeys) {
     // Mouse controls | attack-move (not original; game/attack_move.cpp).
     int controls = s.controls == Settings::Controls::Modern ? 1 : 0;
     if (ui.choice(leftHalf(row(0)), tr("Mouse controls"), controls, trList({"Original", "Modern"})))
@@ -523,6 +533,14 @@ int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     minimapNavChoice(ui, s, row(7));
     // Not original: Shift + N adds control group N to the selection (GitHub #21; Modern controls only).
     if (s.controls == Settings::Controls::Modern) ui.toggle(row(8), tr("Shift + group key adds the group"), s.shiftAddsGroup);
+    // Not original: the key rebinding page (GitHub #41; platform/key_bindings_page.hpp).
+    if (openKeys) {
+        const KeyPreset kp = activeKeyPreset(s.keys);
+        static const char* const kPresetNames[] = {"Default", "Original", "Modern", "WASD", "Custom"};
+        const std::string label = std::string(tr(keyBindingsRowLabel())) + ":  " + tr(kPresetNames[static_cast<int>(kp)]) + "  >";
+        if (ui.button(row(9), label)) openKeys();
+        if (const render::OptionHelp* h = render::optionHelp(keyBindingsRowLabel())) ui.describe(row(9), h->text);
+    }
     return kControlsOptionRows;
 }
 
@@ -538,8 +556,18 @@ int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     // Not original: the computer players' attack logic (game/ai_modern.cpp); a rule of the game, chosen when it starts.
     int ai = s.modernAi ? 1 : 0;
     if (ui.choice(row(6), tr("AI (new games)"), ai, trList({"Original", "Modern"}))) s.modernAi = ai == 1;
-    return kRulesOptionRows;
+    // The 1998 CD's data only (docs/cd-vs-106.md): its own 1.00 rules or 1.06's (online play with 1.06 / Gruntmods).
+    if (formats::installedDataIsCd()) {
+        int r = static_cast<int>(s.cdRules);
+        if (ui.choice(row(7), tr("Game rules (1998 CD data)"), r, trList({"Auto", "1.00 (as installed)", "1.06"}))) {
+            s.cdRules = static_cast<Settings::CdRules>(r);
+            formats::setCdRules106(s.cdRules != Settings::CdRules::Installed);
+        }
+    }
+    return rulesOptionRowCount();
 }
+
+int rulesOptionRowCount() { return formats::installedDataIsCd() ? 8 : 7; }
 
 int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn) {
     // The rows below keep the numbers they had when this list held every in-game option (14 and up: panel ...),
@@ -612,7 +640,8 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             shroudLookChoice(ui, s, leftHalf(row(25)));    // Settings::shroudLook (2D: row 1)
             // The Sandstorm shroud's lightning (docs/enhanced-graphics.md "Storm lightning"; 2D: row 21).
             ui.toggle(rightHalf(row(25)), tr("Storm lightning"), s.stormLightning);
-            ui.toggle(row(26), tr("Tilt with zoom"), s.tiltWithZoom);  // docs/3d-mode.md "Tilt with zoom"
+            ui.toggle(leftHalf(row(26)), tr("Tilt with zoom"), s.tiltWithZoom);  // docs/3d-mode.md "Tilt with zoom"
+            zoomLimitChoice(ui, s, rightHalf(row(26)));  // Settings::zoomLimit (2D: row 21)
             r0 = 27;
         } else {
             // Enhanced 2D: the wildlife (docs/enhanced-graphics.md "Wildlife"; render/wildlife.*) | infantry size.
@@ -620,6 +649,7 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             infantrySizeChoice(ui, s, rightHalf(row(20)));  // Settings::infantryScale (render only)
             // The Sandstorm shroud's lightning (docs/enhanced-graphics.md "Storm lightning"; 3D: row 25).
             ui.toggle(leftHalf(row(21)), tr("Storm lightning"), s.stormLightning);
+            zoomLimitChoice(ui, s, rightHalf(row(21)));  // Settings::zoomLimit (3D: row 26)
             r0 = 22;
         }
         // Display adjustments: the battlefield behind the options shows them live.
@@ -675,7 +705,7 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
     if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);
     renderChoice(ui, s, rightHalf(r));
     y += L.rowH + L.gap;
-    if constexpr (!kTouchPlatform) {  // (touch devices are always full screen at their own resolution)
+    if constexpr (!kDevicePlatform) {  // (touch devices are always full screen at their own resolution)
         fullscreenScaleChoice(ui, s, L.rect(y, L.rowH));
         y += L.rowH + L.gap;
     }
@@ -791,6 +821,8 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
     row([&](const SDL_FRect& r) { pic(PictureOption::HealthBars, [&] { healthChoice(ui, s, r, "Health bars"); }); });
     row([&](const SDL_FRect& r) { groupNumbersChoice(ui, s, r); });
     row([&](const SDL_FRect& r) { infantrySizeChoice(ui, s, r); });
+    // How much of the map the view may show zoomed out (Settings::zoomLimit; 3D: also a tilt cap).
+    row([&](const SDL_FRect& r) { zoomLimitChoice(ui, s, r); });
     y += header(ui, L, y, "3D", !Settings::modelPackInstalled() ? Settings::kNeeds3dPackNote : s.threeD() ? nullptr : "3D only");
     row([&](const SDL_FRect& r) { pic(PictureOption::Terrain3D, [&] { terrain3dChoice(ui, s, r); }); });
     row([&](const SDL_FRect& r) {
@@ -845,6 +877,26 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         if (ui.choice(r, tr("Building placement"), bp, trList({"Rise from rock", "Drop-in", "Assemble"})))
             s.buildingPlacement = static_cast<Settings::BuildingPlacement>(bp);
     });
+    // Stereo 3D (VR) (docs/3d-mode.md "Stereo 3D (VR)"; GitHub #31 / discussion #26): the 3D view drawn once per eye for
+    // VR headsets' stereo windows / theatre screens, 3D TVs and free viewing; the depth controls only while it is on.
+    // Render only, not part of a preset.
+    row([&](const SDL_FRect& r) {
+        int st = static_cast<int>(s.stereo3d);
+        if (ui.choice(r, tr("Stereo 3D (VR)"), st, trList({"Off", "Side by side", "Side by side (true aspect)", "Top-bottom"})))
+            s.stereo3d = static_cast<Settings::Stereo3D>(st);
+    });
+    if (s.stereo3d != Settings::Stereo3D::Off) {
+        auto pct = [](int v) { return std::to_string(v) + "%"; };
+        row([&](const SDL_FRect& r) { ui.slider(r, tr("Eye separation"), s.stereoSeparation, 0, 100, pct(s.stereoSeparation)); });
+        row([&](const SDL_FRect& r) {
+            ui.slider(r, tr("Convergence"), s.stereoConvergence, Settings::kMinStereoConvergence, Settings::kMaxStereoConvergence,
+                      pct(s.stereoConvergence));
+        });
+        row([&](const SDL_FRect& r) {
+            ui.slider(r, tr("World scale"), s.stereoWorldScale, Settings::kMinStereoScale, Settings::kMaxStereoScale, pct(s.stereoWorldScale));
+        });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
+    }
     y += header(ui, L, y, "Display", "Not part of a preset");
     y += displayOptionList(ui, s, L, y, window);
     y += header(ui, L, y, "Classic view", enhancedOnly);
@@ -972,32 +1024,40 @@ int languageOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     // Offered: every language with at least one part available, plus the current pick.
     std::vector<lang::Id> ids;
     std::vector<std::string> labels;
+    const auto selected = lang::fromCode(s.language);
     for (lang::Id id : lang::kAll) {
-        if (!lang::availability(id, src).any() && s.language != lang::code(id)) continue;
+        if (!lang::availability(id, src).any() && selected != id) continue;
         ids.push_back(id);
-        labels.push_back(lang::displayName(id, cp, true));  // brief: the long Russian (AI) name doesn't fit the row
+        labels.push_back(id == lang::Id::ChineseSimplified && !src.zhOwnText.empty()
+                             ? lang::nativeName(id)
+                             : lang::displayName(id, cp, true));
     }
     int cur = 0;
     for (std::size_t i = 0; i < ids.size(); ++i)
-        if (s.language == lang::code(ids[i])) cur = int(i);
+        if (selected == ids[i]) cur = int(i);
     if (!ids.empty() && ui.choice(row(0), tr("Language"), cur, labels)) {
         s.language = lang::code(ids[std::size_t(cur)]);
         s.languageText = s.languageVoices = s.languageMovies = "";  // one pick switches everything
     }
     // Advanced: each part from any language ("Same" = the language above).
-    static const char* const kShort[lang::kCount] = {"EN", "FR", "DE", "ES", "RU PS1", "RU PC", "RU AI"};
+    static const char* const kShort[lang::kCount] = {"EN", "FR", "DE", "ES", "RU PS1", "RU PC", "RU AI", "UK", "简体中文"};
     auto part = [&](const SDL_FRect& r, const char* label, std::string& value, bool lang::Availability::*has) {
         std::vector<std::string> opts = {tr("Same")};
-        std::vector<std::string> codes = {""};
+        std::vector<std::optional<lang::Id>> codes = {std::nullopt};
+        const auto selectedPart = lang::fromCode(value);
         for (lang::Id id : lang::kAll) {
-            if (!(lang::availability(id, src).*has) && value != lang::code(id)) continue;
-            opts.push_back(kShort[static_cast<int>(id)]);
-            codes.push_back(lang::code(id));
+            if (!(lang::availability(id, src).*has) && selectedPart != id) continue;
+            opts.push_back(id == lang::Id::ChineseSimplified && src.zhOwnText.empty()
+                               ? lang::englishName(id) : kShort[static_cast<int>(id)]);
+            codes.push_back(id);
         }
         int i = 0;
         for (std::size_t k = 0; k < codes.size(); ++k)
-            if (codes[k] == value) i = int(k);
-        if (ui.choice(r, tr(label), i, opts)) value = codes[std::size_t(i)];
+            if (codes[k] == selectedPart) i = int(k);
+        if (ui.choice(r, tr(label), i, opts)) {
+            const auto code = codes[std::size_t(i)];
+            value = code ? lang::code(*code) : "";
+        }
     };
     const SDL_FRect r1 = row(1), r2 = row(2);
     const float half = std::floor(r1.w / 2);

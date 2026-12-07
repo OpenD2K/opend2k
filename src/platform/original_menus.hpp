@@ -40,6 +40,7 @@ struct OriginalMenuAction {
     std::string mission;  // CampaignMission: "a1v1"
     int campaign = -1;    // CommunityMission: Catalog::community index
     int playAsSide = -1;  // Custom/CommunityMission: GameStart::playAsSide (the page's "As:" button)
+    int yourHouse = -1;   // Custom/CommunityMission: GameStart::yourHouse (the page's "House:" button)
 };
 
 // One row of the skirmish result table (FUN_0043dcb0).
@@ -146,6 +147,7 @@ private:
     std::vector<PlayAsOption> playAs_;
     std::string playAsMap_;
     int playAsSel_ = 0;
+    int yourHouseSel_ = 0;  // "Your house": index into yourHouseChoices(house of the side played), 0 = its own
 };
 
 }  // namespace d2k::platform

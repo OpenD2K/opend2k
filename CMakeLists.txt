@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 # iPadOS: optimised by default. RelWithDebInfo (-O2 -g) comes first, so it is the Xcode
 # project's default configuration (also for SDL3, built inside the project); the scheme's Run
 # action uses it too (cmake/IOSApp.cmake). Debug (-O0) stays selectable in the scheme editor.
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     set(CMAKE_CONFIGURATION_TYPES "RelWithDebInfo;Release;Debug" CACHE STRING "Xcode configurations (first = default)" FORCE)
 endif()
 project(d2k VERSION 0.0.5 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
@@ -25,10 +25,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # iPadOS (docs/ios.md): cmake -G Xcode -DCMAKE_SYSTEM_NAME=iOS ... builds the app only; SDL3 is
 # compiled from its release sources (D2K_SDL_SOURCE) as a static library inside the project.
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+# Apple TV (docs/tvos.md): -DCMAKE_SYSTEM_NAME=tvOS takes the same path (D2K_IOS: SDL3 from source, the app target
+# only) with its own target d2k_tvos (cmake/TVOSApp.cmake).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     set(D2K_IOS ON)
 else()
     set(D2K_IOS OFF)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+    set(D2K_TVOS ON)
+else()
+    set(D2K_TVOS OFF)
 endif()
 if(D2K_IOS)
     set(D2K_SDL_SOURCE "$ENV{HOME}/Tools/sdl-ios/SDL3-3.4.20" CACHE PATH "SDL3 release source tree (iOS builds)")
@@ -70,11 +77,12 @@ add_library(d2k_core STATIC
     src/formats/colour_ramp.cpp
     src/formats/aud.cpp
     src/formats/font.cpp
+    src/formats/cyrillic_font.cpp
     src/formats/uib.cpp
     src/formats/soundrs.cpp
     src/formats/tileatr.cpp
     src/formats/vars.cpp
-    src/formats/techpos.cpp
+    src/formats/techpos.cpp src/formats/rules106.cpp
     src/formats/tga.cpp
     src/formats/uil.cpp
     src/formats/nsis.cpp
@@ -109,6 +117,7 @@ add_library(d2k_core STATIC
     src/render/storm_gusts.cpp  # pure (no SDL): the small gusts at the Sandstorm shroud's edge, tested by game_test
     src/render/cursor_pick.cpp  # pure (no SDL): the cursor decision (pickCursor), tested by game_test
     src/render/control_groups.cpp  # pure (no SDL): the local player's control groups, tested by game_test
+    src/render/selection.cpp  # pure (no SDL): which units the player may select, tested by game_test
     src/render/storm_clear.cpp  # pure (no SDL): the own units' clear discs at the Sandstorm shroud's edge
     src/render3d/model_texture.cpp  # pure (no SDL): model texture mips + BC encoding, tested by game_test
     src/game/spawn.cpp
@@ -136,6 +145,7 @@ add_library(d2k_core STATIC
     src/game/lockstep.cpp
     src/game/replay.cpp
     src/game/campaign.cpp
+    src/game/your_house.cpp
 )
 target_include_directories(d2k_core PUBLIC src)
 
@@ -220,6 +230,8 @@ set(D2K_APP_SOURCES
     src/platform/menu_internet.cpp
     src/platform/menu_artpack.cpp
     src/platform/menu_update.cpp
+    src/platform/menu_wifi.cpp
+    src/platform/wifi_receive.cpp
     src/platform/original_community.cpp
     src/platform/data_dir.cpp
     src/platform/downloads_watch.cpp
@@ -236,6 +248,11 @@ set(D2K_APP_SOURCES
     src/platform/options.cpp
     src/platform/session.cpp
     src/platform/keybindings.cpp
+    src/platform/gamepad_bindings.cpp
+    src/platform/gamepad_logic.cpp
+    src/platform/gamepad.cpp
+    src/platform/pad_glyphs.cpp
+    src/platform/key_bindings_page.cpp
     src/platform/input_check.cpp
     src/platform/preset_previews.cpp
     src/platform/option_clips.cpp
@@ -302,6 +319,7 @@ set(D2K_APP_SOURCES
     src/render/muzzle_tips.cpp
     src/render/cursor.cpp
     src/render3d/gpu.cpp
+    src/render3d/gpu_probe.cpp
     src/render3d/camera3d.cpp
     src/render3d/terrain.cpp
     src/render3d/surround.cpp
@@ -342,9 +360,13 @@ endif()
 include(cmake/EmbedFonts.cmake)
 d2k_embed_fonts(D2K_EMBEDDED_FONTS)
 list(APPEND D2K_APP_SOURCES ${D2K_EMBEDDED_FONTS})
+# QR Code generator (Project Nayuki, MIT) for the Wi-Fi receive page's code (src/platform/menu_wifi.cpp).
+add_library(d2k_qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
+target_include_directories(d2k_qrcodegen PUBLIC third_party/qrcodegen)
+target_compile_features(d2k_qrcodegen PUBLIC cxx_std_20)
 # Compiled once, linked into the command-line binary and the macOS app bundle.
 add_library(d2k_frontend OBJECT ${D2K_APP_SOURCES})
-target_link_libraries(d2k_frontend PUBLIC d2k_core d2k_net SDL3::SDL3)
+target_link_libraries(d2k_frontend PUBLIC d2k_core d2k_net d2k_qrcodegen SDL3::SDL3)
 # HTTPS for the in-app art pack download (platform/http_client.hpp): the platform's own stack.
 # Apple: NSURLSession (ARC); Windows: WinHTTP; Android: HttpURLConnection (JNI); elsewhere libcurl loaded at run time (dlopen; no
 # build dependency). macOS also builds the libcurl backend (D2K_HTTP_BACKEND=curl tests it).
@@ -386,7 +408,16 @@ target_include_directories(d2k_frontend PRIVATE third_party/cgltf)
 include(cmake/CompileShadersDXIL.cmake)
 d2k_dxil_shaders(d2k_frontend)
 
-if(D2K_IOS)
+# OpenD2K's own language assets the Apple bundles carry (platform/language.hpp findOwnText, platform/bundled_asset.hpp;
+# docs/languages.md): a change relinks the macOS app so its POST_BUILD copy runs before the bundle is signed.
+if(APPLE)
+    file(GLOB D2K_LANG_ASSETS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/lang/uk/*" "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/*")
+endif()
+
+if(D2K_TVOS)
+    include(cmake/TVOSApp.cmake)
+    return()  # tvOS: the app target only
+elseif(D2K_IOS)
     include(cmake/IOSApp.cmake)
     return()  # iOS: the app target only (no command-line binary, no tests)
 endif()
@@ -396,11 +427,19 @@ if(ANDROID)
     # libmain.so and calls SDL_main (SDL_main.h in main.cpp). Built by Gradle's externalNativeBuild.
     add_library(main SHARED src/platform/main.cpp)
     target_link_libraries(main PRIVATE d2k_frontend)
-    return()  # Android: the app library only (no command-line binary, no tests)
+    # D2K_ANDROID_TESTS (docs/android.md "Checks on a device ABI"): also the command-line d2k (--simtest, --mp-selftest)
+    # and game_test, run with adb shell on a device / emulator of that ABI (e.g. armeabi-v7a, x86: 32-bit determinism).
+    option(D2K_ANDROID_TESTS "Android: also build the command-line d2k and game_test for adb shell" OFF)
+    if(NOT D2K_ANDROID_TESTS)
+        return()  # Android: the app library only (no command-line binary, no tests)
+    endif()
 endif()
 
 add_executable(d2k src/platform/main.cpp)
 target_link_libraries(d2k PRIVATE d2k_frontend)
+if(ANDROID)
+    target_compile_definitions(d2k PRIVATE SDL_MAIN_HANDLED)  # a plain main() for adb shell (no SDL activity)
+endif()
 
 # macOS: "Dune 2000.app" (D2K_APP_NAME; release builds "OpenD2K.app"; double-clickable; finds the game data next to the bundle, in the
 # saved settings, or asks for the folder). SDL3 is copied into Contents/Frameworks.
@@ -420,7 +459,13 @@ if(APPLE AND D2K_APP_BUNDLE)
     set(D2K_MACOS_BUNDLE_ID "com.d2kmac.dune2000" CACHE STRING "macOS bundle identifier (release builds: com.opend2k.app)")
     set(D2K_MACOS_ICON "${CMAKE_SOURCE_DIR}/cmake/macos/OpenD2K.icns")  # from assets/icon (our own art)
     set_source_files_properties(${D2K_MACOS_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    add_executable(d2k_app MACOSX_BUNDLE src/platform/main.cpp ${D2K_MACOS_ICON})
+    # Relink when translations change so POST_BUILD copies them before BundleSDL.cmake signs the app.
+    set(_d2k_locale_stamp "${CMAKE_CURRENT_BINARY_DIR}/d2k_app_locale.cpp")
+    add_custom_command(OUTPUT "${_d2k_locale_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_d2k_locale_stamp}"
+        DEPENDS ${D2K_LANG_ASSETS}
+        VERBATIM)
+    add_executable(d2k_app MACOSX_BUNDLE src/platform/main.cpp ${D2K_MACOS_ICON} "${_d2k_locale_stamp}")
     target_link_libraries(d2k_app PRIVATE d2k_frontend)
     set_target_properties(d2k_app PROPERTIES
         OUTPUT_NAME "${D2K_APP_NAME}"
@@ -432,14 +477,6 @@ if(APPLE AND D2K_APP_BUNDLE)
         MACOSX_BUNDLE_ICON_FILE "OpenD2K.icns"
         BUILD_WITH_INSTALL_RPATH ON
         INSTALL_RPATH "@executable_path/../Frameworks")
-    add_custom_command(TARGET d2k_app POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-            -DAPP=$<TARGET_BUNDLE_DIR:d2k_app>
-            -DEXE=$<TARGET_FILE:d2k_app>
-            -DSDL=$<TARGET_FILE:SDL3::SDL3>
-            -DSONAME=$<TARGET_SONAME_FILE_NAME:SDL3::SDL3>
-            -P ${CMAKE_SOURCE_DIR}/cmake/BundleSDL.cmake
-        COMMENT "Bundling SDL3 into ${D2K_APP_NAME}.app")
     # Built-in 3D models (our own, tools/models/): Contents/Resources/assets/models
     # (SDL_GetBasePath of a bundle = Contents/Resources; render3d/models.cpp builtInModelsDir).
     add_custom_command(TARGET d2k_app POST_BUILD
@@ -457,7 +494,20 @@ if(APPLE AND D2K_APP_BUNDLE)
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/option-clips"
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
-        COMMENT "Copying the built-in 3D models, terrain assets, previews and option clips into ${D2K_APP_NAME}.app")
+        # OpenD2K's own Ukrainian text and the Simplified Chinese text + font (platform/language.hpp findOwnText,
+        # platform/bundled_asset.hpp; docs/languages.md).
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/uk"
+            "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/uk"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN"
+            "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/zh-CN"
+        # Last: SDL3 into Contents/Frameworks and the ad-hoc signature over everything copied above.
+        COMMAND ${CMAKE_COMMAND}
+            -DAPP=$<TARGET_BUNDLE_DIR:d2k_app>
+            -DEXE=$<TARGET_FILE:d2k_app>
+            -DSDL=$<TARGET_FILE:SDL3::SDL3>
+            -DSONAME=$<TARGET_SONAME_FILE_NAME:SDL3::SDL3>
+            -P ${CMAKE_SOURCE_DIR}/cmake/BundleSDL.cmake
+        COMMENT "Bundling assets, language files and SDL3 into ${D2K_APP_NAME}.app")
     # OpenD2K's own missions (campaigns/: our mission scripts and text, no maps; platform/data_dir.hpp
     # builtinCampaignsDir, docs/emperor-campaign.md): Contents/Resources/campaigns.
     # A step of its own that follows the mission files, not a POST_BUILD step of the app: a commit that
@@ -468,6 +518,7 @@ if(APPLE AND D2K_APP_BUNDLE)
             COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/campaigns"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/campaigns"
                 "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/campaigns"
+            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:d2k_app>"
             COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_BINARY_DIR}/campaigns_bundled.stamp"
             DEPENDS ${D2K_CAMPAIGN_FILES} d2k_app
             COMMENT "Copying the built-in campaigns into ${D2K_APP_NAME}.app")
@@ -491,7 +542,8 @@ set(D2K_TEST_DATA_DIR "${CMAKE_SOURCE_DIR}/game/Dune 2000/data" CACHE PATH
     "Original game data folder used by formats_test / game_test (skipped when missing)")
 file(TO_CMAKE_PATH "${D2K_TEST_DATA_DIR}" D2K_TEST_DATA_DIR_FWD)  # forward slashes: it becomes a C string
 enable_testing()
-add_executable(formats_test tests/formats_test.cpp)
+# render/ui_text.cpp is pure (no SDL): the Ukrainian UI text coverage check.
+add_executable(formats_test tests/formats_test.cpp src/render/ui_text.cpp)
 target_link_libraries(formats_test PRIVATE d2k_core)
 target_compile_definitions(formats_test PRIVATE D2K_GAME_DATA_DIR="${D2K_TEST_DATA_DIR_FWD}")
 add_test(NAME formats_test COMMAND formats_test)
@@ -504,8 +556,10 @@ if(TARGET opend2k_server_core)
     add_test(NAME online_test COMMAND online_test)
 endif()
 
-add_executable(game_test tests/game_test.cpp)
-target_link_libraries(game_test PRIVATE d2k_core d2k_net)
+# (+ the key bindings table: pure apart from SDL's scancode names; testKeyBindings)
+add_executable(game_test tests/game_test.cpp src/platform/keybindings.cpp src/platform/gamepad_bindings.cpp
+               src/platform/gamepad_logic.cpp src/platform/wifi_receive.cpp)
+target_link_libraries(game_test PRIVATE d2k_core d2k_net SDL3::SDL3)
 if(TARGET opend2k_server_core)  # testOnlineMesh: internet games against an in-process online server
     target_link_libraries(game_test PRIVATE opend2k_server_core)
     target_compile_definitions(game_test PRIVATE D2K_HAVE_SERVER_CORE=1)
@@ -516,7 +570,11 @@ foreach(t formats_test game_test)
     d2k_project_options(${t})
     # OpenD2K's own missions (campaigns/: text + compiled mission scripts, no maps; docs/emperor-campaign.md).
     # The tests that need them skip when the folder (or the game data their base maps come from) is missing.
-    target_compile_definitions(${t} PRIVATE D2K_CAMPAIGNS_DIR="${CMAKE_SOURCE_DIR}/campaigns")
+    if(ANDROID)  # D2K_ANDROID_TESTS: pushed next to the data (docs/android.md "Checks on a device ABI")
+        target_compile_definitions(${t} PRIVATE D2K_CAMPAIGNS_DIR="${D2K_TEST_DATA_DIR}/../campaigns")
+    else()
+        target_compile_definitions(${t} PRIVATE D2K_CAMPAIGNS_DIR="${CMAKE_SOURCE_DIR}/campaigns")
+    endif()
 endforeach()
 # MSVC caps a string literal piece at ~16 KB (C2026); the embedded shader sources must stay split.
 # Clang / GCC accept longer ones, so this check guards the Windows build from any platform.

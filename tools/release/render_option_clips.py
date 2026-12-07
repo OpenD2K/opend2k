@@ -344,7 +344,14 @@ def main():
     ap.add_argument("--contact", default="")
     ap.add_argument("--probe", action="store_true", help="one still per value into --keep (framing check), no sheets")
     ap.add_argument("--keep", default="", help="work folder (kept); default a temporary one")
+    ap.add_argument("--list-original", action="store_true",
+                    help="print the clip keys whose pictures show the original art (assets/option-clips/original-art.txt)")
     a = ap.parse_args()
+    if a.list_original:
+        for c in CLIPS:
+            if any((label or "").endswith(ORIG) for label, _ in c["values"]):
+                print(c["key"])
+        return
     exe = next((p for p in (os.path.join(a.build, "d2k.exe"), os.path.join(a.build, "d2k")) if os.path.isfile(p)), None)
     if not exe:
         raise SystemExit("d2k not found in %s" % a.build)

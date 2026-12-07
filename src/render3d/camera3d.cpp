@@ -35,6 +35,13 @@ void Camera3D::update(const CameraPose& want, float groundY, float dt, bool snap
     rebuild();
 }
 
+void Camera3D::setStereo(float shift, float convergence) {
+    if (shift == stereoShift_ && convergence == stereoConv_) return;
+    stereoShift_ = shift;
+    stereoConv_ = convergence;
+    if (init_) rebuild();
+}
+
 void Camera3D::rebuild() {
     const float aspect = float(vw_) / float(std::max(1, vh_));
     const float halfTan = std::tan(kFovY * 0.5f);
@@ -54,6 +61,19 @@ void Camera3D::rebuild() {
     fwd_ = normalize(target - eye_);
     right_ = normalize(cross(fwd_, ground));
     up_ = cross(right_, fwd_);
+    stereoNdc_ = 0;
+    if (stereoShift_ != 0.0f && stereoConv_ > 1e-3f) {
+        // Stereo eye: parallel axes (the look-at point moves with the eye, no toe-in: no vertical parallax) and the
+        // frustum shifted so a point `stereoConv_` ahead of the mono eye lands on the same pixel in both eyes. In the
+        // shifted eye's view that point sits at x = -shift: NDC x = P00 * -shift / conv, undone by adding
+        // k = P00 * shift / conv after the divide, i.e. clip.x += k * clip.w (row 0 of the projection += k * row 3).
+        const Vec3 d = right_ * stereoShift_;
+        eye_ += d;
+        view_ = lookAt(eye_, target + d, ground);
+        stereoNdc_ = proj_.at(0, 0) * stereoShift_ / stereoConv_;
+        for (int c = 0; c < 4; ++c) proj_.at(0, c) += stereoNdc_ * proj_.at(3, c);
+        viewProj_ = proj_ * view_;
+    }
 }
 
 bool Camera3D::project(const Vec3& p, float& sx, float& sy) const {
@@ -67,7 +87,7 @@ bool Camera3D::project(const Vec3& p, float& sx, float& sy) const {
 void Camera3D::ray(float sx, float sy, Vec3& origin, Vec3& dir) const {
     const float halfTan = std::tan(kFovY * 0.5f);
     const float aspect = float(vw_) / float(std::max(1, vh_));
-    const float nx = (sx / float(vw_)) * 2 - 1, ny = 1 - (sy / float(vh_)) * 2;
+    const float nx = (sx / float(vw_)) * 2 - 1 - stereoNdc_, ny = 1 - (sy / float(vh_)) * 2;
     origin = eye_;
     dir = normalize(fwd_ + right_ * (nx * halfTan * aspect) + up_ * (ny * halfTan));
 }

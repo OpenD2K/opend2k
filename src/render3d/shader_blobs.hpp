@@ -38,6 +38,21 @@ SDL_GPUShaderFormat builtShaderFormats();
 // True when `dev` accepts one of the built formats (otherwise Graphics: 3D falls back to Enhanced).
 bool deviceHasShaders(SDL_GPUDevice* dev);
 
+// Lite MSL variants (docs/tvos.md "3D on the A10X"): some MSL sources have a reduced form under `#ifdef D2K_LITE` for
+// older Apple GPUs whose shader compiler rejects or crashes on the full one (the A10X: SIMD-group functions, the model
+// pass). Off by default - every desktop / newer GPU builds exactly the full shaders. createPipeline (render3d/gpu.hpp)
+// turns it on when a pipeline fails on Metal and retries with the lite twins; from then on new shaders are lite.
+// D2K_MSL_LITE=1 turns it on from the start (to look at the lite look on a Mac).
+bool mslLite();
+// Turns it on (logs `why`); false when it was on already.
+bool enableMslLite(const char* why);
+// The lite twin of a shader made by createShader on an MSL device - only when its source has a D2K_LITE form and the
+// shader is not lite already (nullptr otherwise). The caller releases it.
+SDL_GPUShader* liteTwin(SDL_GPUDevice* dev, SDL_GPUShader* shader);
+
+// The built-in MSL source holding entry point `entry` (e.g. "model_fs"), nullptr if none (render3d/gpu_probe.*).
+const char* builtinMslFor(const char* entry);
+
 // Creates the shader in the best format for `dev`; logs and returns nullptr on failure.
 SDL_GPUShader* createShader(SDL_GPUDevice* dev, ShaderId id, Uint32 samplers, Uint32 uniforms, Uint32 storageBuffers = 0);
 
