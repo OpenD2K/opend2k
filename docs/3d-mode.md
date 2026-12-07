@@ -2662,6 +2662,20 @@ tilt stays within kMinTilt..kMaxTilt (0..66 degrees) and the Camera3D tilt easin
 minimap footprint, scroll clamp) uses the camera's shown pose, so they match. An explicit `--camera-tilt`, `previewCamera` and
 camera-move scripts (`tilt=`) are absolute (no curve), so demo screenshots and clips stay reproducible. Render only.
 
+**Zoom-out limit** (Settings::zoomLimit, Options -> Graphics, settings.ini `zoomLimit`, `--zoom-limit free|wider|original`;
+Nixon / Polf-h7t / TAK02; the 2D side and the areas: docs/enhanced-graphics.md "Zoom-out limit"; `render/zoom_limit.hpp`):
+in 3D the capped area is the camera's ground FOOTPRINT. The camera's right vector is level, so the footprint is a
+trapezoid: with tilt t from vertical, half field of view a (15 degrees) and distance d (= viewH / zoom / (2 tan a)), the
+near / far edges are 2 aspect tan(a) d cos(t) cos(a) / cos(t -/+ a) wide and lie d cos(t) (tan(t + a) - tan(t - a))
+apart (`groundFootprintFactor`, in units of (viewH / zoom)^2; straight down it is the 2D view's area; the yaw only turns
+it). `Session::zoomLimitMin()` finds the zoom whose footprint fits at the tilt the camera would show there (Tilt with
+zoom lowers the camera as it zooms in, so it steps up from the zoom-out end until it settles; the manual tilt and
+`constrainPose` included). Tilting towards the horizon therefore brings the camera closer. With a limit on the shown
+tilt is also capped (Nixon's "tighten the viewing angle"): Wider 55 degrees, Original 45 degrees from vertical
+(`zoomLimitMaxTilt`; Free keeps kMaxTilt, 66; the default tilt is 35, Tilt with zoom's zoomed-in end 62), applied to the
+manual tilt clamp and to the pose. The 3D Classic preset sets Wider (the original look in 3D), Enhanced / 3D Free.
+The minimap footprint is the camera's, so it matches. Render only.
+
 The session keeps its 2D camera (`cam_`: top-left + zoom) as the source of truth for the look-at
 point (the view centre) and zoom, so the minimap, `--at`, mission "change viewport" events, saves,
 scroll clamping and centring on the base work unchanged. Yaw and tilt are session state too
@@ -2845,6 +2859,90 @@ Stage 1 numbers:
 
 All locked to the 120 Hz vsync; the only long frame is the first one (texture warm-up + the forced
 renderer submit).
+
+## Stereo 3D (VR) (2026-12-06, 0.0.6 first step)
+
+Requested by PKgamer425 (GitHub #31, discussion #26), rodion-dolin (discussion #26: plays on a Quest 3) and JinXter
+(Discord "VR mode (diorama view of Arrakis)"). Options -> Graphics -> 3D: **Stereo 3D (VR)** Off (default) / Side by
+side / Side by side (true aspect) / Top-bottom, then (while on) **Eye separation** 0..100 % (default 50), **Convergence**
+50..200 % (default 100), **World scale** 25..400 % (default 100) and **Swap eyes**. settings.ini `stereo3d`
+off|sbs|sbs-aspect|tb, `stereoSeparation`, `stereoConvergence`, `stereoWorldScale`, `stereoSwap`; CLI `--stereo
+off|sbs|sbs-aspect|tb`, `--stereo-separation N`, `--stereo-convergence N`, `--stereo-scale N`, `--stereo-swap`. Render
+only, not part of a preset. Graphics: 3D only: Original / Enhanced 2D and the Classic view (peek) stay mono whatever
+the setting says (an Enhanced screenshot with `--stereo sbs` is byte-identical to one without).
+
+**Geometric stereo, not a depth-buffer fake** (PKgamer425: Z-buffer 3D looks much worse). Each eye is a real render
+of the scene:
+
+- `Camera3D::setStereo(shift, convergence)`: the eye moves `shift` world px along the camera's right vector with
+  parallel view axes (no toe-in, so no vertical parallax) and an off-axis frustum: the projection's row 0 gets
+  `k * row 3` added, `k = P00 * shift / convergence`, so a point `convergence` ahead of the mono eye lands on the same
+  pixel in both eyes (zero parallax). `ray()` undoes `k`. `shift = 0` leaves the matrices exactly as before.
+- Separation = `0.06 * distance * separation% / worldScale%` in total (default 3 % of the camera distance, about
+  1/30 of the distance to the screen plane - a comfortable depth budget), split +-half per eye; convergence =
+  `distance * convergence%` (100 % = the ground at the view's centre sits at screen depth: nearer things - the bottom of
+  a tilted view, aircraft - come out, the far ground goes behind). `distance` is the camera distance Camera3D derives
+  from the zoom, so the depth feels the same at every zoom. World scale divides the separation: below 100 % the map
+  reads as a table-top miniature (the "diorama" look), above as a life-size landscape (UEVR's world scale).
+- The session (`Session::renderFrame`, the 3D branch) prepares the frame once - effects update, wildlife, lighting,
+  motion interpolation, vehicle motion, the 3D resolution - then calls `Renderer3D::render` twice: eye 1 with the real
+  frame time (`Options::stereoEye = 1`: camera easing, particles, wrecks, shroud fade, clocks advance), eye 2 with
+  `dt = 0` and `stereoEye = 2` (wreck / cinematic particle updates and the shroud fade skipped; everything else simply
+  does not move at dt 0). Each eye gets its own `drawOverlays` (health bars, group badges: they have parallax) and the
+  effects' screen post. Then `Renderer3D::monoCamera()`: picking, the minimap footprint and the UI's world markers use
+  the mono camera.
+- The second eye renders into its own resolved scene texture (`sceneTexB_`, swapped with `sceneTex_` for that call):
+  the SDL_Renderer draws the first eye's picture (tone map, grade, bloom) only when its command buffer is submitted -
+  after both 3D passes - so sharing one texture would show the second eye twice. If that texture cannot be made the
+  second eye waits for the first (`submitRendererWork`, a stall) instead.
+- Per eye, repeated: the shadow pass, terrain / models / billboards, ambient occlusion, the half-resolution particle
+  pass, the sandstorm haze, bloom, HDR tone map, grade, glare. **Not shared yet** (the next optimisation for weaker
+  GPUs such as the Quest 3): the shadow map (identical for both eyes - could be rendered once), the collect / sort /
+  instance uploads. Screen-space effects run per eye on that eye's own depth; SSAO and the haze reconstruct view
+  positions with the symmetric `tanX` / `tanY`, a slight error with the off-axis shift (k is ~0.03 NDC at the
+  default): not visible in the shots. A frame costs about twice the mono 3D pass; lower the 3D resolution if needed.
+
+**UI at screen depth.** `Session::beginStereoTargets` makes two eye targets (the frame's own format: half-float
+with the EDR canvas) and a UI layer (ABGR8888) at the output size. The 3D eyes go into the eye targets; everything
+drawn after the 3D (sidebar, top bar, minimap, placement, order feedback, tooltips, pause menu, messages, the App's
+notices, touch buttons and the game-drawn cursor) goes once into the UI layer, cleared to transparent: drawn with the
+normal blend modes, it ends up holding premultiplied colour, and `endStereoFrame()` (called by the App after the
+cursor, before the perf overlay and screenshots) lays eye + UI (`SDL_BLENDMODE_BLEND_PREMULTIPLIED`) into each half.
+The UI is laid out exactly as in mono (full window), so each eye shows the whole UI squeezed: readable at 1280 x 800
+and up. A UI draw with MOD / MUL blend would not survive the transparent layer (it would show as black in that spot).
+World-anchored UI drawn after the 3D (placement footprint, order markers, rally lines, selection box) sits at screen
+depth, not on the ground - a known limitation of this first step.
+
+**Layouts.** Side by side = each eye squeezed into half the width (what 3D TVs, SteamVR Theater SBS and the Quest's
+stereo window expect: they stretch each half back). Side by side (true aspect) = each eye a half-size picture with
+its own aspect, letterboxed (free viewing; with Swap eyes for cross-eye). Top-bottom = each eye squeezed into half
+the height. Swap eyes exchanges the halves.
+
+**Input.** The App passes every mouse event through `Session::stereoMapEvent` right after `eventToPixels`: a position
+in either half maps to the mono frame (`x' = (x mod W/2) * 2`, true aspect also `y' = (y - H/4) * 2`, top-bottom
+`y' = (y mod H/2) * 2`; relative motion scaled to match), and the wheel / pinch zoom map `SDL_GetMouseState` the same
+way. The system cursor is hidden in stereo: the game draws its cursor into the UI layer at the mapped position, so it
+shows in both eyes. Edge scrolling in a window works at the outer edges only.
+
+**Displays.**
+- *3D TV / projector:* Side by side (or Top-bottom), switch the TV to SBS (TB) 3D.
+- *SteamVR Theater screen:* run OpenD2K full screen with Side by side and set the desktop / game theatre to SBS 3D
+  (the theatre / desktop view's stereo "side by side" display option; where it sits changes between SteamVR
+  versions - not verified here, no headset). The SteamVR null driver lets you test without a headset (PKgamer425).
+- *Meta Quest 3 (Horizon OS):* a normal Android app shows its window mono. Horizon OS "stereo surface composition"
+  (developers.meta.com/horizon/documentation/android-apps/stereo-surface-composition) shows one surface as
+  side-by-side / top-bottom stereo, but the app must ask for it: the manifest declares `uses-metavr-sdk` and the app
+  calls `SurfaceViewExt.setStereoComposition` on its SurfaceView (SDL's `SDLSurface`), which needs Meta's SDK jar. Not
+  wired up yet (it cannot be built or tested here; the manifest is unchanged): the next step on the Legion, guarded to
+  Quest devices. Meta's guide is inconsistent about the expected buffer width for side by side (W x H per eye in a
+  2W buffer vs a W buffer) - check on the device. Until then: the Quest browser / a PC-VR stream with an SBS player.
+- *Monitor:* Side by side (true aspect) + Swap eyes for cross-eye viewing.
+
+Checks: `--stereo sbs|sbs-aspect|tb` screenshots show both eyes (an anaglyph of the halves shows the parallax growing
+towards the bottom of a tilted view and zero at the look-at point); with Off the 3D shot is byte-identical to the
+build before the change (`--record-fps 60` makes 3D screenshots deterministic). Later: share the shadow map and the
+frame's uploads between the eyes, world markers drawn per eye, the in-game options rows, the Quest stereo surface,
+and the native OpenXR "diorama" mode (JinXter) once SDL ships OpenXR GPU support.
 
 ## Limitations (stage 1)
 

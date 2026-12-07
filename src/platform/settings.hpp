@@ -2,8 +2,11 @@
 // User settings persisted as key=value lines in SDL_GetPrefPath("OpenD2K", "Dune 2000")/settings.ini
 // (~/Library/Application Support/OpenD2K/Dune 2000/settings.ini on macOS).
 
+#include "platform/gamepad_bindings.hpp"
+#include "platform/keybindings.hpp"
 #include "platform/platform_info.hpp"
 
+#include <array>
 #include <iosfwd>
 #include <string>
 #include <vector>
@@ -20,7 +23,7 @@ struct Settings {
     // settings.ini key "graphics" (original|enhanced|3d); the old "hq=1" migrates to Enhanced.
     enum class Graphics { Original, Enhanced, ThreeD };
     // iPad (platform_info.hpp kTouchPlatform): Enhanced by default, the UI scaled up for touch.
-    Graphics graphics = kTouchPlatform ? Graphics::Enhanced : Graphics::Original;
+    Graphics graphics = kDevicePlatform ? Graphics::Enhanced : Graphics::Original;
     bool enhanced() const { return graphics != Graphics::Original; }
     bool threeD() const { return graphics == Graphics::ThreeD; }
     static const char* graphicsName(Graphics g) {
@@ -127,6 +130,22 @@ struct Settings {
     // lowers towards the horizon zoomed in; the manual tilt (Ctrl + wheel, middle drag, Page Up / Down) is an offset on
     // top. Render only. On in the 3D presets, off in Original / Enhanced (no effect there). settings.ini "tiltWithZoom".
     bool tiltWithZoom = true;
+    // Zoom-out limit (docs/enhanced-graphics.md / docs/3d-mode.md "Zoom-out limit"; Nixon, Discord #suggestions
+    // 2026-12-04; Polf-h7t, YouTube; an option, not a fixed change: TAK02): how much of the MAP the battlefield view may
+    // show at most when zoomed out (Enhanced and 3D; Original graphics has no zoom). Free = no limit (as before);
+    // Original view = the 1998 game's battlefield area (its 640x400 game screen minus the 160 px sidebar and the 20 px
+    // options bar: 480 x 380 world px, 15 x 11.9 cells); Wider = 1.5 times that across (22.5 x 17.8 cells). The cap
+    // is an AREA in map cells, so the window / display size, its pixel density and the UI scale do not change it; 3D:
+    // the ground footprint of the view, and the tilt is capped too (render::zoomLimitMaxTilt). Render / camera only.
+    // Free in the Enhanced / 3D presets, Wider in 3D Classic (not part of the preset match). settings.ini "zoomLimit".
+    enum class ZoomLimit { Free, Wider, Original };
+    ZoomLimit zoomLimit = ZoomLimit::Free;
+    static const char* zoomLimitName(ZoomLimit v) {
+        return v == ZoomLimit::Original ? "original" : v == ZoomLimit::Wider ? "wider" : "free";
+    }
+    static ZoomLimit zoomLimitFrom(const std::string& v) {
+        return v == "original" ? ZoomLimit::Original : v == "wider" ? ZoomLimit::Wider : ZoomLimit::Free;
+    }
     // With Reimagined (docs/3d-mode.md "Sand drift"): soft wind-driven sand drifting low over the open sand in passing
     // gusts (render only, not part of a preset). Enhanced 2D: the same rare gusts over the open sand cells
     // (render/wind_layer.*). settings.ini "sandDrift" on|off.
@@ -174,6 +193,28 @@ struct Settings {
     // buildings meet the ground, between their parts, under hulls, in crevices - on the sky light only (render
     // only, not part of a preset). settings.ini "ambientOcclusion" on|off.
     bool ambientOcclusion = true;
+    // Stereo 3D (VR) (docs/3d-mode.md "Stereo 3D (VR)"; GitHub #31 / discussion #26): Graphics: 3D drawn once per eye
+    // (geometric stereo: the camera shifted per eye, off-axis frustums) for VR headsets' and 3D displays' stereo modes.
+    // Off (default) | Side by side (each eye squeezed into half the width: 3D TVs, SteamVR Theater SBS, Quest stereo
+    // window) | Side by side, true aspect (each eye a half-size picture with its own aspect: free viewing / cross-eye
+    // on a monitor) | Top-bottom (each eye squeezed into half the height). The UI is drawn into each eye at screen
+    // depth. Render only, not part of a preset. settings.ini "stereo3d" off|sbs|sbs-aspect|tb, "stereoSeparation"
+    // 0..100 (%), "stereoConvergence" 50..200 (% of the camera distance), "stereoWorldScale" 25..400 (%), "stereoSwap".
+    enum class Stereo3D { Off, SideBySide, SideBySideAspect, TopBottom };
+    Stereo3D stereo3d = Stereo3D::Off;
+    int stereoSeparation = 50;
+    int stereoConvergence = 100;
+    int stereoWorldScale = 100;
+    bool stereoSwap = false;  // the right eye's picture on the left / top (cross-eye viewing)
+    static constexpr int kMinStereoConvergence = 50, kMaxStereoConvergence = 200, kMinStereoScale = 25, kMaxStereoScale = 400;
+    static Stereo3D stereo3dFrom(const std::string& v) {
+        return v == "sbs" || v == "on" ? Stereo3D::SideBySide : v == "sbs-aspect" ? Stereo3D::SideBySideAspect
+               : v == "tb"                ? Stereo3D::TopBottom
+                                          : Stereo3D::Off;
+    }
+    static const char* stereo3dName(Stereo3D v) {
+        return v == Stereo3D::SideBySide ? "sbs" : v == Stereo3D::SideBySideAspect ? "sbs-aspect" : v == Stereo3D::TopBottom ? "tb" : "off";
+    }
     static const char* groundDetailName(GroundDetail v) {
         return v == GroundDetail::Off ? "off" : v == GroundDetail::Sparse ? "sparse" : "dense";
     }
@@ -449,7 +490,7 @@ struct Settings {
     // <pref path>/previews: the Graphics page's rendered previews (platform/preset_previews.hpp);
     // empty without a pref path.
     static std::string previewCacheDir();
-    bool fullscreen = kTouchPlatform;  // iPad: always full screen
+    bool fullscreen = kDevicePlatform;  // iPad: always full screen
     // "Resolution (fullscreen)" (GitHub issue #7; not part of a preset; settings.ini "fullscreenScale"): the share of the
     // desktop's pixels per axis the game renders at in fullscreen (100 = the desktop's resolution, 75 / 67 / 50), scaled
     // up to the display with linear filtering (SDL logical presentation). The UI is laid out for the lower resolution, so
@@ -587,6 +628,16 @@ struct Settings {
     // massed waves. A per-game rule (GameStart / SaveMeta / mp_rules::kModernAi). Off in every preset for now.
     // settings.ini "modernAi" (0|1).
     bool modernAi = false;
+    // "Game rules (1998 CD data)" (docs/cd-vs-106.md; formats/rules106.hpp): only with the CD's 1.00 data. Auto = 1.06 in
+    // skirmish and multiplayer (so CD players can play online with 1.06 / Gruntmods players), the data's own 1.00 in the
+    // campaign; Installed = 1.00 everywhere (the original CD experience); V106 = 1.06 everywhere. Saves keep what they
+    // were started with (SaveMeta::cdRules106). settings.ini "cdRules" (auto|1.00|1.06).
+    enum class CdRules : std::uint8_t { Auto, Installed, V106 };
+    CdRules cdRules = CdRules::Auto;
+    // A new game on 1.00 data uses the 1.06 rules (`multiplayerOrSkirmish`: the game's kind).
+    bool cdRules106For(bool multiplayerOrSkirmish) const {
+        return cdRules == CdRules::V106 || (cdRules == CdRules::Auto && multiplayerOrSkirmish);
+    }
     // Smooth camera (not original; docs/STATUS.md "Smooth camera", platform/camera_smooth.hpp):
     // keyboard / edge scrolling accelerates and decelerates, a right-drag pan keeps a little
     // momentum when released, the wheel zoom glides to its target around the cursor, minimap jumps
@@ -606,6 +657,17 @@ struct Settings {
     // Shift + a control group key adds that group to the selection (not original; GitHub #21, C&C style). Modern controls
     // only. settings.ini "shiftAddsGroup".
     bool shiftAddsGroup = true;
+    // The battlefield keys the player changed (Options -> Controls -> Key bindings; platform/keybindings.hpp): settings.ini
+    // "keys.base" and one "key.<action>" line per changed action. Empty = the built-in keys of the mouse scheme in use.
+    KeyMap keys;
+    // The gamepad's buttons (Options -> Controls -> Key bindings, the Gamepad column; platform/gamepad_bindings.hpp):
+    // settings.ini "pad.preset" and one "pad.<action>" line per action that differs from the preset.
+    PadMap pad = padPreset(PadPreset::Default);
+    // TV mode (gamepad / TV remote, docs/gamepad.md): Auto = on for Android TV and for a fullscreen window wider than
+    // 1600 px while a gamepad is the active device; On / Off forced. TV mode: the Enhanced UI one step larger, a larger
+    // cursor and larger button hints. settings.ini "tvMode" (auto|off|on).
+    enum class TvMode { Auto, Off, On };
+    TvMode tvMode = TvMode::Auto;
     // Auto save (not original; GitHub #16): minutes between automatic saves, 0 = off (0 / 5 / 10 / 15); 10 in the
     // Enhanced / 3D presets, off in Original. Three rotating autosave slots beside the ten manual ones, plus one after a
     // won mission; never in multiplayer or during the game-end sequence. settings.ini "autoSave".
@@ -687,15 +749,19 @@ struct Settings {
     // battlefield with a slim top bar, a small transparent radar and the sidebar as a right-edge
     // drawer (Session::phoneLayout); Tablet = the iPad column; Auto = Phone on an iPhone or a screen
     // whose short side is under 500 points, Tablet elsewhere (a Mac stays Tablet: --phone-layout
-    // forces Phone for one run). settings.ini "touchLayout" (auto|phone|tablet).
-    enum class TouchLayout { Auto, Phone, Tablet };
+    // forces Phone for one run). TV (owner 2026-12-06) = the normal layout for a TV: never the phone layout, no on-screen
+    // touch buttons (unless the screen is actually touched), TV mode sizes (docs/gamepad.md); Auto picks it on Android TV
+    // and Apple TV (tvLayout()). settings.ini "touchLayout" (auto|phone|tablet|tv).
+    enum class TouchLayout { Auto, Phone, Tablet, Tv };
     TouchLayout touchLayout = TouchLayout::Auto;
     static const char* touchLayoutName(TouchLayout v) {
-        return v == TouchLayout::Phone ? "phone" : v == TouchLayout::Tablet ? "tablet" : "auto";
+        return v == TouchLayout::Phone ? "phone" : v == TouchLayout::Tablet ? "tablet" : v == TouchLayout::Tv ? "tv" : "auto";
     }
     static TouchLayout touchLayoutFrom(const std::string& v) {
-        return v == "phone" ? TouchLayout::Phone : v == "tablet" ? TouchLayout::Tablet : TouchLayout::Auto;
+        return v == "phone" ? TouchLayout::Phone : v == "tablet" ? TouchLayout::Tablet : v == "tv" ? TouchLayout::Tv : TouchLayout::Auto;
     }
+    // The TV layout is in use: chosen, or Auto on a TV (Android TV / Apple TV).
+    bool tvLayout() const;
     // Phone layout UI size: the top bar icons ~22 / 26 / 30 points (touch areas stay >= 44).
     // settings.ini "phoneUiSize" (tiny|small|normal).
     enum class PhoneUiSize { Tiny, Small, Normal };
@@ -722,6 +788,14 @@ struct Settings {
     // 0x00RRGGBB; 0 = the preset skirmishColour above.
     int customColour = 0;
     bool skirmishCrates = false;
+    // Team skirmish (not original; the Enhanced skirmish lobby's Players table): the player's team (0 none, 1..4)
+    // and per computer player (up to 7) house (-1 random), colour (-1 automatic), team and AI difficulty
+    // (-1 = skirmishDifficulty). Saved as "skirmishAiSlots=h,c,t,d;h,c,t,d;...".
+    struct SkirmishAiSlot {
+        int house = -1, color = -1, team = 0, difficulty = -1;
+    };
+    int skirmishTeam = 0;
+    std::array<SkirmishAiSlot, 7> skirmishAiSlots{};
     std::string playerName = "Player";
     // Multiplayer page (docs/multiplayer.md Phase C): the last address joined, the host's port and mode
     // (0 Versus, 1 Co-op skirmish, 2 Co-op mission).

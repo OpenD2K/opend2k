@@ -163,9 +163,9 @@ Revealed), an ally who leaves after losses (Casualties), tech caps (per-side tec
 | G4 | done, tested (with the correction above) | E5's stipend; game_test `testStipendEvent`, `testEmperorCampaign` |
 | G5 | (a) and (b) done, tested; (c) not started | `campaigns/`, `BaseMap=`: section 8.1; formats_test `testBuiltinMissionsSynthetic`, `testCampaignFolders` |
 | G6 | done, tested | event 31 at tick 1 and a flag-guarded lose condition (E2a); game_test `testEmptySideStart`, `testEmperorCampaign` |
-| G7 | done (owner decisions 2026-11-25 / 2026-11-26) | **Announcer:** OpenD2K's own 47 lines (every PlayMentatSound event: the plain status phrase each event has in the other houses, e.g. "Construction complete", "Unit ready", "Our base is under attack"), Yandex SpeechKit stock voice `john`, speed 1.2, pitch shift -25 ("crisp"); dry, band-limited 140 Hz-7 kHz, 2.5:1 compression, active RMS -15.2 dBFS like the game's announcer; 22050 Hz mono Westwood AUD (IMA ADPCM), 469 KB in `campaigns/emperor/voice/<EVENT>.AUD` (bundled with the campaigns). `SoundBank` appends them to the sample table as `E_<EVENT>` (after the game's entries); `Session::mentatPrefix` gives house 3 the `E_` prefix (silent when the folder is missing). **Changed 2026-11-27 (owner): the Emperor's announcer now uses the Harkonnen advisor (`H_`) from the player's own game data; the generated announcer files stay on disk for a later retry, the unit replies below still use OpenD2K's voices.** Regenerate: `tools/voice/emperor_announcer.py --lang en|ru` + `emperor_announcer[_ru].tsv` (key from `~/.config/d2k/yandex_api_key` at run time). **Russian** (2026-11-26): when the speech language is Russian (Русский, Русский (AI), Русский (PS1)), `SoundBank` takes `campaigns/emperor/voice/ru/<EVENT>.AUD` first (a missing file stays English): the 47 announcer events in the project's Russian terms (voice `madirus`, 663 KB), the crew and the infantry replies (below). **Unit replies** (`Session::unitVoice`): the Sardaukar keeps its own select / order voices from the player's data (`S_ALL_SAR_REP*` / `S_ALL_SAR_CON*`); vehicles and aircraft answer "over the radio" with OpenD2K's crew lines `E_VSEL1-3` ("Crew ready." / "Awaiting orders." / "Your orders?") and `E_VCONF1-3` ("Acknowledged." / "As you command." / "For the Emperor."), variant gameTicks % 3 as the original; `john` speed 1.15 pitch -90 + a procedural radio framing (variant `john-gruff-radioA`, owner decision 2026-11-25), `campaigns/emperor/voice/VSEL*.AUD` / `VCONF*.AUD`; every other Emperor infantry type (`isInfantry`: light infantry, troopers, engineers...) answers with the infantry lines `E_ISEL1-3` ("Yes, sir?" / "Ready." / "Trooper reporting.") and `E_ICONF1-3` ("Moving." / "Yes, sir." / "Long live the Emperor!"), `john` speed 1.1 pitch +10 on the gated infantry radio (owner decision 2026-11-26); Russian: crew `zahar` («Экипаж готов.» / «Ждем приказа.» / «Ваш приказ?» / «Принято.» / «Так точно.» / «За Императора!»), infantry `anton` («Слушаю!» / «Готов.» / «Приказывайте!» / «Выполняю.» / «Есть!» / «Да здравствует Император!»). Regenerate with `tools/voice/emperor_unit_radio.py --set crew|infantry --lang en|ru` + `emperor_unit_radio[_ru].tsv` (docs/ai-voices.md); without those files they fall back to the Sardaukar's lines. **German / French / Spanish (2026-11-27):** SoundBank also takes `voice/de|fr|es/` for those speech languages (English fallback); lines in `emperor_unit_radio_{de,fr,es}.tsv`; generated with Piper (male CC0 voices thorsten-high / gilles-low / davefx-medium, docs/ai-voices.md; owner approved 2026-11-27), shipped in `voice/de|fr|es/`. Other houses unchanged. Checks: formats_test `testCampaignFolders` (voice/ and voice/ru/ hold only valid 22050 Hz AUDs, ru/ only names voice/ has); `D2K_SOUND_LOG=1 D2K_SELECT=infantry|vehicles d2k --map E1V1.MAP --select [--language ru-pc|ru-ai]` logs `E_ISEL1` / `E_VSEL1` from voice/ (voice/ru/ in Russian), `--map E5V1.MAP --select` logs `S_ALL_SAR_REP1` (Sardaukar); `--battle --save 9` also logs `E_GAMESAVED`, `E_UNITLOST`, `E_REINFORCE` |
-| G8 | open | the radar logo still falls back |
-| G9 | step 1 (community path) done; the fourth campaign in the original flow is Phase 4 | section 8.3 |
+| G7 | done (owner decisions 2026-11-25 / 2026-11-26) | **Announcer:** OpenD2K's own 47 lines (every PlayMentatSound event: the plain status phrase each event has in the other houses, e.g. "Construction complete", "Unit ready", "Our base is under attack"), Yandex SpeechKit stock voice `john`, speed 1.2, pitch shift -25 ("crisp"); dry, band-limited 140 Hz-7 kHz, 2.5:1 compression, active RMS -15.2 dBFS like the game's announcer; 22050 Hz mono Westwood AUD (IMA ADPCM), 469 KB in `campaigns/emperor/voice/<EVENT>.AUD` (bundled with the campaigns). `SoundBank` appends them to the sample table as `E_<EVENT>` (after the game's entries); `Session::mentatPrefix` gives house 3 the `E_` prefix (silent when the folder is missing). **Changed 2026-11-27 (owner): the Emperor's announcer now uses the Harkonnen advisor (`H_`) from the player's own game data; the generated announcer files stay on disk for a later retry, the unit replies below still use OpenD2K's voices.** **Ukrainian (2026-12-06, owner):** the game data has no Ukrainian speech, so with Ukrainian speech (`SoundBank::emperorAnnouncer`) house 3 takes `E_` again from `voice/uk/` (an event without a file falls back to `H_`) and the Sardaukar answers with `E_ISELn` / `E_ICONFn` instead of its English `S_ALL_SAR_*` replies. Regenerate: `tools/voice/emperor_announcer.py --lang en|ru` + `emperor_announcer[_ru].tsv` (key from `~/.config/d2k/yandex_api_key` at run time). **Russian** (2026-11-26): when the speech language is Russian (Русский, Русский (AI), Русский (PS1)), `SoundBank` takes `campaigns/emperor/voice/ru/<EVENT>.AUD` first (a missing file stays English): the 47 announcer events in the project's Russian terms (voice `madirus`, 663 KB), the crew and the infantry replies (below). **Unit replies** (`Session::unitVoice`): the Sardaukar keeps its own select / order voices from the player's data (`S_ALL_SAR_REP*` / `S_ALL_SAR_CON*`); vehicles and aircraft answer "over the radio" with OpenD2K's crew lines `E_VSEL1-3` ("Crew ready." / "Awaiting orders." / "Your orders?") and `E_VCONF1-3` ("Acknowledged." / "As you command." / "For the Emperor."), variant gameTicks % 3 as the original; `john` speed 1.15 pitch -90 + a procedural radio framing (variant `john-gruff-radioA`, owner decision 2026-11-25), `campaigns/emperor/voice/VSEL*.AUD` / `VCONF*.AUD`; every other Emperor infantry type (`isInfantry`: light infantry, troopers, engineers...) answers with the infantry lines `E_ISEL1-3` ("Yes, sir?" / "Ready." / "Trooper reporting.") and `E_ICONF1-3` ("Moving." / "Yes, sir." / "Long live the Emperor!"), `john` speed 1.1 pitch +10 on the gated infantry radio (owner decision 2026-11-26); Russian: crew `zahar` («Экипаж готов.» / «Ждем приказа.» / «Ваш приказ?» / «Принято.» / «Так точно.» / «За Императора!»), infantry `anton` («Слушаю!» / «Готов.» / «Приказывайте!» / «Выполняю.» / «Есть!» / «Да здравствует Император!»). Regenerate with `tools/voice/emperor_unit_radio.py --set crew|infantry --lang en|ru` + `emperor_unit_radio[_ru].tsv` (docs/ai-voices.md); without those files they fall back to the Sardaukar's lines. **German / French / Spanish (2026-11-27):** SoundBank also takes `voice/de|fr|es/` for those speech languages (English fallback); lines in `emperor_unit_radio_{de,fr,es}.tsv`; generated with Piper (male CC0 voices thorsten-high / gilles-low / davefx-medium, docs/ai-voices.md; owner approved 2026-11-27), shipped in `voice/de|fr|es/`. Other houses unchanged. Checks: formats_test `testCampaignFolders` (voice/ and voice/ru/ hold only valid 22050 Hz AUDs, ru/ only names voice/ has); `D2K_SOUND_LOG=1 D2K_SELECT=infantry|vehicles d2k --map E1V1.MAP --select [--language ru-pc|ru-ai]` logs `E_ISEL1` / `E_VSEL1` from voice/ (voice/ru/ in Russian), `--map E5V1.MAP --select` logs `S_ALL_SAR_REP1` (Sardaukar); `--battle --save 9` also logs `E_GAMESAVED`, `E_UNITLOST`, `E_REINFORCE` |
+| G8 | the territory map, pointer and score bars done (section 12: violet recolour at run time); the radar logo still falls back | section 12 |
+| G9 | done 2026-12-06: the fourth campaign in the original flow (territory map in violet, briefing, battle, score, map) | section 12 |
 | G10 | done in its first form | `tools/mission/mis_tool.py` (section 8.2), `d2k --balance-probe` (section 5.3) |
 
 ### 1.4 The button on the house-selection page
@@ -3441,3 +3441,73 @@ tuning.
 5. Hard difficulty rests on the stock rules in all four (prices, build speeds). A Difficulty condition could add a
    party at E7's turn and E9's assault on Hard; it is not designed in.
 
+
+## 12. The territory map (owner 2026-12-06, built)
+
+> Owner: "update the missions for Emperor and show the same idea map as in the original, but with violet filling. So
+> it will be not a list of missions but the mission itself." This replaces the community-path flow of 8.3 / 11.7 for
+> the Emperor button; section 11.7's table was a proposal and is superseded by the one below.
+
+**Flow.** House selection -> **Emperor** -> the map-unfolding movie (`MVE_UNFOLD`, as after a House's "Yes") ->
+`GLOBE` of house 3 at MissionNumber 1 -> click the territory -> the picture-book briefing (`PRECAP`) -> Continue ->
+battle -> score page -> the map again (MissionNumber + 1 when won, the same when lost) ... after E9: score -> credits.
+The same `CampaignScreens` pages in both looks (Original: integer scale; Enhanced: smooth). There is no briefing movie
+and no "Do you want to play House X?" page for the Emperor; "Your house" (play-as) is not offered for him (the three
+Houses keep it). Load / Save on the map work as for the Houses (a campaign-map save with `campaignHouse` 3; old builds
+reject such a file with "Bad campaign-map save"); Cancel -> "leave the campaign map?" -> main menu.
+
+**Code.** `game/campaign.*`: a fourth table (`kEmperorHouse` = 3, `kTableHouses` = 4; `kNoOwner` moved from 3 to 4),
+a fourth change list ("to the Emperor") and a fourth reveal group in `CampaignRecord` (both unused by campaign.uib's
+records, which stay bit-exact: game_test checks it), `parseEmperorCampaign` (the ini below), `emperorMissionNumber`.
+`platform/campaign_screens.*`: `openEmperor`, the table loaded in `setData` from `campaigns/emperor/campaign.ini`,
+`LoadMission e<n>v1` -> `PRECAP` built from `LA1MIS.uil` (`emperorBriefingPage`: the picture book without the
+arrows to the unit pages; title = the mission's name after "The Hidden Hand - ", body = its `Briefing=`, both in the
+UI language), the start = the same `GameStart` as the Emperor's mission list (`kCommunityHouse` + the campaign id, so
+battle saves and the in-game briefing are unchanged). `Menu::returnFromGame` sends any won / lost Emperor mission
+(also one started from the Select-mission tab or the community page) to the score page and the map, and still marks
+it won in `community_progress.ini`. `Menu::openEmperorCampaign` falls back to the list (`openEmperorList`) when the
+table or the missions are missing. The mission list stays reachable for replays: Select mission -> Emperor tab
+(Enhanced) and Select Mission -> Community (Original), as the Houses replay theirs from the Select Mission page.
+
+**Violet.** The original has a pre-coloured picture per House and region (`UI_GFX/Regions/<a|h|o><n>.BMP`, 8-bit,
+magenta key), blitted over `DUNEMAP` (re/notes/campaign-flow.md 3); there is no recolour in the game. Ours: the
+Harkonnen picture of the region (the most saturated of the three) loaded with every pixel's hue set to **290 degrees**
+(HSV; saturation and value kept: `render::Texture::load(..., hueDegrees)`, `OriginalUi::imageIn(sub, name, hue)`),
+the hue of the Emperor's ramp in COLOURS.BIN (row 3: #902898 ...). Done at run time from the player's own files;
+nothing recoloured is written or shipped. The score page's bars are the red ones with the same hue; the House crest
+of the score page and of the pointer has no Emperor version, so the score page writes "Emperor" in violet in the
+crest's place and the pointer is four violet arrows of our own (drawn shapes, moving in and out at the pointers'
+14 fps / 20 frames rhythm). The high-score table names the House "Emperor".
+
+**The table** (`campaigns/emperor/campaign.ini`, sections `[Territories]` and `[Mission1..9]`; the fields of a
+campaign.uib record, at most three territories per list; `RevealOrder=Emperor,Harkonnen,Ordos,Atreides`). A list
+under a mission is shown on the map after that mission is won (the original's semantics). One territory per step:
+most original steps after the first three offer one region, and our missions have one variant each.
+
+| Step | Region | Where | Story | Changes after the win | x | Score enemy |
+|---|---|---|---|---|---|---|
+| start | - | the Houses' start regions as in the original (A 2, 3, 4; H 12, 18, 22; O 21, 25, 27); nothing violet | the throne holds nothing on Arrakis | | | |
+| E1 The Quiet Landing | 13 | deep desert, middle north | an outpost under no banner | H 10 (the post of E2), O 17 | 1.0 | Harkonnen |
+| E2 No Witnesses | 10 | south-west of 13 | the Harkonnen post | A 6, H 9, O 1, 5 (the Ordos land in the north-west) | 1.5 | Harkonnen |
+| E3 A Friend Unseen | 7 | below the Duke's rock (6) | save the Duke from the Ordos | A 5 (he takes their plateau) | 2.0 | Ordos |
+| E4 The Evidence | 9 | the Harkonnen north | the listening post | H 19, O 16 (round the Guild's port) | 2.5 | Harkonnen |
+| E5 Port of Call | 16 | Ordos-held middle east | the Guild's port | H 23, O 14 | 3.0 | Harkonnen |
+| E6 Bought and Paid For | 17 | Ordos-held middle desert | their starport on the mesa | A 8 (the Duke's southern rock), O 11, 15 | 3.5 | Ordos |
+| E7 The Pact | 8 | the Duke's southern rock | the Palace lands, the Duke turns | H 4, 6 (Baron and Duke: the Baron's Palace in the Duke's country) | 4.0 | Atreides |
+| E8 Throne on the Sand | 4 | the Duke's western rock (Harkonnen-held) | the Palace meets the Baron | A 10, H 9, O 16 - every House retakes a region next to 13 | 4.5 | Harkonnen |
+| E9 The Lion Throne | 13 | **our own** first region, ringed by all three | the final stand where the hidden hand began | - (after E9: credits) | 5.0 | Harkonnen |
+
+The violet grows 13 -> 13, 10 -> + 7 -> + 9 -> + 16 -> + 17 -> + 8 -> + 4, then the ring closes: before E9 the
+Emperor holds 13, 7, 17, 8 and 4, and the pointer stands on his own region 13. Every target is next to a region the
+Emperor holds. Music, briefing and texts come from each mission's `.ini` (the table has no `Music=`).
+
+**Prev / Next** (Globe.uil's two text buttons; FUN_0042d0e0 / FUN_0042d110 step MissionNumber in 1..9 with no
+check, so the original's Next skips missions - Discord #suggestions "Campaing rewind", Nixon and l0cal 2026-12-04):
+not original, `game::globeStep` - Next goes no further than the furthest map reached (a map shown after a win, a
+score page, or a loaded save; per campaign in `campaign_progress.ini` next to settings.ini), Prev to any earlier map;
+the button that cannot step is drawn disabled. A mission is completed only by winning it; replaying a won mission is
+Prev, then the region. Applies to all four campaigns. game_test `testCampaignGlobeStep`, `testEmperorTerritoryMap`.
+
+**Screenshots:** `--menu-page campaign-map-e<N>[-reached<R>]` (the Emperor's map at MissionNumber N, finished),
+`briefing-emperor<N>`, `score-e`; `campaign-map[-a|-h|-o]<N>-reached<R>` for the Houses; `emperor` = the button's
+target, `emperor-list` = the old list.

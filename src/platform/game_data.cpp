@@ -7,6 +7,7 @@
 #include "formats/io.hpp"
 #include "formats/language.hpp"
 #include "formats/mission_ini.hpp"
+#include "formats/rules106.hpp"
 #include "game/scenario.hpp"
 
 #include <SDL3/SDL.h>
@@ -16,6 +17,7 @@
 #include <cctype>
 #include <filesystem>
 #include <stdexcept>
+#include <string_view>
 
 namespace d2k::platform {
 
@@ -87,6 +89,83 @@ formats::R16File loadXmasTileset(const std::string& r8Path, const std::string& p
     }
     f.palettes.clear();
     return f;
+}
+
+// The 1998 CD's DATA.R16 (numbered by its 1.00 Templates `cd`) renumbered as the 1.06 templates `eff` expect
+// (docs/cd-vs-106.md): every art the CD has moves to its 1.06 frame number; the art 1.06 added gets stand-ins copied
+// from similar frames - the Grenadier = the light infantry (palette tinted), the grenade = the howitzer shell / HMG
+// bullet, EX_GRENADE = EX_TANKGUN, the three new sidebar icons = light infantry / raider / Sardaukar. Their frame
+// numbers go to `standIns` (an art pack's own frames for them win, as for any frame).
+formats::R16File renumberCdSprites(const formats::R16File& in, const formats::Templates& cd, const formats::Templates& eff,
+                                   std::vector<int>& standIns) {
+    const auto& cb = cd.bin;
+    const auto& eb = eff.bin;
+    const int cdEnd = cd.buildingAnimationFirstFrame[std::size_t(cb.buildingCount - 1)] + cb.buildingAnimationFrames[cb.buildingCount - 1];
+    const int effEnd = eff.buildingAnimationFirstFrame[std::size_t(eb.buildingCount - 1)] + eb.buildingAnimationFrames[eb.buildingCount - 1];
+    const int extra = std::max(0, int(in.frames.size()) - cdEnd);
+    formats::R16File out;
+    out.palettes = in.palettes;
+    out.frames.resize(std::size_t(effEnd + extra));
+    std::vector<int> tintedPalette(in.palettes.size(), -1);
+    auto frameAt = [&](int i) -> const formats::R16Frame& {
+        static const formats::R16Frame kEmpty{};
+        return i >= 0 && i < int(in.frames.size()) ? in.frames[std::size_t(i)] : kEmpty;
+    };
+    auto copy = [&](int from, int to, int n) {
+        for (int k = 0; k < n; ++k) out.frames[std::size_t(to + k)] = frameAt(from + k);
+    };
+    auto standIn = [&](int from, int to, int n, bool tint) {
+        for (int k = 0; k < n; ++k) {
+            formats::R16Frame f = frameAt(from + k);
+            if (tint && f.bpp == 8 && f.palette >= 0 && f.palette < int(in.palettes.size())) {
+                int& tp = tintedPalette[std::size_t(f.palette)];
+                if (tp < 0) {  // an olive cast (indices 0 / 1 = transparent / shadow; 240.. = house colours, recoloured anyway)
+                    formats::Palette pal = in.palettes[std::size_t(f.palette)];
+                    for (int c = 2; c < 240; ++c) {
+                        const std::uint32_t v = pal[std::size_t(c)];
+                        const std::uint32_t r = (v & 0xFF) * 200 / 255, g = ((v >> 8) & 0xFF) * 235 / 255, b = ((v >> 16) & 0xFF) * 150 / 255;
+                        pal[std::size_t(c)] = (v & 0xFF000000u) | r | g << 8 | b << 16;
+                    }
+                    tp = int(out.palettes.size());
+                    out.palettes.push_back(pal);
+                }
+                f.palette = tp;
+            }
+            out.frames[std::size_t(to + k)] = std::move(f);
+            standIns.push_back(to + k);
+        }
+    };
+    copy(0, 0, cd.unitArtFirstFrame[0]);  // technical entries
+    for (int i = 0; i < eb.unitArtCount; ++i) {
+        const int n = eb.unitArtAnimationFrames[i] * eb.unitArtDirectionFrames[i];
+        if (i < cb.unitArtCount) copy(cd.unitArtFirstFrame[std::size_t(i)], eff.unitArtFirstFrame[std::size_t(i)], n);
+        else standIn(cd.unitArtFirstFrame[0], eff.unitArtFirstFrame[std::size_t(i)], n, true);  // the Grenadier: light infantry
+    }
+    for (int i = 0; i < eb.buildingArtCount; ++i)
+        copy(cd.buildingArtFirstFrame[std::size_t(i)], eff.buildingArtFirstFrame[std::size_t(i)], eb.buildingArtDirections[i] * 2 + 1);
+    for (int i = 0; i < eb.projectileArtCount; ++i) {
+        const int n = eb.projectileArtDirections[i];
+        if (i < cb.projectileArtCount) copy(cd.projectileArtFirstFrame[std::size_t(i)], eff.projectileArtFirstFrame[std::size_t(i)], n);
+        else for (int k = 0; k < n; ++k)  // GRENADE: the howitzer shell (art 5); GRENDEATH: the HMG bullet (art 3)
+            standIn(cd.projectileArtFirstFrame[i == 32 ? 5 : 3], eff.projectileArtFirstFrame[std::size_t(i)] + k, 1, false);
+    }
+    for (int i = 0; i < eb.animationArtCount; ++i) {
+        const int n = eff.animationArtFrames[std::size_t(i)];
+        if (i < cb.animationArtCount) copy(cd.animationArtFirstFrame[std::size_t(i)], eff.animationArtFirstFrame[std::size_t(i)], n);
+        else standIn(cd.animationArtFirstFrame[6], eff.animationArtFirstFrame[std::size_t(i)], std::min(n, cd.animationArtFrames[6]), false);
+    }
+    for (int u = 0; u < eb.unitCount; ++u) {  // unit icons (then the empty ones)
+        if (u < cb.unitCount) copy(cd.firstUnitIconFrame + u, eff.firstUnitIconFrame + u, 1);
+        else standIn(cd.firstUnitIconFrame + (u == 27 ? 0 : u == 28 ? 6 : 4), eff.firstUnitIconFrame + u, 1, u == 27);
+    }
+    copy(cd.firstUnitIconFrame + cb.unitCount, eff.firstUnitIconFrame + eb.unitCount, formats::kNumEmptyUnitSidebarIcons);
+    copy(cd.firstBuildingIconFrame, eff.firstBuildingIconFrame, eb.buildingCount + 1);
+    for (int b = 0; b < eb.buildingCount; ++b) {
+        copy(cd.buildupArtFirstFrame[std::size_t(b)], eff.buildupArtFirstFrame[std::size_t(b)], eb.buildupArtFrames[b]);
+        copy(cd.buildingAnimationFirstFrame[std::size_t(b)], eff.buildingAnimationFirstFrame[std::size_t(b)], eb.buildingAnimationFrames[b]);
+    }
+    copy(cdEnd, effEnd, extra);
+    return out;
 }
 
 // The game folder (the parent of the data folder).
@@ -177,7 +256,44 @@ game::SkirmishSetup skirmishSetupOf(const GameData& g) {
     s.difficulty = g.start.sk.difficulty;
     s.crates = g.start.sk.crates;
     s.playerColor = g.start.sk.playerColor;
+    s.playerTeam = g.start.sk.playerTeam;
+    for (int a = 0; a < s.aiPlayers && a < static_cast<int>(g.start.sk.computers.size()); ++a) {
+        const SkirmishOptions::Computer& c = g.start.sk.computers[static_cast<std::size_t>(a)];
+        s.aiHouses.push_back(c.house);
+        s.aiColors.push_back(c.color);
+        s.aiTeams.push_back(c.team);
+        s.aiDifficulties.push_back(c.difficulty);
+    }
     return s;
+}
+
+namespace {
+
+formats::MissionIni loadBuiltinMissionIni(const std::string& ini, const std::string& dataDir, const std::string& stem,
+                                          bool downloaded) {
+    const auto suffix = campaignTextSuffix();
+    if (downloaded && !suffix.empty() && formats::localizedIniPath(ini, suffix).empty()) {
+        // Transfers carry the base mission. Use the local translation only when its base INI matches.
+        const auto local = formats::findBuiltinMission(dataDir, builtinMissionDirs(), stem);
+        const auto translation = formats::localizedIniPath(local.ini, suffix);
+        if (!translation.empty()) {
+            const auto base = formats::readIni(ini);
+            if (!base.empty() && base == formats::readIni(local.ini))
+                return formats::parseMissionIni(formats::mergeLocalizedIni(base, formats::readIni(translation)));
+        }
+    }
+    return formats::loadMissionIni(ini, suffix);
+}
+
+}  // namespace
+
+formats::MissionIni loadDownloadedMissionIni(const std::string& dataDir, const std::string& overlay, const std::string& map) {
+    if (overlay.empty()) return {};
+    const auto stem = std::filesystem::path(map).stem().string();
+    const auto builtin = formats::findBuiltinMission(dataDir, {formats::overlayCampaignsDir(overlay)}, stem);
+    if (builtin.builtin()) return loadBuiltinMissionIni(builtin.ini, dataDir, stem, true);
+    const auto missions = formats::missionsDir(formats::overlayDataDir(overlay));
+    return formats::loadMissionIni(formats::findFileNoCase(missions, stem + ".ini"));
 }
 
 GameData loadGameData(const std::string& dataDir, const GameStart& start) {
@@ -213,18 +329,22 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     if (builtin.builtin()) {
         if (builtin.mis.empty()) throw std::runtime_error("built-in mission " + stem + ": " + stem + ".MIS is missing in " + builtin.dir);
         if (builtin.map.empty())
-            throw std::runtime_error("mission " + stem + " runs on the original map " +
-                                     (builtin.baseMap.empty() ? std::string("(no BaseMap= in its .ini)") : builtin.baseMap + ".MAP") +
-                                     ", which is not in this game data");
+            throw std::runtime_error("map " + (builtin.baseMap.empty() ? stem : builtin.baseMap) + ".MAP not found");
         SDL_Log("Built-in mission %s on %s", builtin.ini.c_str(), builtin.map.c_str());
     }
     formats::MissionIni mi;
-    if (!start.skirmish)
-        mi = builtin.builtin() ? formats::loadMissionIni(builtin.ini, campaignTextSuffix())
-                               : formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+    if (builtin.builtin()) {
+        mi = loadBuiltinMissionIni(builtin.ini, dataDir, stem, useOverlay);
+    } else if (!start.skirmish) {
+        mi = formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+    }
     const std::string modsData = formats::missionModsDataDir(root, mi);
     if (!modsData.empty()) SDL_Log("Mission data overrides: %s", modsData.c_str());
     g.modsDataDir = modsData;
+    // The 1998 CD's data with the 1.06 rules (GameStart::cdRules106Rule, docs/cd-vs-106.md); never with a mission's
+    // mods folder (its own files). Multiplayer: exactly what this machine's rules fingerprint says (formats::cdRules106(),
+    // the same test of the same files), so a game never runs other rules than the lobby compared.
+    const bool cd106 = (start.mp ? formats::cdRules106() : start.cdRules106Rule == 1) && modsData.empty() && formats::dataIsCd100(data);
     auto dfind = [&](const std::string& sub, const std::string& name) {
         return formats::findOverlayFile(modsData, data, sub, name);
     };
@@ -247,7 +367,14 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     // _PRAC.MIS (the "prac" mission data, Game__LoadMap's GameType 1 / network branch), which the
     // Gruntmods _SPAWN.MIS copies apart from a leftover timer and events.
     if (misPath.empty()) misPath = findFileNoCase(dataMapsDir, "_PRAC.MIS");
-    auto mis = formats::loadMis(require(misPath, "mission file"));
+    formats::MisFile mis;
+    if (cd106 && start.skirmish && upper(std::filesystem::path(misPath).filename().string()) == "_PRAC.MIS") {
+        // The CD has no _SPAWN.MIS: Gruntmods' skirmish mission from _PRAC.MIS + the table (formats/rules106.hpp).
+        const auto spawn = formats::rules106::spawnMisFromPrac(formats::readFile(misPath));
+        mis = spawn.empty() ? formats::loadMis(misPath) : formats::parseMis(spawn);
+    } else {
+        mis = formats::loadMis(require(misPath, "mission file"));
+    }
     SDL_Log("Mission: %s", misPath.c_str());
     if (start.skirmish) {
         applyMpTilesetOverride(stem, mis);
@@ -277,6 +404,16 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     g.sprites = formats::loadR16(spritesPath);
     g.templates = formats::loadTemplates(templatesPath);
     g.tileData = formats::loadTileData(require(dfind("bin", "TILEDATA.BIN"), "TILEDATA.BIN"));
+    if (cd106 && formats::rules106::isCdTemplates(g.templates.bin)) {
+        namespace r106 = formats::rules106;
+        const formats::Templates cd = g.templates;
+        r106::applyTemplates(g.templates);
+        if (r106::fnv1a(r106::tileDataBytes(g.tileData)) == r106::kCdTileData) r106::applyTileData(g.tileData);
+        g.sprites = renumberCdSprites(g.sprites, cd, g.templates, g.standInFrames);
+        g.cdRules106 = true;
+        SDL_Log("Game rules: the 1998 CD's data (1.00) played with the 1.06 rules (docs/cd-vs-106.md); %zu stand-in frames",
+                g.standInFrames.size());
+    }
     // [Data] ColoursFile=: CustomCampaignData/<folder>/Colours/<file> replaces bin/COLOURS.BIN.
     std::string coloursPath;
     if (!mi.coloursFile.empty()) {
@@ -390,6 +527,8 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     if (const std::string p = dfind("bin", "TECHPOS.BIN"); !p.empty()) {
         g.techPos = formats::loadTechPos(p);
         g.haveTechPos = true;
+        if (g.cdRules106 && formats::rules106::fnv1a(formats::rules106::techPosBytes(g.techPos)) == formats::rules106::kCdTechPos)
+            formats::rules106::applyTechPos(g.techPos);
     }
     // The campaign player's side (Harkonnen missions use side 1, Ordos side 2): "SideId=" in the
     // mission's .ini next to the map. Skirmish: the local player is side 0.
@@ -440,6 +579,14 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
         for (int i = 0; i < n; ++i) g.buildingArt.normal[static_cast<std::size_t>(art) * 32 + i] = sizeOf(first + 1 + i);
     }
     return g;
+}
+
+std::vector<int> yourHouseChoices(int own) {
+    if (own < 0 || own > 2) return {};
+    std::vector<int> v{own};
+    for (int h = 0; h < 3; ++h)
+        if (h != own) v.push_back(h);
+    return v;
 }
 
 const char* houseName(int house) {

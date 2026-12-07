@@ -65,6 +65,9 @@ struct LobbyPlayer {
     XferState xfer = XferState::None;
     std::uint8_t xferPct = 0;
     std::uint32_t customRgb = 0;  // a free colour (0x00RRGGBB, formats/colour_ramp.hpp); 0 = the preset `color`
+    // Computer rows (team skirmish, protocol 20): `house` -1 = random (the original), `color` -1 = automatic, and the
+    // AI difficulty 0..2 (-1 = the lobby's LobbySettings::difficulty).
+    int difficulty = -1;
 };
 
 // A player of the saved game the lobby loads (shown; the host's rows take these seats).
@@ -193,6 +196,8 @@ std::vector<int> lobbySeats(const LobbyState& s);
 std::vector<LobbySavedSeat> savedSeatsOf(const game::MpStart& resume);
 // Why the host cannot start yet ("" = it can): not everyone ready, too few players, ...
 std::string lobbyBlocker(const LobbyState& s);
+// At least two sides that fight each other (each non-zero team is one, each player without a team is one).
+bool lobbyHasEnemies(const LobbyState& s);
 // The file check of the human rows: the first player whose files are not the host's (row index, state), -1 = all same
 // (or nothing to check). The menu translates it; lobbyBlocker words it in English.
 int firstFilesProblem(const LobbyState& s, FilesState* what = nullptr);
@@ -248,7 +253,13 @@ public:
     // Tells the clients the lobby closed (a few times).
     void close();
     std::vector<std::uint8_t> beacon(std::uint16_t port) const;
-    const std::vector<std::string>& log() const { return log_; }
+    struct LogEntry {
+        enum class Kind { Hosting, Starting, Joined, Left, Disconnected, Removed, Refused };
+        Kind kind;
+        std::string subject;
+        std::string detail;
+    };
+    const std::vector<LogEntry>& log() const { return log_; }
     // The file transfer messages (net/file_transfer.hpp) from a row's machine go here instead of the lobby.
     void setTransferHandler(std::function<void(int peer, MsgType, std::span<const std::uint8_t>)> h) { xfer_ = std::move(h); }
     // Command line (--host --players N): start as soon as this many humans are here and ready.
@@ -278,7 +289,7 @@ private:
     bool dirty_ = true, started_ = false;
     std::uint32_t readyResetAt_ = 0;  // the version of the last rule change that cleared Ready
     game::MpStart start_;
-    std::vector<std::string> log_;
+    std::vector<LogEntry> log_;
 };
 
 class LobbyClient {

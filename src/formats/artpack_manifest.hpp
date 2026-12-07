@@ -18,10 +18,12 @@
 // it only works with, e.g. the Reimagined models overlay the main pack's models). An extra's zip
 // holds one folder <name>/ (no pack.ini needed). Older games ignore the key (format stays 1); an
 // invalid extra is dropped, the main pack stays usable. 0.0.3 extras: models-reimagined,
-// photo-terrain, ground-clutter, ru-ai-voices (tools/release/package_artpack.sh).
+// photo-terrain, ground-clutter, ru-ai-voices (tools/release/package_artpack.sh); 0.0.5: uk-ai-voices.
 // "install" (an extra, 0.0.3+): where it goes. Absent = <art pack folder>/<name>; "ai-voices" = the
 // Russian AI voice folder (<pref path>/Voices/ru-ai, platform/language.hpp defaultAiVoicesDir; the
-// zip's <name>/ folder becomes that folder). An unknown value drops the extra (a newer game's kind).
+// zip's <name>/ folder becomes that folder); "ai-voices-uk" (0.0.5+) = the Ukrainian one (Voices/uk-ai).
+// An unknown value drops the extra (a newer game's kind): so a 0.0.3/0.0.4 game never puts the
+// Ukrainian set into its Russian folder.
 
 #include <cstdint>
 #include <string>
@@ -47,14 +49,22 @@ struct ArtPackManifest {
     bool for3d = false;
     std::string requires_;
     bool isExtra = false;  // an entry of "extras": its zip needs no pack.ini
-    std::string install;   // "" = the art pack folder, kInstallAiVoices = the AI voice folder
+    std::string install;   // "" = the art pack folder, kInstallAiVoices(Uk) = an AI voice folder (aiVoicesSet)
     std::vector<ArtPackManifest> extras;
     // This manifest or one of its extras by pack name (nullptr when none).
     const ArtPackManifest* item(const std::string& name) const;
 };
 
 // ArtPackManifest::install values.
-inline constexpr const char* kInstallAiVoices = "ai-voices";
+inline constexpr const char* kInstallAiVoices = "ai-voices";       // <pref path>/Voices/ru-ai
+inline constexpr const char* kInstallAiVoicesUk = "ai-voices-uk";  // <pref path>/Voices/uk-ai (0.0.5+)
+
+// The AI voice set folder an "install" value puts an extra into ("ru-ai", "uk-ai"); nullptr = not a voice set.
+inline const char* aiVoicesSet(const std::string& install) {
+    if (install == kInstallAiVoices) return "ru-ai";
+    if (install == kInstallAiVoicesUk) return "uk-ai";
+    return nullptr;
+}
 
 // Parses and validates (name is a plain folder name, size > 0, sha256 = 64 hex digits, at least
 // one download URL after resolving against `manifestUrl`). False + `error` otherwise.

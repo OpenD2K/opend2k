@@ -40,6 +40,14 @@ struct SkirmishOptions {
                           // campaign games: gDifficultyLevel for the world too)
     bool crates = false;  // gNetCrates
     int playerColor = 0;  // gNetPlayerColour 0..7
+    // Team skirmish (not original; Enhanced skirmish lobby): the player's team (0 none, 1..4; equal non-zero teams
+    // are allies) and per computer player its house / colour / team / AI difficulty (-1 = the original's random
+    // house and colour, the lobby-wide `difficulty`). Empty / all defaults = the original skirmish.
+    struct Computer {
+        int house = -1, color = -1, team = 0, difficulty = -1;
+    };
+    int playerTeam = 0;
+    std::vector<Computer> computers;
 };
 
 // What to start: a map plus how (campaign mission rules or a skirmish lobby).
@@ -56,6 +64,11 @@ struct GameStart {
     // "Play as any side" (not original; docs/play-as.md): the side the human plays in a mission
     // (campaign / custom / community); -1 = the mission's own side (SideId). Chosen per start.
     int playAsSide = -1;
+    // "Your house" (not original; docs/play-as.md "Your house"): 0..2 = the human side plays that house instead of
+    // the mission's (a side that has it takes the human's house; house-only units follow); -1 = the mission's own.
+    // Campaign / custom / community missions in single player; a campaign started with "Play as" passes it to
+    // every mission (CampaignScreens). Saved (SaveMeta::yourHouse).
+    int yourHouse = -1;
     // "Unit movement" (not original; game/modern_move.cpp): -1 = from Settings::modernMovement when
     // the game starts (App::startGame resolves it), 0 Original, 1 Modern. Saved (SaveMeta).
     int movement = -1;
@@ -68,6 +81,10 @@ struct GameStart {
     // "AI: Modern" (not original, game/ai_modern.cpp): -1 = from Settings when the game starts, 0 off, 1 on. Saved.
     int modernAiRule = -1;
     bool modernAi() const { return modernAiRule == 1; }
+    // "Game rules (1998 CD data)" (docs/cd-vs-106.md, formats/rules106.hpp): 1 = the 1998 CD's data is played with the
+    // 1.06 rules; 0 = the data's own rules; -1 = from Settings (App::startGame; multiplayer: formats::cdRules106()).
+    // Only ever 1 on the CD's data. Saved (SaveMeta::cdRules106).
+    int cdRules106Rule = -1;
     // Multiplayer (docs/multiplayer.md): the game start every peer builds from - players, sides,
     // and the host's lobby rules. Set: the skirmish runs with several human sides and every
     // rule that changes the simulation comes from here, never from this machine's settings.
@@ -91,6 +108,9 @@ struct PlayAsOption {
 // Reads the mission's .ini, .MAP, .MIS and bin/TILEDATA.BIN; empty when something is missing or
 // for skirmish maps. `map` as in GameStart::map.
 std::vector<PlayAsOption> playAsOptions(const std::string& dataDir, const std::string& map);
+// "Your house" (not original): the houses offered for a side of house `own` - its own first, then the other great
+// houses; empty when the side is not one of the three (Emperor, Fremen, ... sides keep their house).
+std::vector<int> yourHouseChoices(int own);
 // "Atreides", "Harkonnen", ..., "Sandworm" (bin/COLOURS order); "Side N" past the table.
 const char* houseName(int house);
 
@@ -140,10 +160,18 @@ struct GameData {
     // What the mods folder's DATA.R16 / Templates.bin / tileset change in the art (render/mod_art.hpp):
     // those frames / types / tiles never take art-pack frames or 3D models. Inactive for vanilla data.
     render::ModArt modArt;
+    // The 1998 CD's data played with the 1.06 rules (GameStart::cdRules106Rule): Templates / TECHPOS / TILEDATA with
+    // the 1.06 table, DATA.R16 renumbered as 1.06's; `standInFrames` = its frames that 1.00 has no art for (copies of
+    // similar frames: the Grenadier = tinted light infantry, ...; an art pack's own frames replace them).
+    bool cdRules106 = false;
+    std::vector<int> standInFrames;
 };
 
 // Throws std::runtime_error with a readable message when something required is missing.
 GameData loadGameData(const std::string& dataDir, const GameStart& start);
+
+// The received mission's INI, using a local translation for a matching built-in base INI.
+formats::MissionIni loadDownloadedMissionIni(const std::string& dataDir, const std::string& overlay, const std::string& map);
 
 game::Rules rulesOf(const GameData& g);
 // Applies a [Vars] section (rules.ini or a mission .ini) to the VARS.BIN variables and the

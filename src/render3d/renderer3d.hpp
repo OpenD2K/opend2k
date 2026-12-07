@@ -343,6 +343,15 @@ public:
         // The largest renderScale expected for this view (the targets are allocated at it; a smaller
         // renderScale draws into their top-left part, so a dynamic scale never reallocates them).
         float renderScaleMax = 1.0f;
+        // Stereo 3D (Settings::stereo3d; docs/3d-mode.md "Stereo 3D (VR)"): the session renders the frame once per eye.
+        // stereoShift = this eye's offset along the camera's right vector (world px; 0 = mono, the camera exactly as
+        // before), stereoConvergence = the zero-parallax distance (world px along the view). stereoEye 0 = mono,
+        // 1 = the first eye (the frame's updates run: easing, particles, wrecks, clocks), 2 = the second eye (dt 0, the
+        // once-per-frame updates skipped; its picture goes into a second scene texture, as the SDL_Renderer draws the
+        // first eye's later, after both 3D passes were submitted).
+        float stereoShift = 0.0f;
+        float stereoConvergence = 0.0f;
+        int stereoEye = 0;
     };
     // Draws the battlefield into (0, 0, viewW, viewH) of the current render target.
     void render(const game::World& w, const CameraPose& want, int viewW, int viewH, float dt, const Options& o);
@@ -366,6 +375,8 @@ public:
     // A tinted cell-aligned rectangle lying on the terrain (placement footprint), SDL_Renderer.
     void fillGroundRect(float x0, float y0, float x1, float y1, SDL_FColor fill, SDL_FColor outline) const;
     const Camera3D& camera() const { return cam_; }
+    // Stereo 3D: back to the mono camera after the eyes (picking, the HUD's world markers, the minimap footprint).
+    void monoCamera() { cam_.setStereo(0.0f, 0.0f); }
     // Camera limits of the current object mode: sprites = yaw locked to 0 (north up), tilt
     // kSpriteMinTilt..kSpriteMaxTilt; models = free yaw, the full tilt range; PS1 models
     // (ModelHook::fixedYaw) = the full tilt range, the yaw back at its default (the nearest whole
@@ -654,6 +665,11 @@ private:
     SDL_GPUTexture* msaaTex_ = nullptr;
     SDL_GPUTexture* depthTex_ = nullptr;
     SDL_Texture* sceneSdl_ = nullptr;
+    // Stereo 3D: the second eye's resolved picture (swapped with sceneTex_ / sceneSdl_ for its render(); same size).
+    SDL_GPUTexture* sceneTexB_ = nullptr;
+    SDL_Texture* sceneSdlB_ = nullptr;
+    bool wantSceneB_ = false;
+    SDL_Texture* wrapScene(SDL_GPUTexture* t, int w, int h);
     int tw_ = 0, th_ = 0;
     int rw_ = 0, rh_ = 0;        // the part of the targets this frame renders (renderScale)
 

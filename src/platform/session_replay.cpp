@@ -4,6 +4,7 @@
 // its own clicks give no orders. At the end it says whether the playback reproduced the recorded hashes.
 
 #include "platform/session.hpp"
+#include "platform/community_menu.hpp"
 #include "platform/pointer.hpp"
 #include "platform/ui.hpp"
 #include "render/ui_text.hpp"
@@ -84,11 +85,11 @@ void Session::drawReplayBar(Ui& ui) {
     std::string viewing = "?";
     for (int p = 0; p < static_cast<int>(r.start.players.size()); ++p)
         if (r.start.players[static_cast<std::size_t>(p)].human && r.start.sideOf(p) == playerSide_) {
-            viewing = r.start.players[static_cast<std::size_t>(p)].name;
+            viewing = uiUtf8(r.start.players[static_cast<std::size_t>(p)].name);
             break;
         }
     const double sp = replaySpeedFactor();
-    std::string line1 = std::string(tr("REPLAY")) + "  " + r.title + "   " + clock(t) + " / " + clock(end) + "   " +
+    std::string line1 = std::string(tr("REPLAY")) + "  " + uiUtf8(r.title) + "   " + clock(t) + " / " + clock(end) + "   " +
                         (sp == 0 ? std::string(tr("paused")) : trf("speed x%g", sp)) + "   " + trf("View: %s", viewing.c_str()) +
                         (replayReveal_ ? "   " + std::string(tr("whole map")) : std::string());
     std::string line2;

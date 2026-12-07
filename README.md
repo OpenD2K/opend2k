@@ -12,8 +12,8 @@ quality-of-life features, each behind a setting.
 > **Not OpenRA.** OpenRA's Dune 2000 mod (called "d2k") is a separate project with its own engine and
 > rules. OpenD2K is a faithful rebuild of the original game itself.
 
-> **You need your own copy of Dune 2000.** OpenD2K contains no game data. The free community
-> *Gruntmods Edition* installer works directly, on every platform — no Windows or Wine needed to unpack it.
+> **You need your own copy of Dune 2000.** OpenD2K contains no game data. It reads the original CD, an installed
+> game or the *Gruntmods Edition* installer directly, on every platform — no Windows or Wine needed to unpack it.
 
 Current release: **0.0.5** — [download the latest release](https://github.com/OpenD2K/opend2k/releases/latest) · what changed: [CHANGELOG.md](CHANGELOG.md).
 Downloads: [Releases](https://github.com/OpenD2K/opend2k/releases) · Bugs: [Issues](https://github.com/OpenD2K/opend2k/issues) ·
@@ -76,27 +76,27 @@ for comparison). Right: the same battle in OpenD2K's Enhanced 2D mode with the r
   patch's extended mission events. Play any mission as any side.
 - **Time of day and lighting** (optional, Enhanced and 3D): dawn, dusk, night or a day–night cycle, modern
   lighting with lamps and headlights at night, HDR rendering and HDR displays, quality settings.
-- **Languages**: English, French, German, Spanish (from the game data), and Russian (the PC translation or
-  the Russian PlayStation dub).
+- **Languages**: English, French, German and Spanish (from the game data), Russian (including PC and
+  PlayStation voice options), and Simplified Chinese text (简体中文). [Language settings](docs/languages.md).
 - **Android, iPad and iPhone**: touch controls and a phone layout. Android: a sideloaded APK. iPad / iPhone:
   an unsigned IPA to sideload, or built from source with your own Apple ID ([docs/ios.md](docs/ios.md)).
 
 ## Getting the game data
 
-1. Download the free **Dune 2000 Gruntmods Edition** installer (`Dune 2000 Gruntmods Edition 1.6.7.exe`)
-   from [gruntmods.com](https://gruntmods.com). Optional: the cutscene installers for the movies, from
-   [Cutscenes and extra content](https://gruntmods.com/cutscenes-and-extra-content).
-2. Start OpenD2K. When it finds no game, it shows the data page: **Choose installer (.exe)…** and pick the
-   installer. OpenD2K unpacks it itself (nothing is executed) into its own application-data folder.
-   An existing installation works too (**Choose folder…** → the `Dune 2000` folder that contains `data`).
-   The cutscene installers are chosen the same way.
+OpenD2K needs the data files of **your own copy of Dune 2000**; it does not include them. Supported:
+
+- the original 1998 CD (or an `.iso` image of it): **Original CD / ISO…**;
+- an installed game: **Choose folder…** → the `Dune 2000` folder that contains `data`;
+- the *Dune 2000 Gruntmods Edition* installer (`Dune 2000 Gruntmods Edition 1.6.7.exe`) and its cutscene installers:
+  **Choose installer (.exe)…**. OpenD2K unpacks them itself (nothing is executed) into its own application-data folder;
+- cutscenes also from loose `.VQA` files or a PlayStation disc image (`.cue` + `.bin`).
+
+Start OpenD2K: when it finds no game, it shows the data page with these buttons.
 
 OpenD2K also finds a game folder placed next to it and the usual install locations; see
 [docs/building.md](docs/building.md#first-start-game-data).
 
 ## Install and run
-
-Have the original CD? Choose **Original CD / ISO…** on the data page.
 
 Downloads are on the [Releases](https://github.com/OpenD2K/opend2k/releases) page.
 
@@ -119,7 +119,7 @@ with `./d2k --install-from "Dune 2000 Gruntmods Edition 1.6.7.exe"` or `./d2k --
 
 **Android 8.0 or later** (arm64 / x86_64): `OpenD2K-<version>-android.apk`. Open the file on the device and allow
 your browser or file manager to *install unknown apps* when Android asks (the APK is not on Google Play).
-In the game, **Choose installer (.exe)…** picks the Gruntmods installer from Downloads. Updating: install the
+In the game, **Choose installer (.exe)…** picks an installer you copied to the device (e.g. in Downloads). Updating: install the
 newer APK over the old one (settings, saves and the game data are kept).
 
 **iPad / iPhone (iPadOS / iOS 17+)**: no App Store version. Two ways:
@@ -130,7 +130,7 @@ newer APK over the old one (settings, saves and the game data are kept).
   refresh it; your data and saves stay), and at most 3 sideloaded apps can be active at a time.
 - **Build it from source** with Xcode and install it with your own Apple ID.
 
-Both: [docs/ios.md](docs/ios.md). Game data: copy the Gruntmods installer `.exe` into *Files → On My iPad / iPhone →
+Both: [docs/ios.md](docs/ios.md). Game data: copy your Dune 2000 installer `.exe` (or a `Dune 2000` game folder) into *Files → On My iPad / iPhone →
 OpenD2K* (or drag it onto OpenD2K in Finder's device "Files" tab), then tap **Unpack** on the data page.
 
 ### Where are my settings and saves?
@@ -370,4 +370,4 @@ The downloadable redesign art pack (rendered sprites and 3D models, Options → 
 for non-commercial purposes with credit to "OpenD2K contributors", and share changed art under the same licence
 (see [LICENSE-ART.md](LICENSE-ART.md); the same goes for the other art downloads: Reimagined models, ground
 clutter, Russian AI voices, Russian text). Packs released as 0.0.1-0.0.3 stay CC BY-SA 4.0. The scripts that generate the models are part of this
-repository (GPL-3.0-or-later). The original Dune 2000 game data is **not** part of this project — you need your own copy (Gruntmods Edition).
+repository (GPL-3.0-or-later). The original Dune 2000 game data is **not** part of this project — you need your own copy.

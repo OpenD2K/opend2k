@@ -7,6 +7,7 @@
 #include "game/geometry.hpp"
 #include "game/spice_tables.hpp"
 #include "game/world.hpp"
+#include "game/your_house.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -169,6 +170,9 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
         // Computer players: random house each, AI on.
         for (int p = humans; p < humans + S.aiPlayers && p < kMaxSides; ++p) {
             sides_[p].house = static_cast<int>(static_cast<std::uint32_t>(rng_.next()) % 3);
+            // A house chosen in the lobby (not original): the draw above still happens, so nothing else moves.
+            const std::size_t ai = static_cast<std::size_t>(p - humans);
+            if (ai < S.aiHouses.size() && S.aiHouses[ai] >= 0 && S.aiHouses[ai] <= 2) sides_[p].house = S.aiHouses[ai];
             ai_[p].raw[0] = static_cast<std::uint8_t>(p);
             ai_[p].raw[1] = 1;
         }
@@ -244,9 +248,14 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
     // Pass 2 (campaign: !NetworkGame && GameType != 1), queued objects in queue order.
     for (const auto& q : queue) {
         const int side = static_cast<int>((q.data >> 16) & 0xFF);
-        const int group = static_cast<int>(q.data & 0xFFFF);
+        int group = static_cast<int>(q.data & 0xFFFF);
         if (side >= kMaxSides) continue;
         const int house = sides_[side].house;
+        // "Your house" (not original): a changed side's house-only objects become its new house's.
+        if ((houseSwapped_ >> side) & 1) {
+            if (!(q.data & 0x80000000u)) group = yourHouseUnitGroup(T, group, house);
+            else if (group < 200 || group > 202) group = yourHouseBuildingGroup(T, group, house);
+        }
         if (!(q.data & 0x80000000u)) {
             const int type = myVersionOfUnit(T, group, house);
             if (type >= 0) addUnit(side, type, q.x, q.y, q.x, q.y, 0, 0);

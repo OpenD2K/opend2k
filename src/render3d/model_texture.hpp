@@ -16,6 +16,7 @@ enum class TexFormat : std::uint8_t { RGBA8, BC1, BC3, BC5 };
 // What the target device samples (filled from the GPU device: modelTextureCaps).
 struct TexCaps {
     bool bc = false;  // BC1, BC3 and BC5 sampled textures (desktop GPUs, Apple silicon Macs)
+    int maxDim = 0;   // > 0: the levels larger than this are dropped (low-memory devices without BC: docs/tvos.md)
 };
 // (render3d/gpu.hpp modelTextureCaps: from the device.)
 

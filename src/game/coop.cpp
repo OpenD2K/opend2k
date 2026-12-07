@@ -765,7 +765,9 @@ void World::coopHarvesterReplacement() {
                     if (d.units[k] != 0xfe && isHarvType(d.units[k])) have = true;
         if (have) continue;
         const Building& b = S.buildings[static_cast<std::size_t>(refinery)];
-        queueDelivery(S, b.posX / 65536 / 32 + 2, b.posY / 65536 / 32 + 1, harvGroup, 1, 0);
+        // The dock in tiles, as ModelAddBuilding's (x + 2, y + 1); PosY includes the art height (it used to give a
+        // tile 3 rows below the dock, where a building put up later could sit).
+        queueDelivery(S, b.tileX + 2, b.tileY + 1, harvGroup, 1, 0);
     }
 }
 

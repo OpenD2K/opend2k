@@ -2518,7 +2518,7 @@ void AiController::activate() {
         const std::int32_t v = rp - static_cast<std::int32_t>(rp * 2 ? r % static_cast<std::uint32_t>(rp * 2) : 0) + 100;
         SD(0xf24, x87Ftol(static_cast<double>(D(0xf1c)) * (static_cast<double>(v) * kF001)));
     }
-    if (w.difficulty == 2) SD(0x1d2c, x87Ftol(static_cast<double>(D(0x1d2c)) * 1.5));
+    if (w.sideDifficulty(s) == 2) SD(0x1d2c, x87Ftol(static_cast<double>(D(0x1d2c)) * 1.5));
     getInitialBuildingPositions();
     for (int g = 0; g < 32; ++g) {
         const std::ptrdiff_t o = go(g);

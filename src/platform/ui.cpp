@@ -1,4 +1,5 @@
 #include "platform/ui.hpp"
+#include "platform/pad_glyphs.hpp"
 #include "platform/key_routing.hpp"
 static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mirrors these");
 #include "platform/pointer.hpp"
@@ -12,6 +13,7 @@ static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mi
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 
 namespace d2k::platform {
 
@@ -127,11 +129,14 @@ void Ui::handleEvent(const SDL_Event& e) {
         break;
     case SDL_EVENT_MOUSE_WHEEL: wheel_ += e.wheel.y; break;
     case SDL_EVENT_TEXT_INPUT:
-        // Typed UTF-8 -> the bytes the game font draws (CP1252 / CP1251, formats/language.hpp).
-        if (e.text.text) typed_ += formats::lang::toCodepage(e.text.text, formats::lang::activeCodepage());
+        if (e.text.text) typed_ += e.text.text;
         break;
     case SDL_EVENT_KEY_DOWN:
         anyKey_ = true;
+        if (!e.key.repeat) {  // the raw key (takeKeyPress: the key rebinding page)
+            keySc_ = e.key.scancode;
+            keyMod_ = e.key.mod;
+        }
         switch (e.key.key) {
         case SDLK_UP: --vert_; break;
         case SDLK_DOWN: ++vert_; break;
@@ -195,8 +200,26 @@ bool Ui::overDescribed(const SDL_FRect& r, const std::string& label) const {
     return !label.empty() && hovered(infoRect(r, label));
 }
 
+bool Ui::padDescribes(int id, const SDL_FRect& r) {
+    if (!padDesc_ || focus_ != id) return false;
+    if (!padHoldButton_) {  // (no button to hold: the footer line)
+        tipFooter_ = true;
+        return true;
+    }
+    if (!padHeld_) {
+        padTipAvailable_ = true;
+        return false;
+    }
+    tipRowX_ = r.x;
+    return true;
+}
+
 void Ui::autoDescribe(const SDL_FRect& r, const std::string& label) {
-    if (!overDescribed(r, label)) return;
+    if (padDesc_) {
+        if (!render::optionHelp(label) || !padDescribes(count_ - 1, r)) return;
+    } else if (!overDescribed(r, label)) {
+        return;
+    }
     if (const render::OptionHelp* h = render::optionHelp(label)) setTip(r, h->text, h->clip);
 }
 
@@ -230,7 +253,12 @@ void Ui::infoMark(const SDL_FRect& r, const std::string& label, float maxX) {
 }
 
 void Ui::describe(const SDL_FRect& r, const std::string& description, const char* clip) {
-    if (description.empty() || !hovered(SDL_FRect{r.x, r.y, r.w * 0.55f, r.h})) return;
+    if (description.empty()) return;
+    if (padDesc_) {
+        if (!padDescribes(count_ - 1, r)) return;  // (the widget just drawn is the described row)
+    } else if (!hovered(SDL_FRect{r.x, r.y, r.w * 0.55f, r.h})) {
+        return;
+    }
     setTip(r, description, clip);
 }
 
@@ -264,7 +292,17 @@ void Ui::extendDescription(const SDL_FRect& r, const std::string& extra) {
 }
 
 void Ui::endFrame() {
-    if (!tip_.empty()) {  // the hover description, over everything drawn this frame
+    if (!tip_.empty() && tipFooter_) {  // gamepad without a hold button: the focused row's description as a bottom line
+        int ow = 0, oh = 0;
+        SDL_GetCurrentRenderOutputSize(r_, &ow, &oh);
+        const float s = textScale * 0.85f, pad = 8 * s, w = std::min(float(ow) - 32, 900 * textScale);
+        const float th = wrapped(tip_, SDL_FRect{0, 0, w - 2 * pad, 4000}, theme::kText, s, 0, false);
+        const SDL_FRect box{std::round((float(ow) - w) / 2), float(oh) - th - 2 * pad - 10 * textScale, w, th + 2 * pad};
+        panel(box, Colour{20, 14, 10, 225});
+        wrapped(tip_, SDL_FRect{box.x + pad, box.y + pad, w - 2 * pad, th + 2}, theme::kText, s);
+        tip_.clear();
+        tipClip_.clear();
+    } else if (!tip_.empty()) {  // the hover description, over everything drawn this frame
         const bool prevModern = modern_;
         modern_ = tipModern_;
         int ow = 0, oh = 0;
@@ -287,7 +325,8 @@ void Ui::endFrame() {
         const float areaBottom = tipAreaBottom_ > 0 ? std::min(float(oh) - 8, tipAreaBottom_) : float(oh) - 8;
         if (by + bh > areaBottom && above >= areaTop) by = above;
         else if (by + bh > float(oh) - 8 && above >= 8) by = above;
-        const SDL_FRect box{std::clamp(mx_ + 14 * s, 8.0f, std::max(8.0f, float(ow) - w - 8)),
+        const float anchorX = tipRowX_ >= 0 ? tipRowX_ + 24 * s : mx_ + 14 * s;  // gamepad: the focused row, not the pointer
+        const SDL_FRect box{std::clamp(anchorX, 8.0f, std::max(8.0f, float(ow) - w - 8)),
                             std::clamp(by, 8.0f, std::max(8.0f, float(oh) - bh - 8)), w, bh};
         panel(box, Colour{20, 14, 10, 240});
         float ty = box.y + pad;
@@ -301,7 +340,22 @@ void Ui::endFrame() {
         modern_ = prevModern;
         tip_.clear();
         tipClip_.clear();
+    } else if (padDesc_ && padTipAvailable_) {
+        // Gamepad: the focused row has a description - a small hint at the bottom centre: "[Y] Hold: description".
+        int ow = 0, oh = 0;
+        SDL_GetCurrentRenderOutputSize(r_, &ow, &oh);
+        const float s = textScale, gh = std::round(20 * s), gap = 6 * s, pad = 8 * s;
+        const std::string label = render::tr("Hold: description");
+        const float gw = padGlyphWidth(*this, SDL_GAMEPAD_BUTTON_NORTH, padType_, gh);
+        const float tw = textWidth(label, s * 0.9f), w = pad + gw + gap + tw + pad, h = gh + 2 * pad;
+        const SDL_FRect box{std::round(float(ow) - w - 16 * s), float(oh) - h - 10 * s, w, h};  // (bottom right, beside Back)
+        panel(box, Colour{20, 14, 10, 220});
+        drawPadGlyph(*this, SDL_GAMEPAD_BUTTON_NORTH, padType_, box.x + pad + gw / 2, box.y + h / 2, gh);
+        text(label, box.x + pad + gw + gap, box.y + (h - textHeight(s * 0.9f)) / 2, theme::kText, s * 0.9f);
     }
+    padTipAvailable_ = false;
+    tipFooter_ = false;
+    tipRowX_ = -1;
     const int n = count_;
     if (skipClamp_ > 0) --skipClamp_;
     keyFocusMoved_ = false;
@@ -322,6 +376,7 @@ void Ui::endFrame() {
     wheel_ = 0;
     vert_ = horiz_ = tab_ = page_ = 0;
     activate_ = back_ = anyKey_ = false;
+    keySc_ = SDL_SCANCODE_UNKNOWN;
     typed_.clear();
     backspaces_ = 0;
 }
@@ -451,34 +506,71 @@ float Ui::text(const std::string& s, float x, float y, Colour c, float scale, Al
     return w;
 }
 
-float Ui::wrapped(const std::string& s, const SDL_FRect& r, Colour c, float scale, float scrollY, bool draw) {
-    const float lineH = textHeight(scale) + 3 * scale;
+std::string Ui::takeTextInput(bool utf8) {
+    std::string text;
+    text.swap(typed_);
+    if (utf8) return text;
+    return formats::lang::toCodepage(text, formats::lang::activeCodepage());
+}
+
+std::vector<std::string> Ui::textLines(const std::string& s, float width, float scale) const {
     std::vector<std::string> lines;
+    const bool chinese = render::TtfFont::hasCjk(s);
+    auto wide = [](Uint32 ch) { return ch >= 0x3000 && ch <= 0x323AF; };
+    const std::u32string_view opening = U"（〔［｛〈《「『【〖‘“(";
+    const std::u32string_view closing = U"，。！？；：、％）〕］｝〉》」』】〗’”…,.!?;:%)";
     std::size_t start = 0;
     while (start <= s.size()) {
         std::size_t nl = s.find('\n', start);
         if (nl == std::string::npos) nl = s.size();
-        const std::string para = s.substr(start, nl - start);
         std::string line, word;
+        bool spaced = false;
         auto pushWord = [&]() {
             if (word.empty()) return;
-            const std::string cand = line.empty() ? word : line + " " + word;
-            if (!line.empty() && textWidth(cand, scale) > r.w) {
-                lines.push_back(line);
+            const std::string cand = line.empty() ? word : line + (spaced ? " " : "") + word;
+            if (!line.empty() && textWidth(cand, scale) > width) {
+                lines.push_back(std::move(line));
                 line = word;
             } else {
                 line = cand;
             }
             word.clear();
         };
-        for (char ch : para) {
-            if (ch == ' ') pushWord();
-            else word += ch;
+        const char* p = s.data() + start;
+        std::size_t remaining = nl - start;
+        Uint32 previous = 0;
+        while (remaining > 0) {
+            const char* byte = p;
+            Uint32 ch;
+            if (chinese && *p != '\0') ch = SDL_StepUTF8(&p, &remaining);
+            else {
+                ch = static_cast<unsigned char>(*p++);
+                --remaining;
+            }
+            if (ch == 0) continue;
+            if (ch == ' ') {
+                pushWord();
+                spaced = true;
+            } else {
+                if (chinese && !word.empty() && (wide(previous) || wide(ch)) &&
+                    opening.find(previous) == opening.npos && closing.find(ch) == closing.npos) {
+                    pushWord();
+                    spaced = false;
+                }
+                word.append(byte, p);
+            }
+            previous = ch;
         }
         pushWord();
         lines.push_back(line);
         start = nl + 1;
     }
+    return lines;
+}
+
+float Ui::wrapped(const std::string& s, const SDL_FRect& r, Colour c, float scale, float scrollY, bool draw) {
+    const float lineH = textHeight(scale) + 3 * scale;
+    const auto lines = textLines(s, r.w, scale);
     if (!draw) return float(lines.size()) * lineH;
     SDL_Rect old;
     const bool hadClip = SDL_RenderClipEnabled(r_);
@@ -623,7 +715,7 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const bool hover = hovered(r);
     bool hit = pressAndRelease(id, hover);
     const bool focused = focus_ == id;
-    if (hover) autoDescribe(r, label);
+    if (hover || padDesc_) autoDescribe(r, label);
     if (focused && activate_) { hit = true; activate_ = false; }
     if (hover) hoverId_ = id, hoverDir_ = 1;
     if (focused && horiz_) { hit = true; horiz_ = 0; }
@@ -683,7 +775,7 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);
-    if (hover) autoDescribe(r, label);
+    if (hover || padDesc_) autoDescribe(r, label);
     const float s = textScale;
     const float valueW = std::max(54 * s, textWidth(valueText, s) + 16 * s);
     const SDL_FRect track{r.x + r.w * 0.48f, r.y + r.h / 2 - 3 * s, std::max(8 * s, r.w * 0.52f - 10 * s - valueW), 6 * s};
@@ -718,7 +810,7 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);
-    if (hover) autoDescribe(r, label);
+    if (hover || padDesc_) autoDescribe(r, label);
     const float s = textScale;
     const int n = int(options.size());
     if (n == 0) return false;

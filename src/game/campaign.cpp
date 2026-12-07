@@ -1,7 +1,11 @@
 #include "game/campaign.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 
 namespace d2k::game {
@@ -55,7 +59,7 @@ const std::array<RegionShape, kRegionCount> kShapes = {{
 // the two mission territories go to the player's house.
 template <class F>
 void forEachChange(const CampaignRecord& r, int house, F&& f) {
-    for (int h = 0; h < 3; ++h)
+    for (int h = 0; h < 4; ++h)  // (list 3, to the Emperor, is empty in campaign.uib's records)
         for (int reg : r.changes[h])
             if (reg > 0 && reg <= kRegionCount) f(reg - 1, h);
     for (int reg : r.region)
@@ -65,7 +69,7 @@ void forEachChange(const CampaignRecord& r, int house, F&& f) {
 }  // namespace
 
 const CampaignRecord& CampaignTable::at(int house, int index) const {
-    return rec[std::clamp(house, 0, kCampaignHouses - 1)][std::clamp(index, 0, kCampaignRecords - 1)];
+    return rec[std::clamp(house, 0, kTableHouses - 1)][std::clamp(index, 0, kCampaignRecords - 1)];
 }
 
 CampaignTable CampaignTable::parse(std::span<const std::uint8_t> data) {
@@ -85,8 +89,8 @@ CampaignTable CampaignTable::parse(std::span<const std::uint8_t> data) {
                 for (int i = 0; i < 3; ++i) r.changes[k][i] = p[0x24 + k * 3 + i];
             std::uint32_t bits = static_cast<std::uint32_t>(rd32(p + 0x30));
             std::memcpy(&r.scoreMultiplier, &bits, sizeof bits);
-            r.revealHouse = {rd32(p + 0x34), rd32(p + 0x38), rd32(p + 0x3C)};
-            r.revealSound = {rdStr(p + 0x40, 0x3C), rdStr(p + 0x7C, 0x3C), rdStr(p + 0xB8, 0x3C)};
+            r.revealHouse = {rd32(p + 0x34), rd32(p + 0x38), rd32(p + 0x3C), -1};
+            r.revealSound = {rdStr(p + 0x40, 0x3C), rdStr(p + 0x7C, 0x3C), rdStr(p + 0xB8, 0x3C), "NONE"};
             r.music = rdStr(p + 0xF4, 0x0C);
             r.enemyHouse = rd32(p + 0x100);
         }
@@ -137,7 +141,8 @@ GlobeState globeState(const CampaignTable& t, int house, int missionNumber) {
 std::vector<RevealStep> revealOrder(const CampaignTable& t, const GlobeState& g, int house, int missionNumber) {
     const CampaignRecord& r = t.at(house, std::clamp(missionNumber, 1, kCampaignRecords - 1));
     std::vector<RevealStep> out;
-    for (int grp = 0; grp < 3; ++grp) {
+    for (int grp = 0; grp < 4; ++grp) {
+        if (r.revealHouse[grp] < 0) continue;
         bool first = true;
         for (int i = 0; i < kRegionCount; ++i) {
             if (!g.fresh[i] || g.owner[i] == kNoOwner || g.owner[i] != r.revealHouse[grp]) continue;
@@ -158,6 +163,139 @@ int choosableRegionAt(const CampaignTable& t, int house, int missionNumber, int 
             if (variant) *variant = v;
             return r.region[v];
         }
+    return 0;
+}
+
+// ---- The Emperor's table (not original) ----------------------------------------------------
+
+namespace {
+
+std::string trim(const std::string& s) {
+    std::size_t a = 0, b = s.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::string lowerStr(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// House name -> 0..3 (Atreides, Harkonnen, Ordos, Emperor), -1 when unknown.
+int houseOf(const std::string& name) {
+    static const char* const k[4] = {"atreides", "harkonnen", "ordos", "emperor"};
+    const std::string n = lowerStr(trim(name));
+    for (int h = 0; h < 4; ++h)
+        if (n == k[h]) return h;
+    return -1;
+}
+
+std::vector<std::string> splitList(const std::string& v) {
+    std::vector<std::string> out;
+    std::string cur;
+    std::istringstream ss(v);
+    while (std::getline(ss, cur, ','))
+        if (!trim(cur).empty()) out.push_back(trim(cur));
+    return out;
+}
+
+}  // namespace
+
+bool parseEmperorCampaign(const std::string& ini, CampaignTable& t, std::string* error) {
+    // section (lower case) -> key (lower case) -> value; ';' starts a comment.
+    std::map<std::string, std::map<std::string, std::string>> sec;
+    {
+        std::istringstream in(ini);
+        std::string line, cur;
+        while (std::getline(in, line)) {
+            if (const auto c = line.find(';'); c != std::string::npos) line.erase(c);
+            line = trim(line);
+            if (line.empty()) continue;
+            if (line.front() == '[' && line.back() == ']') {
+                cur = lowerStr(trim(line.substr(1, line.size() - 2)));
+                sec[cur];
+                continue;
+            }
+            const auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            sec[cur][lowerStr(trim(line.substr(0, eq)))] = trim(line.substr(eq + 1));
+        }
+    }
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        t.emperorLoaded = false;
+        return false;
+    };
+    if (!sec.count("territories")) return fail("no [Territories] section");
+    std::array<CampaignRecord, kCampaignRecords> recs{};
+    std::array<int, 4> reveal{kEmperorHouse, 1, 2, 0};
+    if (const auto it = sec["territories"].find("revealorder"); it != sec["territories"].end()) {
+        const auto names = splitList(it->second);
+        if (names.size() != 4) return fail("RevealOrder needs the four houses");
+        for (std::size_t i = 0; i < 4; ++i)
+            if ((reveal[i] = houseOf(names[i])) < 0) return fail("RevealOrder: unknown house " + names[i]);
+    }
+    static const char* const kListKey[4] = {"toatreides", "toharkonnen", "toordos", "toemperor"};
+    auto readLists = [&](const std::string& name, CampaignRecord& r) -> std::string {
+        auto& s = sec[name];
+        for (int h = 0; h < 4; ++h) {
+            const auto it = s.find(kListKey[h]);
+            if (it == s.end()) continue;
+            const auto v = splitList(it->second);
+            if (v.size() > 3) return "[" + name + "] " + kListKey[h] + ": at most three territories";
+            for (std::size_t i = 0; i < v.size(); ++i) {
+                const int reg = std::atoi(v[i].c_str());
+                if (reg < 1 || reg > kRegionCount) return "[" + name + "] " + kListKey[h] + ": bad territory " + v[i];
+                r.changes[std::size_t(h)][i] = reg;
+            }
+        }
+        return {};
+    };
+    for (int m = 0; m < kCampaignRecords; ++m) {
+        CampaignRecord& r = recs[std::size_t(m)];
+        r.revealHouse = reveal;
+        r.enemyHouse = 1;
+        const std::string name = m == 0 ? std::string("territories") : "mission" + std::to_string(m);
+        if (!sec.count(name)) {
+            if (m == 0) continue;
+            return fail("no [Mission" + std::to_string(m) + "] section");
+        }
+        if (std::string e = readLists(name, r); !e.empty()) return fail(e);
+        if (m == 0) continue;
+        auto& s = sec[name];
+        r.region[0] = std::atoi(s["territory"].c_str());
+        if (r.region[0] < 1 || r.region[0] > kRegionCount) return fail("[" + name + "] Territory: 1..27");
+        r.mission[0] = lowerStr(s["mission"]);
+        if (r.mission[0].empty()) return fail("[" + name + "] Mission= is missing");
+        if (const auto p = splitList(s["pointer"]); p.size() == 2) {
+            r.pointerX[0] = std::atoi(p[0].c_str());
+            r.pointerY[0] = std::atoi(p[1].c_str());
+        }
+        if (!s["multiplier"].empty()) r.scoreMultiplier = static_cast<float>(std::atof(s["multiplier"].c_str()));
+        if (!s["scoreenemy"].empty()) {
+            const int h = houseOf(s["scoreenemy"]);
+            if (h < 0 || h > 2) return fail("[" + name + "] ScoreEnemy: Atreides, Harkonnen or Ordos");
+            r.enemyHouse = h;
+        }
+    }
+    t.rec[kEmperorHouse] = recs;
+    t.emperorLoaded = true;
+    return true;
+}
+
+int globeStep(int missionNumber, int dir, int reached) {
+    const int n = missionNumber + (dir > 0 ? 1 : -1);
+    if (n < 1 || n > kCampaignRecords - 1) return missionNumber;
+    if (dir > 0 && n > reached) return missionNumber;
+    return n;
+}
+
+int emperorMissionNumber(const CampaignTable& t, const std::string& stem) {
+    if (!t.emperorLoaded) return 0;
+    const std::string s = lowerStr(stem);
+    for (int m = 1; m < kCampaignRecords; ++m)
+        if (!s.empty() && t.rec[kEmperorHouse][std::size_t(m)].mission[0] == s) return m;
     return 0;
 }
 

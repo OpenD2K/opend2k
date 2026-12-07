@@ -1,7 +1,11 @@
 #include "render/classic_sidebar.hpp"
 
+#include "render/sidebar.hpp"
+
 #include "render/side_colour.hpp"
 #include "render/build_icons.hpp"
+#include "render/ttf_font.hpp"
+#include "formats/language.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -497,12 +501,32 @@ void ClassicSidebar::drawCredits(const game::World& w, int side) {
     }
 }
 
+int ClassicSidebar::textWidth(const std::string& text) const {
+    if (TtfFont::needsBitmapFallback(text)) {
+        if (!unicode_) unicode_ = TtfFont::makeRegular(r_);
+        return int(unicode_->width(text, assets_.fontCol ? assets_.fontCol->height : 12));
+    }
+    if (!assets_.fontCol) return 0;
+    const int cp = formats::lang::activeCodepage();
+    return assets_.fontCol->textWidth(cp == formats::lang::kUtf8 ? formats::lang::forBitmapFont(text, 1252) : text);
+}
+
 void ClassicSidebar::drawText(const std::string& text, int x, int y, const SDL_Color* tint) {
     const formats::Font* f = assets_.fontCol;
+    if (TtfFont::needsBitmapFallback(text)) {
+        if (!unicode_) unicode_ = TtfFont::makeRegular(r_);
+        const Colour colour = tint ? Colour{tint->r, tint->g, tint->b, tint->a} : Colour{255, 235, 180, 255};
+        const float height = f ? float(f->height) : 12.0f;
+        if (!tint) unicode_->draw(text, float(x + 1), float(y + 1), height, {0, 0, 0, 200});
+        unicode_->draw(text, float(x), float(y), height, colour);
+        return;
+    }
     const Tex& atlas = tint ? textMask_ : textAtlas_;
     if (!f || !atlas.t) return;
     if (tint) SDL_SetTextureColorMod(atlas.t, tint->r, tint->g, tint->b);
-    for (unsigned char ch : text) {
+    const int cp = formats::lang::activeCodepage();
+    const auto bytes = cp == formats::lang::kUtf8 ? formats::lang::forBitmapFont(text, 1252) : text;
+    for (unsigned char ch : bytes) {
         const formats::Glyph* g = f->glyphFor(ch);
         if (!g) { x += f->spaceWidth; continue; }
         const SDL_Rect& rc = glyphRects_[std::size_t(g - f->glyphs.data())];
@@ -661,6 +685,62 @@ void ClassicSidebar::drawStarportPage(const game::World& w, int side) {
         const auto& o = list[std::size_t(i)];
         blit(icon(o.iconFrame, house, !o.available), x, y);
         blit(icon(kDataFrameGroupDigit0 + std::clamp(o.ordered, 0, 9), house, false), x + 4, y + 4);
+    }
+}
+
+// The gamepad's build ring (platform/gamepad.hpp): one icon as drawStrips / drawUpgradePage / drawStarportPage draw it.
+void ClassicSidebar::drawRingIcon(const BuildRingItem& it, int x, int y, const game::World& w, int side) {
+    const auto& T = assets_.templates.bin;
+    const int house = w.sides()[side].house;
+    const SDL_Color pulse{Uint8(20 + pulse_), Uint8(210 + pulse_), Uint8(20 + pulse_), 255};
+    auto label = [&](const std::string& s) { drawText(s, x + (kIconW - textWidth(s)) / 2, y + 0x10, &pulse); };
+    auto readyFrame = [&] { frameRect(x, y, x + kIconW - 1, y + kIconH - 1, pulse); };
+    switch (it.kind) {
+    case BuildRingItem::Building: {
+        const game::QueueState q = w.buildingQueue(side);
+        if (!q.active) { blit(icon(it.iconFrame, house, false), x, y); break; }
+        if (buildingIconGreyed(q, it.type)) { blit(icon(it.iconFrame, house, true), x, y); break; }
+        blit(workIcon(0, it.iconFrame, house, q.progress >> 6), x, y);
+        if (q.onHold) label(assets_.holdText);
+        if (q.progress >= game::kBuildDone) {
+            label(assets_.readyText);
+            readyFrame();
+        }
+        break;
+    }
+    case BuildRingItem::Unit: {
+        const auto queues = w.unitQueues(side);
+        const game::QueueState* mine = nullptr;
+        const bool busy = unitIconBusy(w, queues, it.type, &mine);
+        if (!busy || (!mine && extendedQueue && !specialUnit(T.units[it.type].specialBehavior))) {
+            blit(icon(it.iconFrame, house, false), x, y);
+            drawQueueCount(w, side, it.type, house, x, y);
+            break;
+        }
+        if (!mine) { blit(icon(it.iconFrame, house, true), x, y); break; }
+        blit(workIcon(std::clamp(mine->slot, 0, 9) + 1, it.iconFrame, house, mine->progress >> 6), x, y);
+        drawQueueCount(w, side, it.type, house, x, y);
+        if (mine->onHold) label(assets_.holdText);
+        if (mine->progress >= game::kBuildDone) {
+            label(assets_.readyText);
+            readyFrame();
+        }
+        break;
+    }
+    case BuildRingItem::Upgrade: {
+        const game::QueueState q = w.upgradeQueue(side);
+        if (!q.active) blit(icon(it.iconFrame, house, false), x, y);
+        else if (it.type != q.type) blit(icon(it.iconFrame, house, true), x, y);
+        else {
+            blit(workIcon(11, it.iconFrame, house, q.progress >> 6), x, y);
+            if (q.onHold) drawText(assets_.holdText, x + (kIconW - textWidth(assets_.holdText)) / 2, y + 0x10);
+        }
+        break;
+    }
+    case BuildRingItem::Port:
+        blit(icon(it.iconFrame, house, !it.available), x, y);
+        blit(icon(kDataFrameGroupDigit0 + std::clamp(it.ordered, 0, 9), house, false), x + 4, y + 4);
+        break;
     }
 }
 
@@ -1036,6 +1116,25 @@ ClassicAction ClassicSidebar::mouseDown(float sx, float sy, int button, const ga
 }
 
 void ClassicSidebar::mouseUp(int) { pressed_ = -1; }
+
+std::vector<ClassicSidebar::NavRect> ClassicSidebar::navRects(const game::World& w, int side) {
+    std::vector<NavRect> v;
+    updateButtons(w, side);
+    for (int i = 0; i < 15; ++i) {
+        if (buttons_[i].state == 0 || i == kOrb) continue;  // (the orb does nothing here)
+        const int fi = i * 3;
+        if (fi >= int(assets_.ui.frames.size())) continue;
+        const auto& f = assets_.ui.frames[fi];
+        if (f.empty()) continue;
+        v.push_back({SDL_Rect{bx(i), by(i), f.width, f.height}, 1, 0});
+    }
+    const int rows = page_ == Page::Normal ? iconCount_ : std::min(4, iconCount_);
+    for (int strip = 0; strip < 2; ++strip)
+        for (int row = 0; row < rows; ++row)
+            v.push_back({SDL_Rect{(strip == 0 ? kPanelLeftX : kPanelRightX) + dx_, kPanelsY + row * kIconH, kIconW, kIconH}, 0, strip});
+    v.push_back({SDL_Rect{kMiniMapX + dx_, kRadarY, kRadarSize, kRadarSize}, 2, 0});
+    return v;
+}
 
 void ClassicSidebar::wheel(float sx, float sy, float dy, const game::World& w, int side) {
     const float gx = sx / scale_, gy = sy / scale_;

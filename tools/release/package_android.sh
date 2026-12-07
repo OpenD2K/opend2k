@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Android release package: build-release/OpenD2K-<version>-android.apk (+ .sha256), arm64-v8a + x86_64.
+# Android release package: build-release/OpenD2K-<version>-android.apk (+ .sha256), arm64-v8a + armeabi-v7a + x86_64.
 #
 #   tools/release/package_android.sh [--debug] [--allow-stale-previews]
 #

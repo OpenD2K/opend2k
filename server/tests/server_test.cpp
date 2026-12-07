@@ -99,6 +99,8 @@ void testCodec() {
     const HostRegisterMsg h2 = decodeHostRegister(encode(h));
     CHECK(h2.key == h.key && h2.gameProtocol == 1002 && h2.flags == h.flags && h2.passwordHash == 99 && h2.mode == 2 && h2.players == 3);
     CHECK(h2.name.size() == kMaxNameLength && h2.map == "A4V1" && h2.local.size() == 2 && h2.local[1] == (Endpoint{3, 4}));
+    h.map = "穆阿迪布之穴（大型，4–6 人）";
+    CHECK(decodeHostRegister(encode(h)).map == "穆阿迪布之穴（大型，4–6 人");
 
     RoomStateMsg r;
     r.code = "ABCDEF";

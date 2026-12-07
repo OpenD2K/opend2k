@@ -141,7 +141,7 @@ bool parseArtPackManifest(const std::string& json, const std::string& manifestUr
             item.description = str(e, "description");
             item.requires_ = str(e, "requires");
             item.install = str(e, "install");
-            if (!item.install.empty() && item.install != kInstallAiVoices) continue;  // a kind this game does not know
+            if (!item.install.empty() && !aiVoicesSet(item.install)) continue;  // a kind this game does not know
             if (const Json* f = field(e, "for3d"); f && f->kind == Json::Bool) item.for3d = f->b;
             if (item.minEngine.empty()) item.minEngine = out.minEngine;
             out.extras.push_back(std::move(item));

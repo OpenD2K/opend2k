@@ -51,6 +51,11 @@ add_custom_command(TARGET d2k_ios POST_BUILD
         "$<TARGET_BUNDLE_DIR:d2k_ios>/assets/models"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/terrain"
         "$<TARGET_BUNDLE_DIR:d2k_ios>/assets/terrain"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/uk"
+        "$<TARGET_BUNDLE_DIR:d2k_ios>/assets/lang/uk"
+    # The Simplified Chinese text + Noto Sans SC (platform/bundled_asset.hpp; docs/languages.md).
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN"
+        "$<TARGET_BUNDLE_DIR:d2k_ios>/assets/lang/zh-CN"
     # The pre-rendered Graphics / welcome page previews (platform/preset_previews.hpp).
     COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_DIR:d2k_ios>/assets/previews"  # (no pictures of an older set)
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/previews"

@@ -1,0 +1,168 @@
+# Flatpak manifest of OpenD2K (docs/flathub.md). Built from the public repository's release tag; no network during
+# the build (every download is a source below). Local test build from a working tree: packaging/flatpak/build_local.sh.
+# Never add game data here: players point OpenD2K at their own copy at run time.
+id: com.opend2k.OpenD2K
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: opend2k
+
+finish-args:
+  # Windows: Wayland, X11 only as the fallback (X11 needs the shared IPC namespace for MIT-SHM).
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Sound (SDL3: PulseAudio / PipeWire-Pulse).
+  - --socket=pulseaudio
+  # GPU (Vulkan / OpenGL) and gamepads. --device=all instead of --device=dri + --device=input: --device=input needs
+  # Flatpak >= 1.16 (Ubuntu 24.04 and Debian 12 ship 1.14), and SDL reads Steam Deck / USB / Bluetooth pads through
+  # /dev/input and /dev/hidraw*, which --device=input does not cover.
+  - --device=all
+  # Online and LAN multiplayer (room server + direct UDP/TCP), the art pack / update check (HTTPS), and the
+  # "Receive over Wi-Fi" page (a small local web server another device on the LAN uploads files to).
+  - --share=network
+  # Read-only: the data page notices a Gruntmods Edition installer the player has downloaded into Downloads and
+  # offers to unpack it (platform/downloads_watch.hpp). Everything else (game folder, CD, installer elsewhere) is
+  # chosen through the file chooser portal.
+  - --filesystem=xdg-download:ro
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/doc
+
+modules:
+  # SDL 3.4.20, the version every OpenD2K release is built with (cmake/FetchSDL.cmake), plus OpenD2K's Vulkan swapchain
+  # patch (cmake/patches/sdl-vulkan-fse-disallowed.patch; a copy sits next to this manifest in the Flathub repository).
+  # It goes to /app/lib and wins over the runtime's older SDL3.
+  - name: sdl3
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DSDL_SHARED=ON
+      - -DSDL_STATIC=OFF
+      - -DSDL_TEST_LIBRARY=OFF
+      - -DSDL_TESTS=OFF
+      - -DSDL_EXAMPLES=OFF
+    sources:
+      - type: archive
+        url: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz
+        sha256: f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
+      - type: patch
+        path: sdl-vulkan-fse-disallowed.patch
+
+  - name: opend2k
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DD2K_FLATPAK=ON
+      - -DD2K_APP_NAME=OpenD2K
+      - -DD2K_SERVER=OFF
+      - -DSDL3_DIR=/app/lib/cmake/SDL3
+    sources:
+      # @OPEND2K_SOURCE@ (build_local.sh replaces this source with the working tree)
+      - type: git
+        url: https://github.com/OpenD2K/opend2k.git
+        tag: v0.0.6
+        # commit: <the tag's commit, filled in when the release is tagged>
+      # @OPEND2K_SOURCE_END@
+
+  # The CC0 ground textures of the "Designed" 3D terrains (tools/fetch_terrain_assets.py does the same for the
+  # release packages; not in git because of their size). Licences: assets/terrain/LICENSES.md.
+  - name: terrain-assets
+    buildsystem: simple
+    build-commands:
+      - |
+        set -e
+        T="${FLATPAK_DEST}/lib/opend2k/assets/terrain"
+        for pair in sand:Ground080 dunes:Ground097 rock:Rock029 cliff:Rock061 rough:Rock049 spice:Gravel025 \
+                    concrete:Concrete040 crag:Rock026; do
+          role="${pair%%:*}"; a="${pair#*:}"
+          install -Dm644 "acg/$a/${a}_1K-JPG_Color.jpg" "$T/materials/$role/albedo.jpg"
+          install -Dm644 "acg/$a/${a}_1K-JPG_NormalGL.jpg" "$T/materials/$role/normal.jpg"
+          install -Dm644 "acg/$a/${a}_1K-JPG_Displacement.jpg" "$T/materials/$role/height.jpg"
+          install -Dm644 "acg/$a/${a}_1K-JPG_AmbientOcclusion.jpg" "$T/materials/$role/ao.jpg"
+        done
+        for f in rocks/*.jpg; do install -Dm644 "$f" "$T/$f"; done
+    sources:
+      - type: archive
+        url: https://ambientcg.com/get?file=Ground080_1K-JPG.zip
+        sha256: 2a615944f0fe8ca943da459c362fff57f7065526f931d610b19026e49f0a7589
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Ground080
+      - type: archive
+        url: https://ambientcg.com/get?file=Ground097_1K-JPG.zip
+        sha256: b6908bd2d3f15249fbbdfd2be43d0df57b924ff130ec83e0121a2b30921141a6
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Ground097
+      - type: archive
+        url: https://ambientcg.com/get?file=Rock029_1K-JPG.zip
+        sha256: cd6e8a6820136cde7414671f64d328717fa12fd74927378094bc110f41f87568
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Rock029
+      - type: archive
+        url: https://ambientcg.com/get?file=Rock061_1K-JPG.zip
+        sha256: 97cb3bc4ad521355fccc4145241b318e38f5f3c66cd287591dbe5d0b9591886e
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Rock061
+      - type: archive
+        url: https://ambientcg.com/get?file=Rock049_1K-JPG.zip
+        sha256: 5ed637bc61dd27c4dc15887d51b0e966d1e9f38e9583f132b8b283de2affc296
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Rock049
+      - type: archive
+        url: https://ambientcg.com/get?file=Gravel025_1K-JPG.zip
+        sha256: 7836fb27dfbbca43b6a559deaa6b297e256538d6ca01814d57ac7e1191c4c8db
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Gravel025
+      - type: archive
+        url: https://ambientcg.com/get?file=Concrete040_1K-JPG.zip
+        sha256: 24af2b6826d114cc6c55106d9a49bf71b6bf32f710111708dadce0152e28677f
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Concrete040
+      - type: archive
+        url: https://ambientcg.com/get?file=Rock026_1K-JPG.zip
+        sha256: 42217ec3ac5798b423ad86811062a247e7324c993b04d755889a0a8fbdf0381b
+        archive-type: zip
+        strip-components: 0
+        dest: acg/Rock026
+      - type: file
+        url: https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_boulder_02/namaqualand_boulder_02_diff_1k.jpg
+        sha256: e567620fa04906e023e3d3b49860dd32db39b368d72ecfc10ad005945fd4034d
+        dest: rocks
+        dest-filename: boulder_a.jpg
+      - type: file
+        url: https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_boulder_03/namaqualand_boulder_03_diff_1k.jpg
+        sha256: cd1a44c22932eb18a5989474f60bdccd622a1fdb0854fd69899a32ab8efe3bd4
+        dest: rocks
+        dest-filename: boulder_b.jpg
+      - type: file
+        url: https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_boulder_04/namaqualand_boulder_04_diff_1k.jpg
+        sha256: 1673e031ebcf5015206fec10bec676e55b049705b01fcef6bb2b2fb79e8de54c
+        dest: rocks
+        dest-filename: boulder_c.jpg
+      - type: file
+        url: https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_boulder_05/namaqualand_boulder_05_diff_1k.jpg
+        sha256: 58d1fba55e16a56fe2d6e016ac75bcddfbc3bb2273ca8c9127f1de497c54db2a
+        dest: rocks
+        dest-filename: boulder_d.jpg
+      - type: file
+        url: https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_boulder_06/namaqualand_boulder_06_diff_1k.jpg
+        sha256: b052fcaa6b9a32f871e6d3fa106ff7598ffb8d0c7f900365ee8d2893262295d7
+        dest: rocks
+        dest-filename: boulder_e.jpg
+      - type: file
+        url: https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/namaqualand_cliff_01/namaqualand_cliff_01_diff_1k.jpg
+        sha256: 188303dfc45530c2ed4d73be4b3c4fb3257c5fdbae9bc32a60af3688bf58162d
+        dest: rocks
+        dest-filename: cliff_a.jpg

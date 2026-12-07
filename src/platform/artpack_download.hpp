@@ -16,7 +16,8 @@
 // optional and shows its size. Extras install into <userDir>/<name> too (no pack.ini needed) and take
 // effect at the next battle (the 3D renderer looks the packs up when it starts).
 // An extra with "install": "ai-voices" (the Russian AI voices, ru-ai-voices) installs into the AI voice
-// folder instead (platform/language.hpp defaultAiVoicesDir: <pref path>/Voices/ru-ai); a folder there
+// folder instead (platform/language.hpp defaultAiVoicesDir: <pref path>/Voices/ru-ai), "ai-voices-uk"
+// (the Ukrainian AI voices, uk-ai-voices, 0.0.5+) into <pref path>/Voices/uk-ai; a folder there
 // that the download did not write (a set the player generated: no installed.ini) is never replaced.
 // After such an install the language sources are rebuilt (aiVoicesGeneration() changes languageKey).
 

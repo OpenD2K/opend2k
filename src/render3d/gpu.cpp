@@ -268,8 +268,27 @@ bool createWindowAndRenderer(const char* title, int w, int h, SDL_WindowFlags fl
 
 SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphicsPipelineCreateInfo& info, const char* name) {
     if (!dev) return nullptr;
-    SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(dev, &info);
-    if (!p) SDL_LogError(SDL_LOG_CATEGORY_GPU, "3D: pipeline '%s' failed to create on %s: %s", name, SDL_GetGPUDeviceDriver(dev), SDL_GetError());
+    // Lite MSL variants (render3d/shader_blobs.hpp): once on, a pipeline whose shaders have a lite form is built from
+    // those; a full pipeline that fails on Metal turns them on and is tried again with them.
+    auto withLite = [&](SDL_GPUGraphicsPipeline*& out) {
+        SDL_GPUShader* v = liteTwin(dev, info.vertex_shader);
+        SDL_GPUShader* f = liteTwin(dev, info.fragment_shader);
+        if (!v && !f) return false;
+        SDL_GPUGraphicsPipelineCreateInfo li = info;
+        if (v) li.vertex_shader = v;
+        if (f) li.fragment_shader = f;
+        out = SDL_CreateGPUGraphicsPipeline(dev, &li);
+        if (v) SDL_ReleaseGPUShader(dev, v);
+        if (f) SDL_ReleaseGPUShader(dev, f);
+        return true;
+    };
+    SDL_GPUGraphicsPipeline* p = nullptr;
+    if (!(mslLite() && withLite(p)) || !p) p = SDL_CreateGPUGraphicsPipeline(dev, &info);
+    if (!p) {
+        SDL_LogError(SDL_LOG_CATEGORY_GPU, "3D: pipeline '%s' failed to create on %s: %s", name, SDL_GetGPUDeviceDriver(dev), SDL_GetError());
+        if (std::strcmp(SDL_GetGPUDeviceDriver(dev), "metal") == 0 && enableMslLite(name) && withLite(p))
+            SDL_Log("3D: pipeline '%s' with the lite shaders: %s", name, p ? "ok" : SDL_GetError());
+    }
     return p;
 }
 
@@ -367,14 +386,21 @@ bool gpuAnisotropy() { return gAnisotropy; }
 bool gpuHdrOk() { return gHdrOk; }
 bool gpuRenderStateOk() { return gRenderStateOk; }
 
+namespace {
+int gTexLimit = 0;
+}
+
+void setModelTextureLimit(int maxDim) { gTexLimit = maxDim; }
+
 TexCaps modelTextureCaps(SDL_GPUDevice* dev) {
     TexCaps c;
     if (!dev) return c;
-    if (const char* e = std::getenv("D2K_TEX_BC"); e && e[0] == '0') return c;
-    c.bc = true;
+    c.bc = !(std::getenv("D2K_TEX_BC") && std::getenv("D2K_TEX_BC")[0] == '0');
     for (SDL_GPUTextureFormat f : {SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM, SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM,
                                    SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM})
         c.bc = c.bc && SDL_GPUTextureSupportsFormat(dev, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (!c.bc) c.maxDim = gTexLimit;
+    if (const char* e = std::getenv("D2K_TEX_MAX"); e && *e) c.maxDim = std::atoi(e);
     return c;
 }
 

@@ -1,0 +1,11 @@
+# Option clips whose pictures show the original 1998 art (a value label marked "*" in
+# tools/release/render_option_clips.py). Builds with -DD2K_SHIP_ORIGINAL_ART_PREVIEWS=OFF (the Flatpak) leave them out;
+# the description is then text only. Regenerate with: .venv/bin/python -I tools/release/render_option_clips.py --list-original
+art
+classic-view
+effects
+graphics-mode
+infantry-3d
+models-3d
+terrain
+terrain-3d

@@ -51,6 +51,11 @@ bool gpuRenderStateOk();
 // 2D textures (desktop GPUs, Apple silicon Macs; not most phones / tablets). D2K_TEX_BC=0 turns it off
 // (tests the RGBA8 fallback). nullptr = none.
 TexCaps modelTextureCaps(SDL_GPUDevice* dev);
+// Low-memory devices (the A10X Apple TV / A10 iPads: ~2-3 GB, no BC formats, model textures as RGBA8): the largest
+// model texture size kept when the device has no BC formats (0 = no limit, the default). With the full textures the
+// OpenD2K art pack took ~850 MB and the OS then killed the GPU shader compiler service (docs/tvos.md "3D on the A10X").
+// D2K_TEX_MAX=N overrides it (any device, also with BC).
+void setModelTextureLimit(int maxDim);
 // enable_depth_clip for a 3D pipeline's rasterizer state.
 inline bool gpuDepthClip() { return !gpuDepthClamp(); }
 

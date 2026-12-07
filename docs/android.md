@@ -1,7 +1,7 @@
 # Android
 
 OpenD2K builds as an Android app (`android/`, app id `com.opend2k.app`, minSdk 26 / Android 8.0,
-arm64-v8a + x86_64, landscape). Like the iPad build it is a *touch platform* (`kTouchPlatform`): touch
+arm64-v8a + armeabi-v7a + x86_64, landscape; armeabi-v7a for 32-bit devices such as many Android TVs). Like the iPad build it is a *touch platform* (`kTouchPlatform`): touch
 controls, Enhanced graphics by default, phone layout (`render/phone_hud.*`) when the screen's short side
 is under 600 dp, the iPad/tablet touch layout above that (`Settings::touchLayout` overrides it).
 
@@ -37,6 +37,20 @@ Gradle's `externalNativeBuild` runs the repository's `CMakeLists.txt`; its `ANDR
 The Java side is SDL's own `SDLActivity`, taken from the SDL source tree (`-Psdl.dir=`; the script
 downloads the tarball pinned in FetchSDL.cmake), so Java and native SDL always match.
 In Android Studio: open `android/`, put `sdl.dir=<SDL source>` in `android/local.properties`.
+
+### Checks on a device ABI (32-bit)
+The simulation must give the same results on every ABI (lockstep multiplayer, saves). `-DD2K_ANDROID_TESTS=ON` (with
+the NDK toolchain, outside Gradle) also builds the command-line `d2k` (`SDL_MAIN_HANDLED`) and `game_test`, with SDL and
+libc++ linked statically (`-DANDROID_STL=c++_static`; an emulator's ARM translation does not search
+`LD_LIBRARY_PATH`); `-DD2K_TEST_DATA_DIR=/data/local/tmp/d2k/data` is where the tests look for game data (and
+`../campaigns` next to it). Run them with `adb shell` and `D2K_ANDROID_CLI=1` (skips the APK asset unpacking, which
+needs SDL's Java side). The data folder names are case-sensitive there (`maps`, `Missions`, `bin`).
+Legion results (2026-12-06, dev d722c0c + the fixes below; API 30 x86 emulator image, armeabi-v7a through its ARM
+translation): `--simtest --map H5V1.MAP` gives `fa6fe9de2d1e8aa5` / `41227621f000357e` on x86 and armeabi-v7a, as on
+64-bit; `game_test` passes with game data; a headless lockstep game (`--host` on Windows x64, `--join 10.0.2.2` from the
+emulator, 3000 ticks, sync hash every 100) ends `status=ok` with equal hashes on both sides.
+Fixed for 32-bit: `Side::prevBuildingIcons` / `prevUnitIcons` were `std::size_t` and saved by size (4 bytes on 32-bit
+instead of 8: a different save file and sync hash); the simtest's distance searches used `long` with `1L << 40`.
 
 ## Signing
 Release APKs are signed with the project key, which is **never in the repository**. It is held by the

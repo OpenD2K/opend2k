@@ -57,13 +57,26 @@ public:
 
     // Entry points (each replaces the menu stack like the original's jumps).
     void openHouseSelect();                        // main menu -> Campaign
-    void openGlobe(int house, int missionNumber);  // e.g. back from a quit mission
+    // OpenD2K's Emperor campaign (not original; docs/emperor-campaign.md "The territory map"): the map-unfolding
+    // movie, then the territory map of house 3 at MissionNumber 1 - the original flow with our table
+    // (campaigns/emperor/campaign.ini) and the Emperor's regions drawn violet. False when the table or the
+    // missions are missing (the caller falls back to the mission list).
+    bool openEmperor();
+    bool emperorAvailable() const;
+    // The MissionNumber of an Emperor campaign mission ("E4V1.MAP" -> 4), 0 = not one.
+    int emperorMission(const std::string& map) const;
+    void openGlobe(int house, int missionNumber, int yourHouse = -1);  // e.g. back from a quit mission
     // A campaign-map save (game::SaveKind::CampaignMap): gDifficultyLevel from the save, then the
     // territory map of its house and MissionNumber (LOADMISSION -> MAINMENU, GLOBE: FUN_00475740).
     void openSaved(const game::SaveMeta& m);
     // The territory map is the current page (no dialog over it): Save is possible.
     bool onGlobe() const;
-    int house() const { return house_; }
+    int house() const { return house_; }  // 0..2, 3 = the Emperor
+    // "Play as" for the whole campaign (not original; docs/play-as.md "Your house"): the house the player's side
+    // has in every mission of this campaign (-1 = the campaign's own). Chosen on the PLAY_<HOUSE> page, kept with
+    // the campaign (GameStart::yourHouse of each mission, SaveMeta::yourHouse of battle and campaign-map saves).
+    int yourHouse() const { return yourHouse_; }
+    void setYourHouse(int h) { yourHouse_ = h >= 0 && h <= 2 && h != house_ && house_ != game::kEmperorHouse ? h : -1; }
     int missionNumber() const { return mission_; }
     // UISaveGame FUN_00474e20 outside a battle: writes a campaign-map save of the current
     // territory map to `slot` (platform/saves.hpp). False + `error` on failure.
@@ -73,7 +86,8 @@ public:
     void openScore(const game::ScoreInput& in);
     // The mission select page's "LoadMission a3v1": the briefing movie, then PRECAP.
     void openMission(const std::string& name);
-    // Screenshot pages ("campaign", "house-confirm", "campaign-map[-a|-h|-o]",
+    // Screenshot pages ("campaign", "house-confirm", "campaign-map[-a|-h|-o|-e][N][-reached<R>]",
+    // "briefing-emperor<N>",
     // "briefing-original", "score", "score-lost", "score-counting", "quit-campaign",
     // "campaign-map-save", "campaign-map-load") with sample data and finished animations.
     bool openByName(const std::string& name);
@@ -129,6 +143,17 @@ private:
     void saveHighScores();
     void finishGlobe();
     void finishScore();
+    // The picture of region 1..27 for an owner (0..2: Regions/<a|h|o><n>; 3: the Emperor's violet copy).
+    const render::Texture* regionPicture(int owner, int region);
+    // The Emperor's PRECAP: LA1MIS.uil's picture book without the unit pages, our mission's text.
+    const formats::UilPage* emperorBriefingPage();
+    const MissionInfo* emperorMissionInfo(int missionNumber, int* index = nullptr) const;
+    // Prev / Next on the territory map (not original: the original lets Next skip any mission;
+    // Discord "Campaing rewind", Nixon / l0cal 2026-12-04): only the maps already reached. Per house, kept in
+    // campaign_progress.ini next to settings.ini (the furthest MissionNumber shown after a win or a load).
+    void loadProgress();
+    void noteReached(int house, int missionNumber);
+    int reached(int house) const;
 
     SDL_Renderer* r_;
     Ui& ui_;
@@ -142,7 +167,18 @@ private:
 
     std::vector<std::string> stack_;
     formats::UilPage houseSelPage_;  // HouseSel.uil + the Emperor button (pageFor)
+    formats::UilPage emperorBriefing_;  // emperorBriefingPage
+    bool emperorBriefingBuilt_ = false;
+    std::array<int, game::kTableHouses> reached_{};  // per house: furthest MissionNumber reached (1..10)
+    bool progressLoaded_ = false;
     bool houseSelBuilt_ = false;
+    // PLAY_<HOUSE> (playAT/HK/OD.uil) + our small "Play as: <house>" text button under Yes / No (pageFor).
+    std::array<formats::UilPage, 3> playPages_{};
+    std::array<bool, 3> playPagesBuilt_{};
+    int yourHouse_ = -1;  // "Play as" (not original): the house played in this campaign's missions, -1 = house_
+    // The house drawn for `house` on the territory map / score page: the campaign's and the played house trade
+    // places (as in the missions: the enemy that had the played house has the campaign's).
+    int shownHouse(int house) const;
     Movies* movies_ = nullptr;
     // The end commands of the MOVIE page now playing (run when the movie is over).
     std::vector<std::string> movieCommands_;

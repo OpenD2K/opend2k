@@ -5,8 +5,10 @@
 
 #include "formats/content_manifest.hpp"
 #include "formats/io.hpp"
+#include "formats/language.hpp"
 #include "formats/mission_ini.hpp"
 #include "game/coop.hpp"
+#include "platform/community_menu.hpp"
 #include "platform/data_dir.hpp"
 #include "game/save_check.hpp"
 #include "game/savegame.hpp"
@@ -63,7 +65,8 @@ std::uint64_t mpDataHash(const std::string& dataDir, const game::MpStart& m) {
     return mine;
 }
 
-std::uint64_t mpContentHash(const std::string& dataDir, const net::LobbySettings& set) {
+std::uint64_t mpContentHash(const std::string& dataDir, const net::LobbySettings& set, std::string* verifiedOverlay) {
+    if (verifiedOverlay) verifiedOverlay->clear();
     if (set.loading()) return 0;  // a saved game has its own check (the save's content hash)
     const bool mission = set.mode == net::LobbyMode::CoopCampaign;
     const std::string& file = mission ? set.mission : set.map;
@@ -73,7 +76,10 @@ std::uint64_t mpContentHash(const std::string& dataDir, const net::LobbySettings
     // A joiner that received these files before (or just now): the download folder of the host's fingerprint.
     if (const std::string ov = mpDownloadDir(set.contentHash); !ov.empty()) {
         const std::uint64_t got = mpContent(dataDir, mission, file, set.campaignId, ov).lobbyHash();
-        if (got == set.contentHash) return got;
+        if (got == set.contentHash) {
+            if (verifiedOverlay) *verifiedOverlay = ov;
+            return got;
+        }
     }
     return mine;
 }
@@ -120,6 +126,8 @@ GameStart gameStartOf(const game::MpStart& m) {
     g.starportRetryRule = (m.rules & game::mp_rules::kStarportRetry) ? 1 : 0;
     g.buildTopRowRule = (m.rules & game::mp_rules::kBuildTopRow) ? 1 : 0;
     g.modernAiRule = (m.rules & game::mp_rules::kModernAi) ? 1 : 0;
+    // The 1998 CD's data: the rules the fingerprint was made of (formats::rulesFingerprint; equal on every peer).
+    g.cdRules106Rule = formats::installedDataIsCd() && formats::cdRules106() ? 1 : 0;
     g.mp = m;
     g.contentOverlay = mpDownloadDir(m.dataHash);  // community files received in the lobby (verified for this fingerprint)
     return g;
@@ -362,6 +370,17 @@ NetGame::~NetGame() {
 
 // --- the connection (lobby) ------------------------------------------------------------------
 
+std::string multiplayerWireText(const std::string& text, std::size_t maxBytes) {
+    const std::string utf8 = uiUtf8(text);
+    if (utf8.size() <= maxBytes) return utf8;
+    namespace lang = formats::lang;
+    const int active = lang::activeCodepage();
+    const int legacy = active == lang::kUtf8 ? 1252 : active;
+    const std::string bytes = lang::toCodepage(utf8, legacy);
+    // Test the display decoder as well as the size. It must see the original text.
+    return bytes.size() <= maxBytes && uiUtf8(bytes) == utf8 ? bytes : utf8;
+}
+
 std::unique_ptr<NetConnect> NetConnect::host(const net::LobbySettings& set, const net::LobbyPlayer& me, std::uint16_t port,
                                              std::uint64_t rulesHash, std::string& error) {
     auto c = std::make_unique<NetConnect>();
@@ -370,7 +389,9 @@ std::unique_ptr<NetConnect> NetConnect::host(const net::LobbySettings& set, cons
     udp->acceptNewPeers(true);
     c->port_ = udp->localPort();
     c->t_ = std::move(udp);
-    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, me, rulesHash);
+    net::LobbyPlayer host = me;
+    host.name = multiplayerWireText(me.name, 32);
+    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, std::move(host), rulesHash);
     c->beacon_ = std::make_unique<net::LanBeacon>();
     return c;
 }
@@ -391,7 +412,7 @@ std::unique_ptr<NetConnect> NetConnect::join(const std::string& address, const s
     net::UdpTransport* t = udp.get();
     c->t_ = std::move(udp);
     c->address_ = c->t_->peerName(peer);
-    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, peer, name, rulesHash, nowMs);
+    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, peer, multiplayerWireText(name, 32), rulesHash, nowMs);
     // The mesh: a link to every other player's machine, at the address the host knows it by. A machine the host
     // sees as loopback (127.x) runs on the host's computer: that is the host's address from here.
     std::string hostIp;
@@ -447,14 +468,16 @@ int NetConnect::myRow() const { return host_ ? 0 : join_->you(); }
 bool NetConnect::inLobby() const { return host_ || (join_ && join_->state() == net::LobbyClient::State::InLobby); }
 
 void NetConnect::attachContent(const std::string& dataDir) {
-    auto resolver = [dataDir](const net::LobbySettings& set) { return mpContentHash(dataDir, set); };
     dataDir_ = dataDir;
     if (host_) {
-        host_->setContentResolver(resolver);
+        host_->setContentResolver([this](const net::LobbySettings& set) { return mpContentHash(dataDir_, set); });
         host_->setTransferHandler([this](int peer, net::MsgType type, std::span<const std::uint8_t> d) { onHostTransfer(peer, type, d); });
     }
     if (join_) {
-        join_->setContentResolver(resolver);
+        lobbyContentOverlay_.clear();
+        join_->setContentResolver([this](const net::LobbySettings& set) {
+            return mpContentHash(dataDir_, set, &lobbyContentOverlay_);
+        });
         join_->setTransferHandler([this](net::MsgType type, std::span<const std::uint8_t> d) { onJoinTransfer(type, d); });
     }
 }
@@ -641,7 +664,10 @@ void NetConnect::pollTransfers(std::uint64_t nowMs) {
         last_.total = receiver_->totalBytes();
         if (st == net::FileReceiver::State::Done) {
             last_.state = net::XferState::Done;
-            if (fresh) join_->recheckContent();  // fingerprint again (with the download folder): the verdict turns OK
+            if (fresh) {
+                ++downloadRevision_;
+                join_->recheckContent();  // fingerprint again (with the download folder): the verdict turns OK
+            }
         } else if (st == net::FileReceiver::State::Failed) {
             last_.state = receiver_->missingOriginal() ? net::XferState::MissingOriginal : net::XferState::Failed;
             last_.error = receiver_->error();
@@ -696,11 +722,11 @@ bool NetConnect::hostLoad(const std::string& path, std::string& error) {
     net::LobbySettings& t = st.set;
     t.mode = m.campaign() ? net::LobbyMode::CoopCampaign : m.humanSideCount() < m.humanCount() ? net::LobbyMode::CoopSkirmish : net::LobbyMode::Versus;
     if (m.campaign()) {
+        if (t.missionTitle.empty() || t.mission != m.mission) t.missionTitle = m.mission;
         t.mission = m.mission;
         t.campaignId = m.campaignId;
         t.missionSide = m.missionSide;
         t.coopMode = m.coopMode;
-        if (t.missionTitle.empty() || t.mission != m.mission) t.missionTitle = m.mission;
     } else {
         if (t.map != m.map) t.mapTitle = m.map;
         t.map = m.map;
@@ -757,7 +783,20 @@ std::vector<std::string> NetConnect::statusLines() const {
         for (const auto& p : l.players) humans += p.human;
         out.push_back(host_->autoStart > 0 ? render::trf("Players: %d / %d", humans, static_cast<int>(host_->autoStart)) : render::trf("Players: %d", humans));
         const auto& log = host_->log();
-        for (std::size_t i = log.size() > 6 ? log.size() - 6 : 0; i < log.size(); ++i) out.push_back(trNet(log[i]));
+        using Kind = net::LobbyHost::LogEntry::Kind;
+        for (std::size_t i = log.size() > 6 ? log.size() - 6 : 0; i < log.size(); ++i) {
+            const auto& entry = log[i];
+            const std::string subject = uiUtf8(entry.subject);
+            switch (entry.kind) {
+            case Kind::Hosting: out.push_back(render::tr("Hosting")); break;
+            case Kind::Starting: out.push_back(render::tr("Starting")); break;
+            case Kind::Joined: out.push_back(render::trf("%s joined from %s", subject.c_str(), uiUtf8(entry.detail).c_str())); break;
+            case Kind::Left: out.push_back(render::trf("%s left", subject.c_str())); break;
+            case Kind::Disconnected: out.push_back(render::trf("%s left (connection lost)", subject.c_str())); break;
+            case Kind::Removed: out.push_back(render::trf("%s was removed", subject.c_str())); break;
+            case Kind::Refused: out.push_back(render::trf("Refused %s: %s", subject.c_str(), uiUtf8(trNet(entry.detail)).c_str())); break;
+            }
+        }
         out.push_back(render::tr("Waiting for players... (Esc cancels)"));
     } else if (join_) {
         out.push_back(render::trf("Joining %s", address_.c_str()));

@@ -48,7 +48,19 @@ struct ContentManifest {
 
 // The rules files every peer must share (data/bin: Templates.bin, VARS.BIN, SPEED, ARMOUR, TILEDATA, TECHPOS,
 // BUILEXP, CIRCLES, TILEATR1..7): FNV-1a of names + bytes; checked at HELLO.
+// With setCdRules106(true) and the 1998 CD's files (formats/rules106.hpp) it is the fingerprint of the EFFECTIVE rules
+// (the CD's Templates / TECHPOS / TILEDATA with the 1.06 table applied, hashed as files; TILEATR7, which the CD lacks,
+// as Gruntmods' - only its BLOXXMAS maps use it, which CD players do not have): equal to Gruntmods 1.6.7's exactly when
+// the result is byte for byte the same files. Other data: the files as they are.
 std::uint64_t rulesFingerprint(const std::string& dataDir);
+// The frontend's "Game rules (1998 CD data)" for multiplayer (Settings::cdRules: not "As installed"). Process-wide.
+void setCdRules106(bool on);
+bool cdRules106();
+// Is the game data in `dataDir` the 1998 CD's (1.00: its Templates.bin, formats/rules106.hpp)?
+bool dataIsCd100(const std::string& dataDir);
+// The frontend's data folder (App::loadData): remembered for installedDataIsCd() (the options row, lobby texts).
+void noteInstalledData(const std::string& dataDir);
+bool installedDataIsCd();
 
 // A multiplayer skirmish map (maps/<map> or Missions/<map>) with _SPAWN.MIS (_PRAC.MIS on the original data).
 // A map from Missions/ (a community map with start positions) also brings the .MIS / .ini it takes its

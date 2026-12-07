@@ -249,6 +249,7 @@ PreparedTexture prepareTexture(const std::vector<std::uint32_t>& rgba, int w, in
     for (float d = texelsPerPx; d > 0 && d * 0.5f >= kMaxTexelsPerWorldPx && (w >> (drop + 1)) >= 256 && (h >> (drop + 1)) >= 256;
          d *= 0.5f)
         ++drop;
+    while (caps.maxDim > 0 && std::max(w >> drop, h >> drop) > caps.maxDim && (w >> (drop + 1)) >= 4 && (h >> (drop + 1)) >= 4) ++drop;
     bool opaque = true;
     if (kind == TexKind::Color)
         for (const std::uint32_t p : rgba)

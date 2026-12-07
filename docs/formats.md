@@ -182,6 +182,7 @@ Reader: `src/formats/is3.*`; layout worked out from the archive itself, little e
   `DUNE\Data\GAMESFX` (252), `UI_DATA` (307), `maps` (27: 26 multiplayer maps + `_PRAC.MIS`), `bin` (17),
   `UI_GFX` (432), `UI_GFX\Regions` (83). 59.4 MB unpacked from 26.8 MB.
 
+(Field-level differences 1.00 vs 1.06 / Gruntmods and the plan for CD players: docs/cd-vs-106.md.)
 Compared with the Gruntmods 1.6.7 install (`game/Dune 2000`, byte for byte, 1304 files of the CD
 import): 1214 identical - all of `GAMESFX`, `maps` (26 maps, `_PRAC.MIS`), `UI_GFX`, `Music`, the 88
 `Missions` `.MAP`/`.MIS`, 272 of 307 `UI_DATA`, 14 of 17 `bin`, the R8/R16 tilesets, fonts, MSS32. The

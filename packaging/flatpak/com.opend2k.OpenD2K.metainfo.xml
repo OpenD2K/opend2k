@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata of the Linux desktop / Flatpak build (installed by cmake/Desktop.cmake with -DD2K_FLATPAK=ON;
+     docs/flathub.md). Add a <release> entry for every release (newest first). -->
+<component type="desktop-application">
+  <id>com.opend2k.OpenD2K</id>
+  <name>OpenD2K</name>
+  <summary>Native rebuild of the classic real-time strategy game Dune 2000</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later AND CC-BY-NC-SA-4.0 AND CC0-1.0 AND OFL-1.1 AND MIT AND Zlib</project_license>
+
+  <developer id="com.opend2k">
+    <name>OpenD2K contributors</name>
+  </developer>
+
+  <description>
+    <p>
+      OpenD2K is an open-source rebuild of the 1998 real-time strategy game Dune 2000. The game logic is
+      reimplemented from a study of the original program, so missions, the computer player, the economy and combat
+      behave as they did in 1998. On top of that come optional modern graphics, a 3D battlefield and
+      quality-of-life features, each behind a setting.
+    </p>
+    <p>
+      OpenD2K contains no game data. You need your own copy of Dune 2000: the original CD, an installed game or the
+      Gruntmods Edition installer. Point OpenD2K at it once from the start page; it reads the files directly.
+    </p>
+    <ul>
+      <li>The Atreides, Harkonnen and Ordos campaigns, skirmish and custom missions with the original rules</li>
+      <li>Graphics presets: Original (pixel-exact), Enhanced 2D and a 3D battlefield</li>
+      <li>Multiplayer over the internet and the local network, including a co-op campaign</li>
+      <li>Optional extras: modern controls, rally points, an extended build queue, gamepad support</li>
+    </ul>
+    <p>
+      OpenD2K is a fan project. It is not affiliated with or endorsed by Electronic Arts or Westwood Studios.
+      Dune 2000 is a trademark of its respective owners. The engine is licensed under the GPL 3.0 or later; the
+      optional redesigned art downloads have their own licence (CC BY-NC-SA 4.0).
+    </p>
+  </description>
+
+  <launchable type="desktop-id">com.opend2k.OpenD2K.desktop</launchable>
+  <provides>
+    <binary>opend2k</binary>
+  </provides>
+
+  <url type="homepage">https://opend2k.com</url>
+  <url type="bugtracker">https://github.com/OpenD2K/opend2k/issues</url>
+  <url type="vcs-browser">https://github.com/OpenD2K/opend2k</url>
+  <url type="contribute">https://github.com/OpenD2K/opend2k/blob/main/CONTRIBUTING.md</url>
+
+  <categories>
+    <category>Game</category>
+    <category>StrategyGame</category>
+  </categories>
+  <keywords>
+    <keyword>Dune 2000</keyword>
+    <keyword>RTS</keyword>
+    <keyword>real-time strategy</keyword>
+    <keyword>Atreides</keyword>
+    <keyword>Harkonnen</keyword>
+    <keyword>Ordos</keyword>
+  </keywords>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#e8a25c</color>
+    <color type="primary" scheme_preference="dark">#4e1f18</color>
+  </branding>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Enhanced 2D graphics at night</caption>
+      <image>https://raw.githubusercontent.com/OpenD2K/opend2k/v0.0.5/docs/media/enhanced-night.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>The 3D battlefield at dusk</caption>
+      <image>https://raw.githubusercontent.com/OpenD2K/opend2k/v0.0.5/docs/media/3d-dusk.jpg</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-fantasy">moderate</content_attribute>
+    <content_attribute id="violence-bloodshed">mild</content_attribute>
+    <content_attribute id="social-chat">moderate</content_attribute>
+  </content_rating>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>gamepad</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <releases>
+    <release version="0.0.5" date="2026-12-06">
+      <url type="details">https://github.com/OpenD2K/opend2k/releases/tag/v0.0.5</url>
+      <description>
+        <p>Modern AI option, new barracks in 3D and Enhanced 2D, a tilting 3D camera, options in tabs with
+          descriptions and clips, auto save, cursor size, double-click and Shift + group selection, and many fixes.</p>
+      </description>
+    </release>
+    <release version="0.0.4" date="2026-11-29">
+      <url type="details">https://github.com/OpenD2K/opend2k/releases/tag/v0.0.4</url>
+      <description>
+        <p>Multiplayer over the internet and the local network (versus, co-op skirmish and co-op campaign), the
+          Emperor campaign, the sandstorm shroud, tactical pause, safe start mode and portable mode.</p>
+      </description>
+    </release>
+    <release version="0.0.3" date="2026-11-21">
+      <url type="details">https://github.com/OpenD2K/opend2k/releases/tag/v0.0.3</url>
+      <description>
+        <p>New graphics presets (Original, Enhanced, 3D Reimagined, 3D Classic, Custom) and many fixes.</p>
+      </description>
+    </release>
+    <release version="0.0.2" date="2026-11-14">
+      <url type="details">https://github.com/OpenD2K/opend2k/releases/tag/v0.0.2</url>
+      <description>
+        <p>Order feedback as in the original game and fixes from the first week of play.</p>
+      </description>
+    </release>
+    <release version="0.0.1" date="2026-11-13">
+      <url type="details">https://github.com/OpenD2K/opend2k/releases/tag/v0.0.1</url>
+      <description>
+        <p>The first public release: the complete single-player game, optional modern graphics and a 3D mode.</p>
+      </description>
+    </release>
+  </releases>
+</component>

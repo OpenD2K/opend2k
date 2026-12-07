@@ -21,6 +21,7 @@ their own RNG (xorshift), so the game RNG, the saves and `--simtest` do not chan
 | `healthBars` | `selected`, `damaged`, `always` | `selected` | Graphics page → Custom → Interface: "Health bars"; in-game options |
 | `panelTransparency` | `off`, `light`, `medium` | `off` | Graphics page → Custom → Interface; in-game options |
 | `classicView` | `off`, `hold`, `toggle` | `hold` | Graphics page → Custom and in-game options: "Classic view key (Tab)" (touch: "Classic view (1998 button)"); see "Classic view" below |
+| `zoomLimit` | `free`, `wider`, `original` | `free` (Enhanced / 3D presets: `free`, 3D Classic: `wider`; not part of the preset match) | Graphics page → Custom → Interface: "Zoom-out limit"; in-game options (2D: next to "Storm lightning", 3D: next to "Tilt with zoom"); `--zoom-limit`. See "Zoom-out limit" below |
 | `terrain2d` | `original`, `upscaled`, `designed`, `faithful` | new players / the Enhanced preset: `faithful`; struct default (one-frame runs, a file without the key): `designed` (both silently `upscaled` without assets/terrain or the GPU renderer; Lite profile: `upscaled`) | Graphics page → Custom: "Terrain" (Original tiles / Upscaled / Designed / Faithful); in-game options (row shared with "Panel transparency"; Graphics: 3D shows its own "3D terrain" there) |
 | `timeOfDay` | `day`, `dawn`, `dusk`, `night`, `cycle` | `day` (Enhanced / 3D presets: `cycle`) | Graphics page → Custom → Lighting: "Time of day"; in-game options (row shared with "Lighting"); see "Lighting" below |
 | `lighting` | `classic`, `modern` | struct default (one-frame runs): `classic`; the Enhanced / 3D presets (and so new players): `modern`; a file without the key that names one of those presets: `modern` | Graphics page → Custom → Lighting: "Lighting"; in-game options |
@@ -2146,3 +2147,25 @@ view (`cameraRange` in session.cpp): the view may slide until only min(6 cells, 
 screen, so a small map zoomed out far can be moved anywhere (edge scroll, keys, trackpad / right-drag pan, zoom around
 the cursor, glides all go through the same clamp). Zooming out past the fit centres the map once on that axis
 (`Session::zoomAround`); it never snaps back afterwards. Black look and Graphics: Original keep the original clamp.
+
+## Zoom-out limit (`render/zoom_limit.hpp`, Settings `zoomLimit`)
+
+Not original (Nixon, Discord #suggestions 2026-12-04; Polf-h7t, YouTube; TAK02: an option, not a fixed change): how
+much of the MAP the battlefield view may show at most when zoomed out, Enhanced and 3D (Graphics: Original has no
+zoom). The cap is a ground AREA in world px, so it does not depend on the window / display size, its pixel density,
+the UI scale or the window's shape (a wide window sees wider and a little less tall, same number of cells):
+
+| value | area | e.g. 1040 x 800 px view |
+|---|---|---|
+| `free` | none (the view's own 0.25x / 3D 0.3x) | - |
+| `original` | 480 x 380 world px (178 cells): the 1998 battlefield, its 640x400 game screen minus the 160 px sidebar and the 20 px options bar (re/notes/ui.md §2) | 15.2 x 11.7 cells |
+| `wider` | 1.5 x 1.5 times that (720 x 570 px, 401 cells) | 22.8 x 17.6 cells |
+
+2D: the smallest zoom = sqrt(viewW * viewH / area) (`viewW_ x viewH_`, the visible battlefield; the phone layout: the
+whole screen). `Session::minZoom()` is the floor of the wheel / pinch / trackpad / gamepad (LT) zoom and of the Smooth
+camera's zoom target, and `Session::enforceZoomLimit()` (every frame, before the map-edge clamp) zooms a wider view in
+around its centre (a saved `lastZoom`, `--zoom`, the option changed in the pause menu, a window resize). Zooming in,
+the edge clamp and the minimap frame are unchanged (the frame is drawn from the same camera). Free = the code paths
+of before (screenshots byte-identical). The graphics previews (`presetPreview`) frame their own shots: no limit.
+For the 3D camera see docs/3d-mode.md "Zoom-out limit". Screenshot runs: `--zoom-limit free|wider|original`.
+

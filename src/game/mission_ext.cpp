@@ -1595,7 +1595,7 @@ void ExtEventRunner::addDelivery(int ex, int ey, int side, int amount, int tag, 
     d.tag = static_cast<std::uint8_t>(tag);
     d.entryEdge = -1;  // (not original field)
     amount = std::clamp(amount, 0, 39);
-    for (int n = 0; n < amount; ++n) d.units[static_cast<std::size_t>(n)] = list[n];
+    for (int n = 0; n < amount; ++n) d.units[static_cast<std::size_t>(n)] = static_cast<std::uint8_t>(w.yourHouseUnit(side, list[n]));
     d.units[static_cast<std::size_t>(amount)] = 0xff;
     if (type == 2) s.starportFrigateBusy = true;
 }
@@ -1618,8 +1618,9 @@ void ExtEventRunner::setCash(int side, int op, int value) {
 void ExtEventRunner::unitSpawn(int ex, int ey, int side, int amount, int facing, int tag, const std::uint8_t* list) {
     for (int n = 0; n < amount && n < 25; ++n) {
         int px = ex & 0xff, py = ey & 0xff;
-        if (T().units[list[n]].specialBehavior != behaviour::kSandworm) w.nearestFreeTile(px, py, 12);
-        const int idx = w.addUnit(side, list[n], px, py, px, py, 0, 0);
+        const int type = w.yourHouseUnit(side, list[n]);  // "Your house" (not original): else list[n]
+        if (T().units[type].specialBehavior != behaviour::kSandworm) w.nearestFreeTile(px, py, 12);
+        const int idx = w.addUnit(side, type, px, py, px, py, 0, 0);
         Unit* u = w.unit(side, idx);
         if (!u) continue;
         u->facing = u->facingTurret = u->facingTurretTarget = (facing << 2) & 0xff;
@@ -1644,6 +1645,7 @@ void ExtEventRunner::addUnit(int ex, int ey, int side, int props, int type, int 
         setVar(targetVar, -1);
         return;
     }
+    type = w.yourHouseUnit(side, type);  // "Your house" (not original): the same type otherwise
     Cell& c = w.cell(ex, ey);
     const auto& t = T().units[type];
     if (t.specialBehavior != behaviour::kSandworm && (c.flags & kVehicle)) {
@@ -1686,6 +1688,7 @@ void ExtEventRunner::addBuilding(int ex, int ey, int side, int props, int type, 
         setVar(targetVar, -1);
         return;
     }
+    type = w.yourHouseBuilding(side, type);  // "Your house" (not original): the same type otherwise
     bool initial = false, captured = false, concrete = false;
     switch (method) {
     case 1: concrete = true; break;
