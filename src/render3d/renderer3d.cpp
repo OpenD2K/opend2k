@@ -3698,25 +3698,28 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
     // of the scene (terrain, rocks, models through their depth-only pipelines from the camera), the puffs on a
     // half-size colour target, then blended over the resolved scene (CinematicFx::composite).
     if (pass && cine_ && cinematic && cine_->halfActiveThisFrame()) {
-        // Reuse the half-res camera depth buffer already rendered for SSAO (enable_depth_write is false
-        // for cinematic particles), avoiding a 4th full-scene geometry rasterization per frame.
-        const bool reuseSsaoDepth = ssaoDepthReady && ssao_ && ssao_->depth();
+        // Reuse the half-size camera depth this view already drew - the ambient occlusion's, else the sandstorm's
+        // (the same size, format and viewport as the pass's own; drawn per view, so a stereo eye tests its own).
+        // The particles test it but never write it (enable_depth_write false): the haze still reads it intact.
+        SDL_GPUTexture* const ssaoDepth = ssao_ ? ssao_->depth() : nullptr;
+        SDL_GPUTexture* const sharedDepth = ssaoDepthReady ? ssaoDepth : hazeDepth != ssaoDepth ? hazeDepth : nullptr;
+        const bool reuseDepth = sharedDepth != nullptr;
         SDL_GPUColorTargetInfo hc{};
         hc.texture = cine_->halfColor();
         hc.clear_color = SDL_FColor{0, 0, 0, 0};
         hc.load_op = SDL_GPU_LOADOP_CLEAR;
         hc.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPUDepthStencilTargetInfo hd{};
-        hd.texture = reuseSsaoDepth ? ssao_->depth() : cine_->halfDepth();
+        hd.texture = reuseDepth ? sharedDepth : cine_->halfDepth();
         hd.clear_depth = 1;
-        hd.load_op = reuseSsaoDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
-        hd.store_op = reuseSsaoDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+        hd.load_op = reuseDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+        hd.store_op = reuseDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
         hd.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
         hd.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
         if (SDL_GPURenderPass* hp = SDL_BeginGPURenderPass(cmd, &hc, 1, &hd)) {
             const SDL_GPUViewport hv{0, 0, float(rw) * 0.5f, float(rh) * 0.5f, 0, 1};
             SDL_SetGPUViewport(hp, &hv);
-            if (!reuseSsaoDepth) {
+            if (!reuseDepth) {
                 SDL_BindGPUGraphicsPipeline(hp, terrainViewDepthPipe_ ? terrainViewDepthPipe_ : terrainDepthPipe_);  // exact camera depth (no shadow bias)
                 TerrainVU hvu;
                 std::memcpy(hvu.viewProj, vp.m, sizeof hvu.viewProj);
