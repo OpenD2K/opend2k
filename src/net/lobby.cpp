@@ -2,6 +2,8 @@
 
 #include "net/lobby.hpp"
 
+#include "common/utf8.hpp"
+
 #include "net/protocol.hpp"
 
 #include <algorithm>
@@ -34,8 +36,7 @@ SaveReader body(std::span<const std::uint8_t> d, MsgType t) {
 }
 
 std::string clip(std::string s, std::size_t n) {
-    if (s.size() > n) s.resize(n);
-    return s;
+    return opend2k::clipUtf8(std::move(s), n);
 }
 
 void writeRow(SaveWriter& w, const LobbyPlayer& p) {
@@ -576,7 +577,7 @@ LobbyHost::LobbyHost(Transport& t, LobbySettings set, LobbyPlayer host, std::uin
     state_.players.push_back(std::move(host));
     state_.players[0].color = state_.players[0].color & 7;
     clients_.resize(1);
-    log_.push_back("Hosting");
+    log_.push_back({LogEntry::Kind::Hosting, {}, {}});
 }
 
 int LobbyHost::rowOfPeer(int peer) const {
@@ -643,7 +644,7 @@ void LobbyHost::removeRow(int row) {
         const auto r = encodeReject("the host removed you from the game");
         for (int i = 0; i < 3; ++i) t_.send(p.peer, r);
         kicked_.push_back(p.peer);
-        log_.push_back(p.name + " was removed");
+        log_.push_back({LogEntry::Kind::Removed, p.name, {}});
     }
     state_.players.erase(state_.players.begin() + row);
     clients_.erase(clients_.begin() + row);
@@ -710,7 +711,7 @@ void LobbyHost::poll(std::uint64_t now) {
                     if (!why.empty()) {
                         const auto r = encodeReject(why);
                         t_.send(peer, r);
-                        log_.push_back("Refused " + t_.peerName(peer) + ": " + why);
+                        log_.push_back({LogEntry::Kind::Refused, t_.peerName(peer), why});
                         continue;
                     }
                     LobbyPlayer p;
@@ -728,7 +729,7 @@ void LobbyHost::poll(std::uint64_t now) {
                     row = at;
                     clients_[static_cast<std::size_t>(row)].peer = peer;
                     clients_[static_cast<std::size_t>(row)].lastHeard = now;
-                    log_.push_back(p.name + " joined from " + t_.peerName(peer));
+                    log_.push_back({LogEntry::Kind::Joined, p.name, t_.peerName(peer)});
                     changed(false);
                 }
                 if (started_) {
@@ -792,7 +793,7 @@ void LobbyHost::poll(std::uint64_t now) {
                     c.lastSent = now;
                 }
             } else if (*type == MsgType::Abort && !started_) {
-                log_.push_back(state_.players[static_cast<std::size_t>(row)].name + " left");
+                log_.push_back({LogEntry::Kind::Left, state_.players[static_cast<std::size_t>(row)].name, {}});
                 state_.players.erase(state_.players.begin() + row);
                 clients_.erase(clients_.begin() + row);
                 changed(false);
@@ -807,7 +808,7 @@ void LobbyHost::poll(std::uint64_t now) {
         const LobbyPlayer& p = state_.players[static_cast<std::size_t>(i)];
         if (!p.human || p.peer < 0) continue;
         if (now - clients_[static_cast<std::size_t>(i)].lastHeard > kHostDropMs) {
-            log_.push_back(p.name + " left (connection lost)");
+            log_.push_back({LogEntry::Kind::Disconnected, p.name, {}});
             state_.players.erase(state_.players.begin() + i);
             clients_.erase(clients_.begin() + i);
             changed(false);
@@ -901,7 +902,7 @@ bool LobbyHost::start(std::uint32_t seed, std::uint64_t dataHash) {
         c.startMsg = encodeStartMsg(c.player, start_, mesh);
         t_.send(p.peer, c.startMsg);
     }
-    log_.push_back("Starting");
+    log_.push_back({LogEntry::Kind::Starting, {}, {}});
     return true;
 }
 

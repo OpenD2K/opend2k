@@ -3,6 +3,7 @@
 
 #include "net/internet_transport.hpp"
 
+#include "formats/language.hpp"
 #include "net/protocol.hpp"
 
 #include <algorithm>
@@ -29,6 +30,18 @@ std::uint64_t randomKey() {
     std::uint64_t k = (std::uint64_t(rd()) << 32) ^ rd() ^
                       static_cast<std::uint64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     return k ? k : 1;
+}
+
+std::uint64_t roomPasswordHash(const std::string& password) {
+    namespace lang = formats::lang;
+    if (password.find('\0') == std::string::npos) {
+        if (!lang::isUtf8(password)) return opend2k::passwordHash(password);
+        const std::string legacy = lang::toCodepage(password, 1252);
+        if (lang::toUtf8(legacy, 1252) == password) return opend2k::passwordHash(legacy);
+    }
+    // Keep one legacy encoding. Bytes shared by two code pages can spell different passwords.
+    // NUL separates the Unicode domain from ordinary legacy input.
+    return opend2k::passwordHash(std::string("\0UTF-8\0", 7) + password);
 }
 }  // namespace
 
@@ -109,7 +122,7 @@ void InternetTransport::sendRegistration() {
 void InternetTransport::host(const OnlineRoom& room) {
     role_ = Role::Host;
     room_ = room;
-    passwordHash_ = opend2k::passwordHash(room.password);
+    passwordHash_ = roomPasswordHash(room.password);
     status_ = Status::Connecting;
     started_ = now();
     sendRegistration();
@@ -138,7 +151,7 @@ void InternetTransport::join(const std::string& code, const std::string& passwor
     if (!opend2k::parseRoomCode(code, region, joinCode_)) joinCode_.clear();
     code_ = joinCode_;
     region_ = region;
-    passwordHash_ = opend2k::passwordHash(password);
+    passwordHash_ = roomPasswordHash(password);
     status_ = Status::Connecting;
     started_ = now();
     peers_.clear();

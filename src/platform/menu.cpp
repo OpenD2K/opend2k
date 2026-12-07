@@ -51,7 +51,7 @@ const std::vector<int> kUnits = {0, 3, 5, 10};
 using render::tr;
 using render::trf;
 
-// "<pattern with one %s>" filled with a string of any length (trf has a fixed buffer).
+// "<pattern with one %s>" filled with a display string.
 std::string trs(const char* english, const std::string& arg) {
     const std::string pat = tr(english), a = uiUtf8(arg);
     const auto at = pat.find("%s");
@@ -69,11 +69,11 @@ std::string trs2(const char* english, const std::string& a0, const std::string& 
     return at2 == std::string::npos ? pat : pat.substr(0, at2) + b + pat.substr(at2 + 2);
 }
 
-// Messages from the installer import / PS1 check (English, possibly "<fixed text>: <detail>").
+// Render the stored installer and folder messages in the current UI language.
 std::string trMessage(const std::string& msg) {
     if (const char* t = tr(msg); t != msg.c_str() && msg != t) return t;
     for (const char* prefix : {"Not a usable installer: ", "Not a usable Dune 2000 CD: ", "Cannot move the unpacked files into place: ",
-                               "Cannot unpack the CD: "}) {
+                               "Cannot unpack the CD: ", "No Dune 2000 data found in ", "No translation text, voices or movies found in "}) {
         const std::string p(prefix);
         if (msg.rfind(p, 0) == 0) return trs((p.substr(0, p.size() - 1) + " %s").c_str(), msg.substr(p.size()));
     }
@@ -89,11 +89,6 @@ std::string playAsLabel(const std::vector<PlayAsOption>& v, std::size_t i) {
     if (same > 1) l = trf("%s (side %d)", l.c_str(), o.side);
     if (o.original) l = trf("%s - mission side", l.c_str());
     return l;
-}
-
-// A campaign mission's short name ("Mission 1a", cut from the mission list) in the UI language.
-std::string missionLabel(const std::string& shortName) {
-    return shortName.rfind("Mission ", 0) == 0 ? trs("Mission %s", shortName.substr(8)) : shortName;
 }
 
 // The modern Movies page title of a gallery entry (Movies::gallery() keeps the English).
@@ -124,6 +119,9 @@ void Menu::setMovies(Movies* m) {
 void Menu::setData(const std::string& dataDir) {
     dataDir_ = dataDir;
     previewFor_ = -1;
+    mpMapsRead_ = false;
+    mpMissionsCache_.clear();
+    lobbyDownloadedOverlay_.clear();
     if (dataDir.empty()) return;
     const std::string gfx = formats::findFileNoCase(dataDir, "UI_GFX");
     const std::string d = gfx.empty() ? dataDir + "/UI_GFX" : gfx;
@@ -183,6 +181,7 @@ void Menu::open(MenuPage p) {
         ArtPackDownloader::instance().autoCheck(settings_.artPackUpdateCheck);
     if (p == MenuPage::Options || p == MenuPage::Updates) AppUpdateChecker::instance().autoCheck(settings_.artPackUpdateCheck);
     page_ = p;
+    if (p == MenuPage::Lobby) lobbyDownloadedOverlay_.clear();
     // The option hover clips stay loaded while Options / Graphics / the skirmish lobby are open.
     if (p != MenuPage::Options && p != MenuPage::Graphics && p != MenuPage::Skirmish) OptionClips::release();
     if (p != MenuPage::Missions && p != MenuPage::Briefing) emperorTab_ = false;
@@ -593,7 +592,7 @@ const MissionInfo* Menu::selectedMission() const {
 GameStart Menu::startFor(const MissionInfo& m, int house, int index) const {
     GameStart s;
     s.map = m.map;
-    s.title = house >= kCustomMissionsHouse ? m.name : std::string(tr(kHouseNames[house])) + " - " + missionLabel(m.shortName);
+    s.title = house >= kCustomMissionsHouse ? m.name : originalMissionTitle(m, tr(kHouseNames[house]));
     s.campaignHouse = house;
     s.missionIndex = index;
     s.briefing = m.briefing;
@@ -782,7 +781,7 @@ bool Menu::takeFolderResult(MenuResult& res) {
     folderPicked_ = false;
     const std::string d = normalizeDataDir(pickedFolder_);
     if (d.empty()) {
-        dataDirError = tr("No Dune 2000 data found there.");
+        dataDirError = "No Dune 2000 data found there.";
         SDL_Log("%s (%s)", dataDirError.c_str(), pickedFolder_.c_str());
         return false;
     }
@@ -886,7 +885,7 @@ MenuResult Menu::pageLoad() {
     } else if (sel && sel->used) {
         ui_.text(tr("This save cannot be loaded:"), x, y, theme::kBad, ts_);
         y += ui_.textHeight(ts_) + 6 * ts_;
-        ui_.wrapped(sel->error, SDL_FRect{x, y, info.w - 24 * st_.s, info.y + info.h - y - 10 * st_.s}, theme::kDim, ts_);
+        ui_.wrapped(slotDetail(*sel), SDL_FRect{x, y, info.w - 24 * st_.s, info.y + info.h - y - 10 * st_.s}, theme::kDim, ts_);
     } else {
         ui_.text(savesDir().empty() ? tr("No folder for save games.") : tr("Empty slot."), x, y, theme::kDim, ts_);
         y += ui_.textHeight(ts_) + 6 * ts_;
@@ -894,7 +893,7 @@ MenuResult Menu::pageLoad() {
                     theme::kDim, ts_);
     }
     if (!loadError.empty())
-        ui_.wrapped(loadError, SDL_FRect{x, info.y + info.h - 60 * st_.s, info.w - 24 * st_.s, 50 * st_.s}, theme::kBad, ts_);
+        ui_.wrapped(saveErrorText(loadError), SDL_FRect{x, info.y + info.h - 60 * st_.s, info.w - 24 * st_.s, 50 * st_.s}, theme::kBad, ts_);
     const bool canLoad = sel && sel->valid;
     if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) {
         if (loadFromGlobe_) {
@@ -1096,7 +1095,7 @@ MenuResult Menu::pageMissions(bool custom) {
     rows.reserve(list.size());
     for (const auto& m : list) {
         std::string stem = m.map.substr(0, m.map.find_last_of('.'));
-        rows.push_back({custom ? m.name : missionLabel(m.shortName), custom ? (m.author.empty() ? stem : m.author) : stem});
+        rows.push_back({custom ? m.name : originalMissionLabel(m), custom ? (m.author.empty() ? stem : m.author) : stem});
     }
     const SDL_FRect listR = st_.r(20, 60, custom ? 300 : 220, 296);
     const SDL_FRect info = st_.r(custom ? 332 : 252, 60, custom ? 288 : 368, 296);
@@ -1115,7 +1114,7 @@ MenuResult Menu::pageMissions(bool custom) {
             const float lw = 52 * st_.s, lhh = 55 * st_.s;
             ui_.image(logo_[lh].get(), {info.x + info.w - lw - 12 * st_.s, y, lw, lhh});
         }
-        ui_.text(ui_.ellipsize(custom ? m.name : missionLabel(m.shortName), info.w - 90 * st_.s, 2 * ts_), x, y, theme::kTitle, 2 * ts_);
+        ui_.text(ui_.ellipsize(custom ? m.name : originalMissionLabel(m), info.w - 90 * st_.s, 2 * ts_), x, y, theme::kTitle, 2 * ts_);
         y += ui_.textHeight(2 * ts_) + 6 * ts_;
         const std::string sub = m.author.empty() ? m.map : trs2("%s  -  by %s", m.map, m.author);
         ui_.text(ui_.ellipsize(sub, info.w - 28 * st_.s, ts_), x, y, theme::kDim, ts_);
@@ -1196,7 +1195,7 @@ MenuResult Menu::pageBriefing() {
     const float tx = box.x + pad + 64 * st_.s;
     ui_.text(tr("MISSION BRIEFING"), tx, box.y + pad, theme::kAccent, ts_);
     const float hs = ui_.textScale + 1;
-    ui_.text(ui_.ellipsize(briefingFromCustom_ ? m->name : std::string(tr(kHouseNames[house])) + " - " + uiUtf8(missionLabel(m->shortName)),
+    ui_.text(ui_.ellipsize(briefingFromCustom_ ? m->name : originalMissionTitle(*m, tr(kHouseNames[house])),
                            box.x + box.w - tx - pad, hs),
              tx, box.y + pad + ui_.textHeight(ts_) + 4 * ts_, theme::kTitle, hs);
     const std::string mapLabel = missionMapLabel(*m);  // (our own missions: the original map they run on)
@@ -1289,13 +1288,8 @@ MenuResult Menu::pageSkirmish() {
     }
     std::vector<ListRow> rows;
     for (const auto& m : catalog_.skirmish) {
-        std::string name = m.name, detail;
-        if (const auto p = name.find(" ("); p != std::string::npos) {
-            detail = name.substr(p + 2);
-            if (!detail.empty() && detail.back() == ')') detail.pop_back();
-            name = name.substr(0, p);
-        }
-        rows.push_back({name, detail});
+        auto [name, detail] = splitMapLabel(m);
+        rows.push_back({std::move(name), std::move(detail)});
     }
     ui_.list(listR, rows, mapSel_, listScroll_);
     refreshPreview();
@@ -1375,7 +1369,7 @@ MenuResult Menu::pageSkirmish() {
         GameStart& s = res.start;
         s.map = map->file;
         s.skirmish = true;
-        s.title = "Skirmish - " + rows[mapSel_].text;
+        s.title = std::string(tr("Skirmish")) + " - " + uiUtf8(rows[mapSel_].text);
         s.sk.playerHouse = settings_.skirmishHouse;
         s.sk.aiPlayers = settings_.skirmishAi;
         s.sk.techLevel = settings_.skirmishTech;
@@ -1510,7 +1504,7 @@ MenuResult Menu::pageOptions() {
         if (ui_.button(R(x + 5, y, 150, 22), tr("Change..."))) open(MenuPage::DataDir);  // folder or installer
         if (!dataDirError.empty()) {
             const SDL_FRect e = R(x + 165, y + 5, 0, 0);
-            ui_.text(ui_.ellipsize(tr(dataDirError), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
+            ui_.text(ui_.ellipsize(dataDirErrorText(), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
         }
         if constexpr (!kTouchPlatform) {  // the per-user folder (settings.ini, saves, imported data): user_data.hpp
             y += 22 + 8;
@@ -1538,7 +1532,7 @@ MenuResult Menu::pageOptions() {
     if (folderPicked_) {
         folderPicked_ = false;
         const std::string d = normalizeDataDir(pickedFolder_);
-        if (d.empty()) dataDirError = tr("No Dune 2000 data found there.");
+        if (d.empty()) dataDirError = "No Dune 2000 data found there.";
         else { dataDirError.clear(); res.kind = MenuResult::DataDirChosen; res.dataDir = d; }
     }
     return res;
@@ -1934,9 +1928,16 @@ void Menu::startPickedImport() {
     if (!installerPicked_) return;
     installerPicked_ = false;
     dataDirError.clear();
-    importInfo_.clear();
+    importInfo_ = {};
     import_ = std::make_unique<InstallerImportTask>(pickedInstaller_, dataDir_, gameDataRoot, pickedIsCd_);
     pickedIsCd_ = false;
+}
+
+std::string Menu::dataDirErrorText() const { return trMessage(dataDirError); }
+
+std::string Menu::importInfoText() const {
+    if (importInfo_.moviesDir.empty()) return tr(importInfo_.key);
+    return trs(trf("Added %d cutscene files to %%s", int(importInfo_.files)).c_str(), importInfo_.moviesDir);
 }
 
 // The import's failure on the data-folder page: damaged / incomplete / wrong file get a friendly line (+ the file size),
@@ -1956,7 +1957,7 @@ void Menu::showImportError(const ImportResult& r) {
             dataDirError = "This file is not the Dune 2000 Gruntmods Edition installer.";
             dataDirNoteBytes = r.installerBytes;
             break;
-        default: dataDirError = trMessage(r.error); break;
+        default: dataDirError = r.error; break;
     }
     dataDirNoteFor = dataDirError;
 }
@@ -1971,10 +1972,10 @@ void Menu::pollImport(MenuResult& res) {
         showImportError(r);
     } else if (r.moviesOnly) {
         dataDirError.clear();
-        importInfo_ = trs(trf("Added %d cutscene files to %%s", int(r.files)).c_str(), r.moviesDir);
+        importInfo_ = {.moviesDir = r.moviesDir, .files = r.files};
     } else {
         dataDirError.clear();
-        importInfo_.clear();
+        importInfo_ = {};
         SDL_Log("Game data %s: %s", r.reused ? "reused" : "unpacked", r.dataDir.c_str());
         res.kind = MenuResult::DataDirChosen;
         res.dataDir = r.dataDir;
@@ -2010,6 +2011,7 @@ MenuResult Menu::pageDataDir() {
     float y = h * (hasData() || phone || !kTouchPlatform ? 0.06f : 0.16f);  // desktop: room for the Downloads row
     const float titleS = phone ? 2.5f * s : 4 * s;
     ui_.text("DUNE 2000", cx, y, theme::kTitle, titleS, Align::Centre);
+    const float titleY = y;
     y += ui_.textHeight(titleS) + (phone ? 6 : 18) * s;
     float bw = 280 * s, bh = 18 * s + 8;
     if (phoneUi()) {  // >= 48 dp buttons
@@ -2048,6 +2050,19 @@ MenuResult Menu::pageDataDir() {
         return res;
     }
 
+    if (!hasData() && !languageSources().zhOwnText.empty()) {
+        namespace lang = formats::lang;
+        const bool chinese = languageSelection(settings_).text == lang::Id::ChineseSimplified;
+        const auto next = chinese ? lang::Id::English : lang::Id::ChineseSimplified;
+        const float buttonW = std::min(w * 0.4f, 104 * s);
+        const float right = w - buttonW - 8 * s;
+        const bool fitsBesideTitle = right >= cx + ui_.textWidth("DUNE 2000", titleS) / 2 + 8 * s;
+        const SDL_FRect switcher{fitsBesideTitle ? right : cx - buttonW / 2,
+                                 fitsBesideTitle ? titleY : y, buttonW, bh};
+        if (ui_.button(switcher, lang::nativeName(next))) settings_.languageText = lang::code(next);
+        if (!fitsBesideTitle) y += bh + 6 * s;
+    }
+
     if constexpr (kTouchPlatform) {
         documentsSection(y, float(cx), float(w), s, bw, bh);
     } else {
@@ -2084,7 +2099,7 @@ MenuResult Menu::pageDataDir() {
             else if (isCdSource(pickedFolder_)) {  // the original CD (mounted, or its files copied): unpack it
                 pickedInstaller_ = pickedFolder_;
                 pickedIsCd_ = installerPicked_ = true;
-            } else dataDirError = trs("No Dune 2000 data found in %s", pickedFolder_);
+            } else dataDirError = "No Dune 2000 data found in " + pickedFolder_;
         }
         startPickedImport();
         if (translationPicked_) {
@@ -2092,9 +2107,9 @@ MenuResult Menu::pageDataDir() {
             if (formats::lang::scanTranslation(pickedTranslation_).any()) {
                 settings_.translationDir = pickedTranslation_;
                 dataDirError.clear();
-                importInfo_ = tr("Translation folder set");
+                importInfo_ = {.key = "Translation folder set"};
             } else {
-                dataDirError = trs("No translation text, voices or movies found in %s", pickedTranslation_);
+                dataDirError = "No translation text, voices or movies found in " + pickedTranslation_;
             }
         }
         if (ps1Picked_) {
@@ -2103,25 +2118,26 @@ MenuResult Menu::pageDataDir() {
             if (why.empty()) {
                 settings_.ps1Image = pickedPs1_;
                 dataDirError.clear();
-                importInfo_ = ps1DiscIsRussian(pickedPs1_) ? tr("Russian PS1 disc image set: voices and cutscenes for \"Russian (PS1)\"")
-                                                           : tr("PS1 disc image set: its movies fill in for missing PC cutscenes");
+                importInfo_ = {.key = ps1DiscIsRussian(pickedPs1_)
+                                          ? "Russian PS1 disc image set: voices and cutscenes for \"Russian (PS1)\""
+                                          : "PS1 disc image set: its movies fill in for missing PC cutscenes"};
             } else {
-                dataDirError = trMessage(why);
+                dataDirError = why;
             }
         }
     }
     y += 14 * s;
     if (!dataDirError.empty()) {
         const bool note = dataDirNoteBytes && dataDirNoteFor == dataDirError;
-        ui_.text(ui_.ellipsize(tr(dataDirError), w - 80.f, s), cx, y, theme::kBad, s, Align::Centre);
+        ui_.text(ui_.ellipsize(dataDirErrorText(), w - 80.f, s), cx, y, theme::kBad, s, Align::Centre);
         y += ui_.textHeight(s) + (note ? 4 : 10) * s;
         if (note) {
             ui_.text(ui_.ellipsize(trs("File size: %s", formatBytes(dataDirNoteBytes)), w - 80.f, s), cx, y, theme::kDim, s,
                      Align::Centre);
             y += ui_.textHeight(s) + 10 * s;
         }
-    } else if (!importInfo_.empty()) {
-        ui_.text(ui_.ellipsize(importInfo_, w - 80.f, s), cx, y, theme::kAccent, s, Align::Centre);
+    } else if (const auto info = importInfoText(); !info.empty()) {
+        ui_.text(ui_.ellipsize(info, w - 80.f, s), cx, y, theme::kAccent, s, Align::Centre);
         y += ui_.textHeight(s) + 10 * s;
     }
     if constexpr (!kTouchPlatform) {  // iPad: no file dialogs (documentsSection lists the files)

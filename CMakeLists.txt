@@ -386,6 +386,14 @@ target_include_directories(d2k_frontend PRIVATE third_party/cgltf)
 include(cmake/CompileShadersDXIL.cmake)
 d2k_dxil_shaders(d2k_frontend)
 
+if(APPLE)
+    set(D2K_ZH_ASSETS
+        "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/NotoSansSC-Regular.ttf"
+        "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/OFL.txt"
+        "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/glossary.tsv"
+        "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/text_zh-CN.tsv")
+endif()
+
 if(D2K_IOS)
     include(cmake/IOSApp.cmake)
     return()  # iOS: the app target only (no command-line binary, no tests)
@@ -420,7 +428,13 @@ if(APPLE AND D2K_APP_BUNDLE)
     set(D2K_MACOS_BUNDLE_ID "com.d2kmac.dune2000" CACHE STRING "macOS bundle identifier (release builds: com.opend2k.app)")
     set(D2K_MACOS_ICON "${CMAKE_SOURCE_DIR}/cmake/macos/OpenD2K.icns")  # from assets/icon (our own art)
     set_source_files_properties(${D2K_MACOS_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    add_executable(d2k_app MACOSX_BUNDLE src/platform/main.cpp ${D2K_MACOS_ICON})
+    # Relink when translations change so POST_BUILD copies them before BundleSDL.cmake signs the app.
+    set(_d2k_locale_stamp "${CMAKE_CURRENT_BINARY_DIR}/d2k_app_locale.cpp")
+    add_custom_command(OUTPUT "${_d2k_locale_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_d2k_locale_stamp}"
+        DEPENDS ${D2K_ZH_ASSETS}
+        VERBATIM)
+    add_executable(d2k_app MACOSX_BUNDLE src/platform/main.cpp ${D2K_MACOS_ICON} "${_d2k_locale_stamp}")
     target_link_libraries(d2k_app PRIVATE d2k_frontend)
     set_target_properties(d2k_app PROPERTIES
         OUTPUT_NAME "${D2K_APP_NAME}"
@@ -433,13 +447,9 @@ if(APPLE AND D2K_APP_BUNDLE)
         BUILD_WITH_INSTALL_RPATH ON
         INSTALL_RPATH "@executable_path/../Frameworks")
     add_custom_command(TARGET d2k_app POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-            -DAPP=$<TARGET_BUNDLE_DIR:d2k_app>
-            -DEXE=$<TARGET_FILE:d2k_app>
-            -DSDL=$<TARGET_FILE:SDL3::SDL3>
-            -DSONAME=$<TARGET_SONAME_FILE_NAME:SDL3::SDL3>
-            -P ${CMAKE_SOURCE_DIR}/cmake/BundleSDL.cmake
-        COMMENT "Bundling SDL3 into ${D2K_APP_NAME}.app")
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN"
+            "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/zh-CN"
+        COMMENT "Copying the Simplified Chinese resources into ${D2K_APP_NAME}.app")
     # Built-in 3D models (our own, tools/models/): Contents/Resources/assets/models
     # (SDL_GetBasePath of a bundle = Contents/Resources; render3d/models.cpp builtInModelsDir).
     add_custom_command(TARGET d2k_app POST_BUILD
@@ -457,7 +467,13 @@ if(APPLE AND D2K_APP_BUNDLE)
         COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/option-clips"
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/option-clips"
-        COMMENT "Copying the built-in 3D models, terrain assets, previews and option clips into ${D2K_APP_NAME}.app")
+        COMMAND ${CMAKE_COMMAND}
+            -DAPP=$<TARGET_BUNDLE_DIR:d2k_app>
+            -DEXE=$<TARGET_FILE:d2k_app>
+            -DSDL=$<TARGET_FILE:SDL3::SDL3>
+            -DSONAME=$<TARGET_SONAME_FILE_NAME:SDL3::SDL3>
+            -P ${CMAKE_SOURCE_DIR}/cmake/BundleSDL.cmake
+        COMMENT "Bundling assets and SDL3 into ${D2K_APP_NAME}.app")
     # OpenD2K's own missions (campaigns/: our mission scripts and text, no maps; platform/data_dir.hpp
     # builtinCampaignsDir, docs/emperor-campaign.md): Contents/Resources/campaigns.
     # A step of its own that follows the mission files, not a POST_BUILD step of the app: a commit that
@@ -468,6 +484,7 @@ if(APPLE AND D2K_APP_BUNDLE)
             COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/campaigns"
             COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/campaigns"
                 "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/campaigns"
+            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:d2k_app>"
             COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_BINARY_DIR}/campaigns_bundled.stamp"
             DEPENDS ${D2K_CAMPAIGN_FILES} d2k_app
             COMMENT "Copying the built-in campaigns into ${D2K_APP_NAME}.app")

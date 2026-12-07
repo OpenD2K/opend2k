@@ -1,6 +1,7 @@
 // The OpenD2K rendezvous protocol codec (server/common/rendezvous.hpp).
 
 #include "rendezvous.hpp"
+#include "utf8.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -157,9 +158,9 @@ std::vector<std::uint8_t> encode(const HostRegisterMsg& m) {
     w.u8(m.mode);
     w.u8(m.players);
     w.u8(m.maxPlayers);
-    w.str(m.name.substr(0, kMaxNameLength));
-    w.str(m.map.substr(0, kMaxNameLength));
-    w.str(m.version.substr(0, kMaxNameLength));
+    w.str(clipUtf8(m.name, kMaxNameLength));
+    w.str(clipUtf8(m.map, kMaxNameLength));
+    w.str(clipUtf8(m.version, kMaxNameLength));
     w.eps(m.local);
     const std::size_t nh = std::min<std::size_t>(m.houses.size(), kMaxHouses);
     w.u8(static_cast<std::uint8_t>(nh));
@@ -305,9 +306,9 @@ std::vector<std::uint8_t> encode(const ListReplyMsg& m) {
     for (std::size_t i = 0; i < m.rooms.size() && i < 255; ++i) {
         const RoomListing& g = m.rooms[i];
         w.str(g.code);
-        w.str(g.name.substr(0, kMaxNameLength));
-        w.str(g.map.substr(0, kMaxNameLength));
-        w.str(g.version.substr(0, kMaxNameLength));
+        w.str(clipUtf8(g.name, kMaxNameLength));
+        w.str(clipUtf8(g.map, kMaxNameLength));
+        w.str(clipUtf8(g.version, kMaxNameLength));
         w.u8(g.mode);
         w.u8(g.players);
         w.u8(g.maxPlayers);

@@ -20,6 +20,19 @@ namespace d2k::platform {
 
 const char* const kHouseNames[3] = {"Atreides", "Harkonnen", "Ordos"};
 
+// Text.UIB uses '¬' (0xAC in Latin-1) as a line break; Gruntmods inline briefings use "__".
+std::string uibBriefingUtf8(const std::string& text, int codepage) {
+    const std::string s = formats::lang::expandUibBreaks(text, codepage);
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c == '_' && i + 1 < s.size() && s[i + 1] == '_') { out += "\n\n"; ++i; }
+        else out += static_cast<char>(c);
+    }
+    while (!out.empty() && (out.front() == '\n' || out.front() == ' ')) out.erase(out.begin());
+    return formats::lang::sourceToUtf8(out, codepage);
+}
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -29,23 +42,9 @@ std::string lower(std::string s) {
     return s;
 }
 
-
 using formats::IniFile;
 using formats::iniGet;
 using formats::readIni;
-
-// Text.UIB uses '¬' (0xAC in Latin-1) as a line break; Gruntmods inline briefings use "__".
-std::string cleanText(const std::string& s) {
-    std::string out;
-    for (std::size_t i = 0; i < s.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c == 0xAC) out += '\n';
-        else if (c == '_' && i + 1 < s.size() && s[i + 1] == '_') { out += "\n\n"; ++i; }
-        else out += static_cast<char>(c);
-    }
-    while (!out.empty() && (out.front() == '\n' || out.front() == ' ')) out.erase(out.begin());
-    return out;
-}
 
 // Case-insensitive compare with digit runs compared as numbers ("Mission 2" < "Mission 10").
 bool naturalLess(const std::string& a, const std::string& b) {
@@ -88,7 +87,11 @@ Catalog Catalog::load(const std::string& dataDir) {
 
     // Index the folders once (case-insensitive lookups).
     std::map<std::string, std::string> missionFiles, mapFiles;
-    std::map<std::string, formats::StringTable> uibCache;  // mission TextUib tables
+    struct MissionText {
+        formats::StringTable table;
+        bool unverified = false;
+    };
+    std::map<std::string, MissionText> uibCache;
     std::error_code ec;
     formats::forEachDirEntry(missions, [&](const fs::directory_entry& e) { missionFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
     formats::forEachDirEntry(maps, [&](const fs::directory_entry& e) { mapFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
@@ -120,29 +123,40 @@ Catalog Catalog::load(const std::string& dataDir) {
         m.intelId = mi.intelId;
         // Briefing: Briefing= wins (the launcher ignores the key then), else TextUibBriefingKey
         // in the mission's TextUib (mods folder UI_DATA first) or Text.UIB.
-        if (!mi.briefing.empty()) m.briefing = formats::lang::sourceToUtf8(cleanText(formats::missionBriefingText(mi.briefing)), iniCp);
+        if (!mi.briefing.empty()) m.briefing = formats::missionBriefingUtf8(mi);
         if (m.briefing.empty() && !mi.textUibBriefingKey.empty()) {
             const formats::StringTable* table = &c.text;
             int tableCp = gameCp;
-            if (!mi.textUib.empty()) {
+            if (!mi.textUib.empty() || !mi.modsFolder.empty()) {
                 const std::string key = lower(mi.campaignFolder + "/" + mi.modsFolder + "/" + mi.textUib);
                 auto it = uibCache.find(key);
                 if (it == uibCache.end()) {
-                    formats::StringTable t;
-                    const std::string p = formats::findOverlayFile(formats::missionModsDataDir(dataDir, mi), dataDir, "UI_DATA", mi.textUib);
-                    if (!p.empty()) {
-                        try { t = formats::loadUib(p); } catch (const std::exception& e) { SDL_Log("%s: %s", p.c_str(), e.what()); }
+                    MissionText text;
+                    const std::string mods = formats::missionModsDataDir(dataDir, mi);
+                    std::string p;
+                    if (!mi.textUib.empty()) {
+                        p = formats::findOverlayFile(mods, {}, "UI_DATA", mi.textUib);
+                        text.unverified = p.empty() && SDL_strcasecmp(mi.textUib.c_str(), "Text.UIB") != 0;
+                        if (p.empty()) p = formats::findOverlayFile({}, dataDir, "UI_DATA", mi.textUib);
                     }
-                    it = uibCache.emplace(key, std::move(t)).first;
+                    if (p.empty()) p = formats::findOverlayFile(mods, {}, "UI_DATA", "Text.UIB");
+                    if (!p.empty()) {
+                        try {
+                            text.table = loadGameText(dataDir, p, formats::lang::kUtf8);
+                        } catch (const std::exception& e) { SDL_Log("%s: %s", p.c_str(), e.what()); }
+                    }
+                    it = uibCache.emplace(key, std::move(text)).first;
                 }
-                if (!it->second.entries.empty()) {
-                    table = &it->second;
-                    tableCp = formats::lang::detectCodepage(*table);
+                m.briefingNeedsUnverifiedUib = it->second.unverified;
+                if (!it->second.table.entries.empty()) {
+                    table = &it->second.table;
+                    tableCp = formats::lang::kUtf8;
                 }
             }
-            if (const std::string* t = table->find(mi.textUibBriefingKey)) m.briefing = formats::lang::sourceToUtf8(cleanText(*t), tableCp);
+            if (const std::string* t = table->find(mi.textUibBriefingKey))
+                m.briefing = uibBriefingUtf8(*t, tableCp);
             else if (const std::string* t2 = c.text.find(mi.textUibBriefingKey))
-                m.briefing = formats::lang::sourceToUtf8(cleanText(*t2), gameCp);
+                m.briefing = uibBriefingUtf8(*t2, gameCp);
         }
         // Intel entries (MissionLauncher: CustomCampaignData/<folder>/Intel/Entries/<id>_<n>.txt).
         if (!mi.intelId.empty()) {
@@ -185,6 +199,11 @@ Catalog Catalog::load(const std::string& dataDir) {
             m.house = ustem[0] == 'A' ? 0 : ustem[0] == 'H' ? 1 : 2;
             // "Atreides Mission 1a" -> "Mission 1a"
             if (const auto at = m.shortName.find("Mission"); at != std::string::npos) m.shortName = m.shortName.substr(at);
+            const std::string base = "Mission " + std::string(1, ustem[1]);
+            const bool standardShort = m.shortName == base ||
+                ((ustem[3] == '1' || ustem[3] == '2') && m.shortName == base + char('a' + ustem[3] - '1'));
+            const std::string standardFull = std::string(kHouseNames[m.house]) + " " + m.shortName;
+            m.standardName = standardShort && (m.name == standardFull || m.name == "Original Campaign - " + standardFull);
             c.campaign[m.house].push_back(std::move(m));
         } else {
             m.house = m.side <= 2 ? m.side : -1;
@@ -214,8 +233,9 @@ Catalog Catalog::load(const std::string& dataDir) {
         const bool variants = missionFiles.count(lstem.substr(0, 3) + std::string(1, other) + ".map") > 0;
         m.shortName = "Mission " + std::string(1, ustem[1]) + (variants ? std::string(1, char('a' + (ustem[3] - '1'))) : std::string());
         m.name = std::string(kHouseNames[house]) + " " + m.shortName;
+        m.standardName = true;
         const std::string key = std::string(1, "AHO"[house]) + "M" + ustem[1] + "Text2";
-        if (const std::string* t = c.text.find(key)) m.briefing = formats::lang::sourceToUtf8(cleanText(*t), formats::lang::activeCodepage());
+        if (const std::string* t = c.text.find(key)) m.briefing = uibBriefingUtf8(*t, gameCp);
         c.campaign[house].push_back(std::move(m));
     }
     // OpenD2K's own missions (not original; formats::findBuiltinMission, docs/emperor-campaign.md):
@@ -256,8 +276,7 @@ Catalog Catalog::load(const std::string& dataDir) {
             m.side = std::max(mi.sideId, 0) & 7;
             m.number = mi.missionNumber;
             m.house = m.side <= 2 ? m.side : -1;
-            if (!mi.briefing.empty())
-                m.briefing = formats::lang::sourceToUtf8(cleanText(formats::missionBriefingText(mi.briefing)), mi.codepage);
+            if (!mi.briefing.empty()) m.briefing = formats::missionBriefingUtf8(mi);
             std::error_code fec;
             if (const auto size = fs::file_size(files.mis, fec); !fec && size >= 68066 + 4) {
                 m.extendedMis = true;
@@ -286,19 +305,24 @@ Catalog Catalog::load(const std::string& dataDir) {
 
     // Use the translated Text.UIB label for stock names. An INI can name its maps independently.
     formats::StringTable english;
-    if (!activeLanguage().ownTextTsv.empty()) {
+    {
         const std::string path = findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB");
         if (!path.empty()) {
             try { english = formats::loadUib(path); } catch (const std::exception& e) { SDL_Log("Text.UIB: %s", e.what()); }
         }
     }
-    const auto localizedMapName = [&](const std::string& stem, const std::string* name) {
-        const std::string key = "map_" + stem;
+    const auto setMapName = [&](SkirmishMap& m, const std::string* name) {
+        const std::string key = "map_" + m.stem;
         if (const auto* original = english.findNoCase(key); original && (!name || *name == *original)) {
-            if (const auto* translated = c.text.findNoCase(key); translated && !translated->empty())
-                return formats::lang::sourceToUtf8(*translated, gameCp);
+            m.stockName = formats::lang::sourceToUtf8(*original, 1252);
+            if (const auto* translated = c.text.findNoCase(key);
+                !activeLanguage().ownTextTsv.empty() && translated && !translated->empty()) {
+                m.name = formats::lang::sourceToUtf8(*translated, gameCp);
+                m.localizedName = true;
+                return;
+            }
         }
-        return name ? formats::lang::sourceToUtf8(*name, formats::lang::detectCodepage(*name)) : stem;
+        m.name = name ? formats::lang::sourceToUtf8(*name, formats::lang::detectCodepage(*name)) : m.stem;
     };
     const auto mp = readIni(findFileNoCase(maps, "MultiplayerMaps.ini"));
     if (auto it = mp.find("maps"); it != mp.end()) {
@@ -307,7 +331,7 @@ Catalog Catalog::load(const std::string& dataDir) {
             if (f == mapFiles.end()) continue;
             SkirmishMap m;
             m.stem = stem;
-            m.name = localizedMapName(stem, &name);
+            setMapName(m, &name);
             m.file = f->second;
             // "(MED 2-4 player)" -> 4; else the digit in "<n>PLAY" (0 = unknown -> 8).
             m.maxPlayers = std::isdigit((unsigned char)stem[0]) ? stem[0] - '0' : 0;
@@ -327,7 +351,7 @@ Catalog Catalog::load(const std::string& dataDir) {
             SkirmishMap m;
             m.file = file;
             m.stem = std::filesystem::path(file).stem().string();
-            m.name = localizedMapName(m.stem, nullptr);
+            setMapName(m, nullptr);
             m.maxPlayers = std::max(2, lname[0] - '0');
             c.skirmish.push_back(std::move(m));
         }

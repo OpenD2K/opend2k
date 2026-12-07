@@ -9,7 +9,9 @@ set(D2K_IOS_TEAM "" CACHE STRING "Apple development team ID for automatic signin
 
 set(D2K_IOS_ASSETS "${CMAKE_SOURCE_DIR}/cmake/ios/Assets.xcassets")  # AppIcon from assets/icon (our own art)
 set_source_files_properties(${D2K_IOS_ASSETS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-add_executable(d2k_ios MACOSX_BUNDLE src/platform/main.cpp ${D2K_IOS_ASSETS})
+set_source_files_properties(${D2K_ZH_ASSETS} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources/assets/lang/zh-CN")
+add_executable(d2k_ios MACOSX_BUNDLE src/platform/main.cpp ${D2K_IOS_ASSETS} ${D2K_ZH_ASSETS})
 target_link_libraries(d2k_ios PRIVATE d2k_frontend)
 set_target_properties(d2k_ios PROPERTIES
     OUTPUT_NAME "OpenD2K"

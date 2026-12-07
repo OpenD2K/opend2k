@@ -77,6 +77,7 @@ struct UilOverrides {
     std::map<std::string, std::string> text;  // widget name -> text (replaces the text key)
     std::set<std::string> hidden;             // widgets not drawn
     std::set<std::string> disabled;           // buttons drawn dimmed, not clickable
+    std::set<std::string> utf8Edits;           // edit fields persisted as UTF-8
     bool inert = false;                       // drawn as is, no input (a page under a dialog)
 };
 
@@ -93,10 +94,12 @@ struct UilList {
 };
 
 struct UilState {
+    void setEdit(const std::string& widget, const std::string& value);
     std::map<std::string, bool> checks;          // CHECKBOX
     std::map<std::string, int> values;           // VALUEBAR value, MULTISTATEBOX state
     std::map<std::string, UilList> lists;        // LISTBOX / LISTBOXEMPTYSLOT
     std::map<std::string, std::string> edits;    // EDITBOX text
+    std::set<std::string> legacyEdits;          // original encoding, retained through deletions
     std::string focus;                           // edit box receiving the keyboard ("" = none)
 };
 

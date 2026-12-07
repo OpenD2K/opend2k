@@ -107,7 +107,7 @@ public:
     void addClickSound() { ++clicks_; }
     // Typed text since the last call (SDL text input events) and Backspace presses; only
     // delivered while SDL text input is started (SDL_StartTextInput) by the page.
-    std::string takeTextInput() { std::string t; t.swap(typed_); return t; }
+    std::string takeTextInput(bool utf8 = false);
     int takeBackspaces() { int n = backspaces_; backspaces_ = 0; return n; }
     // Mouse wheel steps this frame (consumed) and Up/Down presses (not consumed), for the
     // original pages' list boxes.
@@ -141,6 +141,7 @@ public:
     // Text (scale multiplies the font's native size).
     float textWidth(const std::string& s, float scale = 1) const;
     float textHeight(float scale = 1) const;
+    std::vector<std::string> textLines(const std::string& s, float width, float scale = 1) const;
     float text(const std::string& s, float x, float y, Colour c = theme::kText, float scale = 1, Align a = Align::Left,
                bool shadow = true);
     // Word-wrapped text inside r (clipped); returns the total text height (for scrolling).

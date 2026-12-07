@@ -107,7 +107,7 @@ MenuResult Menu::pageMultiplayerInternet() {
         std::string detail = (r.region.id.empty() ? trRegion(r.region) : r.region.id) + " " + (r.pingMs >= 0 ? std::to_string(r.pingMs) + " ms" : "?") +
                              "   " + tr(onlineModeName(g.room.mode)) + "  " + std::to_string(g.room.players) + "/" + std::to_string(g.room.maxPlayers);
         if (g.room.flags & opend2k::kRoomPassword) detail += "  " + std::string(tr("(password)"));
-        rows.push_back({g.room.name + "  -  " + g.room.map, detail, g.room.gameProtocol == net::kNetProtocol});
+        rows.push_back({uiUtf8(g.room.name) + "  -  " + uiUtf8(g.room.map), detail, g.room.gameProtocol == net::kNetProtocol});
     }
     const SDL_FRect listR = st_.r(28, 114, 400, 184);
     int activated = -1;
@@ -135,7 +135,7 @@ MenuResult Menu::pageMultiplayerInternet() {
     if (ui_.button(st_.r(28, 303, 90, 20), tr("Refresh"), ButtonStyle::Normal, regions_->settled())) regions_->refresh(now);
 
     // Right column: name, join by code, host.
-    textField(st_.r(440, 76, 172, 20), tr("Name"), settings_.playerName, 1, 24);
+    textField(st_.r(440, 76, 172, 20), tr("Name"), settings_.playerName, 1, 24, false, TextFieldLimit::LocalizedBytes, 32);
     ui_.text(tr("Join with a room code"), st_.r(440, 100, 0, 0).x, st_.r(0, 100, 0, 0).y, theme::kAccent, ts_);
     bool doJoin = textField(st_.r(440, 112, 122, 20), tr("Code"), settings_.mpRoomCode, 4, 120);
     if (ui_.button(st_.r(566, 112, 46, 20), tr("Paste"), ButtonStyle::Normal, !connecting)) {
@@ -147,7 +147,8 @@ MenuResult Menu::pageMultiplayerInternet() {
             else showNotice(tr("The clipboard holds no room code or invite link"));
         }
     }
-    doJoin = textField(st_.r(440, 136, 172, 20), tr("Password"), onlineJoinPassword_, 5, 40) || doJoin;
+    doJoin = textField(st_.r(440, 136, 172, 20), tr("Password"), onlineJoinPassword_, 5, 40, false,
+                       TextFieldLimit::Characters) || doJoin;
     if (activated >= 0 && activated < static_cast<int>(games.size())) {
         const RD::Game& g = games[static_cast<std::size_t>(activated)];
         settings_.mpRoomCode = opend2k::displayRoomCode(regs[static_cast<std::size_t>(g.region)].region.id, g.room.code);
@@ -190,7 +191,7 @@ MenuResult Menu::pageMultiplayerInternet() {
             if (!net::resolveRoom(settings_.mpRoomCode, regionList, fallback, server, code, regionId, err)) {
                 showNotice(trNet(err));
             } else {
-                net_ = NetConnect::joinOnline(server, opend2k::displayRoomCode(regionId, code), onlineJoinPassword_, settings_.playerName,
+                net_ = NetConnect::joinOnline(server, opend2k::displayRoomCode(regionId, code), onlineJoinPassword_, localFieldText(1, settings_.playerName),
                                               mpRulesHash(dataDir_), now, err, settings_.mpRelayOnly);
                 if (!net_) showNotice(trNet(err));
                 else net_->attachContent(dataDir_);
@@ -215,7 +216,7 @@ MenuResult Menu::pageMultiplayerInternet() {
         settings_.mpOnlinePublic = vis == 0;
         wantSave = true;
     }
-    textField(st_.r(440, 243, 172, 20), tr("Password"), onlineHostPassword_, 6, 40);
+    textField(st_.r(440, 243, 172, 20), tr("Password"), onlineHostPassword_, 6, 40, false, TextFieldLimit::Characters);
     // The mode (Versus / Co-op skirmish / Co-op mission) and the map or mission: the same chooser as the LAN
     // "Host on LAN" tab (it keeps the choice; "Choose map..." opens it).
     int mode = std::clamp(settings_.mpMode, 0, 2);
@@ -317,7 +318,7 @@ std::string Menu::lobbyOnlineLine() const {
     bool slowRelay = false;
     const net::LobbyState& L = net_->lobby();
     auto add = [&](const std::string& who, int peer) {
-        links += (links.empty() ? "" : ",  ") + who + ": " + onlinePeerLink(*t, peer);
+        links += (links.empty() ? "" : ",  ") + uiUtf8(who) + ": " + onlinePeerLink(*t, peer);
         slowRelay = slowRelay || (t->path(peer) == net::InternetTransport::Path::Relay && t->rttMs(peer) >= kHighPingMs);
     };
     if (t->isHost()) {

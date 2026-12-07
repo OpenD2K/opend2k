@@ -16,6 +16,7 @@
 #include <cctype>
 #include <filesystem>
 #include <stdexcept>
+#include <string_view>
 
 namespace d2k::platform {
 
@@ -180,6 +181,35 @@ game::SkirmishSetup skirmishSetupOf(const GameData& g) {
     return s;
 }
 
+namespace {
+
+formats::MissionIni loadBuiltinMissionIni(const std::string& ini, const std::string& dataDir, const std::string& stem,
+                                          bool downloaded) {
+    const auto suffix = campaignTextSuffix();
+    if (downloaded && !suffix.empty() && formats::localizedIniPath(ini, suffix).empty()) {
+        // Transfers carry the base mission. Use the local translation only when its base INI matches.
+        const auto local = formats::findBuiltinMission(dataDir, builtinMissionDirs(), stem);
+        const auto translation = formats::localizedIniPath(local.ini, suffix);
+        if (!translation.empty()) {
+            const auto base = formats::readIni(ini);
+            if (!base.empty() && base == formats::readIni(local.ini))
+                return formats::parseMissionIni(formats::mergeLocalizedIni(base, formats::readIni(translation)));
+        }
+    }
+    return formats::loadMissionIni(ini, suffix);
+}
+
+}  // namespace
+
+formats::MissionIni loadDownloadedMissionIni(const std::string& dataDir, const std::string& overlay, const std::string& map) {
+    if (overlay.empty()) return {};
+    const auto stem = std::filesystem::path(map).stem().string();
+    const auto builtin = formats::findBuiltinMission(dataDir, {formats::overlayCampaignsDir(overlay)}, stem);
+    if (builtin.builtin()) return loadBuiltinMissionIni(builtin.ini, dataDir, stem, true);
+    const auto missions = formats::missionsDir(formats::overlayDataDir(overlay));
+    return formats::loadMissionIni(formats::findFileNoCase(missions, stem + ".ini"));
+}
+
 GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     using formats::findFileNoCase;
     GameData g;
@@ -213,15 +243,15 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     if (builtin.builtin()) {
         if (builtin.mis.empty()) throw std::runtime_error("built-in mission " + stem + ": " + stem + ".MIS is missing in " + builtin.dir);
         if (builtin.map.empty())
-            throw std::runtime_error("mission " + stem + " runs on the original map " +
-                                     (builtin.baseMap.empty() ? std::string("(no BaseMap= in its .ini)") : builtin.baseMap + ".MAP") +
-                                     ", which is not in this game data");
+            throw std::runtime_error("map " + (builtin.baseMap.empty() ? stem : builtin.baseMap) + ".MAP not found");
         SDL_Log("Built-in mission %s on %s", builtin.ini.c_str(), builtin.map.c_str());
     }
     formats::MissionIni mi;
-    if (!start.skirmish)
-        mi = builtin.builtin() ? formats::loadMissionIni(builtin.ini, campaignTextSuffix())
-                               : formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+    if (builtin.builtin()) {
+        mi = loadBuiltinMissionIni(builtin.ini, dataDir, stem, useOverlay);
+    } else if (!start.skirmish) {
+        mi = formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+    }
     const std::string modsData = formats::missionModsDataDir(root, mi);
     if (!modsData.empty()) SDL_Log("Mission data overrides: %s", modsData.c_str());
     g.modsDataDir = modsData;

@@ -75,12 +75,13 @@ android {
 def copyD2kAssets = tasks.register('copyD2kAssets', Sync) {
     from(rootProject.file('../assets/previews')) { into 'previews' }
     from(rootProject.file('../assets/option-clips')) { into 'option-clips' }
+    from(rootProject.file('../assets/lang/zh-CN')) { into 'assets/lang/zh-CN' }
     from(rootProject.file('../assets/terrain')) {
         into 'terrain'
         exclude '.gitignore'
     }
     // campaigns/ = OpenD2K's own missions (the Emperor campaign: .ini / .MIS / .MAP / .AUD, as cmake/Desktop.cmake
-    // installs them) + campaigns/index.txt (path TAB size per file): APK assets cannot be listed or opened as a
+    // installs them) + campaigns/index.txt (path TAB SHA-256 per file): APK assets cannot be listed or opened as a
     // folder, so platform/data_dir.cpp unpacks them into the app's files folder on the first start of a build.
     from(rootProject.file('../campaigns')) {
         into 'campaigns'
@@ -90,9 +91,18 @@ def copyD2kAssets = tasks.register('copyD2kAssets', Sync) {
     doLast {
         def root = new File(buildDir, 'd2k-assets/campaigns')
         def lines = []
+        def buffer = new byte[65536]
         root.eachFileRecurse(groovy.io.FileType.FILES) { f ->
             def rel = root.toPath().relativize(f.toPath()).toString().replace('\\', '/')
-            if (rel != 'index.txt') lines << rel + '\t' + f.length()
+            if (rel != 'index.txt') {
+                def digest = java.security.MessageDigest.getInstance('SHA-256')
+                f.withInputStream { input ->
+                    for (int count = input.read(buffer); count != -1; count = input.read(buffer)) {
+                        digest.update(buffer, 0, count)
+                    }
+                }
+                lines << rel + '\t' + digest.digest().encodeHex().toString()
+            }
         }
         lines.sort()
         if (!lines.any { it.contains('.MAP\t') })

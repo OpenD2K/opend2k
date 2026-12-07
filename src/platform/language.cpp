@@ -2,17 +2,22 @@
 
 #include "formats/io.hpp"
 #include "formats/ps1_disc.hpp"
+#include "platform/bundled_asset.hpp"
 #include "platform/data_dir.hpp"
+#include "platform/safe_fs.hpp"
 #include "platform/settings.hpp"
 #include "platform/user_data.hpp"
 #include "render/art_pack.hpp"
+#include "render/ttf_font.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <atomic>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <stdexcept>
 
 namespace d2k::platform {
 
@@ -28,6 +33,26 @@ lang::Id idOr(const std::string& code, lang::Id def) {
     if (code.empty()) return def;
     const auto id = lang::fromCode(code);
     return id ? *id : def;
+}
+
+lang::OwnText readOwnText(const std::string& path, bool requireUtf8) {
+    std::size_t size = 0;
+    const std::unique_ptr<char, decltype(&SDL_free)> bytes(
+        static_cast<char*>(SDL_LoadFile(path.c_str(), &size)), SDL_free);
+    if (!bytes) throw std::runtime_error(SDL_GetError());
+    const std::string text(bytes.get(), size);
+    if (requireUtf8) {
+        const char* next = text.data();
+        std::size_t remaining = text.size();
+        while (remaining > 0) {
+            const char* start = next;
+            const auto codepoint = SDL_StepUTF8(&next, &remaining);
+            // SDL consumes a single byte for invalid input, and three bytes for an actual U+FFFD.
+            if (codepoint == 0 || (codepoint == SDL_INVALID_UNICODE_CODEPOINT && next - start == 1))
+                throw std::runtime_error("invalid UTF-8");
+        }
+    }
+    return lang::parseOwnText(text);
 }
 
 }  // namespace
@@ -88,20 +113,23 @@ std::string findOwnRuText(const std::string& aiVoicesRoot) {
     std::error_code ec;
     auto file = [&](const fs::path& p) { return fs::is_regular_file(p, ec) && fs::file_size(p, ec) > 0; };
     // 1. The ru-ai download (voices + text): <ru-ai>/text_ru.tsv.
-    if (!aiVoicesRoot.empty() && file(fs::path(aiVoicesRoot) / "text_ru.tsv")) return (fs::path(aiVoicesRoot) / "text_ru.tsv").string();
+    if (!aiVoicesRoot.empty()) {
+        const auto text = fs::path(aiVoicesRoot) / "text_ru.tsv";
+        if (file(text)) return safefs::toUtf8(text);
+    }
     // 2. The repository's assets/lang/ru (development builds, the app's Resources/assets when bundled):
     //    next to the executable / up to 5 parents, then the working directory.
     const fs::path rel = fs::path("assets") / "lang" / "ru" / "text_ru.tsv";
     if (const char* base = SDL_GetBasePath()) {
-        fs::path p = fs::path(base).lexically_normal();
+        fs::path p = safefs::u8(base).lexically_normal();
         if (p.filename().empty()) p = p.parent_path();
         for (int up = 0; up < 6 && !p.empty(); ++up) {
-            if (file(p / rel)) return (p / rel).string();
+            if (file(p / rel)) return safefs::toUtf8(p / rel);
             if (p == p.parent_path()) break;
             p = p.parent_path();
         }
     }
-    if (const fs::path c = fs::current_path(ec) / rel; file(c)) return c.string();
+    if (const fs::path c = fs::current_path(ec) / rel; file(c)) return safefs::toUtf8(c);
     return {};
 }
 
@@ -152,6 +180,17 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     src.aiVoicesRoot = aiVoicesDir(s);
     src.aiVoicesDir = lang::findAiVoices(src.aiVoicesRoot);
     src.ruOwnText = findOwnRuText(src.aiVoicesRoot);
+    if (render::TtfFont::hasChineseFont()) {
+        const auto text = findBundledAsset("assets/lang/zh-CN/text_zh-CN.tsv");
+        if (!text.empty()) {
+            try {
+                if (!readOwnText(text, true).entries.empty()) src.zhOwnText = text;
+                else SDL_Log("Chinese language text %s: no entries", text.c_str());
+            } catch (const std::exception& e) {
+                SDL_Log("Chinese language text %s: %s", text.c_str(), e.what());
+            }
+        }
+    }
     src.ps1Russian = ps1DiscIsRussian(src.ps1Image);
     if (!dataDir.empty()) src.movieDirs.push_back((fs::path(dataDir).parent_path() / "movies").string());
     if (!appMoviesDir.empty()) src.movieDirs.push_back(appMoviesDir);
@@ -171,7 +210,12 @@ const lang::Resolved& activeLanguage() { return gResolved; }
 const lang::Sources& languageSources() { return gSources; }
 std::string campaignTextSuffix() { return lang::campaignSuffix(gResolved.sel.text); }
 
-formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath) {
+std::string uiTextLanguage(const Settings& settings) {
+    const auto text = languageSelection(settings).text;
+    return lang::code(text == lang::Id::ChineseSimplified && gSources.zhOwnText.empty() ? lang::Id::English : text);
+}
+
+formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath, int outputCodepage) {
     using formats::findFileNoCase;
     const std::string ui = findFileNoCase(dataDir, "UI_DATA");
     const std::string textPath = ui.empty() ? std::string() : findFileNoCase(ui, "Text.UIB");
@@ -179,11 +223,12 @@ formats::StringTable loadGameText(const std::string& dataDir, const std::string&
     const std::string bp = basePath.empty() ? textPath : basePath;
     if (!bp.empty()) base = formats::loadUib(bp);
     const lang::Resolved& r = gResolved;
+    const int cp = outputCodepage == 0 ? r.codepage : outputCodepage;
     // Text.UIB is Latin (CP1252); a mission's own table may be anything (formats/language.hpp
     // detectCodepage). Its values are kept in the language's code page, so the untranslated
     // ones draw right with the language's font ("Grâce" not "Grвce" with the Cyrillic one).
     const int baseCp = basePath.empty() || basePath == textPath ? 1252 : lang::detectCodepage(base);
-    lang::recodeValues(base, baseCp, r.codepage);
+    lang::recodeValues(base, baseCp, cp);
     if (r.textUib.empty() && r.ownTextTsv.empty()) return base;
     try {
         formats::StringTable translated;
@@ -191,9 +236,8 @@ formats::StringTable loadGameText(const std::string& dataDir, const std::string&
             // OpenD2K's own text: our values over the English Text.UIB (same keys, order and repeats), then merged
             // like a translation (a mission's own table gets only the keys equal to the English text).
             formats::StringTable english = textPath.empty() ? formats::StringTable{} : formats::loadUib(textPath);
-            lang::recodeValues(english, 1252, r.codepage);
-            const auto bytes = formats::readFile(r.ownTextTsv);
-            translated = lang::applyOwnText(english, lang::parseOwnText(std::string(bytes.begin(), bytes.end())), r.codepage);
+            lang::recodeValues(english, 1252, cp);
+            translated = lang::applyOwnText(english, readOwnText(r.ownTextTsv, r.codepage == lang::kUtf8), cp);
             if (basePath.empty() || basePath == textPath) return lang::mergeTranslation(base, base, translated);
             return lang::mergeTranslation(base, english, translated);
         }
@@ -205,10 +249,11 @@ formats::StringTable loadGameText(const std::string& dataDir, const std::string&
                 SDL_Log("Language text fixes %s: %s", r.textOverlayUib.c_str(), e.what());
             }
         }
+        lang::recodeValues(translated, r.codepage, cp);
         // The base table's English: Text.UIB itself, or (for a mission's own table) Text.UIB.
         if (basePath.empty() || basePath == textPath) return lang::mergeTranslation(base, base, translated);
         formats::StringTable english = textPath.empty() ? formats::StringTable{} : formats::loadUib(textPath);
-        lang::recodeValues(english, 1252, r.codepage);  // compared with the recoded base values
+        lang::recodeValues(english, 1252, cp);  // compared with the recoded base values
         return lang::mergeTranslation(base, english, translated);
     } catch (const std::exception& e) {
         SDL_Log("Language text %s: %s", r.ownTextTsv.empty() ? r.textUib.c_str() : r.ownTextTsv.c_str(), e.what());

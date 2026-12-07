@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -169,6 +170,11 @@ private:
     MenuResult pageMpResult();  // after a network game: the outcome, the numbers, the lobby rules it was played with
     void pollNet(MenuResult& res);
     MenuResult lobbyBriefingPage(const std::string& map, const net::LobbyState* phase);
+    bool lobbyHasMatchingContent();
+    const MissionInfo* lobbyDownloadedMission(const std::string& map);
+    std::string lobbyDownloadedOverlay_, lobbyDownloadedMap_, lobbyDownloadedLanguage_;
+    std::uint64_t lobbyDownloadedRevision_ = 0;
+    MissionInfo lobbyDownloadedMission_;
     MenuResult lobbyMoviePage(const std::string& map, const net::LobbyState& phase);
     std::string missionMovie(const std::string& map, int& house) const;
 
@@ -177,8 +183,10 @@ public:
     void pollNetDuringMovie();  // (a cutscene watched from the lobby: stay connected; a cancelled or started phase stops it)
 
 private:
+    enum class TextFieldLimit { Bytes, Characters, LocalizedBytes };
     bool textField(const SDL_FRect& r, const std::string& label, std::string& value, int id, std::size_t maxLen,
-                   bool placeholder = false);
+                   bool placeholder = false, TextFieldLimit limit = TextFieldLimit::Bytes, std::size_t utf8MaxLen = 0);
+    std::string localFieldText(int id, const std::string& value) const;
     void stopTextInput();
     struct MpMission {
         std::string map, title, campaignId, group;  // group: the list heading ("Original", "Community - <campaign>", ...)
@@ -186,11 +194,12 @@ private:
     const std::vector<MpMission>& mpMissions() const;
     // The multiplayer maps: the original ones, then the community's (docs/multiplayer.md "Community content").
     struct MpMap {
-        std::string file, stem, name, detail, group;
+        std::string file, stem, name, detail, group, stockName;
         int maxPlayers = 8;
         bool community = false;
     };
     const std::vector<MpMap>& mpMaps();
+    std::string mpMapTitle(const std::string& title, const std::string& file, bool host);
     // A list with group headings (rows of a disabled kind); `sel` indexes the entries, not the rows.
     struct MpEntry {
         std::string text, detail, group;
@@ -239,6 +248,11 @@ private:
     float lobbyRulesH_ = 0;  // the rules panel's content height last frame (the co-op reasons wrap)
     std::string mpPortText_, mpChat_;
     int editField_ = -1;     // the text field typed into (-1 none)
+    struct LegacyFieldValue {
+        std::string value;
+        int codepage;
+    };
+    std::map<int, LegacyFieldValue> legacyFieldValues_;  // keep input encoding across focus changes
     std::string mpPreviewFile_;
     bool mpPreviewOnly_ = false;  // --menu-page lobby-*: a drawn lobby without a network
     std::unique_ptr<NetConnect> previewNet_[2];  // screenshot lobbies (host + client over 127.0.0.1)
@@ -421,7 +435,13 @@ private:
     std::unique_ptr<InstallerImportTask> import_;
     bool importCancelled_ = false;
     bool previewImport_ = false;  // --menu-page datadir-progress (screenshot of the progress view)
-    std::string importInfo_;      // e.g. "Added 43 cutscene files"
+    struct {
+        const char* key = "";
+        std::string moviesDir;
+        std::size_t files = 0;
+    } importInfo_;
+    std::string importInfoText() const;
+    std::string dataDirErrorText() const;
     // "Get the free Gruntmods Edition" (desktop data-folder page): the Downloads folder is checked every 2 s while
     // the page is open (without game data, or once that button was pressed this run) for the installer the player
     // downloaded himself; "Found: <name> - Unpack" imports it (platform/downloads_watch.hpp).

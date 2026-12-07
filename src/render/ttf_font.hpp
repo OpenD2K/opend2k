@@ -39,21 +39,30 @@ public:
 
     // UTF-8 (or, when not valid UTF-8, the active code page) to code points.
     static std::vector<std::uint32_t> decode(std::string_view s);
+    static bool hasCjk(std::string_view s);
+    static bool hasChineseFont();
+    static bool needsBitmapFallback(const std::string& text);
+    static std::unique_ptr<TtfFont> makeRegular(SDL_Renderer* r);
 
 private:
     struct Glyph {
         int x = 0, y = 0, w = 0, h = 0;  // atlas rectangle
         float xoff = 0, yoff = 0;        // offset from the pen on the baseline
         float adv = 0;
+        SDL_Texture* texture = nullptr;
     };
-    struct Atlas {
+    struct AtlasPage {
         SDL_Texture* tex = nullptr;
         int penX = 1, penY = 1, rowH = 0;
+    };
+    struct Atlas {
+        std::vector<AtlasPage> pages;
         float scale = 0, ascent = 0;
         std::unordered_map<std::uint32_t, Glyph> glyphs;
     };
     Atlas& atlas(int px);
     const Glyph* glyph(Atlas& a, int px, std::uint32_t cp);
+    AtlasPage& addPage(Atlas& a);
 
     SDL_Renderer* r_;
     struct Info;

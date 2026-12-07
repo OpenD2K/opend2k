@@ -1,0 +1,917 @@
+# OpenD2K's own Simplified Chinese overlay for Text.UIB.
+# UTF-8: key<TAB>value. Use key#n for a single occurrence of a repeated key.
+# Missing values fall back to the installed English table. ¬ marks a line break.
+# Long briefings and descriptions are original Chinese summaries of mission goals and unit roles.
+H6V1IxianWeapons	警告：侦测到伊克斯运输机。
+PlayerRetired	 已退出本局。
+SecondsRemaining	秒后结束
+AirStrikeReady	空袭已就绪。
+UnableToAlly	无法结盟。
+DownloadingGameResults	正在向服务器发送对局结果
+NeutralBecomeHostile0	厄崔迪已转为敌对！
+NeutralBecomeHostile1	哈克南已转为敌对！
+NeutralBecomeHostile2	奥多斯已转为敌对！
+NeutralBecomeHostile3	皇帝已转为敌对！
+NeutralBecomeHostile4	弗雷曼人已转为敌对！
+NeutralBecomeHostile5	走私者已转为敌对！
+NeutralBecomeHostile6	雇佣兵已转为敌对！
+LostServerConnection	与 Westwood Online 服务器的连接已中断
+B_Saboteur	 奥多斯宫殿特种兵。潜入敌方建筑即可将其炸毁，爆破时自身也会损失。可原地进入潜行状态。
+PasswordInUse	连接失败：该昵称已被使用。
+AttemptingFirewallConnect	正在连接各位玩家……
+B_RepairPad	 重型工厂升级后可建造。为车辆提供收费维修，维修费用取决于损伤。
+B_Deviator	 由重型工厂生产，需伊克斯研究中心。可发射使敌方车辆短暂倒戈的导弹，对步兵基本无效。
+ConnectingToWWChat	正在连接 Westwood Online
+CantBanYourself	无法在频道中封禁自己
+CantKickYourself	无法把自己踢出频道
+TitlePracticeScore	练习赛结算
+NSFremen	弗雷曼人
+OverwritePhone	要覆盖这个电话号码吗？
+CantSquelchBots	无法屏蔽频道机器人
+CantSquelchYourself	无法屏蔽自己
+CallerID	调制解调器来电显示
+ConnectingPlayers	正在连接 %d 位玩家
+FoundPlayers	找到 %d 位玩家
+ConnectError	网络故障
+FailedToConnect	玩家之间未能建立连接，本局将退出。
+InChannel	你已进入频道……
+map_2PLAY1	哈班亚山脊（小型，2 人）
+map_2PLAY2	图奥诺盆地（小型，2 人）
+map_2PLAY3	钦岩（小型，2 人）
+map_2PLAY4	加拉库隆（小型，2 人）
+map_2PLAY5	藏宝洞（小型，2 人）
+map_2PLAY6	艾达荷山（小型，2 人）
+map_2PLAY7	帕斯蒂台地（小型，2 人）
+map_2PLAY8	破碎之地（小型，2 人）
+map_2PLAY9	OH 峡口（小型，2 人）
+map_2PLAY10	天文台山（小型，2 人）
+map_3PLAY1	西哈亚山脊（小型，2–3 人）
+map_4PLAY1	小沙海（中型，2–4 人）
+map_4PLAY2	钦波（中型，2–4 人）
+map_4PLAY3	塔布尔穴地（中型，2–4 人）
+map_4PLAY4	塔克穴地（中型，2–4 人）
+map_4PLAY5	赤色裂谷（中型，2–4 人）
+map_4PLAY6	哈加盆地（中型，2–4 人）
+map_4PLAY7	哈尔格山口（中型，2–4 人）
+map_6PLAY1	厄拉肯（大型，4–6 人）
+map_6PLAY2	卡萨格（大型，4–5 人）
+map_8PLAY1	葬仪平原（特大，6 人）
+map_8PLAY6	飞鸟洞（特大，6 人）
+map_8PLAY2	大平地（特大，6 人）
+map_8PLAY3	哈班亚沙海（特大，6 人）
+map_8PLAY4	屏障山脉（特大，6 人）
+map_8PLAY5	帝国盆地（特大，6 人）
+MPCountdown	还有 %d 秒开始
+HaveToEnterNumber	请先输入电话号码。
+HM8Text2	集中打击奥多斯，可通过夺取或摧毁其宫殿动摇厄崔迪盟军。夺取附近的雇佣兵重型工厂可争取他们倒戈，届时应让雇佣兵保有其星际港。¬¬目标：消灭奥多斯势力。
+ReachedUnitLimit	单位或建筑已达上限，暂时无法继续生产或建造。
+ConfirmAbort	要中止本次任务吗？
+ConfirmRestart	要重新开始本次任务吗？
+AM1Text2	在帝国盆地部署精炼厂，用采集车采集香料并留兵防守。储量不足时增建香料仓，重要建筑尽量铺设地基。¬¬目标：采集价值 2500 索拉里的香料。
+SelectNextTerritory	请选择进攻区域。
+CDRequired	此安装仅支持局域网联机。要使用此功能，请插入光盘并重新启动游戏。
+B_Carryall	 高科技工厂生产的无武装运输机。可接送采集车往返香料采区和精炼厂，也能空运部分地面部队。
+H9V2SmugglersFound	附近发现走私者的香料精炼厂。
+FremenReady	弗雷曼战士已就绪
+SaboteurReady	破坏者已就绪
+TitleWWChatLobby	WESTWOOD ONLINE 大厅
+TitleWWChatSession	WESTWOOD ONLINE 对局
+NoISPFound	无法连接 Westwood Online，请检查网络。
+ServerConnectionLost	与 Westwood Online 的连接中断，请检查网络。
+ServerConnectionFailed	连接 Westwood Online 失败，请检查网络。
+B_Trike	轻型工厂生产的高速侦察车，机枪擅长压制步兵。装甲薄，遭遇重型武器时应保持机动。
+OutOfSync	连接失败：对局已不同步
+DirectPlayError	网络发生故障，请重试。
+HM5Text2	尽快越过山口，守住可监测帝国舰船的哈班亚前哨站。稳固防御后转攻奥多斯阵地。¬¬目标：保住前哨站并消灭奥多斯部队。
+IG_HM8Text2	¬集中打击奥多斯，可通过夺取或摧毁其宫殿动摇厄崔迪盟军。夺取附近的雇佣兵重型工厂可争取他们倒戈，届时应让雇佣兵保有其星际港。¬¬目标：消灭奥多斯势力。
+NotRanked	无排名
+Ranked	有排名
+GamesWon	胜场
+GamesLost	负场
+Points	积分
+CannotSquelch	进入频道后才能屏蔽玩家。
+CannotReAccept	暂时无法确认
+CannotKickUser	只能从自己创建的频道中踢出玩家。
+CannotBanUser	只能在自己创建的频道中封禁玩家。
+CannotLeaveChannel	你当前不在任何频道中。
+CannotCreateChannel	请在用户频道中创建聊天频道。
+Dune2000Lobbies	《沙丘 2000》大厅
+WantToLeaveOnline	要退出 Westwood Online 吗？
+ConfirmBrowseHelp	要在浏览器中打开 Westwood Online 帮助吗？
+ConfirmBrowseGame	要在浏览器中打开 Westwood Game Universe 吗？
+ConfirmBrowseLadd	要在浏览器中打开《沙丘 2000》排行榜吗？
+MicOffState	麦克风已关闭
+MicOnState	麦克风已开启
+LangOffState	用语过滤已关闭
+LangOnState	用语过滤已开启
+ShowOnState	显示所有对局
+ShowOffState	仅显示大厅对局
+tooltip_WOLkick	将玩家踢出你的对局频道。
+FindOnState	可查找
+FindOffState	不可查找
+PageOnState	可呼叫
+PageOffState	不可呼叫
+tooltip_game	新建聊天或对局频道
+SS_HighScore	最高分
+SS_Name	姓名
+SS_Rating	评级
+SS_House	家族
+SS_Mission	任务
+SS_Score	得分
+PracticeLoad	载入
+InPageOnState	允许收到呼叫
+InPageOffState	禁止收到呼叫
+HCHandicap	主机修改了你的让分设置
+BuildingEngineered	我方一座建筑已被夺取！
+ConfirmQuitCampaign	要退出战役地图吗？
+CantFindHostGame	找不到主机的对局，即将返回主菜单。
+CantFindPlayers	无法连接其他玩家，即将返回大厅。
+LostGameLink	与进行中的对局断开连接，即将返回大厅。
+YouBannedUser	你已在频道中封禁 %s
+TournamentGame	锦标赛
+FriendlyGame	友谊赛
+NoChannelSelected	请先选择要加入的频道。
+CantChangeHandicap	锦标赛中无法修改让分设置。
+CantChangeAI	锦标赛中不可添加电脑玩家。
+KickMessage	请先选择要踢出频道的玩家。
+BanMessage	请先选择要封禁的玩家。
+PlayerDefeated	 已战败。
+LostConnectionWith	 已断开连接。
+WillLoseConnection	此操作将断开与另一位玩家的连接。要继续吗？
+HaveToBeInLobby	请先进入《沙丘 2000》大厅。
+LostHostInWOL	你已与主持人断开连接，并退出对局频道。
+ModelOutOfSync	对局已不同步
+AnotherGameLobby	该玩家在其他游戏的大厅中
+UserInLobby	该玩家在《沙丘 2000》大厅中
+CantFindAllPlayers	部分玩家无法连接。本局将由已连接的玩家继续。
+LostSomePlayers	已与部分玩家断开连接
+CratesOn	补给箱开启
+CratesOff	补给箱关闭
+WormsOff	沙虫关闭
+WormsLow	沙虫较少
+WormsMedium	沙虫适中
+WormsHigh	沙虫较多
+UserNotChannel	该玩家不在任何频道中
+UserInChannel	该玩家已进入频道
+NullModem	串口直连
+Network	局域网
+LostOnePlayer	已与一位玩家断开连接
+CantFindCD	光盘无效，即将返回主菜单。
+CantFindRegister	找不到联网注册程序。
+ExitOnline	..\退出 Westwood Online
+CantFindBrowser	找不到浏览器，无法打开链接。
+NoUsersFound	没有找到已注册的用户名。要注册一个 Westwood 账号吗？
+Register	注册
+ComPort	串口
+CannotBrowseLadder	对局设置期间无法查看排行榜。
+CannotBrowseHelp	对局设置期间无法查看 Westwood Online 帮助。
+NoHostInGame	频道中找不到主机，即将返回大厅。
+DisconnectInGame	已与 Westwood Online 聊天服务器断开连接
+WrongChannelPassword	对局密码错误
+ChannelNotExist	该频道已不存在。
+BannedFromChannel	你已被该频道封禁。
+ToAll	所有人：
+Game	对局
+IntTimeout	正在尝试恢复玩家之间的连接。期间鼠标可能暂时无响应。¬请稍候。
+NoOneToPage	收到对局内的呼叫后才能回复。
+QueryRemoveUserName	要删除选中的用户名吗？
+PlayerCalled	收到来自其他玩家的呼叫……
+CantFindInternet	注册账号需要网络连接。
+WaitingForHostReply	正在等待主机响应
+EmptySlot	空位
+Dune2000Lobby	《沙丘 2000》大厅
+UserWasKicked	玩家 %s 已被踢出频道 %s，操作者：%s
+YouWereKicked	你已被踢出频道 %s，操作者：%s
+StoreLogin	记住登录信息
+TitleSerialProblem	串口连接失败
+TitleModemProblem	调制解调器拨号失败
+ProblemWithModem	拨号失败。请检查设备是否开启、主机是否在等待来电，以及号码是否正确。
+ProblemWithSerial	串口连接失败。请检查接线及串口设置，并确认对方已创建对局。
+ServerBannedYou#1	你已被聊天服务器封禁
+NoNameEntered#1	请先输入名字，再加入或创建对局。
+NoGameSelected	请选择要加入的对局。
+Spice	香料
+Harvested	已采集
+WantToBeAtreides	要选择厄崔迪家族吗？
+WantToBeHarkonnen	要选择哈克南家族吗？
+WantToBeOrdos	要选择奥多斯家族吗？
+JoinChannelFailed	无法加入频道。频道可能已关闭，或你已被封禁。
+ServerBannedYou#2	服务器封禁到期时间：
+YouBeenBanned	你已被此频道封禁。
+YouBeenUnBanned	你已解除封禁
+NoNameEntered#2	有玩家尚未输入名字，暂时无法开局。
+ChangeName	有玩家需要修改名字，暂时无法开局。
+WaitForCall	正在等待其他玩家加入……
+MPTimeout	连接中断……
+MPRetry	将在 %d 秒后重试
+Continue2	继续……
+A5V1HostageReleased	人质已获救！
+A3V1UpgradeMessage	升级兵营和轻型工厂即可生产进阶部队。
+H5V1EnemyApproaching	发现敌军运输机投送部队！
+H7V1HiTechRebuilt	高科技工厂已重建，帝国援军可能再次抵达！
+AttemptingSerialConnect	正在建立串口连接，可取消。
+AttemptingModemDial	正在拨号，可取消。
+WaitingForResponse	正在等待响应。断开连接即可退出 Westwood Online。
+PlayerEliminated	 已被淘汰。
+PlayerLeft	 已离开对局。
+NeutralUnit	中立单位
+NeutralStructure	中立建筑
+NoChangeOptions	只有主机可以更改选项。
+CannotStartGame	请等待玩家加入并确认设置。
+SquelchMessage	请先选择要屏蔽的玩家。
+LanguageFilterOff	用语过滤已关闭
+LanguageFilterOn	用语过滤已开启
+HaveToEnterSaveDesc	请输入存档名称。
+YouJoinedChannel	你已加入频道 %s
+UpgradeNeeded	需要更新。要下载吗？
+TitleDelete	删除任务存档
+ReplaceCD	此选项需要《沙丘 2000》光盘。
+InsertCD	找不到《沙丘 2000》光盘，请检查光驱。
+AT_High_Tech_Factory	厄崔迪高科技工厂
+Continue	开始
+Outpost	前哨站
+B_HiTechFactory	用于生产运输机。升级后可为扑翼机空袭提供支援。建造前需有前哨站。
+B_StarPort	可下单购入外运车辆，护卫舰会将订购的单位运到星际港。建造需要前哨站和重型工厂。
+B_Refinery	精炼厂接收采集车送回的香料，并将其转为资金。建厂先建风阱，储量不足时可加建香料仓。
+B_Silo	每座香料仓可额外储存 1500 单位香料。建造前需有精炼厂。
+HM6Text2	先在平原建立基地，再赶在伊克斯军火运抵前切断奥多斯的运输线。运输机已经在路上。¬¬目标：夺取或摧毁奥多斯星际港。
+IG_HM5Text2	¬尽快越过山口，守住可监测帝国舰船的哈班亚前哨站。稳固防御后转攻奥多斯阵地。¬¬目标：保住前哨站并消灭奥多斯部队。
+IG_HM6Text2	¬先在平原建立基地，再赶在伊克斯军火运抵前切断奥多斯的运输线。运输机已经在路上。¬¬目标：夺取或摧毁奥多斯星际港。
+H7V1HiTechDestroyed	高科技工厂已摧毁，帝国援军暂时无法增援厄崔迪！
+B_LightInfantry	兵营训练的轻装步兵，擅长对付其他步兵。交战时应避开重型载具的履带。
+B_Quad	升级轻型工厂可以生产突击四轮车。它比三轮车装甲更厚、火力更强，适合迎击敌方轻型车辆。
+B_ConstructionYard	由移动建造车展开，是基地的建造中心。部队扩张到新区域后可用第二座建造场加快建设。
+B_Concrete	建筑下铺设混凝土可减少地面侵蚀。建造场可修筑地基。
+B_Barracks	训练轻步兵的设施。有风阱后即可建造，升级后可训练火箭步兵与工程师。
+B_Wall	混凝土墙可封住入口或掩护要害建筑。有风阱后即可建造。
+B_Outpost	建成后在供电充足时提供雷达视野。建造需要兵营。
+B_LightFactory	生产轻型车辆。建造前需要精炼厂，升级后即可生产更多车型。
+B_GunTurret	中等射程的固定炮塔，适合拦截车辆。建造前需有兵营。
+B_HeavyFactory	生产采集车、战斗坦克等重型车辆。建造前需要精炼厂。
+B_Fremen	 厄崔迪宫殿可召来弗雷曼战士，由他们在沙漠中协助战斗。
+B_Raider	 奥多斯生产的侦察突击车辆，由轻型工厂生产。相较普通三轮车，拥有更强的火力、机动性与装甲。
+B_CombatTank	 重型工厂可生产的主战车辆，适合对抗其他装甲部队。
+B_Ornithopter	 升级高科技工厂后可用扑翼机发动空袭。机身装甲轻，飞行速度快。
+B_DeathHand	 哈克南宫殿的重型远程武器，弹头会在目标上方散开，打击范围较广。
+B_Palace	 建造需要伊克斯研究中心。各家族的宫殿会解锁各自的特殊部队或武器。
+B_MissileTank	 装载导弹的远程车辆，可攻击空中目标和重型地面单位。需要升级重型工厂并建造伊克斯研究中心。
+B_SonicTank	 声波能重创步兵与轻型车辆。需要重型工厂和伊克斯研究中心。
+B_Devastator	 哈克南的超重型坦克，机动性较低，适合轰击重甲目标。需要重型工厂和伊克斯研究中心。
+B_Harvester	采集并运送香料的无武装车辆。建造精炼厂时可获得采集车，也可由重型工厂增产。
+B_WindTrap	 为基地发电并回收空气中的水分。建造场就绪后即可修建。
+B_Ix	 提供进阶技术，用于解锁特殊单位与设施。需要前哨站和升级后的重型工厂。
+B_SiegeTank	 远距离打击步兵和轻型车辆。重型工厂升级后可生产。
+B_RocketTurret	 用火箭保护基地，兼顾防空与对重型装甲的火力。建造前需要前哨站，并升级建造场。
+B_Trooper	装备反装甲火箭的步兵，适合伏击敌方车辆。由升级后的兵营训练。
+B_MCV	 无武装，可驶往适合建设的地点并展开为建造场。生产需要重型工厂和维修平台。
+B_Engineer	 升级兵营后可以训练工程师。将工程师送进敌方建筑，可将其夺为己用。
+B_OrnithopterTitle	扑翼机
+AM2Text2	在帝国盆地扩军。哈克南仍能空运援兵，注意用前哨站的雷达发现来袭部队。采集车应避开隆起的香料土丘。¬¬目标：消灭所有哈克南部队。
+AM3Text2	守住香料生产，提防数量众多的奥多斯轻型部队。可升级轻型工厂，生产突击四轮车迎击敌方车辆。¬¬目标：采集价值 5000 索拉里的香料。
+AM4Text2	哈克南正在弗雷曼人据点以南集结。带领重装部队突破封锁，赶在敌军进攻前保住弗雷曼据点。¬¬目标：保卫弗雷曼据点，消灭哈克南部队。
+AM5Text2	弗雷曼人质关在塔布尔穴地西北角的兵营。先侦察地形，再护送工程师完整夺取兵营。夺取附近的走私星际港还可能截下货物，但须提防雇佣兵介入。¬¬目标：夺取塔布尔穴地的兵营。
+AM6Text2	奥多斯依靠葬仪平原上的走私基地补充兵力。在敌人完成设防前切断运输线，优先攻击星际港。¬¬目标：消灭奥多斯部队。
+AM7Text2	哈克南正撤离前线，趁其整顿防御前发动进攻。可在基地生产先进武器支援进攻。¬¬目标：消灭哈克南势力。
+AM8Text2	帝国军暂时撤退，趁机攻下奥多斯据点。修建宫殿后可召来弗雷曼战士助战。¬¬目标：消灭所有敌军。
+AM9Text2	分散在两处的厄崔迪部队是目前仅存的战力。会合后向哈克南与帝国联军发起反击。¬¬目标：击败所有敌军。
+HM1Text2	抢先在帝国盆地开采香料，击退试图夺取矿区的厄崔迪部队。增加香料仓容量，并以混凝土地基保护建筑。¬¬目标：采集价值 2500 索拉里的香料。
+HM2Text2	巩固帝国盆地的采集基地，利用前哨站雷达找到厄崔迪部队，再发动进攻。¬¬目标：消灭厄崔迪部队。
+HM3Text2	进攻塔布尔穴地的厄崔迪基地。轻型工厂升级后可生产突击四轮车，为进攻提供支援。¬¬目标：消灭厄崔迪部队。
+HM4Text2	带坦克进入山区，找到并摧毁弗雷曼人的据点。其他势力若参战，将其一并击败。¬¬目标：消灭所有敌军。
+HM7Text2	厄崔迪高科技工厂支持帝国空运增援。用空降小队夺取东侧守备薄弱的建造场，再攻击工厂，阻断支援。¬¬目标：消灭所有敌军。
+HM9Text2	趁萨多卡军团尚未集结，摧毁帝国基地以截断援军，然后扫清厄崔迪阵地。¬¬目标：消灭所有敌军。
+OM1Text2	到帝国盆地采集香料，排除哈克南部队的干扰。以地基防止建筑受损，并修建足够的香料仓。¬¬目标：采集价值 2500 索拉里的香料。
+OM2Text2	利用前哨站传感器找到帝国盆地内的哈克南残部。先攻下其据点，再清除余部。¬¬目标：摧毁敌方建筑并消灭敌军。
+OM3Text2	哈克南袭扰正威胁香料生产。新式突击四轮车可以协助夺回先手。¬¬目标：消灭哈克南部队。
+OM4Text2	派工程师夺取走私者在塔布尔穴地的前哨站。哈克南可能前来支援，提前部署坦克拦截。¬¬目标：夺取塔布尔穴地的前哨站。
+OM5Text2	夺取厄崔迪星际港，通过它运来移动建造车，再建设香料基地。用尽量少的兵力守住采集线，筹齐偿还伊克斯债务所需的资金。¬¬目标：采集并储存价值 15000 索拉里的香料。
+OM6Text2	在伊克斯货物抵达之前，优先守住星际港。获得新装备后，组织反攻。¬¬目标：保卫星际港并消灭敌军。
+OM7Text2	雇佣兵会帮助对付厄崔迪和帝国联军。保护他们的基地，并掩护其进攻，避免他们因损失过大而撤离。¬¬目标：击败厄崔迪与帝国联军。
+OM8Text2	厄崔迪和哈克南在帝国支持下据守东部山脊。雇佣兵会参与进攻，但伤亡过大便可能退出。留意厄崔迪部队的增援动向。¬¬目标：消灭所有敌军。
+OM9Text2	三支敌军都已遭受重创。扫清剩余据点与部队，即可赢得此次战役。¬¬目标：消灭所有敌军。
+IG_AM1Text2	¬在帝国盆地部署精炼厂，用采集车采集香料并留兵防守。储量不足时增建香料仓，重要建筑尽量铺设地基。¬¬目标：采集价值 2500 索拉里的香料。
+IG_AM2Text2	¬在帝国盆地扩军。哈克南仍能空运援兵，注意用前哨站的雷达发现来袭部队。采集车应避开隆起的香料土丘。¬¬目标：消灭所有哈克南部队。
+IG_AM3Text2	¬守住香料生产，提防数量众多的奥多斯轻型部队。可升级轻型工厂，生产突击四轮车迎击敌方车辆。¬¬目标：采集价值 5000 索拉里的香料。
+IG_AM4Text2	¬哈克南正在弗雷曼人据点以南集结。带领重装部队突破封锁，赶在敌军进攻前保住弗雷曼据点。¬¬目标：保卫弗雷曼据点，消灭哈克南部队。
+IG_AM5Text2	¬弗雷曼人质关在塔布尔穴地西北角的兵营。先侦察地形，再护送工程师完整夺取兵营。夺取附近的走私星际港还可能截下货物，但须提防雇佣兵介入。¬¬目标：夺取塔布尔穴地的兵营。
+IG_AM6Text2	¬奥多斯依靠葬仪平原上的走私基地补充兵力。在敌人完成设防前切断运输线，优先攻击星际港。¬¬目标：消灭奥多斯部队。
+IG_AM7Text2	¬哈克南正撤离前线，趁其整顿防御前发动进攻。可在基地生产先进武器支援进攻。¬¬目标：消灭哈克南势力。
+IG_AM8Text2	¬帝国军暂时撤退，趁机攻下奥多斯据点。修建宫殿后可召来弗雷曼战士助战。¬¬目标：消灭所有敌军。
+IG_AM9Text2	¬分散在两处的厄崔迪部队是目前仅存的战力。会合后向哈克南与帝国联军发起反击。¬¬目标：击败所有敌军。
+IG_HM1Text2	¬抢先在帝国盆地开采香料，击退试图夺取矿区的厄崔迪部队。增加香料仓容量，并以混凝土地基保护建筑。¬¬目标：采集价值 2500 索拉里的香料。
+IG_HM2Text2	¬巩固帝国盆地的采集基地，利用前哨站雷达找到厄崔迪部队，再发动进攻。¬¬目标：消灭厄崔迪部队。
+IG_HM3Text2	¬进攻塔布尔穴地的厄崔迪基地。轻型工厂升级后可生产突击四轮车，为进攻提供支援。¬¬目标：消灭厄崔迪部队。
+IG_HM4Text2	¬带坦克进入山区，找到并摧毁弗雷曼人的据点。其他势力若参战，将其一并击败。¬¬目标：消灭所有敌军。
+IG_HM7Text2	¬厄崔迪高科技工厂支持帝国空运增援。用空降小队夺取东侧守备薄弱的建造场，再攻击工厂，阻断支援。¬¬目标：消灭所有敌军。
+IG_HM9Text2	¬趁萨多卡军团尚未集结，摧毁帝国基地以截断援军，然后扫清厄崔迪阵地。¬¬目标：消灭所有敌军。
+IG_OM1Text2	¬到帝国盆地采集香料，排除哈克南部队的干扰。以地基防止建筑受损，并修建足够的香料仓。¬¬目标：采集价值 2500 索拉里的香料。
+IG_OM2Text2	¬利用前哨站传感器找到帝国盆地内的哈克南残部。先攻下其据点，再清除余部。¬¬目标：摧毁敌方建筑并消灭敌军。
+IG_OM3Text2	¬哈克南袭扰正威胁香料生产。新式突击四轮车可以协助夺回先手。¬¬目标：消灭哈克南部队。
+IG_OM4Text2	¬派工程师夺取走私者在塔布尔穴地的前哨站。哈克南可能前来支援，提前部署坦克拦截。¬¬目标：夺取塔布尔穴地的前哨站。
+IG_OM5Text2	¬夺取厄崔迪星际港，通过它运来移动建造车，再建设香料基地。用尽量少的兵力守住采集线，筹齐偿还伊克斯债务所需的资金。¬¬目标：采集并储存价值 15000 索拉里的香料。
+IG_OM6Text2	¬在伊克斯货物抵达之前，优先守住星际港。获得新装备后，组织反攻。¬¬目标：保卫星际港并消灭敌军。
+IG_OM7Text2	¬雇佣兵会帮助对付厄崔迪和帝国联军。保护他们的基地，并掩护其进攻，避免他们因损失过大而撤离。¬¬目标：击败厄崔迪与帝国联军。
+IG_OM8Text2	¬厄崔迪和哈克南在帝国支持下据守东部山脊。雇佣兵会参与进攻，但伤亡过大便可能退出。留意厄崔迪部队的增援动向。¬¬目标：消灭所有敌军。
+IG_OM9Text2	¬三支敌军都已遭受重创。扫清剩余据点与部队，即可赢得此次战役。¬¬目标：消灭所有敌军。
+O5V1Intro	夺取厄崔迪星际港，以接收移动建造车。
+ReplayIntro	开场与预览
+MainMenu	选项菜单
+LoadMission	读取任务
+LoadGameFile	读取任务
+SaveGameFile	保存任务
+DeleteGameFile	删除任务
+GameTypes	Westwood 游戏
+Shouted	〈高声〉
+NameIsUsed	该名字已被其他玩家使用。
+GameIsFull	该对局已满员。
+UserLeftChannel	用户 %s 已离开频道
+UserJoinedChannel	用户 %s 已加入频道
+PlayerLeftGame	玩家 %s 已离开对局
+PlayerJoinedGame	玩家 %s 已加入对局
+YouLeftChannel	你已离开频道 %s
+CreatedChannel	已创建频道 %s
+Ally	已结盟，盟友：
+BreakAlly	已宣战，敌人：
+NoName	未命名
+SuperChannels	总频道
+BackALevel	..\离开频道
+OfficialChatChannels	官方聊天频道
+UserChatChannels	用户聊天频道
+H7V1Intro	摧毁厄崔迪高科技工厂，截断帝国援军。
+H8V1MercAllied	雇佣兵首领已被俘。雇佣兵同意为哈克南作战。
+H8V1ATPullOut	厄崔迪指挥官：我部无力抵抗哈克南，决定保持中立。
+Retry	重试
+Scenery1	地景
+Scenery2	地景
+Scenery3	地景
+Scenery4	地景
+Scenery5	地景
+Scenery6	地景
+Scenery7	地景
+Scenery8	地景
+Scenery9	地景
+Scenery10	地景
+Scenery11	地景
+Scenery12	地景
+Scenery13	地景
+Scenery14	地景
+Scenery15	地景
+Scenery16	地景
+Scenery17	地景
+Scenery18	地景
+Scenery19	地景
+Scenery20	地景
+Scenery21	地景
+Scenery22	地景
+Scenery23	地景
+Scenery24	地景
+Sietch	穴地
+Conc2	混凝土地基
+DownloadFinished	下载完成
+UpgradeAvailable	有可用更新。要下载吗？
+DownloadTitle	正在下载补丁
+Downloadingfile	正在下载文件
+Of	／
+Bytes	字节
+TimeLeft	剩余时间
+DuneLadder	排行榜
+tooltip_ladder	查看《沙丘 2000》排行榜
+tooltip_ban	在你的频道中封禁玩家
+tooltip_language	切换用语过滤
+tooltip_help	打开 Westwood Online 帮助
+tooltip_listInfo	切换人数和频道延迟显示
+UI_Name	姓名
+UI_Score	得分
+UI_Computer	电脑
+UI_PhoneNumber	电话号码
+UI_UserName	用户名
+music_arakatak	突袭厄拉科斯
+music_atregain	厄崔迪的优势
+music_entordos	奥多斯登场
+music_fightpwr	争权
+music_fremen	弗雷曼人
+music_hark_bat	哈克南之战
+music_landsand	沙之地
+music_risehark	机械部队
+music_robotix	哈克南崛起
+music_spicesct	寻觅香料
+music_undercon	建设中
+music_waitgame	等待时机
+music_soldappr	士兵逼近
+music_plotting	筹谋
+music_ambush	伏击
+tooltip_back	返回上一级。
+tooltip_home	回到主频道。
+tooltip_action	发送动作消息。
+tooltip_disconnect	离开 Westwood Online。
+tooltip_new	新建聊天频道。
+tooltip_join	加入聊天或对局频道。
+tooltip_refresh	刷新当前频道列表。
+tooltip_squelch	屏蔽或恢复接收玩家消息。
+tooltip_find	查找或呼叫玩家。
+tooltip_leave	离开当前频道。
+tooltip_kick	将玩家踢出你的频道。
+tooltip_startGame	开始互联网对局。
+tooltip_acceptGame	告诉主机你已确认当前对局设置。
+tooltip_chat_options	Westwood Online 选项
+AllowFind	查找
+AllowPage	呼叫
+ActionMessage	动作
+OverwriteGame	确定覆盖此存档吗？
+UnitScore	击毁单位
+BuildingScore	击毁建筑
+SpiceScore	采集香料
+YourScore	你的得分
+EnemyScore	敌方得分
+Total	总计
+Yours	我方
+Enemies	敌方
+Music	音乐
+SerialSettings	串口设置
+ModemSettings	调制解调器设置
+NoSavedGames	没有可供选择的存档。
+StartGame	开始
+AcceptGame	接受
+TitleMultiScore	联机对局结算
+PlayerNames	玩家名称
+Casualties	伤亡
+Inflicted	造成
+Received	承受
+Buildings	建筑
+Lost	损失
+Destroyed	摧毁
+Rank	评级
+TotalScore	总分
+EnterDifficulty	选择难度
+Easy	简单
+Normal	普通
+Hard	困难
+OK	确定
+NoFreeSpace	警告：磁盘空间不足，无法存档。
+ConnectionTimeout	连接超时。
+InvalidPassword	连接失败：用户名或密码不正确。
+WelcomeMsg	欢迎进入 Westwood 聊天测试服务器。
+Private	私密
+Channels	频道
+FindError	查找失败
+PageError	呼叫失败
+UserNotFound	找不到该用户
+UserFindHide	该用户禁止被查找
+UserPageHide	该用户请勿打扰
+PageSuccess	呼叫成功
+Paged	呼叫了
+EnterUser	输入用户名
+EnterMessage	输入消息
+FindUser	查找用户
+PageUser	呼叫用户
+FindPageUserTitle	查找或呼叫用户
+Guard	警戒
+Retreat	撤退
+Power	电力
+MapToggle	切换地图
+SellBuilding	出售建筑
+Repair	维修
+Surrender	投降
+ReplayMission	要重玩本关吗？
+Rank1	沙蚤
+Rank2	沙蛇
+Rank3	沙漠獴
+Rank4	沙漠战士
+Rank5	沙丘步兵
+Rank6	小队长
+Rank7	前哨指挥官
+Rank8	基地指挥官
+Rank9	军阀
+Rank10	大军阀
+Rank11	厄拉科斯统治者
+Rank12	皇帝
+TopicName	输入聊天主题名称
+Create	创建
+PublicOrPrivateGame	选择公开或私密对局
+PublicGame	公开对局
+PrivateGame	私密对局
+EnterPassword	输入对局密码
+JoinPrivateGame	加入私密对局
+HostingGame	主持对局
+NoMapSelected	未选择地图
+DuneGameChannels	《沙丘 2000》频道
+Send	发送
+More	更多
+Back	返回
+NewUnits	新单位
+TitleGameOptions	游戏选项
+GameOptions	游戏选项
+8Bit	8 位画面
+16Bit	16 位画面
+SerialModem	调制解调器／串口
+Practice	练习
+TitleConnectionType	调制解调器／串口
+Settings	设置
+Options	选项
+Briefing	任务简报
+Abort	中止
+Restart	重新开始
+M1Intro1	放置建筑前请先铺设混凝土地基。
+M1Intro2	建造风阱为基地供电。
+M1Intro3	建造精炼厂以收集香料。
+M1Intro4	建造香料仓以增加香料储量。
+HKDestroyed	哈克南已被消灭！
+ORDestroyed	奥多斯已被消灭！
+ATDestroyed	厄崔迪已被消灭！
+SMDestroyed	走私者已被消灭！
+MEDestroyed	雇佣兵已被消灭！
+FRDestroyed	弗雷曼人已被消灭！
+EMDestroyed	帝国部队已被消灭！
+A4V1FremenAttacked	弗雷曼首领：哈克南部队正在逼近！
+A4V1RevealFremen	东南方向发现弗雷曼基地。
+A5V1Warning	走私者首领：请远离我们的星际港。
+A5V1Beserk	走私者首领：我们将反击！
+A5V1Hostile	走私者首领：警告无效，准备开战。
+A5V1Initial	夺取走私者的星际港并扣押货物。
+A5V1NoConfiscate	走私货物已经到港，错过了扣押时机。
+A5V1Confiscate	已扣押运抵的走私货物。
+A5V1Revenge	侦测到敌对雇佣兵增援。
+A5V1CaptureBarracks	夺取哈克南的兵营，营救人质。
+A7V1Warning	警告：哈克南的撤退是假象！
+H4V1FremenSpotted	警告：北面和西南方向发现弗雷曼集结的部队。
+H5V1ProtectOutpost	守住前哨站，抵御敌人进攻。
+H5V1ImperialTroops	警告：帝国舰船正突破防线！
+O4V1Attack	警告：大部队正在接近！
+O6V1Reinforce	运输船陆续到达，大批援军即将抵达！
+O6V1AttackWarning	敌方援军已抵达。
+O7V1Warning	雇佣兵首领：我们的损失太大了！
+O7V1Neutral	雇佣兵首领：部队损失过重，我方将撤离。
+TitleWWChat	WESTWOOD ONLINE
+ServerList	可用服务器
+ChannelList	频道
+UserList	用户
+JoinServer	加入服务器
+Disconnect	断开连接
+Leave	离开
+TitleWWGameLobby	WESTWOOD 游戏大厅
+TopicChannelList	可用主题频道
+GameChannelList	可用对局频道
+CurrentTopic	当前主题：
+LeaveChat	离开聊天
+JoinGameChannel	加入对局
+HostGameChannel	创建对局
+TitleEnterPassword	输入用户名和密码
+Identity	用户名
+Password	密码
+Connect	连接
+ScorePreview	得分预览
+Hold	暂停
+Ready	就绪
+Previous	上一项
+Next	下一项
+AtreidesTestMission	厄崔迪测试任务
+HarkonnenTestMission	哈克南测试任务
+OrdosTestMission	奥多斯测试任务
+StartNewGame	新游戏
+StartCampaignGame	开始新游戏
+SetColourDepth8	切换到 8 位色
+SetColourDepth16	切换到 16 位色
+MultiplayerGame	多人游戏
+Credits	制作人员
+Exit	退出游戏
+Cancel	取消
+LoadingInfo	提示：此为游戏测试版本。
+Copyright	© 1997–1998 Westwood Studios。保留所有权利。
+Load	读取
+Save	保存
+TitleLoad	读取任务
+TitleSave	保存任务
+TitleSelectHouse	选择家族
+Atreides	厄崔迪
+Ordos	奥多斯
+Harkonnen	哈克南
+TitleSerialType	选择串口类型
+TitleGameType	选择游戏类型
+DialModem#1	拨号
+AnswerModem	接听
+TitleJoinModem	加入拨号对局
+TitleHostModem	主持拨号对局
+TitleSerialGame	串口对局
+HostWaiting	等待对方玩家
+SelectComPort	选择 COM 端口
+EnterPhoneNumber	输入电话号码
+DialModem#2	立即拨号
+SetupComPort	设置 COM 端口
+SerialGame	串口对局
+ModemGame	拨号对局
+Skirmish	遭遇战
+Internet	互联网
+TitleMultiplayerGame	选择联机方式
+HeadToHead	对战
+CoOp	合作
+TitleLanguageType	选择语言
+English	英语
+French	法语
+German	德语
+TeamPlay	组队
+TitleOptions	选项
+LoadGame	读取任务
+SaveGame	保存任务
+DeleteGame	删除任务
+GameControls	游戏控制
+AbortMission	中止任务
+AreYouSure	确定吗？
+ConfirmYes	是
+ConfirmNo	否
+ResumeMission	继续任务
+RestateMission	任务简报
+Quit	退出
+Repeat	重播
+Proceed	继续
+TitleSkirmish	遭遇战
+YourName	你的名字
+YourSide	你的阵营
+YourColour	你的颜色
+MapAndName	地图：%s
+Maps	地图
+Map	地图
+UnitCount	起始单位数
+TechLevel	科技等级
+AIPlayers	电脑玩家
+Crates	补给箱
+Worms	沙虫
+Accept	接受
+TitleTeamPlay	组队
+Players	玩家
+Team	队伍
+Side	阵营
+Reject	拒绝
+NameAndSide	%s 使用 %s
+Games	对局
+PlayersInGame	已加入玩家
+Choose	选择
+Type	类型
+Join	加入
+Host	主持
+New	新建
+TitleHeadToHead	对战
+TitleCoOp	合作
+Delete	删除
+Key1	Esc：打开或关闭对局菜单，可查看按键、读取、保存、重开或中止。
+Key2	F1：显示帧率
+Key3	F2：开关战争迷雾
+Key4	F3：显示地块信息和网格
+Key5	F4：切换战争迷雾刷新速度
+Key6	F6：显示所选单位的射程（可能降低游戏速度）
+Key7	S：切换所选单位的潜行状态
+Help	帮助与按键
+TitleHelp	帮助与按键
+ReturnToMainMenu	正在返回游戏菜单
+SetGridOff	关闭网格
+SetGridOn	开启网格
+AutoRotateOff	关闭旋转
+AutoRotateOn	开启旋转
+SoundSettings	声音设置
+GameSettings	游戏设置
+Done	完成
+TitleGameSettings	游戏设置
+GameSpeed	游戏速度
+ScrollSpeed	滚动速度
+TitleSoundSettings	音乐选择
+MusicVolume	音乐音量
+SFXVolume	音效音量
+PlayTrack	播放
+StopTrack	停止
+RepeatTrack	重播
+Maximum	最大
+Minimum	最小
+Fastest	最快
+Slowest	最慢
+Play	开始游戏
+WinMessage	任务胜利
+LoseMessage	任务失败
+NotYetDesigned	任务尚未完成设计
+TitleAtreides	厄崔迪
+AM1Text1	任务 1
+AM2Text1	任务 2
+AM3Text1	任务 3
+AM4Text1	任务 4
+AM5Text1	任务 5
+AM6Text1	任务 6
+AM7Text1	任务 7
+AM8Text1	任务 8
+AM9Text1	任务 9
+TitleHarkonnen	哈克南
+HM1Text1	任务 1
+HM2Text1	任务 2
+HM3Text1	任务 3
+HM4Text1	任务 4
+HM5Text1	任务 5
+HM6Text1	任务 6
+HM7Text1	任务 7
+HM8Text1	任务 8
+HM9Text1	任务 9
+TitleOrdos	奥多斯
+OM1Text1	任务 1
+OM2Text1	任务 2
+OM3Text1	任务 3
+OM4Text1	任务 4
+OM5Text1	任务 5
+OM6Text1	任务 6
+OM7Text1	任务 7
+OM8Text1	任务 8
+OM9Text1	任务 9
+MissionTestMessage1	点击地图区域可进入常规任务，
+MissionTestMessage2	也可点击开始游戏进入测试任务。
+SetRepeatTrackOn	循环播放
+SetRepeatTrackOff	单次播放
+SelectGameToPlay	选择任务
+MCV	移动建造车
+Light_Inf	轻步兵
+Trooper	火箭步兵
+Fremen	弗雷曼战士
+Sardaukar	萨多卡
+Engineer	工程师
+Harvester	采集车
+Trike	三轮车
+Quad	突击四轮车
+Combat_Tank	战斗坦克
+Missile_Tank	导弹坦克
+Siege_Tank	攻城坦克
+Carryall	运输机
+Ornithopter	空袭
+Sonic_Tank	声波坦克
+Death_Hand	死亡之手导弹
+Devastator	毁灭者坦克
+Saboteur	破坏者
+Thumper	振动诱虫兵
+Raider	突袭车
+Deviator	叛变者坦克
+Sandworm	沙虫
+Frigate	护卫舰
+Unrevealed	未探索地形
+EnemyUnit	敌方单位
+EnemyStructure	敌方建筑
+Construction_Yard	建造场
+Wall	围墙
+Refinery	精炼厂
+Medium_Gun_Turret	机炮炮塔
+Large_Gun_Turret	火箭炮塔
+High_Tech_Factory	高科技工厂
+Star_Port	星际港
+Light_Factory	轻型工厂
+Silo	香料仓
+Heavy_Factory	重型工厂
+Repair_Pad	维修平台
+Research_Centre	伊克斯研究中心
+Atreides_Palace	厄崔迪宫殿
+Harkonnen_Palace	哈克南宫殿
+Ordos_Palace	奥多斯宫殿
+Imperial_Palace	皇帝宫殿
+SP_Outpost	改装前哨站
+WrongNetworkVersion	你与主持人的游戏版本不同，无法加入对局。
+OfferingADraw	已向对手提出和局。按 D 撤回。
+OfferedADraw	对手提出和局。按 D 接受。
+DrawAccepted	双方同意和局。
+tooltip_unitCountBar	设置起始单位数量
+tooltip_techLevelBar	设置科技等级
+tooltip_creditBar	设置起始资金
+tooltip_aiBar	设置电脑玩家数量
+tooltip_crateCheck	设置补给箱
+tooltip_wormsCheck	设置沙虫出现频率
+tooltip_atreidesCheck	选择厄崔迪家族
+tooltip_harkonnenCheck	选择哈克南家族
+tooltip_ordosCheck	选择奥多斯家族
+tooltip_colourRedCheck	选择颜色
+tooltip_colourGreenCheck	选择颜色
+tooltip_colourBlueCheck	选择颜色
+tooltip_colourGreyCheck	选择颜色
+tooltip_colourPurpleCheck	选择颜色
+tooltip_colourBlackCheck	选择颜色
+tooltip_mapList	选择地图
+tooltip_new_game	主持对局
+tooltip_join_game	加入对局
+tooltip_cancel	回到上一画面
+tooltip_start	开始游戏
+tooltip_accept	接受主持人的设置
+tooltip_reject	将玩家移出对局
+tooltip_loadMission	读取练习对局存档
+tooltip_nameEdit	输入你的名字
+tooltip_easyCheck	简单难度
+tooltip_normalCheck	普通难度
+tooltip_hardCheck	困难难度
+DownloadingGameResultsX	对局数据不一致，正在向服务器发送对局结果。
+PrivateTournament	私密锦标赛
+PrivateFriendly	私密友谊赛
+PublicTournament	公开锦标赛
+PublicFriendly	公开友谊赛
+NeedResponseFromBot	请等频道的门泰特机器人发来欢迎消息，再创建对局。
+HostTankRush	若要避免快攻，可采用最多起始单位，或选择较大的地图。
+ClientTankRush	若要避免快攻，可请主持人采用最多起始单位，或选择较大的地图。
+FailedCreateGame	创建对局频道失败。可以重新连接 Westwood Online 后再试。
+UserAccepted	玩家已接受设置
+UserIsHost	该玩家是主持人
+EasyHandicapLevel	简单让分
+HardHandicapLevel	困难让分
+NormalHandicapLevel	普通让分
+FailedToCreateGame	创建对局频道失败，请重试。
+MP_Sardaukar	萨多卡
+Stealth_Raider	隐形突袭车
+Grenadier	掷弹兵
+map_2PLAY11	贾卡鲁图（小型，2 人）
+map_2PLAY12	丰达克（小型，2 人）
+map_2PLAY13	舒洛克穴地（小型，2 人）
+map_2PLAY14	伊如兰山（小型，2 人）
+map_4PLAY8	哈莱克山脊（中型，2–4 人）
+map_4PLAY9	男爵庭院（中型，2–4 人）
+map_6PLAY5	雷托沙海（中型，2–4 人）
+map_6PLAY3	穆阿迪布之穴（大型，4–6 人）
+map_6PLAY4	图菲尔角（大型，4–6 人）
+map_4PLAY10	特纳亚（特大，6 人）
+CreditEntry#6	《沙丘 2000》由以下团队联合开发：
+CreditEntry#7	Westwood Studios 与
+CreditEntry#12	执行制作人
+CreditEntry#18	制作人
+CreditEntry#25	副制作人
+CreditEntry#32	开发总监
+CreditEntry#39	技术指导
+CreditEntry#45	程序开发
+CreditEntry#53	其他程序开发
+CreditEntry#63	美术
+CreditEntry#79	地图设计
+CreditEntry#85	音频指导
+CreditEntry#91	原创音乐
+CreditEntry#97	音效
+CreditEntry#103	游戏配音
+CreditEntry#119	测试主管
+CreditEntry#126	质量保证
+CreditEntry#153	演员表
+CreditEntry#157	厄崔迪门泰特 诺里·莫尼奥
+CreditEntry#163	贝尼·杰瑟里特的埃拉拉女士
+CreditEntry#169	奥多斯门泰特 埃德里克·奥
+CreditEntry#175	哈克南门泰特 海特·德·弗里斯
+CreditEntry#181	弗雷曼人 卡丽
+CreditEntry#187	帕迪沙皇帝 弗雷德里克四世
+CreditEntry#193	帝国将军
+CreditEntry#199	奥多斯间谍
+CreditEntry#205	哈克南医护兵
+CreditEntry#211	哈克南男爵
+CreditEntry#217	奥多斯破坏者
+CreditEntry#223	弗雷曼部队
+CreditEntry#231	影片制作
+CreditEntry#235	影片制片
+CreditEntry#241	影片导演
+CreditEntry#247	编剧
+CreditEntry#253	影片制作协助
+CreditEntry#261	画面合成
+CreditEntry#265	动作捕捉剪辑
+CreditEntry#271	特别镜头由环球影业提供
+CreditEntry#275	包装和手册设计
+CreditEntry#282	特别鸣谢
+CreditEntry#296	Elliot Lederman 与环球影业
+CreditEntry#298	感谢 Blur Studios 制作开场和胜利动画：
+CreditEntry#306	感谢 Creative Dynamics 提供标志设计
+CreditEntry#308	感谢以下人员的影片制作贡献：
+CreditEntry#325	最后，
+CreditEntry#326	特别感谢
+CreditEntry#327	《沙丘 II：厄拉科斯之战》的原制作团队
+CreditEntry#328	以及所有 Asps of the Desert 成员
+CreditEntry#331	版权声明
+CreditEntry#333	© 1998 Westwood Studios
+CreditEntry#335	保留所有权利。
+CreditEntry#346	沙胡鲁德！
+StartSelectedGame	选择任务
+DebugHouse	切换家族
+SmugglerDebug	走私者
+DebugMenu	调试
+RiseOfMercBrief	雇佣兵获得了前往厄拉科斯的机会。在各家族争夺当地物资的同时，带领自己的部队取得立足点，逐步控制更多地盘。
+TitleSelectMission	选择要开始的任务
+TitleMerc	雇佣兵
+m1v1menub	任务 1
+m2v1menub	任务 2
+m3v1menub	即将推出
+m1v1brief	先协助奥多斯进攻哈克南和帝国部队，利用已有基地训练突击队，并接收外部运来的援军。警惕察觉我方意图后可能倒戈的奥多斯。¬¬目标：消灭所有敌军。
+Survival	生存模式
+Difficulty	选择难度
+TitleMercenary	雇佣兵
+SurvivalMap1	地图 1
+SurvivalWaveMsg	下一波敌军已开始进攻！
+SurvivalStartMsg	你有 30 分钟时间准备抵御第一波敌军。
+SmugglerStrikeTeam	走私者突击队正在接近！
+SurvivalBrief	战败后，你率领残部退守家族总部。敌军将不断来袭。守住阵线，和部队一起坚持到最后。
+StealthField	侦测到隐形力场！
+music_MekanikzTweek	机械调校
+music_HouseCorrino	科里诺家族
+music_BennGess2	新的开始
+music_Misuse	滥用武力
+OrdosMerc	奥多斯发现了我方意图，准备迎战。
+m2v1brief	进攻奥多斯后，各大家族开始围攻我方总部。重型工厂负责情报，守住它才能掌握敌军动向。¬¬目标：守住基地。
+m2v1camp	西南方向发现敌军营地。
+m2v1factory	重型工厂失守！敌军可能发动突袭。
+m2v1ordos	奥多斯已重整部队，正接近我方边境。
+m2v1hark	哈克南部队正从北面接近。
+m2v1emperor	皇帝正在准备发动进攻。
+m2v1deathhand	辐射水平突然上升，可能有死亡之手导弹发射。
+m2v1atredies	厄崔迪首领：现在你们将见识厄崔迪家族的力量。
+m2v1devastator	敌方毁灭者坦克正在接近。
+m2v1_41min	大规模敌军即将来袭。
+ChatChannels	聊天频道
+GameChannels	对局频道
+Wind_Trap	风阱
+Concrete	混凝土地基
+Barracks	兵营

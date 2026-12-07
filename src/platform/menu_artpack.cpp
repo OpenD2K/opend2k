@@ -605,8 +605,7 @@ bool Menu::openWelcomePreview(const std::string& nameIn) {
             previewImport_ = true;
         } else if (v == "added") {
             previewCutscenes_ = total;
-            importInfo_ = render::trf("Added %d cutscene files to %%s", 43);
-            if (const auto at = importInfo_.find("%s"); at != std::string::npos) importInfo_.replace(at, 2, "Movies");
+            importInfo_ = {.moviesDir = "Movies", .files = 43};
         } else {
             return false;
         }
@@ -938,10 +937,10 @@ Menu::CutsceneBoxText Menu::cutsceneBoxText(bool all) {
                   : "Not included in the game files: a separate free download from Gruntmods, one installer per language.";
     cb.noteColour = theme::kDim;
     if (!dataDirError.empty()) {
-        cb.note = tr(dataDirError);
+        cb.note = dataDirErrorText();
         cb.noteColour = theme::kBad;
-    } else if (!importInfo_.empty()) {
-        cb.note = importInfo_;
+    } else if (auto info = importInfoText(); !info.empty()) {
+        cb.note = std::move(info);
         cb.noteColour = Colour{150, 220, 120, 255};
     } else if (!all) {
         // (the Files app names the device: "On My iPhone" / "On My iPad")

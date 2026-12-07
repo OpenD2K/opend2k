@@ -1,6 +1,7 @@
 #include "render/text.hpp"
 
 #include "formats/language.hpp"
+#include "render/ttf_font.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -69,7 +70,8 @@ namespace {
 // the Fargus fonts, e.g. after switching to Graphics: Original during a battle) is transliterated to Latin letters,
 // never drawn as Latin-1 accents.
 std::string bitmapBytes(const std::string& in) {
-    const int cp = formats::lang::activeCodepage();
+    const int active = formats::lang::activeCodepage();
+    const int cp = active == formats::lang::kUtf8 ? 1252 : active;
     std::string s = formats::lang::forBitmapFont(in, cp);
     if (cp == 1251 && !formats::lang::bitmapFontsCyrillic()) s = formats::lang::recode(s, 1251, 1252);
     return s;
@@ -94,10 +96,19 @@ std::string withFallbackGlyphs(std::string s, const formats::Font& font, int cp)
 }  // namespace
 
 float TextRenderer::width(const std::string& text, float scale) const {
+    if (TtfFont::needsBitmapFallback(text)) {
+        if (!unicode_) unicode_ = TtfFont::makeRegular(r_);
+        return unicode_->width(text, height(scale));
+    }
     return font_.textWidth(withFallbackGlyphs(bitmapBytes(text), font_, formats::lang::activeCodepage())) * scale;
 }
 
 float TextRenderer::draw(const std::string& in, float x, float y, Colour c, float scale, bool shadow) {
+    if (TtfFont::needsBitmapFallback(in)) {
+        if (!unicode_) unicode_ = TtfFont::makeRegular(r_);
+        if (shadow) unicode_->draw(in, x + scale, y + scale, height(scale), {0, 0, 0, static_cast<unsigned char>(c.a * 3 / 4)});
+        return unicode_->draw(in, x, y, height(scale), c);
+    }
     const std::string text = withFallbackGlyphs(bitmapBytes(in), font_, formats::lang::activeCodepage());
     if (shadow) drawRun(text, x + scale, y + scale, Colour{0, 0, 0, static_cast<unsigned char>(c.a * 3 / 4)}, scale);
     return drawRun(text, x, y, c, scale);
