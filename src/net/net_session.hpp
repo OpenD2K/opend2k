@@ -189,6 +189,7 @@ private:
         std::map<std::uint32_t, std::uint64_t> hashes;  // its sync hashes not yet compared
         std::uint32_t comparedUpTo = 0;
         std::uint64_t lastHeard = 0, lastSent = 0;
+        bool dirty = false;
         bool heard = false;
         // Round trip: its last time stamp (echoed back), when it came; the smoothed round trip and its
         // variation (ms, -1 unknown); its tick when last heard (pacing); its own worst round trip / jitter.
@@ -204,7 +205,7 @@ private:
     void enterDesync(std::uint32_t tick, const std::string& detail);
     void end(const std::string& reason);
     void compare(LinkState& l, std::uint32_t tick, std::uint64_t theirs);
-    std::vector<std::uint8_t> buildPacket(const LinkState& l, std::uint64_t now) const;
+    std::vector<std::uint8_t> buildPacket(const LinkState& l, std::uint64_t now, bool periodic) const;
     bool humanActive(int p) const;
     bool activeAt(int p, std::uint32_t tick) const;  // a human still playing in that tick
     bool canPause(int p) const;
