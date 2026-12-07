@@ -2150,6 +2150,7 @@ void ModelRenderer::prepare(SDL_GPUDevice* dev, SDL_GPUCommandBuffer* cmd, const
     const Uint64 t0 = SDL_GetTicksNS();
     const std::size_t cached = poseCache_.size();
     collect(f);
+    sortDraws();
     uploadPalette(cmd);
     // D2K_ANIM_STATS=1: animation cost, logged every 120 frames (docs/3d-models.md "Animation").
     static const bool stats = [] {
@@ -3767,6 +3768,23 @@ void ModelRenderer::addWrecks(const ModelFrame& f) {
     }
 }
 
+void ModelRenderer::sortDraws() {
+    // (PBR as draw() picks it, without the shadow map, which is bound after prepare: a frame without one draws every
+    // model through the plain pipelines, still grouped by model.)
+    auto pbrMaps = [&](const Draw& d) {
+        const GpuModel& g = gpu_[std::size_t(d.model)];
+        return g.pbrTex && g.nrmTex && pbrPipe_ && pbrOpaquePipe_;
+    };
+    std::stable_sort(draws_.begin(), draws_.end(), [&](const Draw& a, const Draw& b) {
+        const int ga = drawGroup(a), gb = drawGroup(b);
+        if (ga != gb) return ga < gb;
+        if (ga != 0) return false;
+        const bool pa = pbrMaps(a), pb = pbrMaps(b);
+        if (pa != pb) return pa < pb;
+        return a.model < b.model;
+    });
+}
+
 int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const ModelFrame& f) {
     {  // dynamic point lights (fragment uniform buffer 1 of model_fs)
         static PointLightsU none{};
@@ -3954,18 +3972,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         ref = r;
     };
     // Opaque first (without blending), then the blended ones: build-up holograms, translucent (stealth) last.
-    auto blended = [](const Draw& d) { return d.alpha < 1 || d.build[1] > 0; };
-    // Group opaque draws by (pbr, model) to minimize pipeline switches and redundant sampler/VB binds,
-    // while preserving original submission order for blended groups (1 and 2).
-    auto drawGroup = [&](const Draw& d) { return d.alpha < 1 ? 2 : blended(d) || !meshOpaquePipe_ ? 1 : 0; };
-    std::stable_sort(draws_.begin(), draws_.end(), [&](const Draw& a, const Draw& b) {
-        const int ga = drawGroup(a), gb = drawGroup(b);
-        if (ga != gb) return ga < gb;
-        if (ga != 0) return false;
-        const bool pa = pbr(gpu_[std::size_t(a.model)]), pb = pbr(gpu_[std::size_t(b.model)]);
-        if (pa != pb) return pa < pb;
-        return a.model < b.model;
-    });
+    // (draws_ is in group order, the opaque ones grouped by (PBR maps, model): sortDraws in prepare, once per frame.)
     if (meshOpaquePipe_) {
         SDL_BindGPUGraphicsPipeline(pass, meshOpaquePipe_);
         SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);

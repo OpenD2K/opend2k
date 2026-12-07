@@ -389,6 +389,12 @@ private:
     std::int64_t gpuTexBytes_ = 0, gpuBufBytes_ = 0;
     bool ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f);
     void collect(const ModelFrame& f);
+    // The scene pass's draw groups: 0 opaque, 1 blended (build-up holograms; everything without the opaque pipeline),
+    // 2 translucent (stealth). sortDraws (once per frame, after collect) puts the draws in group order - draw() relies
+    // on it - with the opaque ones grouped by (PBR maps, model) for fewer pipeline and buffer binds; the blended ones
+    // keep their collect order.
+    int drawGroup(const Draw& d) const { return d.alpha < 1 ? 2 : d.build[1] > 0 || !meshOpaquePipe_ ? 1 : 0; }
+    void sortDraws();
     // The walkable cells of a building (tilesOccupiedAll but not tilesOccupiedSolid: units drive
     // over them), bit y * 4 + x; 0 for a building without a model.
     std::uint32_t walkMask(int buildingType) const;
