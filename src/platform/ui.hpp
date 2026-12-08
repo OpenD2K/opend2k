@@ -203,6 +203,7 @@ public:
     static float labelScaleFor(int w, int h);
     static float bodyScaleFor(int w, int h);
 
+    SDL_FRect infoRect(const SDL_FRect& r, const std::string& label) const;  // the (i) mark after the label
 private:
     int nextId() { return count_++; }
     bool modernOn() const;
@@ -233,7 +234,6 @@ private:
     std::string tip_;  // describe(): this frame's hovered row description
     std::string tipClip_;  // its clip key ("" = none)
     void autoDescribe(const SDL_FRect& r, const std::string& label);  // the help table's description for a widget label
-    SDL_FRect infoRect(const SDL_FRect& r, const std::string& label) const;  // the (i) mark after the label
     bool overDescribed(const SDL_FRect& r, const std::string& label) const;  // pointer over the label half or the mark
     void infoMark(const SDL_FRect& r, const std::string& label, float maxX);  // draws the (i) mark (rows with a description)
     void setTip(const SDL_FRect& r, const std::string& description, const char* clip);

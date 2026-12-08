@@ -40,6 +40,9 @@
 #include "render/art_pack_layout.hpp"
 #include "platform/resolution3d.hpp"
 #include "platform/frame_pacing.hpp"
+#include "platform/settings.hpp"
+#include "platform/stereo_layout.hpp"
+#include "render3d/camera3d.hpp"
 #include "render3d/lights.hpp"
 #include "game/pathfind.hpp"
 #include "game/random.hpp"
@@ -74,6 +77,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <tuple>
 #include <filesystem>
 #include <random>
 #include <fstream>
@@ -8378,6 +8382,238 @@ void testFlyerMotion() {
     CHECK(std::abs(WingBeat::position(0)) < 1e-6f && std::abs(WingBeat::position(WingBeat::kPhases / 4) - 1) < 1e-6f);
 }
 
+// Stereo eyes (render3d/camera3d.hpp Camera3D::eyeCamera): parallel axes (same forward / right / up / view depth),
+// horizontal parallax only, the centre camera's picture point is the eyes' midpoint, zero parallax on the convergence
+// plane, the set parallax at infinity, rays through a pixel of an eye hit what it shows there; offset 0 = the mono
+// camera exactly.
+// Stereo output layouts (platform/stereo_layout.hpp): each eye's logical frame and its place in the output - Full SBS /
+// TB at the eye's own pixels, Half SBS / TB squeezed along one axis, SBS aspect shrunk to its true aspect and centred;
+// the two places side by side or one above the other, inside the output, never overlapping. Settings names round-trip.
+void testStereoLayouts() {
+    using namespace d2k::platform;
+    using L = StereoLayout;
+    for (const auto& [W, H] : {std::pair{1280, 800}, std::pair{1281, 801}, std::pair{3840, 2160}, std::pair{2, 2}}) {
+        CHECK(stereoFrameSize(L::FullSbs, W, H).w == W / 2 && stereoFrameSize(L::FullSbs, W, H).h == H);
+        CHECK(stereoFrameSize(L::FullTb, W, H).w == W && stereoFrameSize(L::FullTb, W, H).h == H / 2);
+        for (L l : {L::HalfSbs, L::SbsAspect, L::HalfTb}) CHECK(stereoFrameSize(l, W, H).w == W && stereoFrameSize(l, W, H).h == H);
+        for (L l : {L::FullSbs, L::HalfSbs, L::SbsAspect, L::FullTb, L::HalfTb}) {
+            const StereoRect a = stereoEyeRect(l, 0, W, H), b = stereoEyeRect(l, 1, W, H);
+            const StereoSize f = stereoFrameSize(l, W, H);
+            CHECK(a.w == b.w && a.h == b.h && a.w > 0 && a.h > 0);
+            for (const StereoRect& r : {a, b}) CHECK(r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H);
+            const bool tb = l == L::FullTb || l == L::HalfTb;
+            if (tb) CHECK(a.x == 0 && b.x == 0 && a.w == W && a.y == 0 && b.y == a.h && a.h == H / 2);  // left eye on top
+            else CHECK(a.x == 0 && b.x == a.w && a.w == W / 2 && a.y == b.y);
+            if (l == L::FullSbs || l == L::FullTb) CHECK(a.w == f.w && a.h == f.h);  // at its own pixels
+            if (l == L::HalfSbs) CHECK(a.h == H && a.w == W / 2);
+            if (l == L::HalfTb) CHECK(a.w == W && a.h == H / 2);
+            if (l == L::SbsAspect) {  // the frame's aspect, halved both ways, centred vertically
+                CHECK(a.w == W / 2 && a.h == H / 2 && std::abs((a.y + a.h / 2.0) - H / 2.0) <= 1.0);
+                CHECK(std::abs(double(a.w) / a.h - double(f.w) / f.h) <= 0.01 * double(f.w) / f.h + (W < 10 ? 1 : 0));
+            }
+        }
+    }
+    using S = Settings::Stereo;
+    for (S v : {S::Off, S::FullSbs, S::HalfSbs, S::SbsAspect, S::FullTb, S::HalfTb})
+        CHECK(Settings::stereoFrom(Settings::stereoName(v)) == v);
+    CHECK(std::string(Settings::stereoName(S::SbsAspect)) == "sbs-aspect" && std::string(Settings::stereoName(S::FullTb)) == "tb-full" &&
+          std::string(Settings::stereoName(S::HalfTb)) == "tb-half");
+    CHECK(Settings::stereoFrom("full") == S::FullSbs && Settings::stereoFrom("half") == S::HalfSbs);
+    CHECK(Settings::stereoFrom("tb") == S::Off && Settings::stereoFrom("sbs") == S::Off && Settings::stereoFrom("") == S::Off);
+    CHECK(int(S::HalfTb) == int(L::HalfTb) && int(S::SbsAspect) == int(L::SbsAspect));
+}
+
+// The stereo depth controls (Settings Eye separation / Convergence, command line World scale -> Camera3D::stereoEye(side,
+// separation, worldScale, convergenceK)):
+//   the reference model, written out by hand and independent of Camera3D's matrices - B = 0.06 * D * separation /
+//   worldScale (D = the camera distance from the zoom), parallel axes, the frustum shifted by P00 * shift / conv;
+//   B follows the zoom, not the view's aspect; Eye separation linear, 0 = the centre camera (flat);
+//   Convergence independent: the eyes stay bit for bit, the zero-parallax plane at convergenceK camera distances,
+//   every point's parallax moves by the same amount (relative parallax stays).
+void testStereoDepthControls() {
+    using namespace d2k::render3d;
+    auto near = [](float a, float b, float tol) { return std::abs(a - b) <= tol; };
+    for (const auto& [vw, vh, yaw, tilt, zoom] : {std::tuple{1600, 900, 0.7f, 0.6f, 1.0f}, std::tuple{640, 800, 0.0f, 0.3f, 2.0f},
+                                                  std::tuple{2560, 1440, -2.4f, 1.1f, 0.5f}}) {
+        Camera3D c;
+        c.setViewport(vw, vh);
+        c.update(CameraPose{2000, 1500, zoom, yaw, tilt}, 40, 0, true);
+        const float P = c.pixelsPerUnit(1.0f), D = c.distance();
+        const float halfTan = std::tan(Camera3D::kFovY * 0.5f);
+        // The reference camera distance (viewH / zoom / 2 / tan(fov / 2)) is Camera3D's.
+        const float refD = (float(vh) / std::max(zoom, 1e-3f) * 0.5f) / halfTan;
+        CHECK(near(D, refD, refD * 1e-6f));
+        // The default: 50 % = 3 % of the camera distance.
+        CHECK(near(c.interaxial(0.5f, 1.0f), 0.03f * D, D * 1e-6f));
+        // Aspect: the same zoom and height, another width - the same distance, bit for bit; the zoom: it follows.
+        {
+            Camera3D w2;
+            w2.setViewport(vw * 2 + 37, vh);
+            w2.update(CameraPose{2000, 1500, zoom, yaw, tilt}, 40, 0, true);
+            CHECK(w2.interaxial(0.5f, 1.0f) == c.interaxial(0.5f, 1.0f));
+            Camera3D z2;
+            z2.setViewport(vw, vh);
+            z2.update(CameraPose{2000, 1500, zoom * 2, yaw, tilt}, 40, 0, true);
+            CHECK(near(z2.interaxial(0.5f, 1.0f) * 2, c.interaxial(0.5f, 1.0f), D * 1e-6f));
+        }
+        // Eye separation 0: both eyes the centre camera bit for bit (a flat picture in the stereo format).
+        for (int side : {-1, 1}) {
+            const Camera3D f = c.stereoEye(side, 0.0f, 1.0f, 1.3f);
+            CHECK(std::memcmp(f.viewProj().m, c.viewProj().m, sizeof(Mat4)) == 0 && std::memcmp(&f.eye(), &c.eye(), sizeof(Vec3)) == 0);
+        }
+        CHECK(c.farParallax(0.0f, 1.0f, 1.0f) == 0.0f);
+        std::uint32_t seed = 4242;
+        auto rnd = [&] {
+            seed = seed * 1664525u + 1013904223u;
+            return float(seed >> 8) / float(1u << 24);
+        };
+        std::vector<Vec3> pts;  // points over the view at depths 0.4 .. 4 camera distances
+        while (pts.size() < 60) {
+            const float sx = rnd() * float(vw), sy = rnd() * float(vh), d = D * (0.4f + 3.6f * rnd());
+            Vec3 o, dir;
+            c.ray(sx, sy, o, dir);
+            pts.push_back(o + dir * (d / dot(dir, c.forward())));
+        }
+        // The reference eye: the centre camera moved by shift along its right vector (parallel axes), its frustum
+        // shifted by P00 * shift / conv - a point's picture x projected by hand.
+        auto referenceX = [&](float shift, float conv, const Vec3& p) {
+            const float aspect = float(vw) / float(vh), p00 = 1.0f / (aspect * halfTan);
+            const Vec3 e = c.eye() + c.right() * shift;
+            const float xv = dot(p - e, c.right()), d = dot(p - e, c.forward());
+            const float ndc = p00 * xv / d + p00 * shift / conv;
+            return (ndc * 0.5f + 0.5f) * float(vw);
+        };
+        auto disparity = [&](float s, float w, float k, const Vec3& p, float& out) {
+            float lx = 0, ly = 0, rx = 0, ry = 0;
+            if (!c.stereoEye(-1, s, w, k).project(p, lx, ly) || !c.stereoEye(1, s, w, k).project(p, rx, ry)) return false;
+            out = rx - lx;
+            return true;
+        };
+        const float tol = 4e-3f * std::max(1.0f, float(vw) / 1000.0f);
+        const float seps[] = {0.25f, 0.5f, 1.0f, 2.0f}, scales[] = {0.25f, 1.0f, 4.0f}, convs[] = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
+        for (float s : seps)
+            for (float w : scales) {
+                const float B = c.interaxial(s, w), refB = refD * 0.06f * s * (1.0f / w);
+                CHECK(near(B, refB, refB * 1e-5f));                                      // the reference distance
+                CHECK(near(B, c.interaxial(1.0f, 1.0f) * s / w, B * 1e-5f));              // linear in s, 1 / w
+                const Camera3D L0 = c.stereoEye(-1, s, w, 1.0f), R0 = c.stereoEye(1, s, w, 1.0f);
+                for (float k : convs) {
+                    const Camera3D L = c.stereoEye(-1, s, w, k), R = c.stereoEye(1, s, w, k);
+                    // Convergence does not move the eyes (bit for bit); they sit B apart.
+                    CHECK(std::memcmp(&L.eye(), &L0.eye(), sizeof(Vec3)) == 0 && std::memcmp(&R.eye(), &R0.eye(), sizeof(Vec3)) == 0);
+                    CHECK(near(R.eyeOffset() - L.eyeOffset(), B, B * 1e-5f));
+                    // The reference eyes' pictures of the same points.
+                    for (const Vec3& p : pts) {
+                        float lx = 0, ly = 0, rx = 0, ry = 0;
+                        if (!L.project(p, lx, ly) || !R.project(p, rx, ry)) continue;
+                        CHECK(near(lx, referenceX(-0.5f * B, k * D, p), tol) && near(rx, referenceX(0.5f * B, k * D, p), tol));
+                    }
+                    // The zero-parallax plane at k camera distances, whatever the separation.
+                    const Vec3 z = c.eye() + c.forward() * (k * D) + c.right() * (0.2f * k * D);
+                    float dz = 1;
+                    CHECK(disparity(s, w, k, z, dz) && near(dz, 0, tol));
+                    // Far away: the parallax at infinity = 2 * farParallax of the half view width.
+                    float df = 0;
+                    const float fp = c.farParallax(s, w, k) * float(vw);
+                    CHECK(disparity(s, w, k, c.eye() + c.forward() * (D * 1e4f), df) && near(df, fp, 0.01f * fp));
+                    // Convergence = a shift: every point's parallax moves by the same amount (relative depth stays).
+                    float shift = 0;
+                    bool first = true;
+                    for (const Vec3& p : pts) {
+                        float a = 0, b = 0;
+                        if (!disparity(s, w, k, p, a) || !disparity(s, w, 1.0f, p, b)) continue;
+                        if (first) shift = a - b, first = false;
+                        CHECK(near(a - b, shift, tol));
+                    }
+                    CHECK(!first && near(shift, P * B * (1.0f / (k * D) - 1.0f / D), tol));
+                    // Eye separation = a factor at a fixed convergence: every parallax is the 100 % one times s.
+                    for (const Vec3& p : pts) {
+                        float a = 0, b = 0;
+                        if (disparity(s, w, k, p, a) && disparity(1.0f, w, k, p, b)) CHECK(near(a, b * s, tol * std::max(1.0f, s)));
+                    }
+                }
+            }
+    }
+}
+
+void testStereoCamera() {
+    using namespace d2k::render3d;
+    auto near = [](float a, float b, float tol) { return std::abs(a - b) <= tol; };
+    for (const auto& [vw, vh, yaw, tilt, zoom] : {std::tuple{1600, 900, 0.7f, 0.6f, 1.0f}, std::tuple{960, 1080, 0.0f, 0.0f, 2.0f},
+                                                  std::tuple{2560, 1440, -2.4f, 1.1f, 0.5f}}) {
+        Camera3D c;
+        c.setViewport(vw, vh);
+        c.update(CameraPose{2000, 1500, zoom, yaw, tilt}, 40, 0, true);
+        const float sep = 0.5f, scale = 1.0f, convK = 1.0f, C = convK * c.distance(), P = c.pixelsPerUnit(1.0f);
+        const float e = c.interaxial(sep, scale);
+        CHECK(near(e, Camera3D::kStereoBaseline * sep * c.distance(), 1e-3f) && e > 0);
+        const Camera3D L = c.stereoEye(-1, sep, scale, convK), R = c.stereoEye(+1, sep, scale, convK);
+        CHECK(near(L.eyeOffset(), -e / 2, 1e-4f) && near(R.eyeOffset(), e / 2, 1e-4f));
+        CHECK(L.ndcShiftX() == -R.ndcShiftX() && R.ndcShiftX() != 0 && c.ndcShiftX() == 0);
+        // Parallel axes: the same basis; the eyes on the line through the centre eye along right, at the same height.
+        for (const Camera3D* k : {&L, &R}) {
+            CHECK(std::memcmp(&k->forward(), &c.forward(), sizeof(Vec3)) == 0);
+            CHECK(std::memcmp(&k->right(), &c.right(), sizeof(Vec3)) == 0);
+            CHECK(std::memcmp(&k->up(), &c.up(), sizeof(Vec3)) == 0);
+            CHECK(k->distance() == c.distance() && k->pixelsPerUnit(1) == c.pixelsPerUnit(1));
+            const Vec3 d = k->eye() - c.eye();
+            CHECK(near(dot(d, c.right()), k->eyeOffset(), 1e-3f) && near(dot(d, c.up()), 0, 1e-3f) &&
+                  near(dot(d, c.forward()), 0, 1e-3f) && near(k->eye().y, c.eye().y, 1e-3f));
+        }
+        CHECK(std::abs(c.right().y) < 1e-6f);  // right is level: the eyes keep the camera's height over the ground
+        // Points over the view at several depths: same depth, same row, centre = midpoint, parallax as predicted.
+        std::uint32_t seed = 777;
+        auto rnd = [&] {
+            seed = seed * 1664525u + 1013904223u;
+            return float(seed >> 8) / float(1u << 24);
+        };
+        int checked = 0;
+        for (int i = 0; i < 300; ++i) {
+            const float sx = rnd() * float(vw), sy = rnd() * float(vh), d = c.distance() * (0.3f + 3.0f * rnd());
+            Vec3 o, dir;
+            c.ray(sx, sy, o, dir);
+            const Vec3 p = o + dir * (d / dot(dir, c.forward()));  // the point at view depth d under (sx, sy)
+            float cx = 0, cy = 0, lx = 0, ly = 0, rx = 0, ry = 0;
+            if (!c.project(p, cx, cy) || !L.project(p, lx, ly) || !R.project(p, rx, ry)) continue;
+            ++checked;
+            const float tol = 2e-3f * std::max(1.0f, float(vw) / 1000.0f);
+            CHECK(near(c.depthOf(p), d, d * 1e-4f) && near(L.depthOf(p), d, d * 1e-4f) && near(R.depthOf(p), d, d * 1e-4f));
+            CHECK(near(ly, cy, tol) && near(ry, cy, tol));                  // no vertical parallax
+            CHECK(near((lx + rx) * 0.5f, cx, tol) && near(cx, sx, 0.05f));  // the centre camera's point = the midpoint
+            CHECK(near(rx - lx, P * e * (1.0f / C - 1.0f / d), 0.01f));     // behind the plane: uncrossed (positive)
+            // An eye's ray through its pixel of p passes through p.
+            for (const auto& [k, kx, ky] : {std::tuple{&L, lx, ly}, std::tuple{&R, rx, ry}}) {
+                Vec3 ko, kd;
+                k->ray(kx, ky, ko, kd);
+                const Vec3 to = normalize(p - ko);
+                CHECK(dot(to, kd) > 1.0f - 1e-6f);
+            }
+        }
+        CHECK(checked > 250);
+        // On the convergence plane: zero parallax anywhere in the view.
+        for (const float a : {-0.4f, 0.0f, 0.3f}) {
+            const Vec3 p = c.eye() + c.forward() * C + c.right() * (a * C) + c.up() * (0.2f * C);
+            float lx = 0, ly = 0, rx = 0, ry = 0;
+            CHECK(L.project(p, lx, ly) && R.project(p, rx, ry) && near(lx, rx, 2e-3f) && near(ly, ry, 2e-3f));
+        }
+        // Far away: the parallax approaches P * e / C.
+        {
+            const Vec3 p = c.eye() + c.forward() * (C * 1e4f);
+            float lx = 0, ly = 0, rx = 0, ry = 0;
+            CHECK(L.project(p, lx, ly) && R.project(p, rx, ry) && near(rx - lx, P * e / C, 0.01f * P * e / C));
+        }
+        // Mono: separation 0 / offset 0 is the centre camera bit for bit.
+        const Camera3D m = c.stereoEye(+1, 0.0f, scale, convK), z = c.eyeCamera(0.0f, C);
+        CHECK(std::memcmp(m.viewProj().m, c.viewProj().m, sizeof(Mat4)) == 0 && std::memcmp(z.viewProj().m, c.viewProj().m, sizeof(Mat4)) == 0);
+        CHECK(std::memcmp(&m.eye(), &c.eye(), sizeof(Vec3)) == 0 && m.ndcShiftX() == 0 && m.eyeOffset() == 0);
+        // Convergence: a nearer plane shifts it; the zero-parallax depth follows convergenceK.
+        const Camera3D L2 = c.stereoEye(-1, sep, scale, 0.6f), R2 = c.stereoEye(+1, sep, scale, 0.6f);
+        const Vec3 q = c.eye() + c.forward() * (0.6f * c.distance());
+        float a1 = 0, b1 = 0, a2 = 0, b2 = 0;
+        CHECK(L2.project(q, a1, b1) && R2.project(q, a2, b2) && near(a1, a2, 2e-3f));
+    }
+}
+
 // A harvester blocked by another one on a better spice cell flips Harvesting <-> MovingToHarvest every tick (the
 // original's logic; owner-2104 recording): its work lamps must hold through that, not blink with the raw state.
 void testWorkLampHold() {
@@ -12717,6 +12953,9 @@ int main() {
     testLobbyBriefing();
     testCoopCutscenes();
     testLightGrid();
+    testStereoCamera();
+    testStereoDepthControls();
+    testStereoLayouts();
     testWorkLampHold();
     testShroudField();
     testHazeNoise();

@@ -43,8 +43,17 @@ int optionsTabStrip(Ui& ui, int current, const std::function<SDL_FRect(int)>& re
 // UI scale (Enhanced, 3D), render resolution | shroud look (3D: sun shadows), the Enhanced art | effects, health
 // bars | shroud and (Enhanced / 3D only) the panel transparency | terrain, time of day | lighting, the classic view
 // key, the touch layout | phone UI size, ... the display adjustments. No graphics-mode row: the mode is chosen in
-// the main menu only. A change to a preset value marks the graphics preset Custom.
+// the main menu only; then the Stereo rows (every mode). Returns the rows drawn. A change to a preset value marks the
+// graphics preset Custom.
 int inGameGraphicsRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
+// Stereo (platform/stereo.hpp): the output format row, then while it is on Eye separation, Convergence and Swap eyes (the
+// Display group of the Graphics page, the in-game Graphics tab; `row` lays out and draws one full-width row); the two
+// depth sliders alone (also the live adjust bar on the battlefield; outside 3D they note "3D only"). stereoRowCount: the
+// rows stereoRows draws (1 while off, else 4).
+int stereoRowCount(const Settings& s);
+void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::function<void(const SDL_FRect&)>&)>& row);
+void stereoSeparationSlider(Ui& ui, Settings& s, const SDL_FRect& r);
+void stereoConvergenceSlider(Ui& ui, Settings& s, const SDL_FRect& r);
 constexpr int kInGameGraphicsRows = 22;  // the most rows (3D: shroud look | storm lightning (2D: storm lightning on its own row), Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, sand drift / wildlife, infantry size, Brightness, Contrast, Gamma, Saturation, Reset)
 // The most rows of any in-game tab (the pause menu keeps one panel height for all of them).
 constexpr int kInGameOptionRows = kInGameGraphicsRows;
@@ -82,18 +91,20 @@ bool stepPictureOption(Settings& s, PictureOption o, int dir);
 void setPictureOption(Settings& dst, const Settings& src, PictureOption o);
 const char* pictureOptionLabel(PictureOption o);  // the row's label (untranslated)
 std::string pictureOptionValue(const Settings& s, PictureOption o);  // its current value, translated
-// Its height (for the scroll area before it is drawn; the menu then uses what graphicsOptionList returned): 11 headers, 15 rows + the Display rows (Effects and
-// Interface gained a row each - vehicle animation, group numbers - and the height had not followed).
+// Its height (for the scroll area before it is drawn; the menu then uses what graphicsOptionList returned): 11 headers,
+// 28 rows (Mode 1, Terrain 1, Art 1, Effects 4, Lighting 1, Quality 2, Shroud 2, Interface 4, 3D 11, Classic view 1), the
+// Display rows and the Stereo rows (stereoRowCount; not counted: the PS1 models' note row).
 // Display rows (displayOptionList): resolution, fullscreen / render, touch, vsync / limit, HDR rendering / display,
-// brightness, contrast, gamma, saturation, reset picture + test pattern; Windows: + graphics API.
+// brightness, contrast, gamma, saturation, reset picture + test pattern; Windows: + graphics API. Not counted: the Stereo
+// rows after HDR (stereoRowCount).
 // (+1: "Resolution (fullscreen)" under fullscreen / render, not on touch devices)
 #if defined(_WIN32)
 inline constexpr int kDisplayOptionRows = 12;
 #else
 inline constexpr int kDisplayOptionRows = 11;
 #endif
-inline float graphicsOptionListHeight(const OptionListLayout& L) {
-    return 11 * (L.headerH + L.gap) + (17 + kDisplayOptionRows) * (L.rowH + L.gap);  // (+1: the PS1 models' note row, +1: Infantry (3D))
+inline float graphicsOptionListHeight(const OptionListLayout& L, const Settings& s) {
+    return 11 * (L.headerH + L.gap) + (28 + kDisplayOptionRows + stereoRowCount(s)) * (L.rowH + L.gap);
 }
 // The GPU backend this run uses ("vulkan", "direct3d12", ...; "" = none), for the graphics API row's label.
 void setActiveGpuDriver(const char* driver);
