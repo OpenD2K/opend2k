@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -171,6 +172,11 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--hdr") o.hdr = next();
             else if (a == "--hdr-output") o.hdrOutput = next();
             else if (a == "--display") o.display = next();
+            else if (a == "--stereo") o.stereo = next();
+            else if (a == "--stereo-separation") o.stereoSeparation = int(std::lround(std::atof(next().c_str())));
+            else if (a == "--stereo-scale") o.stereoScale = int(std::lround(std::atof(next().c_str())));
+            else if (a == "--stereo-convergence") o.stereoConvergence = int(std::lround(std::atof(next().c_str())));
+            else if (a == "--stereo-swap") o.stereoSwap = next();
             else if (a == "--msaa") o.msaa = std::stoi(next());
             else if (a == "--aniso") o.aniso = std::stoi(next());
             else if (a == "--resolution3d") o.resolution3d = next();

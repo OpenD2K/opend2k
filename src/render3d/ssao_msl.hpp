@@ -25,14 +25,14 @@ struct SsaoU {
     float4 proj;  // x, y = tan of half the horizontal / vertical field of view, z = near plane, w = far plane
     float4 tex;   // xy = 1 / the depth texture's size, zw = the half-resolution viewport (px)
     float4 k;     // x radius on screen (world px), y strength, z angle bias, w reach (world px: an occluder's distance)
-    float4 k2;    // the crease term: x radius (world px; 0 = none), y strength, z reach (world px), w unused
+    float4 k2;    // the crease term: x radius (world px; 0 = none), y strength, z reach (world px), w the stereo eye's NDC x shift (0 mono)
 };
 float ssDist(float z, constant SsaoU& u) { return u.proj.z * u.proj.w / (u.proj.w - z * (u.proj.w - u.proj.z)); }
 // The view-space position (x right, y up, z = distance along the view) of the scene at pixel px.
 float3 ssPos(depth2d<float> d, sampler s, float2 px, constant SsaoU& u) {
     const float dist = ssDist(d.sample(s, px * u.tex.xy, level(0)), u);
     const float2 ndc = float2(px.x / u.tex.z * 2.0 - 1.0, 1.0 - px.y / u.tex.w * 2.0);
-    return float3(ndc * u.proj.xy * dist, dist);
+    return float3((ndc + float2(u.k2.w, 0.0)) * u.proj.xy * dist, dist);
 }
 
 fragment float4 ssao_fs(SsIn in [[stage_in]], constant SsaoU& u [[buffer(0)]], depth2d<float> depth [[texture(0)]],

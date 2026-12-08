@@ -537,8 +537,8 @@ SDL_FRect Menu::safeArea() const {
     }
     SDL_Rect a{};
     if (!SDL_GetWindowSafeArea(window_, &a) || a.w <= 0 || a.h <= 0) return {0, 0, float(w), float(h)};
-    const float k = windowToPixels(window_);
-    return {a.x * k, a.y * k, a.w * k, a.h * k};
+    const SDL_FPoint k = windowToFrame(window_);  // (SBS: the window onto one eye's frame)
+    return {a.x * k.x, a.y * k.y, a.w * k.x, a.h * k.y};
 }
 
 float Menu::dp() const { return gForcedPhoneDp > 0 ? gForcedPhoneDp : pixelsPerPoint(r_); }
@@ -1605,7 +1605,7 @@ MenuResult Menu::pageGraphics() {
     const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)
     const float promptH = tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;  // "download the 3D art pack?"
     // (Custom: the height the rows took when last drawn - the estimate fell behind as rows were added.)
-    const float contentH = custom ? std::max(graphicsOptionListHeight(layout), graphicsListH_) : pvH + 10 + promptH + layout.headerH + kDisplayOptionRows * (h + gap);
+    const float contentH = custom ? std::max(graphicsOptionListHeight(layout, settings_), graphicsListH_) : pvH + 10 + promptH + layout.headerH + (kDisplayOptionRows + stereoRowCount(settings_)) * (h + gap);
     const float y0 = (ui_.beginScroll(view, graphicsScroll_, (contentH + 6) * st_.s, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + 3;
     float y = y0;
     PictureProbe probe;

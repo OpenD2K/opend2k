@@ -54,6 +54,34 @@ void Camera3D::rebuild() {
     fwd_ = normalize(target - eye_);
     right_ = normalize(cross(fwd_, ground));
     up_ = cross(right_, fwd_);
+    eyeOffset_ = ndcShiftX_ = 0;
+}
+
+Camera3D Camera3D::eyeCamera(float offset, float convergence) const {
+    Camera3D c = *this;
+    if (offset == 0.0f) return c;
+    const float C = std::max(convergence, dist_ * 0.05f);  // (not nearer than the near plane)
+    c.eyeOffset_ = eyeOffset_ + offset;
+    c.eye_ = eye_ + right_ * offset;
+    // The view's rows are right, up and -forward (lookAt): moving the eye along right changes only the x
+    // translation (right is unit and orthogonal to up / forward) - exact, no lookAt rebuilt from rounded vectors.
+    c.view_.at(0, 3) -= offset;
+    // Off-axis: x_ndc = proj(0,0) * x_view / d - proj(0,2) at view depth d (clip w = d). A point on the centre axis at
+    // depth C is at x_view = -offset in this eye: proj(0,2) = -proj(0,0) * offset / C puts it at x_ndc = 0.
+    c.ndcShiftX_ = ndcShiftX_ - proj_.at(0, 0) * offset / C;
+    c.proj_.at(0, 2) = c.ndcShiftX_;
+    c.viewProj_ = c.proj_ * c.view_;
+    return c;
+}
+
+float Camera3D::farParallax(float separation, float worldScale, float convergenceK) const {
+    const float c = convergenceK * dist_;
+    return c > 0 ? proj_.at(0, 0) * 0.5f * interaxial(separation, worldScale) / c : 0.0f;
+}
+
+Camera3D Camera3D::stereoEye(int side, float separation, float worldScale, float convergenceK) const {
+    const float half = 0.5f * interaxial(separation, worldScale);
+    return eyeCamera(side < 0 ? -half : side > 0 ? half : 0.0f, convergenceK * dist_);
 }
 
 bool Camera3D::project(const Vec3& p, float& sx, float& sy) const {
@@ -69,7 +97,8 @@ void Camera3D::ray(float sx, float sy, Vec3& origin, Vec3& dir) const {
     const float aspect = float(vw_) / float(std::max(1, vh_));
     const float nx = (sx / float(vw_)) * 2 - 1, ny = 1 - (sy / float(vh_)) * 2;
     origin = eye_;
-    dir = normalize(fwd_ + right_ * (nx * halfTan * aspect) + up_ * (ny * halfTan));
+    // (a stereo eye: the off-axis projection's shift; 0 for the centre camera)
+    dir = normalize(fwd_ + right_ * ((nx + ndcShiftX_) * halfTan * aspect) + up_ * (ny * halfTan));
 }
 
 void Camera3D::groundPoint(float sx, float sy, float& wx, float& wz) const {

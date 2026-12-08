@@ -2718,13 +2718,13 @@ cbuffer SsaoFU : register(b0, space3) {
     float4 ssProj;  // x, y = tan of half the horizontal / vertical field of view, z = near plane, w = far plane
     float4 ssTex;   // xy = 1 / the depth texture's size, zw = the half-resolution viewport (px)
     float4 ssK;     // x radius on screen (world px), y strength, z angle bias, w reach (world px: an occluder's distance)
-    float4 ssK2;    // the crease term (green; model shaders only): x radius (world px; 0 = none), y strength, z reach
+    float4 ssK2;    // the crease term (green; model shaders only): x radius (world px; 0 = none), y strength, z reach; w the stereo eye's NDC x shift (0 mono)
 };
 float ssDist(float z) { return ssProj.z * ssProj.w / (ssProj.w - z * (ssProj.w - ssProj.z)); }
 float3 ssPos(float2 px) {
     const float dist = ssDist(SsDepth.SampleLevel(SsDepthSamp, px * ssTex.xy, 0.0).r);
     const float2 ndc = float2(px.x / ssTex.z * 2.0 - 1.0, 1.0 - px.y / ssTex.w * 2.0);
-    return float3(ndc * ssProj.xy * dist, dist);
+    return float3((ndc + float2(ssK2.w, 0.0)) * ssProj.xy * dist, dist);
 }
 float4 ssao_fs(float4 pos : SV_Position) : SV_Target0 {
     const float2 px = pos.xy;
@@ -3139,11 +3139,11 @@ cbuffer Haze3U : register(b1, space3) {
     float4 hz3View;   // xy the scene viewport (px), z far plane, w the depth's px per scene px
     float4 hz3Tex;    // xy 1 / the depth texture's size, z darkness where nothing was drawn, w the map edge fade on
     float4 hz3Edge;   // the world beyond the map (PointLightsU::edge; x 0 = off)
-    float4 hz3Xtra;   // x the edge's dust thins with the surface's height over the storm's floor (px; 0 = off; > 0: the sand smoke's base), y the edge ramp's widening
+    float4 hz3Xtra;   // x the edge's dust thins with the surface's height over the storm's floor (px; 0 = off; > 0: the sand smoke's base), y the edge ramp's widening, w the stereo eye's NDC x shift (Camera3D::ndcShiftX; 0 mono)
 };
 float3 hz3Ray(float2 px) {
     const float2 ndc = float2(px.x / hz3View.x * 2.0 - 1.0, 1.0 - px.y / hz3View.y * 2.0);
-    return hz3Fwd.xyz + hz3Right.xyz * (ndc.x * hz3Fwd.w) + hz3Up.xyz * (ndc.y * hz3Right.w);
+    return hz3Fwd.xyz + hz3Right.xyz * ((ndc.x + hz3Xtra.w) * hz3Fwd.w) + hz3Up.xyz * (ndc.y * hz3Right.w);
 }
 // The shroud at world point p (xz) - twin of shroudAt in lights_msl.hpp / SHROUD_AT above, with hz3Edge: x = its
 // darkness (the storm's), y = the darkness the lit shaders gave the surface there (shroudLit with this pass on; the
@@ -3293,6 +3293,7 @@ cbuffer Haze3VU : register(b2, space3) {
     float4 hz3vPrevFwd;    // w tan of half the horizontal field of view
     float4 hz3vPrevRight;  // w tan of half the vertical field of view
     float4 hz3vPrevUp;     // w the new frame's weight
+    float4 hz3vPrevShift;  // x last frame's NDC x shift (the same eye's: Camera3D::ndcShiftX; 0 mono)
 };
 Texture2D<float4> Hz3Cur : register(t4, space2);  // (the resolve: this frame's march; slot 5 Hz3Vol = the history)
 SamplerState Hz3CurSamp : register(s4, space2);
@@ -3434,7 +3435,7 @@ float4 haze3dres_fs(float4 pos : SV_Position) : SV_Target0 {
     const float3 dp = P - hz3vPrevEye.xyz;
     const float zf = dot(dp, hz3vPrevFwd.xyz);
     if (zf <= 1.0) return c;
-    const float2 ndc = float2(dot(dp, hz3vPrevRight.xyz) / (zf * hz3vPrevFwd.w), dot(dp, hz3vPrevUp.xyz) / (zf * hz3vPrevRight.w));
+    const float2 ndc = float2(dot(dp, hz3vPrevRight.xyz) / (zf * hz3vPrevFwd.w) - hz3vPrevShift.x, dot(dp, hz3vPrevUp.xyz) / (zf * hz3vPrevRight.w));
     const float2 qp = float2((ndc.x + 1.0) * 0.5 * hz3View.x, (1.0 - ndc.y) * 0.5 * hz3View.y) * hz3View.w;
     if (any(qp < float2(0.0, 0.0)) || any(qp > hz3View.xy * hz3View.w)) return c;
     const float4 h = clamp(Hz3Vol.SampleLevel(Hz3VolSamp, qp * hz3Tex.xy, 0.0), mn, mx);
@@ -3504,6 +3505,7 @@ cbuffer PuffVU : register(b0, space1) {
     float4 pfFlags;   // x the world beyond the map on, y the map edge fade on, z lifecycles per slot, w the alpha gain
     float4 pfSize;    // x / y the smallest / largest radius (px), z / w the shortest / longest life (s)
     float4 pfDisc[24];  // the own units' clear discs (HazeU's: render/storm_clear.hpp)
+    float4 pfShift;     // x the stereo eye's NDC x shift (Camera3D::ndcShiftX; 0 mono)
 };
 Texture2D<float4> PfMask : register(t0, space0);
 SamplerState PfMaskSamp : register(s0, space0);
@@ -3613,7 +3615,7 @@ PfOut haze3dpuff_vs(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     const float3 W = ctr + (ax * c.x + ay * c.y) * R;
     const float3 rel = W - pfEye.xyz;
     const float z = max(dot(rel, pfFwd.xyz), pfUp.w);
-    o.pos = float4(dot(rel, pfRight.xyz) / pfFwd.w, dot(rel, pfUp.xyz) / pfRight.w, 0.5 * z, z);
+    o.pos = float4(dot(rel, pfRight.xyz) / pfFwd.w - pfShift.x * z, dot(rel, pfUp.xyz) / pfRight.w, 0.5 * z, z);
     o.sd = float4(spin, s2.w * 7.31, s1.y * 5.17, age * (1.0 - deep) * 0.5);
     o.dat = float4(zc, R, alpha, saturate((ctr.y - gy) / (pfView.w + pfSize.y)));
     o.ax = ax;

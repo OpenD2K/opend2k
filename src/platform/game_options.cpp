@@ -541,6 +541,53 @@ int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     return kRulesOptionRows;
 }
 
+std::string percentText(int v) { return std::to_string(v) + "%"; }
+
+namespace {
+// Eye separation / Convergence outside 3D: the dim "3D only" note between the label (and its (i) mark) and the track, as
+// the other rows note it - the slider stays editable (the value waits for the 3D view). Skipped when it does not fit.
+void stereo3dOnlyNote(Ui& ui, const Settings& s, const SDL_FRect& r, const std::string& label) {
+    if (s.threeD()) return;
+    const float ts = ui.textScale;
+    const float trackX = r.x + r.w * 0.48f;  // (Ui::sliderImpl's track)
+    const SDL_FRect m = ui.infoRect(r, label);
+    const float left = render::optionHelp(label) ? m.x + m.w : r.x + 10 * ts + ui.textWidth(label, ts);
+    const std::string note = tr("3D only");
+    const float right = trackX - 10 * ts;
+    if (right - ui.textWidth(note, ts) < left + 8 * ts) return;
+    ui.text(note, right, r.y + (r.h - ui.textHeight(ts)) / 2, theme::kDim, ts, Align::Right);
+}
+}  // namespace
+
+void stereoSeparationSlider(Ui& ui, Settings& s, const SDL_FRect& r) {
+    const std::string label = tr("Eye separation");
+    ui.slider(r, label, s.stereoSeparation, Settings::kMinStereoSeparation, Settings::kMaxStereoSeparation,
+              percentText(s.stereoSeparation));
+    stereo3dOnlyNote(ui, s, r, label);
+}
+void stereoConvergenceSlider(Ui& ui, Settings& s, const SDL_FRect& r) {
+    const std::string label = tr("Convergence");
+    ui.slider(r, label, s.stereoConvergence, Settings::kMinStereoConvergence, Settings::kMaxStereoConvergence,
+              percentText(s.stereoConvergence));
+    stereo3dOnlyNote(ui, s, r, label);
+}
+
+int stereoRowCount(const Settings& s) { return s.stereo == Settings::Stereo::Off ? 1 : 4; }
+
+void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::function<void(const SDL_FRect&)>&)>& row) {
+    row([&](const SDL_FRect& r) {
+        int st = static_cast<int>(s.stereo);
+        if (ui.choice(r, tr("Stereo"), st,
+                      trList({"Off", "Side by side (full)", "Side by side (half)", "Side by side (true aspect)", "Top-bottom (full)",
+                              "Top-bottom (half)"})))
+            s.stereo = static_cast<Settings::Stereo>(st);
+    });
+    if (s.stereo == Settings::Stereo::Off) return;
+    row([&](const SDL_FRect& r) { stereoSeparationSlider(ui, s, r); });
+    row([&](const SDL_FRect& r) { stereoConvergenceSlider(ui, s, r); });
+    row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
+}
+
 int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn) {
     // The rows below keep the numbers they had when this list held every in-game option (14 and up: panel ...),
     // shifted down by the 10 rows that moved to the General / Controls / Rules tabs.
@@ -626,6 +673,9 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         displayAdjustRows(ui, s, [&](int i) { return row(r0 + i); });
         n = s.threeD() ? kInGameGraphicsRows : kInGameGraphicsRows - 5;  // (2D: storm lightning alone, no 3D-only rows)
     }
+    // Stereo (platform/stereo.hpp), under every graphics mode (not part of a preset): as the Display group of the main
+    // menu's Graphics page, after this mode's rows.
+    stereoRows(ui, s, [&](const std::function<void(const SDL_FRect&)>& draw) { draw(rowIn(n++)); });
     s.noteGraphicsEdit(before);
     return n;
 }
@@ -692,6 +742,15 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
     ui.toggle(leftHalf(r4), tr("HDR rendering"), s.hdr);
     hdrOutputChoice(ui, s, rightHalf(r4));
     y += L.rowH + L.gap;
+    // Stereo (platform/stereo.hpp), under every tab: not part of a preset,
+    // independent of the graphics mode. The output's format (the menus, movies and 2D views stay flat in both eyes),
+    // then while it is on the 3D view's two independent depth controls (render3d/camera3d.hpp Camera3D::stereoEye;
+    // outside 3D noted "3D only", still editable) and Swap eyes. All apply live (also on the battlefield: the live
+    // adjust bar).
+    stereoRows(ui, s, [&](const std::function<void(const SDL_FRect&)>& draw) {
+        draw(L.rect(y, L.rowH));
+        y += L.rowH + L.gap;
+    });
     // Brightness, Contrast, Gamma, Saturation, Reset + test pattern (Enhanced / 3D).
     displayAdjustRows(ui, s, [&](int i) { return L.rect(y + float(i) * (L.rowH + L.gap), L.rowH); });
     y += kDisplayAdjustRows * (L.rowH + L.gap);

@@ -2896,3 +2896,143 @@ places a repair pad, a refinery, a damaged tank and a harvester, then for 9 came
 click and Modern right click) sends synthetic SDL mouse events through `Session::handleEvent` over a grid of screen points on each
 building (its 3D model included) and checks the order is queued and the cursor is Enter; finally real docking is run. Exit code 0 =
 pass. A unit drawn in front of a cell takes the click (as in the original), so it is not counted as a failure.
+
+## Stereo (side by side / top-bottom)
+
+Requested by PKgamer425 (GitHub #31, discussion #26), rodion-dolin (discussion #26: plays on a Quest 3) and JinXter
+(Discord "VR mode (diorama view of Arrakis)").
+
+An optional stereo output: two pictures in one output frame, side by side or top-bottom, for a VR headset's theatre /
+desktop view or a video player with a stereo mode, a 3D TV or projector, or free viewing. Off by default, not part of
+a graphics preset, independent of the graphics mode; safe mode turns it off. Only the 3D view has depth: it is rendered
+from two eye cameras - geometric stereo, every eye a real render of the scene, not a depth-buffer reprojection. The UI,
+the menus, the movies, the Original / Enhanced 2D views and the 3D view's Classic view (Tab) are flat: the same
+picture in both eyes, at screen depth.
+
+### Settings
+
+Options -> Graphics, the **Display** group (every tab), and the pause menu's Graphics tab: **Stereo** Off (default) /
+Side by side (full) / Side by side (half) / Side by side (true aspect) / Top-bottom (full) / Top-bottom (half); while
+it is on **Eye separation**, **Convergence** (outside 3D noted "3D only", still editable) and **Swap eyes**. Eye
+separation and Convergence are also on the "Adjust on the battlefield" bar (3D, stereo on), applied live.
+
+| Control | Default | Range | settings.ini | Command line |
+|---|---:|---:|---|---|
+| Format | off | 6 formats | `stereo` off / sbs-full / sbs-half / sbs-aspect / tb-full / tb-half | `--stereo` |
+| Eye separation | 50 % | 0..200 % | `stereoSeparation` | `--stereo-separation N` |
+| Convergence | 100 % | 50..200 % | `stereoConvergence` | `--stereo-convergence N` |
+| Swap eyes | off | on / off | `stereoSwap` | `--stereo-swap on\|off` |
+| Scale | 100 % | 25..400 % | (none: this run only) | `--stereo-scale N` |
+
+### Formats
+
+The game lays out every screen in one **logical frame** (`platform/pointer.hpp` `logicalFrameOverride`) and the output
+of W x H pixels holds two pictures of it (`platform/stereo_layout.hpp`):
+
+| Format | Logical frame | Each eye in the output | For |
+|---|---|---|---|
+| Side by side (full), `sbs-full` | W/2 x H | a half of the width, at its own pixels | viewers that take a full-width side-by-side frame |
+| Side by side (half), `sbs-half` | W x H | the whole frame squeezed into a half of the width | 3D TVs / projectors and VR theatre screens in SBS mode: they stretch each half back |
+| Side by side (true aspect), `sbs-aspect` | W x H | the whole frame at W/2 x H/2, its true aspect, centred in a half, black above / below | free viewing on a monitor (Swap eyes: cross-eye) |
+| Top-bottom (full), `tb-full` | W x H/2 | a half of the height, at its own pixels; left eye on top | viewers that take a full-height top-bottom frame |
+| Top-bottom (half), `tb-half` | W x H | the whole frame squeezed into a half of the height; left eye on top | 3D TVs / projectors in TB mode |
+
+In the full formats the logical frame is half the output, so the UI is laid out for that smaller screen (a 1920 x
+1080 output: 960 x 1080 per eye side by side). **Swap eyes** puts the right eye's picture in the first place (left /
+top).
+
+### Eye cameras
+
+`render3d/camera3d.hpp` `Camera3D::stereoEye(side, separation, worldScale, convergence)` makes each eye from the
+centre camera: parallel view axes (no toe-in, so no vertical parallax), the eye moved `-B/2` (left) / `+B/2` (right)
+along the camera's right vector, and an off-axis frustum.
+
+- **B = 0.06 x D x Eye separation / Scale**, D = the camera distance derived from the zoom (`viewH / zoom / 2 /
+  tan(fov / 2)`). Default 50 % = 3 % of D. B follows the zoom (the depth feels the same at every zoom) and does not
+  depend on the frame's aspect (the full, half and true-aspect formats give the same eyes in world units). Linear: 100 %
+  is twice the default depth. **0 % = a flat picture in the stereo format** (both eyes the centre camera, bit for bit).
+- **Convergence** puts the zero-parallax (screen-depth) plane at **C = Convergence x D** (100 % = the ground at the
+  view's centre; nearer things - the bottom of a tilted view, aircraft - come out, the far ground goes behind) by the
+  projections' shift alone: the eyes stay where they are and the parallax between any two points (their relative depth)
+  stays; every point's parallax moves by the same amount. Independent of Eye separation.
+- **Scale** (`--stereo-scale N`) is an additional factor on the interaxial distance: B is divided by it - 100 % leaves
+  B unchanged, 200 % halves it, 50 % doubles it. Command line only, never saved.
+- The matrices (`Camera3D::eyeCamera(offset, C)`, offset = +-B/2): the view matrix changes only its x translation
+  (`view(0,3) -= offset`: exact, no look-at rebuilt from rounded vectors); the projection gets
+  `proj(0,2) = -proj(0,0) x offset / C` (C not nearer than 5 % of D), so a point on the centre axis at depth C lands on
+  NDC x = 0 in both eyes. `ray()` adds the same shift, `ndcShiftX()` exposes it to the screen-space passes. Each eye's
+  parallax at infinity is `proj(0,0) x B / 2 / C` in NDC x (`farParallax`).
+
+### Frame: shared preparation, per-view rendering
+
+`Renderer3D::render` is split in two (`render3d/renderer3d.hpp`); mono is `prepareFrame` + one `drawView` with the
+centre camera.
+
+- **`prepareFrame`, once per drawn frame:** everything that steps with the frame time or is the frame's own state - the
+  terrain, the camera's easing (the centre camera), the collected objects and their sorted vertices, the particles,
+  wrecks, flyers, the shroud's fade, the models' clocks, the lights (picked and faded with the centre camera), the
+  storm's clock, lightning, gusts and its eased mask - the frame's uploads and the sun shadow map (the same shadows in
+  every view). The culls to the centre camera (rocks, clutter, models, billboards, decals, tracks, lights, the shadow
+  fit) keep both eyes' parallax margin: an eye sees a point at view depth d shifted by `p x viewW / 2 x |1 - C / d|`
+  view px (p = the parallax at infinity), at most `p x max(1, 2 x Convergence - 1)` in NDC x for everything at least
+  half the camera distance away, so neither eye loses anything at its edges. The result is kept in `FrameState` for the
+  views.
+- **`drawView(world, options, camera, slot)`, once per view:** the passes seen from that camera - its depth pre-passes
+  (ambient occlusion, the storm), the scene, the particles' half-size pass, the storm, the submit and the picture into
+  (0, 0, viewW, viewH) of the current render target with its tone map / bloom / grade / refraction / sun glare. `slot`
+  is the scene target (0 or 1): the SDL_Renderer reads it only when it submits, so the two eyes of a frame take one slot
+  each (a slot drawn again in the same frame first waits for the renderer: correct, but a stall). The first view
+  records into `prepareFrame`'s command buffer.
+- **The session's stereo frame** (`Session`, the 3D branch): `prepareFrame` once with the eyes' separation, scale
+  and convergence; the eye cameras from `camera().stereoEye`; then per eye, into that eye's layer: `drawView` (slot =
+  the eye), the overlays under a `Renderer3D::ViewScope` with the eye's camera (health bars, group badges: they have
+  parallax) and the effects' screen post. The world-anchored markers (order markers, co-op partner markers and pings,
+  the placement footprint, the 3D rally point) are drawn per eye the same way. Picking, `screenToGround` and the minimap's
+  view footprint use the centre camera.
+- **Off-axis shift in the screen-space passes:** the passes that rebuild view rays from the screen take the view's
+  `ndcShiftX` - the ambient occlusion, the sandstorm (its rays and puffs; its temporal history is kept per slot, so each
+  eye reprojects its own previous picture) and the sun glare's lens axis. HLSL (SPIR-V, DXIL) and MSL alike; with no
+  shift (mono) they add exactly nothing.
+
+### Compositing
+
+`platform/stereo.{hpp,cpp}` `StereoOutput`. Each frame `App::beginStereo` sets the layout for the output's drawing size:
+the logical frame's size, and the **flat layer** at that size (half float when the frame goes through the EDR / display
+adjustment canvas, else 8-bit) as the frame's screen target. With Off, or if a layer cannot be made, the frame is mono.
+
+- Everything flat (menus, movies, the 2D views, the 3D Classic view) is drawn into the flat layer.
+- The 3D view (`Session`) draws the world per eye into the **eye layers** (`eye(0)`, `eye(1)`) and the rest of the frame
+  (sidebar, top bar, minimap, menus, tooltips, messages, touch buttons, the game-drawn cursor) once into the **UI
+  layer**, cleared transparent (8-bit when the layers are half float: SDL's GPU renderer samples only 8-bit RGBA with
+  its alpha, and the UI never goes above SDR white). If the eye layers cannot be made, the 3D view is drawn flat.
+- `App::composeStereo` -> `StereoOutput::compose`, once per frame, into the frame's real target (the canvas or the
+  window): cleared black (the bars of true aspect, an odd size), then at each eye's rect the eye layer with the UI layer
+  over it (premultiplied alpha: SDL's BLEND onto a transparent target leaves premultiplied colour, so the UI looks as
+  if drawn straight over the world), or the flat layer in both places. Then `App::resolveFrame` applies the display
+  adjustments / the EDR decode to the composed frame; an EDR screenshot composes before it reads the canvas.
+
+### Input
+
+The whole window maps continuously onto **one eye's logical frame**, per axis (`platform/pointer.hpp`
+`windowToFrame`: the full side-by-side format halves x, the full top-bottom format halves y, the others map as in
+mono): the mouse events, the wheel, the `SDL_GetMouseState` readers, warps, touch and the safe area all follow it, so
+there is no jump where the window's halves meet. The system cursor is hidden; the game draws its cursor into the flat /
+UI layer (`App::drawCursor`), so it shows in both eyes at the same spot, at screen depth.
+
+### Use
+
+- *3D TV / projector:* Side by side (half) or Top-bottom (half), the display switched to its SBS / TB 3D mode.
+- *VR headset:* tested in practice with **SteamVR Theater** and **Desktop+** (the game's window shown in
+  side-by-side stereo). In general, a theatre / desktop view or a player with a side-by-side mode (Side by side (half)
+  for viewers that stretch each half, Side by side (full) for full-width ones). The Android build does not request Horizon OS stereo
+  surface composition, so on a Meta Quest the stereo picture needs such a viewer.
+- *Monitor, free viewing:* Side by side (true aspect); with Swap eyes for cross-eye viewing.
+- *Depth:* Eye separation sets how strong the depth is (0 % = flat), Convergence where the screen plane lies; both live
+  on the "Adjust on the battlefield" bar. `--stereo-scale` divides the interaxial distance further for one run.
+
+Checks: `game_test` (`testStereoCamera`, `testStereoDepthControls`, `testStereoLayouts`): a reference model of the eyes (the formulas above,
+projected by hand) against `Camera3D::stereoEye`, B independent of the aspect and proportional to the camera distance,
+separation linear and 0 = the centre camera, convergence leaves the eyes bit for bit and shifts every parallax
+uniformly; the layouts and the setting names. `D2K_STEREO_VIEWS="separation,convergence,prefix"`: every frame is
+prepared for a stereo pair and also drawn into offscreen targets saved as `<prefix>L.bmp`, `R.bmp` and `C.bmp` (left
+eye, right eye, centre camera; separation 0: all three equal, bit for bit).
