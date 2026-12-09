@@ -1,0 +1,939 @@
+# OpenD2K's own Dutch text for Text.UIB (docs/languages.md "Nederlands (Dutch)"). Written by OpenD2K from the
+# English game text; terms from glossary.tsv. Unofficial fan work, CC BY-NC-SA 4.0.
+# Format: UTF-8, one "key<TAB>value" per line; "#" starts a comment line. "key" replaces the value of every
+# occurrence of the key in the English Text.UIB, "key#n" only its n-th occurrence (1-based; repeated keys such as
+# CreditEntry). Keys not listed keep the English text. "¬" is the game's line break; keep %s / %d and leading spaces.
+# Long prose (unit descriptions B_*, mission briefings *Text2) is not translated: they are OpenD2K's own short
+# briefings and descriptions, written in Dutch for OpenD2K. Every value must fit CP1252 (formats_test).
+# --- in-game messages ---
+H6V1IxianWeapons	LET OP: Ixiaanse transporten gesignaleerd.
+Copyright	(C) 1997-1998 Westwood Studios, alle rechten voorbehouden
+PlayerRetired	 verlaat het spel.
+SecondsRemaining	sec. resterend
+AirStrikeReady	Luchtaanval gereed.
+UnableToAlly	Bondgenootschap niet mogelijk.
+DownloadingGameResults	Resultaten van de wedstrijd worden naar de server gestuurd
+NeutralBecomeHostile0	De Atreides zijn nu vijandig!
+NeutralBecomeHostile1	De Harkonnen zijn nu vijandig!
+NeutralBecomeHostile2	De Ordos zijn nu vijandig!
+NeutralBecomeHostile3	De Keizer is nu vijandig!
+NeutralBecomeHostile4	De Fremen zijn nu vijandig!
+NeutralBecomeHostile5	De Smokkelaars zijn nu vijandig!
+NeutralBecomeHostile6	De Huurlingen zijn nu vijandig!
+LostServerConnection	Verbinding met de Westwood Online-server verbroken
+PasswordInUse	Verbindingsfout: deze naam is al in gebruik.
+AttemptingFirewallConnect	Spelers worden verbonden...
+ConnectingToWWChat	Verbinden met Westwood Online
+CantBanYourself	Je kunt jezelf niet uit het kanaal verbannen
+CantKickYourself	Je kunt jezelf niet uit het kanaal schoppen
+TitlePracticeScore	Uitslag oefenspel
+NSFremen	Fremen
+OverwritePhone	Dit telefoonnummer vervangen?
+CantSquelchBots	Kanaalbots kun je niet dempen
+CantSquelchYourself	Je kunt jezelf niet dempen
+CallerID	Nummerweergave modem
+ConnectingPlayers	Spelers verbinden: %d
+FoundPlayers	Spelers gevonden: %d
+ConnectError	Netwerkfout
+FailedToConnect	Geen verbinding tussen de spelers. Het spel wordt afgesloten
+InChannel	Je bent in het kanaal...
+# --- skirmish maps ---
+map_2PLAY1	Habbanya-bergkam (klein, 2 spelers)
+map_2PLAY2	Tuono-bekken (klein, 2 spelers)
+map_2PLAY3	Chin Rock (klein, 2 spelers)
+map_2PLAY4	Gara Kulon (klein, 2 spelers)
+map_2PLAY5	Grot der Rijkdommen (klein, 2 spelers)
+map_2PLAY6	Mount Idaho (klein, 2 spelers)
+map_2PLAY7	Pasty Mesa (klein, 2 spelers)
+map_2PLAY8	Gebroken Land (klein, 2 spelers)
+map_2PLAY9	OH-kloof (klein, 2 spelers)
+map_2PLAY10	Observatoriumberg (klein, 2 spelers)
+map_3PLAY1	Sihaya-bergkam (klein, 2-3 spelers)
+map_4PLAY1	De Kleine Erg (middel, 2-4 spelers)
+map_4PLAY2	Tsimpo (middel, 2-4 spelers)
+map_4PLAY3	Sietch Tabr (middel, 2-4 spelers)
+map_4PLAY4	Tucks Sietch (middel, 2-4 spelers)
+map_4PLAY5	Rode Kloof (middel, 2-4 spelers)
+map_4PLAY6	Hagga-bekken (middel, 2-4 spelers)
+map_4PLAY7	Harg-pas (middel, 2-4 spelers)
+map_6PLAY1	Arrakeen (groot, 4-6 spelers)
+map_6PLAY2	Carthag (groot, 4-5 spelers)
+map_8PLAY1	De Begraafvlakte (zeer groot, 6 spelers)
+map_8PLAY6	Vogelgrot (zeer groot, 6 spelers)
+map_8PLAY2	De Grote Vlakte (zeer groot, 6 spelers)
+map_8PLAY3	Habbanya-erg (zeer groot, 6 spelers)
+map_8PLAY4	De Schildmuur (zeer groot, 6 spelers)
+map_8PLAY5	Het Keizerlijk Bekken (zeer groot, 6 spelers)
+MPCountdown	Start over %d sec.
+HaveToEnterNumber	Voer een telefoonnummer in om te bellen
+ReachedUnitLimit	Je kunt nu geen eenheden of gebouwen meer bouwen.
+ConfirmAbort	Missie afbreken?
+ConfirmRestart	Missie opnieuw beginnen?
+AM1Text2	Huis Atreides zet voet aan wal in het Keizerlijk Bekken. Eerst moet er geld binnenkomen: bouw een raffinaderij en laat de oogstmachines aan het werk gaan. Leg betonplaten voor elk gebouw en zorg op tijd voor silo's, anders gaat specerij verloren. Kleine groepen Harkonnen zwerven rond, dus houd een paar eenheden achter de hand. ¬¬Doel: verzamel specerij ter waarde van 2500 solaris. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+SelectNextTerritory	Waar gaan we heen? Kies een gebied..
+CDRequired	Deze kopie draait zonder cd: alleen netwerkspellen op het lokale netwerk zijn mogelijk. Start het spel opnieuw met de cd om verder te gaan.
+H9V2SmugglersFound	Een fabriek van de Smokkelaars in de buurt ontdekt.
+FremenReady	Fremen gereed
+SaboteurReady	Saboteur gereed
+TitleWWChatLobby	WESTWOOD ONLINE-LOBBY
+TitleWWChatSession	WESTWOOD ONLINE-SESSIE
+NoISPFound	Geen verbinding met Westwood Online. Controleer je internetverbinding
+ServerConnectionLost	Verbinding met Westwood Online verbroken. Controleer je internetverbinding.
+ServerConnectionFailed	Verbinden met Westwood Online mislukt. Controleer je internetverbinding
+OutOfSync	Communicatiefout: het spel loopt niet meer synchroon
+DirectPlayError	Er is een netwerkfout opgetreden. Probeer het opnieuw
+NotRanked	Zonder ranglijst
+Ranked	Met ranglijst
+GamesWon	Gewonnen
+GamesLost	Verloren
+Points	Punten
+CannotSquelch	Gebruikers dempen kan alleen in een kanaal
+CannotReAccept	Bevestigen kan nog niet
+CannotKickUser	Je kunt alleen gebruikers uit je eigen kanaal schoppen
+CannotBanUser	Je kunt alleen gebruikers uit je eigen kanaal verbannen
+CannotLeaveChannel	Je kunt alleen een kanaal verlaten waarin je zit
+CannotCreateChannel	Ga naar de gebruikerskanalen om een chatkanaal te maken
+Dune2000Lobbies	Dune 2000-lobby's
+WantToLeaveOnline	Westwood Online verlaten?
+ConfirmBrowseHelp	De Westwood Online-hulp in de browser openen?
+ConfirmBrowseGame	Westwood Game Universe in de browser openen?
+ConfirmBrowseLadd	De Dune 2000-ranglijst in de browser openen?
+MicOffState	Microfoon uit
+MicOnState	Microfoon aan
+LangOffState	Scheldwoordfilter uit
+LangOnState	Scheldwoordfilter aan
+ShowOnState	Alle spellen worden getoond
+ShowOffState	Lobbyspellen worden getoond
+tooltip_WOLkick	Een gebruiker uit het kanaal van je spel schoppen.
+FindOnState	Zoeken toegestaan
+FindOffState	Zoeken niet toegestaan
+PageOnState	Oproepen toegestaan
+PageOffState	Oproepen niet toegestaan
+tooltip_game	Een nieuw chat- of spelkanaal maken
+SS_HighScore	Topscores
+SS_Name	Naam
+SS_Rating	Rang
+SS_House	Huis
+SS_Mission	Missie
+SS_Score	Score
+PracticeLoad	Laden
+InPageOnState	Inkomende oproepen toegestaan
+InPageOffState	Inkomende oproepen niet toegestaan
+HCHandicap	De host heeft je handicap gewijzigd
+BuildingEngineered	De vijand heeft een van onze gebouwen ingenomen!
+ConfirmQuitCampaign	De campagnekaart verlaten?
+CantFindHostGame	Spel van de host niet gevonden. Terug naar het hoofdmenu.
+CantFindPlayers	Geen contact met de andere spelers. Terug naar de lobby.
+LostGameLink	Verbinding met het huidige spel verbroken. Terug naar de lobby.
+YouBannedUser	Je hebt %s uit je kanaal verbannen
+TournamentGame	Toernooispel
+FriendlyGame	Vriendschappelijk spel
+NoChannelSelected	Kies eerst een kanaal om het te betreden
+CantChangeHandicap	In een toernooispel kun je de handicap niet wijzigen
+CantChangeAI	In een toernooispel zijn computerspelers niet toegestaan
+KickMessage	Kies een gebruiker om hem uit het kanaal te schoppen
+BanMessage	Kies een gebruiker om hem uit het kanaal te verbannen
+PlayerDefeated	 is verslagen.
+LostConnectionWith	 heeft geen verbinding meer met dit spel.
+WillLoseConnection	De verbinding met je tegenstander wordt verbroken. Doorgaan?
+HaveToBeInLobby	Ga naar de Dune 2000-lobby om een spel te starten.
+LostHostInWOL	Verbinding met de host van het spelkanaal verbroken. Je hebt het kanaal verlaten.
+ModelOutOfSync	Het spel loopt niet meer synchroon
+AnotherGameLobby	Gebruiker is in de lobby van een ander spel
+UserInLobby	Gebruiker is in de Dune 2000-lobby
+CantFindAllPlayers	Niet alle spelers gevonden. Het spel start zonder hen.
+LostSomePlayers	Verbinding met een deel van de spelers verbroken
+CratesOn	Kisten: aan
+CratesOff	Kisten: uit
+WormsOff	Wormen: geen
+WormsLow	Wormen: weinig
+WormsMedium	Wormen: gemiddeld
+WormsHigh	Wormen: veel
+UserNotChannel	Gebruiker zit in geen enkel kanaal
+UserInChannel	Zit in een kanaal
+NullModem	Nulmodem
+Network	Lokaal netwerk
+LostOnePlayer	Verbinding met een speler verbroken
+CantFindCD	Verkeerde cd. Terug naar het hoofdmenu.
+CantFindRegister	Programma voor online registratie niet gevonden.
+ExitOnline	..\Westwood Online verlaten
+CantFindBrowser	Geen browser gevonden. De link kon niet worden geopend.
+NoUsersFound	Geen gebruikersnamen gevonden. Een nieuwe naam registreren bij Westwood?
+Register	Registreren
+ComPort	COM-poort
+CannotBrowseLadder	De ranglijst is niet beschikbaar vanuit de spelinstellingen.
+CannotBrowseHelp	De Westwood Online-hulp is niet beschikbaar vanuit de spelinstellingen.
+NoHostInGame	Het spelkanaal heeft geen host. Je bent terug in de lobby.
+DisconnectInGame	Je bent losgekoppeld van de Westwood Online-chatserver
+WrongChannelPassword	Onjuist wachtwoord voor het spel
+ChannelNotExist	Het kanaal dat je probeerde te betreden bestaat niet meer.
+BannedFromChannel	Je bent uit dit kanaal verbannen en kunt het niet betreden.
+ToAll	Aan iedereen:
+Game	Spel
+IntTimeout	We proberen de spelers opnieuw te verbinden. Dit kan even duren en de muis reageert misschien niet. ¬Even geduld.
+NoOneToPage	Je kunt alleen antwoorden aan iemand die je in het spel heeft opgeroepen
+QueryRemoveUserName	De gekozen gebruikersnaam uit het register verwijderen?
+PlayerCalled	Er is een speler bij je spel gekomen...
+CantFindInternet	Geen internettoegang. Die is nodig om een naam te registreren.
+WaitingForHostReply	Wachten op de host
+EmptySlot	Vrije plaats
+Dune2000Lobby	Dune 2000-lobby
+UserWasKicked	%s is uit kanaal %s geschopt door %s
+YouWereKicked	Je bent uit kanaal %s geschopt door %s
+StoreLogin	Aanmelding onthouden
+TitleSerialProblem	Probleem met de seriële verbinding
+TitleModemProblem	Modem kreeg geen verbinding
+ProblemWithModem	Bellen mislukt. Controleer of het modem aan staat, of de host op je oproep wacht en of het nummer klopt.
+ProblemWithSerial	Probleem met de seriële poort. Controleer of de kabel in de juiste COM-poort zit en of je tegenstander een spel heeft gemaakt.
+ServerBannedYou#1	Je bent verbannen van de chatserver
+NoNameEntered#1	Voer je naam in om een spel te betreden of te maken
+NoGameSelected	Kies het spel waaraan je wilt deelnemen
+Spice	Specerij
+Harvested	Geoogst
+WantToBeAtreides	Spelen als Huis Atreides?
+WantToBeHarkonnen	Spelen als Huis Harkonnen?
+WantToBeOrdos	Spelen als Huis Ordos?
+JoinChannelFailed	Kanaal betreden mislukt: het bestaat niet meer of je bent er verbannen.
+ServerBannedYou#2	De ban op de server geldt tot 
+YouBeenBanned	Je bent uit dit kanaal verbannen.
+YouBeenUnBanned	Ban opgeheven
+NoNameEntered#2	Een speler heeft geen naam ingevoerd. Het spel kan nog niet starten.
+ChangeName	Een van de spelers moet zijn naam wijzigen. Starten kan nog niet.
+WaitForCall	Wachten op de tweede speler...
+MPTimeout	Verbinding verbroken..
+MPRetry	Nieuwe poging over %d sec.
+Continue2	Verder..
+A5V1HostageReleased	De gijzelaars zijn vrij!
+A3V1UpgradeMessage	Upgrade de kazerne en de lichte fabriek voor sterkere eenheden.
+H5V1EnemyApproaching	Vijandelijke landing uit een transportschip gezien!
+H7V1HiTechRebuilt	Hightechfabriek herbouwd! Nieuwe keizerlijke versterkingen zijn onderweg!
+AttemptingSerialConnect	Verbinden via de poort... Annuleren om af te breken
+AttemptingModemDial	Modem kiest het nummer... Annuleren om af te breken
+WaitingForResponse	Wachten op antwoord... Verbreken om Westwood Online te verlaten
+PlayerEliminated	 ligt uit het spel.
+PlayerLeft	 verlaat het spel.
+NeutralUnit	Neutrale eenheid
+NeutralStructure	Neutraal gebouw
+NoChangeOptions	Alleen de host kan de instellingen wijzigen
+CannotStartGame	Wacht tot alle spelers binnen zijn en de instellingen hebben bevestigd
+SquelchMessage	Kies de gebruikers die je wilt dempen
+LanguageFilterOff	Scheldwoordfilter uit
+LanguageFilterOn	Scheldwoordfilter aan
+HaveToEnterSaveDesc	Geef het opgeslagen spel een naam
+YouJoinedChannel	Je bent kanaal %s binnengegaan
+UpgradeNeeded	Een update is nodig. Downloaden?
+TitleDelete	Missie verwijderen
+ReplaceCD	Voor deze modus is de Dune 2000-cd nodig
+InsertCD	Geen Dune 2000-cd gevonden. Plaats hem terug in het station
+AT_High_Tech_Factory	Hightechfabriek van de Atreides
+Continue	Starten
+Outpost	Radarpost
+H7V1HiTechDestroyed	Hightechfabriek vernietigd! De Atreides zijn voorlopig afgesneden van keizerlijke versterkingen!
+B_OrnithopterTitle	Ornithopter
+HM3Text2	De Atreides houden zich schuil bij Sietch Tabr en de baron wil hun basis van de kaart geveegd zien. Val met alles aan wat u hebt en laat geen enkel bouwwerk overeind. Voor deze klus krijgt u quads, maar daarvoor moet de lichte fabriek eerst een upgrade krijgen. ¬¬Doel: versla de troepen van de Atreides. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM5Text2	Wij hebben specerij nodig en de Atreides zitten erop. Verover hun ruimtehaven: daar komt een MCV binnen waarmee u een oogstbasis opzet. Elk gevecht kost geld, dus vecht alleen als de Atreides het oogsten hinderen en geef zo min mogelijk uit aan verdediging. De opbrengst lost onze schuld bij Ix af; is het bedrag binnen, dan trekken de Ordos zich terug. ¬¬Doel: verzamel en bewaar specerij ter waarde van 15000 solaris. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+IG_AM1Text2	¬Huis Atreides zet voet aan wal in het Keizerlijk Bekken. Eerst moet er geld binnenkomen: bouw een raffinaderij en laat de oogstmachines aan het werk gaan. Leg betonplaten voor elk gebouw en zorg op tijd voor silo's, anders gaat specerij verloren. Kleine groepen Harkonnen zwerven rond, dus houd een paar eenheden achter de hand. ¬¬Doel: verzamel specerij ter waarde van 2500 solaris.
+IG_HM3Text2	¬De Atreides houden zich schuil bij Sietch Tabr en de baron wil hun basis van de kaart geveegd zien. Val met alles aan wat u hebt en laat geen enkel bouwwerk overeind. Voor deze klus krijgt u quads, maar daarvoor moet de lichte fabriek eerst een upgrade krijgen. ¬¬Doel: versla de troepen van de Atreides.
+IG_OM5Text2	¬Wij hebben specerij nodig en de Atreides zitten erop. Verover hun ruimtehaven: daar komt een MCV binnen waarmee u een oogstbasis opzet. Elk gevecht kost geld, dus vecht alleen als de Atreides het oogsten hinderen en geef zo min mogelijk uit aan verdediging. De opbrengst lost onze schuld bij Ix af; is het bedrag binnen, dan trekken de Ordos zich terug. ¬¬Doel: verzamel en bewaar specerij ter waarde van 15000 solaris.
+# OpenD2K's own briefings for the other 24 campaign missions (our own text, 3-6 sentences each)
+# OpenD2K's own unit and building descriptions (B_*: our own short text in the game's layout)
+O5V1Intro	Verover de ruimtehaven van de Atreides - zo krijgt u een MCV.
+ReplayIntro	Intro en voorproefje
+MainMenu	Menu
+LoadMission	Missie laden
+LoadGameFile	Missie laden
+SaveGameFile	Missie opslaan
+DeleteGameFile	Missie verwijderen
+GameTypes	Westwood-spellen
+Shouted	<roept>
+NameIsUsed	Deze naam is al in gebruik door een andere speler
+GameIsFull	Dit spel is vol
+UserLeftChannel	%s verlaat het kanaal
+UserJoinedChannel	%s komt het kanaal binnen
+PlayerLeftGame	Speler %s verlaat het spel
+PlayerJoinedGame	Speler %s doet mee aan het spel
+YouLeftChannel	Je hebt kanaal %s verlaten
+CreatedChannel	Kanaal %s gemaakt
+Ally	sluit een bondgenootschap met
+BreakAlly	verklaart de oorlog aan
+NoName	ZONDER NAAM
+SuperChannels	Superkanalen
+BackALevel	..\Kanaal verlaten
+OfficialChatChannels	Officiële chatkanalen
+UserChatChannels	Chatkanalen van gebruikers
+H7V1Intro	Vernietig de hightechfabriek van de Atreides om hun keizerlijke versterkingen af te snijden.
+H8V1MercAllied	De leider is gevangen: de Huurlingen vechten nu voor Huis Harkonnen.
+H8V1ATPullOut	Commandant van de Atreides: wij houden de Harkonnen niet tegen. Wij verklaren ons neutraal.
+Retry	Opnieuw
+Scenery1	Object
+Scenery2	Object
+Scenery3	Object
+Scenery4	Object
+Scenery5	Object
+Scenery6	Object
+Scenery7	Object
+Scenery8	Object
+Scenery9	Object
+Scenery10	Object
+Scenery11	Object
+Scenery12	Object
+Scenery13	Object
+Scenery14	Object
+Scenery15	Object
+Scenery16	Object
+Scenery17	Object
+Scenery18	Object
+Scenery19	Object
+Scenery20	Object
+Scenery21	Object
+Scenery22	Object
+Scenery23	Object
+Scenery24	Object
+Sietch	Sietch
+Conc2	Betonplaat
+DownloadFinished	Download voltooid
+UpgradeAvailable	Er is een update. Downloaden?
+DownloadTitle	Update downloaden
+Downloadingfile	Bestand wordt gedownload
+Of	van
+Bytes	bytes
+TimeLeft	Resterend
+DuneLadder	Ranglijst
+tooltip_ladder	De Dune 2000-ranglijst openen
+tooltip_ban	Gebruikers de toegang tot je kanaal ontzeggen
+tooltip_language	Het scheldwoordfilter aan- of uitzetten
+tooltip_help	Hulp bij Westwood Online
+tooltip_listInfo	Aantal mensen of vertraging van het kanaal
+UI_Name	Naam
+UI_Score	Score
+UI_Computer	Computer
+UI_PhoneNumber	Telefoonnummer
+UI_UserName	Gebruikersnaam
+# --- music titles ---
+music_arakatak	Aanval op Arrakis
+music_atregain	Succes van de Atreides
+music_entordos	De Ordos verschijnen
+music_fightpwr	Strijd om de macht
+music_fremen	Fremen
+music_hark_bat	Slag van de Harkonnen
+music_landsand	Land van zand
+music_risehark	Robotix
+music_robotix	Opkomst van de Harkonnen
+music_spicesct	Speurtocht naar specerij
+music_undercon	In aanbouw
+music_waitgame	Wachten
+music_soldappr	Soldaten in aantocht
+music_plotting	Samenzwering
+music_ambush	Hinderlaag
+tooltip_back	Eén niveau omhoog.
+tooltip_home	Naar het thuiskanaal.
+tooltip_action	Actiebericht.
+tooltip_disconnect	Westwood Online verlaten.
+tooltip_new	Een nieuw chatkanaal maken.
+tooltip_join	Een chat- of spelkanaal betreden.
+tooltip_refresh	De kanaallijst vernieuwen.
+tooltip_squelch	Berichten van gebruikers tonen of dempen.
+tooltip_find	Gebruikers zoeken of oproepen.
+tooltip_leave	Het huidige kanaal verlaten.
+tooltip_kick	Een gebruiker uit je kanaal schoppen.
+tooltip_startGame	Een internetspel starten.
+tooltip_acceptGame	De host laten weten dat je akkoord gaat met de instellingen.
+tooltip_chat_options	Westwood Online-instellingen
+AllowFind	Zoeken
+AllowPage	Oproepen
+ActionMessage	Actie
+OverwriteGame	Dit opgeslagen spel overschrijven?
+# --- score screen ---
+UnitScore	Eenheden vernietigd
+BuildingScore	Gebouwen vernietigd
+SpiceScore	Specerij geoogst
+YourScore	Jouw score
+EnemyScore	Score van de vijand
+Total	Totaal
+Yours	Jij
+Enemies	Vijand
+Music	Muziek
+SerialSettings	Poortinstellingen
+ModemSettings	Modeminstellingen
+NoSavedGames	Geen opgeslagen spellen.
+StartGame	Starten
+AcceptGame	Accepteren
+TitleMultiScore	UITSLAG NETWERKSPEL
+PlayerNames	Spelers
+Casualties	Verliezen
+Inflicted	Toegebracht
+Received	Ontvangen
+Buildings	Gebouwen
+Lost	Verloren
+Destroyed	Vernietigd
+Rank	Rang
+TotalScore	Totaalscore
+EnterDifficulty	Kies de moeilijkheid
+Easy	Makkelijk
+Normal	Normaal
+Hard	Moeilijk
+OK	OK
+NoFreeSpace	Let op: geen schijfruimte om op te slaan
+ConnectionTimeout	Verbindingsfout: de wachttijd is verstreken.
+InvalidPassword	Verbindingsfout: onjuiste naam of wachtwoord.
+WelcomeMsg	Welkom op de test-chatserver van Westwood.
+Private	besloten
+Channels	Kanalen
+ChatChannels	Chatkanalen
+GameChannels	Spelkanalen
+FindError	Zoeken mislukt
+PageError	Oproep mislukt
+UserNotFound	Gebruiker niet gevonden
+UserFindHide	Gebruiker is verborgen voor zoeken
+UserPageHide	Gebruiker wil niet gestoord worden
+PageSuccess	Oproep afgeleverd
+Paged	roept op
+EnterUser	Voer een gebruikersnaam in
+EnterMessage	Voer een bericht in
+FindUser	Gebruiker zoeken
+PageUser	Gebruiker oproepen
+FindPageUserTitle	Gebruiker zoeken of oproepen
+# --- commands ---
+Guard	Bewaken
+Retreat	Terugtrekken
+Power	Energie
+MapToggle	Kaart
+SellBuilding	Gebouw verkopen
+Repair	Repareren
+Surrender	Overgeven
+ReplayMission	Missie opnieuw spelen?
+# --- ranks ---
+Rank1	Zandvlo
+Rank2	Zandslang
+Rank3	Woestijnmangoest
+Rank4	Zandkrijger
+Rank5	Soldaat van Dune
+Rank6	Groepscommandant
+Rank7	Postcommandant
+Rank8	Basiscommandant
+Rank9	Krijgsheer
+Rank10	Opperkrijgsheer
+Rank11	Heerser van Arrakis
+Rank12	Keizer
+TopicName	Voer een chatonderwerp in
+Create	Maken
+PublicOrPrivateGame	Open of besloten spel
+PublicGame	Open spel
+PrivateGame	Besloten spel
+EnterPassword	Voer het wachtwoord van het spel in
+JoinPrivateGame	Besloten spel betreden
+HostingGame	Jij bent de host
+NoMapSelected	Geen kaart gekozen
+DuneGameChannels	Dune 2000-kanalen
+Send	Versturen
+More	Meer
+Back	Terug
+NewUnits	Nieuwe eenheden
+Wind_Trap	Windval
+TitleGameOptions	SPELINSTELLINGEN
+GameOptions	Spelinstellingen
+8Bit	8-bits graphics
+16Bit	16-bits graphics
+SerialModem	Modem/poort
+Practice	Oefenen
+TitleConnectionType	MODEM/POORT
+Settings	Instellingen
+Options	Opties
+Briefing	Briefing
+Abort	Afbreken
+Restart	Opnieuw
+Concrete	Betonplaat
+M1Intro1	Leg eerst betonplaten voordat je gebouwen neerzet.
+M1Intro2	Bouw een windval voor energie.
+M1Intro3	Bouw een raffinaderij om specerij te oogsten.
+M1Intro4	Bouw een silo voor overtollige specerij.
+HKDestroyed	De Harkonnen zijn vernietigd!
+ORDestroyed	De Ordos zijn vernietigd!
+ATDestroyed	De Atreides zijn vernietigd!
+SMDestroyed	De Smokkelaars zijn vernietigd!
+MEDestroyed	De Huurlingen zijn vernietigd!
+FRDestroyed	De Fremen zijn vernietigd!
+EMDestroyed	De Keizer is vernietigd!
+A4V1FremenAttacked	Leider van de Fremen: Harkonnen-troepen vallen ons aan!
+A4V1RevealFremen	In het zuidoosten is een basis van de Fremen ontdekt.
+A5V1Warning	Leider van de Smokkelaars: blijf uit de buurt van onze ruimtehaven.
+A5V1Beserk	Leider van de Smokkelaars: daar zult u voor boeten!
+A5V1Hostile	Leider van de Smokkelaars: we hebben u gewaarschuwd. Hou u vast.
+A5V1Initial	Neem de ruimtehaven af van de Smokkelaars en neem hun lading in beslag.
+A5V1NoConfiscate	De lading van de Smokkelaars is al afgeleverd. Te laat om in beslag te nemen.
+A5V1Confiscate	De lading van de Smokkelaars is aangekomen en in beslag genomen.
+A5V1Revenge	Een groep Huurlingen is in aantocht.
+A5V1CaptureBarracks	De gijzelaars komen vrij zodra u de kazerne van de Harkonnen inneemt.
+A7V1Warning	LET OP: de Harkonnen trekken zich niet terug - we worden in een val gelokt!
+H4V1FremenSpotted	LET OP: Fremen verzamelen zich ten noorden en ten zuidwesten van ons.
+H5V1ProtectOutpost	Verdedig de radarpost tegen aanvallen.
+H5V1ImperialTroops	LET OP: keizerlijke schepen breken door de verdediging!
+O4V1Attack	LET OP: een grote vijandelijke groep nadert!
+O6V1Reinforce	De eerste bevoorrading komt binnen. Grote versterkingen worden verwacht!
+O6V1AttackWarning	De vijand heeft versterkingen gekregen.
+O7V1Warning	Commandant van de Huurlingen: onze verliezen zijn te groot!
+O7V1Neutral	Commandant van de Huurlingen: met zulke verliezen vechten wij niet. We vertrekken!
+# --- Westwood Online / modem ---
+TitleWWChat	WESTWOOD ONLINE
+ServerList	Beschikbare servers
+ChannelList	Kanalen
+UserList	Gebruikers
+JoinServer	Naar server
+Disconnect	Verbreken
+Leave	Verlaten
+TitleWWGameLobby	WESTWOOD-SPELLOBBY
+TopicChannelList	Onderwerpkanalen
+GameChannelList	Beschikbare spelkanalen
+CurrentTopic	Onderwerp:
+LeaveChat	Chat verlaten
+JoinGameChannel	Spel betreden
+HostGameChannel	Spel maken
+TitleEnterPassword	Aanmelden: naam en wachtwoord
+Identity	Gebruikersnaam
+Password	Wachtwoord
+Connect	Verbinden
+ScorePreview	Voorlopige score
+Hold	PAUZE
+Ready	KLAAR
+Previous	Vorige
+Next	Volgende
+AtreidesTestMission	Testmissie Atreides
+HarkonnenTestMission	Testmissie Harkonnen
+OrdosTestMission	Testmissie Ordos
+# --- main menu ---
+StartNewGame	Nieuw spel
+StartCampaignGame	Nieuw spel beginnen
+SetColourDepth8	8-bits kleur
+SetColourDepth16	16-bits kleur
+MultiplayerGame	Netwerkspel
+Credits	Credits
+Exit	Afsluiten
+Cancel	Annuleren
+LoadingInfo	LET OP: dit is geen definitieve versie van het spel.
+Load	Laden
+Save	Opslaan
+TitleLoad	MISSIE LADEN
+TitleSave	MISSIE OPSLAAN
+TitleSelectHouse	KIES JE HUIS
+Atreides	Atreides
+Ordos	Ordos
+Harkonnen	Harkonnen
+TitleSerialType	KIES HET VERBINDINGSTYPE
+TitleGameType	KIES HET SPELTYPE
+DialModem#1	Bellen
+AnswerModem	Opnemen
+TitleJoinModem	Deelnemen aan een modemspel
+TitleHostModem	Modemspel: jij bent de host
+TitleSerialGame	Spel via de poort
+HostWaiting	Wachten op de andere speler
+SelectComPort	Kies een COM-poort
+EnterPhoneNumber	Voer een telefoonnummer in
+DialModem#2	Nummer bellen
+SetupComPort	COM-poort instellen
+SerialGame	Spel via de poort
+ModemGame	Spel via modem
+Skirmish	Schermutseling
+Internet	Internet
+TitleMultiplayerGame	KIES EEN NETWERKSPEL
+HeadToHead	Eén tegen één
+CoOp	Samen
+TitleLanguageType	Kies een taal
+English	Engels
+French	Frans
+German	Duits
+TeamPlay	Teamspel
+TitleOptions	OPTIES
+LoadGame	Missie laden
+SaveGame	Missie opslaan
+DeleteGame	Missie verwijderen
+GameControls	Besturing
+AbortMission	Missie afbreken
+AreYouSure	Weet je het zeker?
+ConfirmYes	Ja
+ConfirmNo	Nee
+ResumeMission	Terug naar het spel
+RestateMission	Briefing
+Quit	Afsluiten
+Repeat	Herhalen
+Proceed	Doorgaan
+TitleSkirmish	SCHERMUTSELING
+YourName	JOUW NAAM
+YourSide	JOUW HUIS
+YourColour	JOUW KLEUR
+MapAndName	Kaart: %s
+Maps	Kaarten
+Map	KAART
+UnitCount	Aantal eenheden
+TechLevel	Techniekniveau
+AIPlayers	Computerspelers
+Crates	Kisten
+Worms	Wormen
+Accept	Accepteren
+TitleTeamPlay	TEAMSPEL
+Players	Spelers
+Team	Team
+Side	Kant
+Reject	Weigeren
+NameAndSide	%s als %s
+Games	Spellen
+PlayersInGame	Spelers in het spel
+Choose	Kiezen
+Type	Type
+Join	Deelnemen
+Host	Hosten
+New	Nieuw
+TitleHeadToHead	EÉN TEGEN ÉÉN
+TitleCoOp	SAMEN SPELEN
+Delete	Verwijderen
+Key1	ESC - spelmenu: toetsen, laden/opslaan, herstarten en afsluiten
+Key2	F1 - beeldsnelheid
+Key3	F2 - mist aan/uit
+Key4	F3 - vakinformatie en raster
+Key5	F4 - snelle of trage mist
+Key6	F6 - bereik van de gekozen eenheid (vertraagt het spel)
+Key7	S - onzichtbaarheid van de gekozen eenheid
+Help	Hulp en toetsen
+TitleHelp	Hulp en toetsen
+ReturnToMainMenu	Terug naar het spelmenu
+SetGridOff	Raster uit
+SetGridOn	Raster aan
+AutoRotateOff	Draaien uit
+AutoRotateOn	Draaien aan
+SoundSettings	Geluid
+GameSettings	Spelinstellingen
+Done	Klaar
+TitleGameSettings	SPELINSTELLINGEN
+GameSpeed	Spelsnelheid
+ScrollSpeed	Scrollsnelheid
+TitleSoundSettings	MUZIEK KIEZEN
+MusicVolume	Volume muziek
+SFXVolume	Volume effecten
+PlayTrack	Afspelen
+StopTrack	Stop
+RepeatTrack	Herhalen
+Maximum	Maximum
+Minimum	Minimum
+Fastest	Snelst
+Slowest	Traagst
+Play	Spelen
+WinMessage	Missie geslaagd
+LoseMessage	Missie mislukt
+NotYetDesigned	Missie nog niet klaar
+TitleAtreides	Atreides
+AM1Text1	Missie 1
+AM2Text1	Missie 2
+AM3Text1	Missie 3
+AM4Text1	Missie 4
+AM5Text1	Missie 5
+AM6Text1	Missie 6
+AM7Text1	Missie 7
+AM8Text1	Missie 8
+AM9Text1	Missie 9
+TitleHarkonnen	Harkonnen
+HM1Text1	Missie 1
+HM2Text1	Missie 2
+HM3Text1	Missie 3
+HM4Text1	Missie 4
+HM5Text1	Missie 5
+HM6Text1	Missie 6
+HM7Text1	Missie 7
+HM8Text1	Missie 8
+HM9Text1	Missie 9
+TitleOrdos	Ordos
+OM1Text1	Missie 1
+OM2Text1	Missie 2
+OM3Text1	Missie 3
+OM4Text1	Missie 4
+OM5Text1	Missie 5
+OM6Text1	Missie 6
+OM7Text1	Missie 7
+OM8Text1	Missie 8
+OM9Text1	Missie 9
+MissionTestMessage1	Klik op een gebied van de kaart om een echte missie te spelen,
+MissionTestMessage2	of klik op "Spelen" voor een testmissie
+SetRepeatTrackOn	Doorlopend
+SetRepeatTrackOff	Eén keer
+SelectGameToPlay	KIES EEN MISSIE
+# --- units ---
+MCV	MCV
+Light_Inf	Lichte infanterie
+Trooper	Raketsoldaat
+Fremen	Fremen
+Sardaukar	Sardaukar
+Engineer	Ingenieur
+Harvester	Oogstmachine
+Trike	Trike
+Quad	Quad
+Combat_Tank	Gevechtstank
+Missile_Tank	Raketentank
+Siege_Tank	Belegeringstank
+Carryall	Carryall
+Ornithopter	Luchtaanval
+Sonic_Tank	Sonische tank
+Death_Hand	Death Hand-raket
+Devastator	Verwoester
+Saboteur	Saboteur
+Thumper	Thumper-infanterie
+Raider	Raider
+Deviator	Deviator
+Sandworm	Zandworm
+Frigate	Fregat
+Unrevealed	Onverkend gebied
+EnemyUnit	Vijandelijke eenheid
+EnemyStructure	Vijandelijk gebouw
+# --- buildings ---
+Construction_Yard	Bouwplaats
+Small_Gun_Turret	Niet in gebruik
+Barracks	Kazerne
+Wall	Muur
+Refinery	Raffinaderij
+Medium_Gun_Turret	Geschutstoren
+WOR	Niet in gebruik
+Large_Gun_Turret	Raketstoren
+High_Tech_Factory	Hightechfabriek
+Star_Port	Ruimtehaven
+Light_Factory	Lichte fabriek
+Silo	Silo
+Heavy_Factory	Zware fabriek
+Repair_Pad	Reparatieplatform
+Research_Centre	Ix-onderzoekscentrum
+Atreides_Palace	Paleis van de Atreides
+Harkonnen_Palace	Paleis van de Harkonnen
+Ordos_Palace	Paleis van de Ordos
+Imperial_Palace	Keizerlijk paleis
+SP_Outpost	Aangepaste post
+WrongNetworkVersion	Je hebt een andere versie van het spel dan de host. Je kunt niet aan dit spel deelnemen.
+OfferingADraw	Je hebt je tegenstander een gelijkspel aangeboden. D - aanbod intrekken.
+OfferedADraw	Je tegenstander biedt een gelijkspel aan. D - accepteren.
+DrawAccepted	Gelijkspel aanvaard
+tooltip_unitCountBar	Aantal eenheden bij de start
+tooltip_techLevelBar	Techniekniveau
+tooltip_creditBar	Solaris bij de start
+tooltip_aiBar	Aantal computerspelers
+tooltip_crateCheck	Kisten op de kaart
+tooltip_wormsCheck	Hoe vaak er wormen verschijnen
+tooltip_atreidesCheck	Huis Atreides kiezen
+tooltip_harkonnenCheck	Huis Harkonnen kiezen
+tooltip_ordosCheck	Huis Ordos kiezen
+tooltip_colourRedCheck	Kleur kiezen
+tooltip_colourGreenCheck	Kleur kiezen
+tooltip_colourBlueCheck	Kleur kiezen
+tooltip_colourGreyCheck	Kleur kiezen
+tooltip_colourPurpleCheck	Kleur kiezen
+tooltip_colourBlackCheck	Kleur kiezen
+tooltip_mapList	Kaart kiezen
+tooltip_new_game	Een spel maken
+tooltip_join_game	Aan een spel deelnemen
+tooltip_cancel	Naar het vorige scherm
+tooltip_start	Het spel starten
+tooltip_accept	De instellingen van de host accepteren
+tooltip_reject	Een speler uit je spel verwijderen
+tooltip_loadMission	Een opgeslagen oefenspel laden
+tooltip_nameEdit	Voer je naam in
+tooltip_easyCheck	Makkelijke moeilijkheid
+tooltip_normalCheck	Normale moeilijkheid
+tooltip_hardCheck	Hoge moeilijkheid
+DownloadingGameResultsX	Resultaten worden naar de server gestuurd. De gegevens komen niet overeen.
+PrivateTournament	Besloten toernooispel
+PrivateFriendly	Besloten vriendschappelijk spel
+PublicTournament	Open toernooispel
+PublicFriendly	Open vriendschappelijk spel
+NeedResponseFromBot	Wacht tot MentatBot je in dit kanaal heeft begroet voordat je een spel maakt.
+HostTankRush	Om een vroege rush te voorkomen: start met het maximum aan eenheden of kies een grotere kaart
+ClientTankRush	Om een vroege rush te voorkomen: vraag de host om het maximum aan eenheden of een grotere kaart
+FailedCreateGame	Spelkanaal maken mislukt. Misschien moet je opnieuw verbinden met Westwood Online.
+UserAccepted	Gebruiker heeft de instellingen geaccepteerd
+UserIsHost	Gebruiker is de host
+EasyHandicapLevel	Lichte handicap
+HardHandicapLevel	Zware handicap
+NormalHandicapLevel	Normale handicap
+FailedToCreateGame	Spelkanaal maken mislukt. Probeer het opnieuw.
+MP_Sardaukar	Sardaukar
+Stealth_Raider	Stealth-raider
+Grenadier	Grenadier
+map_2PLAY11	Jacurutu (klein, 2 spelers)
+map_2PLAY12	Fondak (klein, 2 spelers)
+map_2PLAY13	Sietch Shuloch (klein, 2 spelers)
+map_2PLAY14	Mount Irulan (klein, 2 spelers)
+map_4PLAY8	Hallecks bergkam (middel, 2-4 spelers)
+map_4PLAY9	Het hof van de baron (middel, 2-4 spelers)
+map_6PLAY5	Leto's Erg (middel, 2-4 spelers)
+map_6PLAY3	Grot van Muad'Dib (groot, 4-6 spelers)
+map_6PLAY4	Thufirs Kaap (groot, 4-6 spelers)
+map_4PLAY10	Tenaya (zeer groot, 6 spelers)
+# --- credits: role lines only (names stay as written) ---
+CreditEntry#6	Dune 2000 is samen gemaakt door
+CreditEntry#7	Westwood Studios en
+CreditEntry#12	UITVOEREND PRODUCENT
+CreditEntry#18	PRODUCENTEN
+CreditEntry#25	ASSISTENT-PRODUCENTEN
+CreditEntry#32	ONTWIKKELINGSLEIDING
+CreditEntry#39	TECHNISCH DIRECTEUR
+CreditEntry#45	PROGRAMMERING
+CreditEntry#53	EXTRA PROGRAMMERING
+CreditEntry#63	GRAPHICS
+CreditEntry#79	KAARTONTWERP
+CreditEntry#85	GELUIDSLEIDING
+CreditEntry#91	MUZIEK
+CreditEntry#97	GELUIDSEFFECTEN
+CreditEntry#103	STEMMEN IN HET SPEL
+CreditEntry#119	TESTLEIDING
+CreditEntry#126	TESTEN
+CreditEntry#153	ROLVERDELING
+CreditEntry#157	NOREE MONEO, MENTAT VAN DE ATREIDES
+CreditEntry#163	LADY ELARA, BENE GESSERIT
+CreditEntry#169	EDRIC O, MENTAT VAN DE ORDOS
+CreditEntry#175	HAYT DE VRIES, MENTAT VAN DE HARKONNEN
+CreditEntry#181	KARI, FREMEN
+CreditEntry#187	PADISHAH-KEIZER FREDERICK IV
+CreditEntry#193	KEIZERLIJKE GENERAAL
+CreditEntry#199	SPION VAN DE ORDOS
+CreditEntry#205	HOSPIK VAN DE HARKONNEN
+CreditEntry#211	BARON HARKONNEN
+CreditEntry#217	SABOTEUR VAN DE ORDOS
+CreditEntry#223	FREMEN-KRIJGERS
+CreditEntry#231	FILMPJES
+CreditEntry#235	VIDEOPRODUCENT
+CreditEntry#241	VIDEOREGISSEUR
+CreditEntry#247	SCENARIO
+CreditEntry#253	HULP BIJ DE OPNAMEN
+CreditEntry#261	COMPOSITING
+CreditEntry#265	MONTAGE MOTION CAPTURE
+CreditEntry#271	SOMMIGE BEELDEN MET DANK AAN UNIVERSAL STUDIOS
+CreditEntry#275	ONTWERP DOOS EN HANDLEIDING
+CreditEntry#282	SPECIALE DANK AAN:
+CreditEntry#296	Elliot Lederman en Universal Studios
+CreditEntry#298	Blur Studios - voor de intro- en overwinningsfilmpjes:
+CreditEntry#306	Creative Dynamics - voor de logo's
+CreditEntry#308	Voor het prachtige werk bij de opnamen:
+CreditEntry#325	en bovenal
+CreditEntry#326	een enorm dankjewel
+CreditEntry#327	aan het team van de eerste Dune 2: The Battle for Arrakis
+CreditEntry#328	en alle Woestijnadders
+CreditEntry#331	Auteursrecht
+CreditEntry#333	Auteursrecht (c)1998 Westwood Studios
+CreditEntry#335	Alle rechten voorbehouden.
+CreditEntry#346	SHAI-HULUD!
+# --- Gruntmods additions ---
+RiseOfMercBrief	Welkom, commandant. De Huizen vechten hier om elke kruimel en zien huurlingen als loopjongens. Wij hebben onze eigen plannen, en u gaat onze troepen door het zand naar de rijkdom leiden.
+m1v1brief	Commandant, officieel zijn we hier om de Ordos te helpen tegen de Harkonnen en hun keizerlijke vrienden. U krijgt een kleine basis om een aanvalsgroep op te bouwen; de rest van onze troepen volgt later. Wees op uw hoede: als de Ordos ons plan doorzien, keren ze zich tegen ons. ¬¬Doel: vernietig alle vijandelijke troepen.
+SurvivalBrief	Uw Huis is verslagen en de vijand drijft de laatste troepen van de planeet. Bij het hoofdkwartier houdt u stand zolang het kan. Dit gevecht is niet te winnen, maar u blijft tot het einde bij uw manschappen.
+m2v1brief	De Ordos moesten zich hergroeperen, maar nu vallen andere Huizen ons hoofdkwartier aan. De Atreides komen het eerst; de rest volgt vast. Bescherm de zware fabriek, want daar zitten onze verkenners. ¬¬Doel: verdedig de basis tot elke prijs.
+StartSelectedGame	Missie kiezen
+DebugHouse	Huis wisselen
+SmugglerDebug	Smokkelaar
+DebugMenu	Debuggen
+TitleSelectMission	Kies een missie om te beginnen
+TitleMerc	Huurlingen
+m1v1menub	Missie 1
+m2v1menub	Missie 2
+m3v1menub	Binnenkort
+Survival	Overleven
+Difficulty	Kies de moeilijkheid
+TitleMercenary	Huurlingen
+SurvivalMap1	Kaart 1
+SurvivalWaveMsg	Wees paraat! De volgende golf komt eraan!
+SurvivalStartMsg	Hou stand. U hebt 30 minuten tot de eerste vijandelijke golf.
+SmugglerStrikeTeam	Een aanvalsgroep van de Smokkelaars is in aantocht!
+StealthField	Onzichtbaarheidsveld ontdekt!
+music_MekanikzTweek	Mekanikz Tweek
+music_HouseCorrino	Huis Corrino
+music_BennGess2	Een nieuw begin
+music_Misuse	Machtsmisbruik
+OrdosMerc	De Ordos hebben ons plan doorzien. Ze moeten vernietigd worden.
+m2v1camp	In het zuidwesten is een vijandelijk kamp ontdekt.
+m2v1factory	De zware fabriek is verloren! De vijand heeft ons verrast!
+m2v1ordos	De Ordos hebben zich hergroepeerd en naderen onze grenzen.
+m2v1hark	De Harkonnen rukken op vanuit het noorden.
+m2v1emperor	Onze verraderlijke Keizer bereidt een aanval voor.
+m2v1deathhand	Plotselinge stijging van de straling. Mogelijk lancering van een Death Hand-raket.
+m2v1atredies	Leider van de Atreides: nu leert u de kracht van Huis Atreides kennen.
+m2v1devastator	Vijandelijke Verwoesters in aantocht.
+m2v1_41min	Binnenkort volgt een grote vijandelijke aanval.
+# --- original campaign briefings and in-game recaps ---
+HM8Text2	De Ordos hebben nieuwe wapens en zoeken uit angst voor ons steun bij de Atreides. Dat bondgenootschap redt hen niet. Ruim de Atreides op waar u ze tegenkomt, maar uw echte doel zijn de Ordos: vernietig hun leger en hun basis; met hun paleis valt ook het verbond. ¬¬Onze verkenners zagen de leider van de Huurlingen bij de zware fabriek. Neem die fabriek in en de Huurlingen lopen naar ons over; laat hun ruimtehaven staan, want daar komen hun versterkingen binnen. ¬¬Doel: vernietig de Ordos. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+HM5Text2	De radarpost bij Habbanya houdt nu de schepen van de Keizer in de gaten en mag niet verloren gaan. Stuur uw troepen door de bergpassen en zet u vast bij de post. Daarna rekent u af met de Ordos. ¬¬Doel: vernietig de Ordos. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+IG_HM8Text2	¬De Ordos hebben nieuwe wapens en zoeken uit angst voor ons steun bij de Atreides. Dat bondgenootschap redt hen niet. Ruim de Atreides op waar u ze tegenkomt, maar uw echte doel zijn de Ordos: vernietig hun leger en hun basis; met hun paleis valt ook het verbond. ¬¬Onze verkenners zagen de leider van de Huurlingen bij de zware fabriek. Neem die fabriek in en de Huurlingen lopen naar ons over; laat hun ruimtehaven staan, want daar komen hun versterkingen binnen. ¬¬Doel: vernietig de Ordos.
+HM6Text2	Ixiaanse wapens uit smokkelhandel kunnen de Ordos sterker maken dan ons lief is. Bouw een basis op de vlakte, zoek hun ruimtehaven en vernietig of verover die voordat de leveringen landen. De transporten zijn al onderweg, dus haast u. ¬¬Doel: vernietig de ruimtehaven. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+IG_HM5Text2	¬De radarpost bij Habbanya houdt nu de schepen van de Keizer in de gaten en mag niet verloren gaan. Stuur uw troepen door de bergpassen en zet u vast bij de post. Daarna rekent u af met de Ordos. ¬¬Doel: vernietig de Ordos.
+IG_HM6Text2	¬Ixiaanse wapens uit smokkelhandel kunnen de Ordos sterker maken dan ons lief is. Bouw een basis op de vlakte, zoek hun ruimtehaven en vernietig of verover die voordat de leveringen landen. De transporten zijn al onderweg, dus haast u. ¬¬Doel: vernietig de ruimtehaven.
+AM2Text2	Trek het Keizerlijk Bekken in en bouw uw troepen op tot u de Harkonnen kunt verdrijven. De vijand krijgt versterking door de lucht; de radarpost laat zien waar een aanval vandaan komt. Pas op voor specerijbloei: die barst uit het zand en beschadigt voertuigen die erop rijden. ¬¬Doel: vernietig alle Harkonnen-troepen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM3Text2	De Ordos sturen veel lichte eenheden op ons af. Houd het oogsten draaiende en sla elke aanval met overmacht terug. Na een upgrade van de lichte fabriek kunt u quads bouwen, die beter zijn tegen voertuigen dan trikes. ¬¬Doel: verzamel specerij ter waarde van 5000 solaris. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM4Text2	Een verborgen sietch van de Fremen wordt belegerd door de Harkonnen, en in het zuiden verzamelen zij zwaar materieel. U krijgt nu tanks: breek door hun linies en ontzet de Fremen. ¬¬Doel: bescherm de sietch van de Fremen en vernietig de Harkonnen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM5Text2	De Harkonnen houden Fremen gevangen in het noordwesten van Sietch Tabr. Verken eerst het gebied en stuur dan ingenieurs om hun kazerne heel in te nemen; de rest van de basis mag plat. Smokkelaars verwachten een grote lading in hun ruimtehaven. Wie die haven eerst bezit, krijgt de lading - al kunnen Huurlingen de Smokkelaars te hulp komen. ¬¬Doel: verover de kazerne bij Sietch Tabr. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM6Text2	Op de Begraafvlakte groeien de Ordos dankzij versterkingen die via een basis van Smokkelaars binnenkomen. Sla snel toe, voordat hun verdediging te sterk wordt. Schakel de ruimtehaven uit om hun aanvoer te stoppen en ruim daarna de rest op. ¬¬Doel: verpletter alle Ordos-troepen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM7Text2	De Harkonnen trekken zich terug: tijd voor de beslissende slag. Zoek ze op en geef ze geen kans om zich in te graven. Onze modernste wapens staan nu tot uw beschikking - zet ze verstandig in. ¬¬Doel: vernietig Huis Harkonnen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM8Text2	De Keizer heeft moeten terugwijken. Gebruik deze adempauze om de Ordos af te maken, tot hun basis en hun laatste soldaat gevallen zijn. Met een paleis kunt u Fremen oproepen; niemand kent de woestijn beter. ¬¬Doel: vernietig iedereen die zich tegen u keert. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+AM9Text2	De keizerlijke aanval heeft onze basis in tweeën gesplitst; slechts twee groepen Atreides staan nog. Breng ze samen en neem het op tegen de Harkonnen en de Keizer tegelijk. Dit is de laatste slag. ¬¬Doel: vernietig alle vijanden. ¬¬Geen nieuwe eenheden.
+HM1Text2	Oogst specerij in het Keizerlijk Bekken voordat de Atreides er zijn, en ruim iedereen op die in de weg staat. Bouw silo's voor de voorraad en zet elk gebouw op betonplaten, anders vreet de woestijn eraan. De baron duldt geen verspilling. ¬¬Doel: verzamel specerij ter waarde van 2500 solaris. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+HM2Text2	Versterk ons oogstkamp in het Keizerlijk Bekken. De Atreides worden te brutaal en moeten een lesje krijgen. De radar helpt u hen te vinden. ¬¬Doel: vernietig de Atreides. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+HM4Text2	Het is tijd om met de Fremen af te rekenen. Kam de bergen uit met een aanvalsgroep, vind hun sietch en vernietig die, samen met elk Huis dat hen komt helpen. U krijgt tanks om de klus te klaren. ¬¬Doel: vernietig alle vijandelijke troepen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+HM7Text2	Zonder hun hightechfabriek kunnen de Atreides de keizerlijke troepen niet meer bevoorraden. Hun hoofdmacht is te sterk voor een frontale aanval, maar ten oosten ervan staat een slecht verdedigde bouwplaats. Een kleine groep is al achter de vijandelijke linies geland: neem die bouwplaats in en gebruik haar tegen de Atreides. ¬¬Doel: vernietig alle vijanden van de Harkonnen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+HM9Text2	Alleen de Atreides en de Keizer zijn nog over. De Sardaukar zijn na hun lange mars nog verspreid. Vernietig eerst het keizerlijke hoofdkamp om de stroom versterkingen te stoppen, en daarna de Atreides. Arrakis wordt van Huis Harkonnen! ¬¬Doel: vernietig al onze vijanden. ¬¬Geen nieuwe eenheden.
+OM1Text2	Specerij is winst. Oogst in het Keizerlijk Bekken voor de Ordos en schakel de Harkonnen uit als ze dwarsliggen. Bouw silo's zodat er niets verloren gaat en leg betonplaten onder uw gebouwen; al het andere is verspilling. ¬¬Doel: verzamel specerij ter waarde van 2500 solaris. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM2Text2	De Harkonnen in het Keizerlijk Bekken zijn verzwakt. Spoor ze op met de sensoren van onze radarpost en vaag alles weg. ¬¬Doel: vernietig alle gebouwen en laat niemand in leven. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM3Text2	De Harkonnen verstoren ons oogsten, en inefficiëntie accepteren wij niet. Ze moeten weg. U kunt nu quads inzetten: nieuwere wapens, meer kracht. ¬¬Doel: vernietig de Harkonnen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM4Text2	De Smokkelaars bij Sietch Tabr moeten onschadelijk worden gemaakt. Hun families schuilen in een radarpost: neem die in met een ingenieur, dan gehoorzamen de Smokkelaars wel. Hun nieuwe partners, de Harkonnen, kunnen hen steunen, maar onze nieuwe tanks kunnen dat aan. ¬¬Doel: verover de radarpost bij Sietch Tabr. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM6Text2	De ruimtehaven moet blijven staan; al het andere komt daarna. Zodra onze Ixiaanse wapens zijn geland, verslaan we elke tegenstander. Tot die tijd houdt u stand. ¬¬Doel: bescherm de ruimtehaven en vernietig de vijand. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM7Text2	Onze Huurlingen maken het overwicht van de Atreides en de Keizer goed, maar ze vechten voor geld. Bescherm hun basis en dek hun aanvallen, anders laten ze ons in de steek. ¬¬Doel: vernietig de Keizer en zijn Atreides-handlangers. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM8Text2	De Atreides en de Harkonnen zitten met steun van de Keizer op de bergkammen in het oosten. Onze Huurlingen vallen aan, maar vluchten weer bij te grote verliezen - reken niet te veel op ze. ¬¬Onze spionnen melden dat de Atreides hier steeds meer troepen naartoe brengen. Maak daar gebruik van. ¬¬Doel: vernietig alle vijandelijke troepen. ¬¬Hieronder: de nieuwe eenheden en gebouwen.
+OM9Text2	Drie uitgeputte legers staan nog tussen Huis Ordos en de overwinning. Ze moeten alle drie vallen. ¬¬Doel: maak het af. ¬¬Geen nieuwe eenheden.
+IG_AM2Text2	¬Trek het Keizerlijk Bekken in en bouw uw troepen op tot u de Harkonnen kunt verdrijven. De vijand krijgt versterking door de lucht; de radarpost laat zien waar een aanval vandaan komt. Pas op voor specerijbloei: die barst uit het zand en beschadigt voertuigen die erop rijden. ¬¬Doel: vernietig alle Harkonnen-troepen.
+IG_AM3Text2	¬De Ordos sturen veel lichte eenheden op ons af. Houd het oogsten draaiende en sla elke aanval met overmacht terug. Na een upgrade van de lichte fabriek kunt u quads bouwen, die beter zijn tegen voertuigen dan trikes. ¬¬Doel: verzamel specerij ter waarde van 5000 solaris.
+IG_AM4Text2	¬Een verborgen sietch van de Fremen wordt belegerd door de Harkonnen, en in het zuiden verzamelen zij zwaar materieel. U krijgt nu tanks: breek door hun linies en ontzet de Fremen. ¬¬Doel: bescherm de sietch van de Fremen en vernietig de Harkonnen.
+IG_AM5Text2	¬De Harkonnen houden Fremen gevangen in het noordwesten van Sietch Tabr. Verken eerst het gebied en stuur dan ingenieurs om hun kazerne heel in te nemen; de rest van de basis mag plat. Smokkelaars verwachten een grote lading in hun ruimtehaven. Wie die haven eerst bezit, krijgt de lading - al kunnen Huurlingen de Smokkelaars te hulp komen. ¬¬Doel: verover de kazerne bij Sietch Tabr.
+IG_AM6Text2	¬Op de Begraafvlakte groeien de Ordos dankzij versterkingen die via een basis van Smokkelaars binnenkomen. Sla snel toe, voordat hun verdediging te sterk wordt. Schakel de ruimtehaven uit om hun aanvoer te stoppen en ruim daarna de rest op. ¬¬Doel: verpletter alle Ordos-troepen.
+IG_AM7Text2	¬De Harkonnen trekken zich terug: tijd voor de beslissende slag. Zoek ze op en geef ze geen kans om zich in te graven. Onze modernste wapens staan nu tot uw beschikking - zet ze verstandig in. ¬¬Doel: vernietig Huis Harkonnen.
+IG_AM8Text2	¬De Keizer heeft moeten terugwijken. Gebruik deze adempauze om de Ordos af te maken, tot hun basis en hun laatste soldaat gevallen zijn. Met een paleis kunt u Fremen oproepen; niemand kent de woestijn beter. ¬¬Doel: vernietig iedereen die zich tegen u keert.
+IG_AM9Text2	¬De keizerlijke aanval heeft onze basis in tweeën gesplitst; slechts twee groepen Atreides staan nog. Breng ze samen en neem het op tegen de Harkonnen en de Keizer tegelijk. Dit is de laatste slag. ¬¬Doel: vernietig alle vijanden.
+IG_HM1Text2	¬Oogst specerij in het Keizerlijk Bekken voordat de Atreides er zijn, en ruim iedereen op die in de weg staat. Bouw silo's voor de voorraad en zet elk gebouw op betonplaten, anders vreet de woestijn eraan. De baron duldt geen verspilling. ¬¬Doel: verzamel specerij ter waarde van 2500 solaris.
+IG_HM2Text2	¬Versterk ons oogstkamp in het Keizerlijk Bekken. De Atreides worden te brutaal en moeten een lesje krijgen. De radar helpt u hen te vinden. ¬¬Doel: vernietig de Atreides.
+IG_HM4Text2	¬Het is tijd om met de Fremen af te rekenen. Kam de bergen uit met een aanvalsgroep, vind hun sietch en vernietig die, samen met elk Huis dat hen komt helpen. U krijgt tanks om de klus te klaren. ¬¬Doel: vernietig alle vijandelijke troepen.
+IG_HM7Text2	¬Zonder hun hightechfabriek kunnen de Atreides de keizerlijke troepen niet meer bevoorraden. Hun hoofdmacht is te sterk voor een frontale aanval, maar ten oosten ervan staat een slecht verdedigde bouwplaats. Een kleine groep is al achter de vijandelijke linies geland: neem die bouwplaats in en gebruik haar tegen de Atreides. ¬¬Doel: vernietig alle vijanden van de Harkonnen.
+IG_HM9Text2	¬Alleen de Atreides en de Keizer zijn nog over. De Sardaukar zijn na hun lange mars nog verspreid. Vernietig eerst het keizerlijke hoofdkamp om de stroom versterkingen te stoppen, en daarna de Atreides. Arrakis wordt van Huis Harkonnen! ¬¬Doel: vernietig al onze vijanden.
+IG_OM1Text2	¬Specerij is winst. Oogst in het Keizerlijk Bekken voor de Ordos en schakel de Harkonnen uit als ze dwarsliggen. Bouw silo's zodat er niets verloren gaat en leg betonplaten onder uw gebouwen; al het andere is verspilling. ¬¬Doel: verzamel specerij ter waarde van 2500 solaris.
+IG_OM2Text2	¬De Harkonnen in het Keizerlijk Bekken zijn verzwakt. Spoor ze op met de sensoren van onze radarpost en vaag alles weg. ¬¬Doel: vernietig alle gebouwen en laat niemand in leven.
+IG_OM3Text2	¬De Harkonnen verstoren ons oogsten, en inefficiëntie accepteren wij niet. Ze moeten weg. U kunt nu quads inzetten: nieuwere wapens, meer kracht. ¬¬Doel: vernietig de Harkonnen.
+IG_OM4Text2	¬De Smokkelaars bij Sietch Tabr moeten onschadelijk worden gemaakt. Hun families schuilen in een radarpost: neem die in met een ingenieur, dan gehoorzamen de Smokkelaars wel. Hun nieuwe partners, de Harkonnen, kunnen hen steunen, maar onze nieuwe tanks kunnen dat aan. ¬¬Doel: verover de radarpost bij Sietch Tabr.
+IG_OM6Text2	¬De ruimtehaven moet blijven staan; al het andere komt daarna. Zodra onze Ixiaanse wapens zijn geland, verslaan we elke tegenstander. Tot die tijd houdt u stand. ¬¬Doel: bescherm de ruimtehaven en vernietig de vijand.
+IG_OM7Text2	¬Onze Huurlingen maken het overwicht van de Atreides en de Keizer goed, maar ze vechten voor geld. Bescherm hun basis en dek hun aanvallen, anders laten ze ons in de steek. ¬¬Doel: vernietig de Keizer en zijn Atreides-handlangers.
+IG_OM8Text2	¬De Atreides en de Harkonnen zitten met steun van de Keizer op de bergkammen in het oosten. Onze Huurlingen vallen aan, maar vluchten weer bij te grote verliezen - reken niet te veel op ze. ¬¬Onze spionnen melden dat de Atreides hier steeds meer troepen naartoe brengen. Maak daar gebruik van. ¬¬Doel: vernietig alle vijandelijke troepen.
+IG_OM9Text2	¬Drie uitgeputte legers staan nog tussen Huis Ordos en de overwinning. Ze moeten alle drie vallen. ¬¬Doel: maak het af.
+
+# --- unit and building descriptions ---
+B_Saboteur	 Vereist: Paleis van de Ordos ¬¬Wapen: de saboteur zelf. Hij loopt een vijandelijk gebouw binnen en blaast het samen met zichzelf op. Opgesteld wordt hij onzichtbaar. ¬¬Bereik: geen (moet het gebouw in) ¬¬Snelheid: 16 km/u ¬¬Pantser: licht. Tegen antitankwapens goed bestand, kwetsbaar voor explosies, vuur en kogels.
+B_RepairPad	 Vereist: Zware fabriek met upgrade ¬¬Doel: repareert voertuigen tegen betaling naar schade. ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_Deviator	 Vereist: Zware fabriek en Ix-onderzoekscentrum ¬¬Wapen: raketten met een gaswolk die de bemanning van een voertuig in de war brengt; het doelwit vecht een tijdje voor jou. Infanterie merkt er weinig van. ¬¬Bereik: middel ¬¬Snelheid: 36 km/u ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_Carryall	 Vereist: Hightechfabriek ¬¬Wapen: geen. Licht gepantserd vrachtvliegtuig dat oogstmachines tussen velden en raffinaderijen vervoert en op bevel voertuigen naar het reparatieplatform brengt. ¬¬Bereik: geen ¬¬Snelheid: 96 km/u ¬¬Pantser: licht. Alleen luchtafweer kan hem raken; raketten zijn gevaarlijk.
+B_Trike	Vereist: Lichte fabriek ¬¬Wapen: snel driewielig voertuig met een zwaar machinegeweer, goed tegen infanterie en lichte voertuigen. ¬¬Bereik: kort ¬¬Snelheid: 64 km/u ¬¬Pantser: licht. Kwetsbaar voor de meeste wapens.
+B_HiTechFactory	Vereist: Radarpost ¬¬Doel: bouwt luchtvaartuigen zoals de carryall. De Atreides kunnen hem later upgraden voor ornithopters en luchtaanvallen. ¬¬Pantser: licht. Kwetsbaar voor de meeste wapens.
+B_StarPort	Vereist: Radarpost en Zware fabriek ¬¬Doel: handel met CHOAM. Hier koop je voertuigen tegen wisselende prijzen; zonder ruimtehaven kun je niets bij de Gilde kopen. ¬¬Pantser: zwaar, maar kwetsbaar voor de meeste wapens.
+B_Refinery	Vereist: Windval ¬¬Doel: hier lossen oogstmachines hun specerij, die wordt omgezet in credits. Bergt 2000 specerij. Bij elke raffinaderij hoort een oogstmachine, gebracht door een carryall. ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_Silo	Vereist: Raffinaderij ¬¬Doel: bergt 1500 specerij. De voorraad wordt over silo's en raffinaderijen verdeeld; wat nergens past, gaat verloren. ¬¬Pantser: licht. Kwetsbaar voor de meeste wapens.
+B_LightInfantry	Vereist: Kazerne ¬¬Wapen: geweren, goed tegen infanterie en lichte voertuigen. ¬¬Bereik: kort ¬¬Snelheid: 16 km/u (te voet) ¬¬Pantser: licht. Weinig last van raketten en zwaar geschut, kwetsbaar voor explosies, vuur en kogels.
+B_Quad	Vereist: Lichte fabriek met upgrade ¬¬Wapen: vierwielig voertuig met pantserbrekende raketten, sterker dan de trike en goed tegen de meeste voertuigen. ¬¬Bereik: kort ¬¬Snelheid: 54 km/u ¬¬Pantser: licht. Bestand tegen kogels, kwetsbaar voor raketten en zwaar geschut.
+B_ConstructionYard	Vereist: niets (opgesteld uit een MCV) ¬¬Doel: het hart van elke basis. Levert wat energie en is nodig voor elk nieuw gebouw. Verlies hem niet. ¬¬Pantser: middel.
+B_Concrete	Vereist: Bouwplaats ¬¬Doel: fundering voor gebouwen. Een gebouw dat niet helemaal op beton staat, slijt door de woestijn. ¬¬Pantser: middel. Beschadigde platen kun je niet repareren.
+B_Barracks	Vereist: Windval ¬¬Doel: leidt infanterie op. Met een upgrade komen sterkere soldaten beschikbaar. ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_Wall	Vereist: Windval ¬¬Doel: verdediging. Een betonnen muur houdt granaten en voertuigen tegen. ¬¬Pantser: middel. Alleen explosies, raketten en granaten richten schade aan; een muur kun je niet repareren.
+B_Outpost	Vereist: Kazerne ¬¬Doel: toont de radarkaart zolang er genoeg energie is. ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_LightFactory	Vereist: Raffinaderij ¬¬Doel: bouwt kleine, licht gepantserde voertuigen. Met een upgrade komen sterkere modellen beschikbaar. ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_GunTurret	Vereist: Kazerne ¬¬Doel: verdediging. Kanon op middellange afstand, sterk tegen voertuigen en vooral zware. ¬¬Pantser: middel. Bestand tegen kogels en explosies, kwetsbaar voor raketten en zwaar geschut.
+B_HeavyFactory	Vereist: Raffinaderij ¬¬Doel: bouwt zware voertuigen zoals oogstmachines en gevechtstanks; met een upgrade ook modernere, waarvan sommige nog andere gebouwen vereisen. ¬¬Pantser: zwaar. Kwetsbaar voor de meeste wapens.
+B_Fremen	 Vereist: Paleis van de Atreides ¬¬Wapen: de woestijnkrijgers van Arrakis, met geweren en raketten, even gevaarlijk voor infanterie als voor voertuigen. ¬¬Bereik: middel ¬¬Snelheid: 16 km/u (te voet) ¬¬Pantser: middel. Kwetsbaar voor explosies en kogels.
+B_Raider	 Vereist: Lichte fabriek ¬¬Wapen: de trike van de Ordos: sneller, sterker en met twee kanonnen. Het best tegen infanterie en lichte voertuigen. ¬¬Bereik: kort ¬¬Snelheid: 84 km/u ¬¬Pantser: licht. Kwetsbaar voor de meeste wapens.
+B_CombatTank	 Vereist: Zware fabriek ¬¬Wapen: kanon, goed tegen de meeste voertuigen, minder tegen lichte. ¬¬Bereik: middel ¬¬Snelheid: 40 km/u ¬¬Pantser: middel. Sterk tegen kogels en explosies, kwetsbaar voor raketten en zwaar geschut. Waarden voor de Atreides: bij de Harkonnen sterker maar trager, bij de Ordos sneller maar zwakker.
+B_Ornithopter	 Vereist: Hightechfabriek met upgrade ¬¬Wapen: snel, licht gepantserd vliegtuig dat bommen werpt, vooral tegen infanterie en lichte doelen. ¬¬Bereik: geen ¬¬Snelheid: 168 km/u ¬¬Pantser: alleen luchtafweer kan hem raken; raketten zijn gevaarlijk.
+B_DeathHand	 Vereist: Paleis van de Harkonnen ¬¬Doel: de Death Hand-raket draagt een atomaire clusterkop die boven het doel openbarst en een groot gebied treft. ¬¬Bereik: geen ¬¬Snelheid: 280 km/u ¬¬Pantser: geen.
+B_Palace	 Vereist: Ix-onderzoekscentrum ¬¬Doel: het commandocentrum van je basis; geeft toegang tot het speciale wapen van je Huis. ¬¬Pantser: zwaar, maar kwetsbaar voor de meeste wapens.
+B_MissileTank	 Vereist: Zware fabriek met upgrade en Ix-onderzoekscentrum ¬¬Wapen: raketten die ook vliegtuigen neerhalen; sterk tegen de meeste doelen behalve infanterie. ¬¬Bereik: groot ¬¬Snelheid: 36 km/u ¬¬Pantser: middel. Kwetsbaar voor de meeste wapens.
+B_SonicTank	 Vereist: Zware fabriek en Ix-onderzoekscentrum ¬¬Wapen: een geluidsgolf, het best tegen infanterie en lichte voertuigen. ¬¬Bereik: middel ¬¬Snelheid: 12 km/u ¬¬Pantser: middel. Sterk tegen kogels en explosies, kwetsbaar voor raketten en zwaar geschut. ¬¬Let op: de golf raakt alles op zijn pad, ook eigen eenheden.
+B_Devastator	 Vereist: Zware fabriek en Ix-onderzoekscentrum ¬¬Wapen: de zwaarste tank van Arrakis, kernaangedreven, met dubbele plasmakanonnen. Zeer sterk maar traag en vuurt niet vaak. Kan zichzelf op bevel opblazen en raakt dan alles rondom. ¬¬Bereik: middel ¬¬Snelheid: 12 km/u ¬¬Pantser: sterk tegen kogels en explosies, kwetsbaar voor raketten en zwaar geschut.
+B_Harvester	Vereist: Zware fabriek ¬¬Wapen: geen ¬¬Bereik: geen ¬¬Snelheid: 12 km/u ¬¬Pantser: zwaar. Bestand tegen kogels, kwetsbaar voor raketten en zwaar geschut. ¬¬Let op: bij elke raffinaderij hoort een oogstmachine.
+B_WindTrap	 Vereist: Bouwplaats ¬¬Doel: levert energie en water voor je basis. ¬¬Pantser: licht. Kwetsbaar voor de meeste wapens.
+B_Ix	 Vereist: Radarpost en Zware fabriek met upgrade ¬¬Doel: levert technische upgrades en is nodig voor speciale wapens en prototypes. ¬¬Pantser: licht. Kwetsbaar voor de meeste wapens.
+B_SiegeTank	 Vereist: Zware fabriek met upgrade ¬¬Wapen: zwaar kanon, zeer sterk tegen infanterie en lichte voertuigen, zwak tegen zwaar pantser. ¬¬Bereik: groot ¬¬Snelheid: 30 km/u ¬¬Pantser: zwaar. Bestand tegen kogels, kwetsbaar voor raketten en zwaar geschut.
+B_RocketTurret	 Vereist: Bouwplaats met upgrade en Radarpost ¬¬Doel: verdediging. Schiet verder en vaker dan de geschutstoren, maar de geleiding heeft energie nodig. ¬¬Pantser: zwaar. Bestand tegen kogels en explosies, kwetsbaar voor raketten en zwaar geschut.
+B_Trooper	Vereist: Kazerne met upgrade ¬¬Wapen: geleide antitankraketten, sterk tegen voertuigen en gebouwen, bijna nutteloos tegen infanterie. ¬Bereik: middel ¬¬Snelheid: 12 km/u (te voet) ¬¬Pantser: licht. Tegen antitankwapens goed bestand, kwetsbaar voor explosies, vuur en kogels.
+B_MCV	 Vereist: Zware fabriek en Reparatieplatform ¬¬Wapen: geen. Het mobiele bouwvoertuig rijdt naar een rotsgebied en wordt daar opgesteld als bouwplaats. ¬¬Snelheid: 12 km/u ¬¬Pantser: middel. Bestand tegen kogels, kwetsbaar voor raketten en zwaar geschut.
+B_Engineer	 Vereist: Kazerne met upgrade ¬¬Wapen: geen. Ingenieurs nemen vijandelijke gebouwen in. ¬¬Bereik: geen ¬¬Snelheid: 12 km/u ¬¬Pantser: licht. Tegen antitankwapens goed bestand, kwetsbaar voor explosies, vuur en kogels.

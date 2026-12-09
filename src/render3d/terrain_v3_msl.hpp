@@ -714,7 +714,11 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
         const float2 ed = min(p, mapSize - p);
         s = max(s, 1.0 - smoothstep(0.0, 8.0, min(ed.x, ed.y)));
     }
+#ifndef D2K_LITE
     if (simd_all(s >= 1.0)) return float4(0.0, 0.0, 0.0, 1.0);
+#endif
+    // (D2K_LITE, older GPUs without SIMD-group functions - the A10X: no early-out, the same picture: the end
+    // multiplies by 1 - s.)
     // Per cell (DesignedTerrain::buildSpiceTex): b > 0 = spice within reach of spiceField, a > 0 =
     // relief (guide height) within reach of the slope / rim taps below. Without them those reads
     // are all zeros: they are skipped (the same result, a fraction of the work on open sand).

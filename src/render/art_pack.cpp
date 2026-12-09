@@ -1,5 +1,6 @@
 #include "render/art_pack.hpp"
 #include "formats/io.hpp"
+#include "formats/templates.hpp"
 #include "formats/utf8_bom.hpp"
 
 #include "platform/user_data.hpp"
@@ -287,17 +288,43 @@ std::unique_ptr<ArtPack> ArtPack::open(const std::string& name) {
     return nullptr;
 }
 
+void ArtPack::setDataLayout(const formats::Templates& t) {
+    layout_ = {};
+    const auto& b = t.bin;
+    if (b.buildingCount == 0 || t.unitArtFirstFrame.empty() || t.buildingArtFirstFrame.empty() ||
+        t.projectileArtFirstFrame.empty() || t.animationArtFirstFrame.empty() || t.buildupArtFirstFrame.empty() ||
+        t.buildingAnimationFirstFrame.size() < std::size_t(b.buildingCount))
+        return;
+    const int last = b.buildingCount - 1;
+    const framelayout::Layout d{t.unitArtFirstFrame[0],      t.buildingArtFirstFrame[0], t.projectileArtFirstFrame[0],
+                                t.animationArtFirstFrame[0], t.firstUnitIconFrame,       t.firstBuildingIconFrame,
+                                t.buildupArtFirstFrame[0],   t.buildingAnimationFirstFrame[0],
+                                t.buildingAnimationFirstFrame[std::size_t(last)] + b.buildingAnimationFrames[last]};
+    layout_ = framelayout::make(d, b.unitCount);
+    if (layout_.active)
+        SDL_Log("Art pack: game data numbered as %s (DATA.R16 %d frames, the pack's 1.06: %d) - frames mapped onto the pack's",
+                d == framelayout::kCd100 ? "1.00 (the 1998 CD)" : "an older version", d[8], framelayout::kPack[8]);
+    else if (d != framelayout::kPack)
+        SDL_Log("Art pack: game data with its own DATA.R16 layout (%d frames, the pack's: %d) - not mapped", d[8],
+                framelayout::kPack[8]);
+}
+
+int ArtPack::baseFrame(int frame) const {
+    if (mod_) frame = mod_->packFrame(frame);
+    return frame < 0 ? -1 : framelayout::toPack(layout_, frame);
+}
+
 int ArtPack::packFrame(int frame) const {
-    if (!mod_) return frame;
+    if (!mod_ && !layout_.active) return frame;
     if (frame >= kHouseVariantBase) {  // a house variant: follows the template's frame
         const int m = packFrame(frame - kHouseVariantBase);
         return m < 0 ? -1 : houseVariantFrame(m);
     }
     if (frame >= kLifeFrameBase) {  // a life overlay: follows its main frame
-        const int rel = frame - kLifeFrameBase, m = mod_->packFrame(rel / kLifeFramesMax);
+        const int rel = frame - kLifeFrameBase, m = baseFrame(rel / kLifeFramesMax);
         return m < 0 ? -1 : lifeFrame(m, rel % kLifeFramesMax);
     }
-    return mod_->packFrame(frame);
+    return baseFrame(frame);
 }
 
 int ArtPack::lifeFrames(int mainFrame, int variantBase) const {

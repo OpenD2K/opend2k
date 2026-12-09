@@ -644,7 +644,32 @@ void World::placeBuilding(int side, int type, int x, int y) {
         s.buildingQueue.type = -1;
         addBuilding(side, type, x, y, false, false, false);
         playNamedFor(side, "S_BUILDUP", 0, x, y);
+    } else if (t.specialBehavior == building_behaviour::kWall) {
+        // "Wall repair" (not original): a finished wall placed on an own damaged wall replaces it - the segment
+        // standing there gets full health (the wall linking stays as it is) and the built wall is used up.
+        const int wi = damagedWallAt(side, x, y);
+        if (wi == kNoIndex) return;
+        Building& wb = s.buildings[static_cast<std::size_t>(wi)];
+        s.buildingQueue.type = -1;
+        wb.health = static_cast<std::int32_t>(buildingTemplate(wb).hitPoints);
+        wb.flags &= ~building_flags::kRepairing;
+        playNamedFor(side, "S_BUILDUP", 0, x, y);
     }
+}
+
+bool World::repairable(const Building& b) const {
+    const auto& t = buildingTemplate(b);
+    return (t.flags & building_flags::kSelectable) || (wallRepair_ && t.specialBehavior == building_behaviour::kWall);
+}
+
+int World::damagedWallAt(int side, int tileX, int tileY) const {
+    if (!wallRepair_) return kNoIndex;
+    int bs = -1, bi = -1;
+    const Building* b = buildingAt(tileX, tileY, bs, bi);
+    if (!b || bs != (side & 7) || b->state == 17 || (b->flags & (building_flags::kSelling | building_flags::kSold))) return kNoIndex;
+    const auto& t = buildingTemplate(*b);
+    if (t.specialBehavior != building_behaviour::kWall || b->health >= static_cast<std::int32_t>(t.hitPoints)) return kNoIndex;
+    return bi;
 }
 
 // SetBuildingAsPrimary 0x44b1f0 (order 0x20).
@@ -1061,6 +1086,8 @@ bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 
             if (cx < width_ && cy < height_) {
                 const std::uint32_t f = cell(cx, cy).flags;
                 ok = (f & (kOccupied | kCrate)) == 0 && (f & kBuildOn) && near && (cy >= 1 || buildTopRow_) && (!concrete || !(f & kConcrete));
+                // "Wall repair" (not original): a wall may go onto an own damaged wall (placeBuilding restores it).
+                if (!ok && wallRepair_ && t.specialBehavior == building_behaviour::kWall && near && damagedWallAt(side, cx, cy) != kNoIndex) ok = true;
             }
             if (tileOk) (*tileOk)[static_cast<std::size_t>(r * 4 + c)] = ok;
             all = all && ok;
@@ -1197,7 +1224,7 @@ bool World::orderRepairBuilding(int side, int buildingIndex) {
     const Building* b = building(side, buildingIndex);
     if (!b) return false;
     const auto& t = buildingTemplate(*b);
-    if (!(t.flags & building_flags::kSelectable)) return false;
+    if (!repairable(*b)) return false;  // (the template's repairable flag; "Wall repair": own walls too)
     // The click handler only starts repairs below full health; stopping is always allowed.
     if (!(b->flags & building_flags::kRepairing) && b->health >= static_cast<std::int32_t>(t.hitPoints)) return false;
     orders_.push_back({Order::RepairBuilding, side, buildingIndex, 0, 0});

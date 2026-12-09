@@ -3,6 +3,7 @@
 
 #include "net/internet_transport.hpp"
 
+#include "formats/language.hpp"
 #include "net/protocol.hpp"
 
 #include <algorithm>
@@ -29,6 +30,18 @@ std::uint64_t randomKey() {
     std::uint64_t k = (std::uint64_t(rd()) << 32) ^ rd() ^
                       static_cast<std::uint64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     return k ? k : 1;
+}
+
+std::uint64_t roomPasswordHash(const std::string& password) {
+    namespace lang = formats::lang;
+    if (password.find('\0') == std::string::npos) {
+        if (!lang::isUtf8(password)) return opend2k::passwordHash(password);
+        const std::string legacy = lang::toCodepage(password, 1252);
+        if (lang::toUtf8(legacy, 1252) == password) return opend2k::passwordHash(legacy);
+    }
+    // Keep one legacy encoding. Bytes shared by two code pages can spell different passwords.
+    // NUL separates the Unicode domain from ordinary legacy input.
+    return opend2k::passwordHash(std::string("\0UTF-8\0", 7) + password);
 }
 }  // namespace
 
@@ -57,14 +70,21 @@ bool InternetTransport::open(const std::string& server, std::string& error) {
     return true;
 }
 
-std::vector<Endpoint> InternetTransport::localCandidates() const {
-    std::vector<Endpoint> v;
+const std::vector<Endpoint>& InternetTransport::localCandidates() {
+    const std::uint64_t t = now();
     const std::uint16_t port = sock_.localPort();
-    for (std::uint32_t ip : opend2k::localIPv4Addresses()) {
-        if (v.size() >= static_cast<std::size_t>(opend2k::kMaxLocalCandidates)) break;
-        v.push_back(Endpoint{ip, port});
+    // Refresh only on first use, if the local port changed, or every 60 s (avoids synchronous
+    // GetAdaptersAddresses / getifaddrs OS syscalls every 2 s keepalive on the main game thread).
+    const bool portChanged = !localCandidatesCache_.empty() && localCandidatesCache_[0].port != port;
+    if (localCandidatesAt_ == 0 || portChanged || t - localCandidatesAt_ >= 60000) {
+        localCandidatesCache_.clear();
+        for (std::uint32_t ip : opend2k::localIPv4Addresses()) {
+            if (localCandidatesCache_.size() >= static_cast<std::size_t>(opend2k::kMaxLocalCandidates)) break;
+            localCandidatesCache_.push_back(Endpoint{ip, port});
+        }
+        localCandidatesAt_ = t ? t : 1;
     }
-    return v;
+    return localCandidatesCache_;
 }
 
 void InternetTransport::fail(const std::string& why) {
@@ -109,7 +129,7 @@ void InternetTransport::sendRegistration() {
 void InternetTransport::host(const OnlineRoom& room) {
     role_ = Role::Host;
     room_ = room;
-    passwordHash_ = opend2k::passwordHash(room.password);
+    passwordHash_ = roomPasswordHash(room.password);
     status_ = Status::Connecting;
     started_ = now();
     sendRegistration();
@@ -138,7 +158,7 @@ void InternetTransport::join(const std::string& code, const std::string& passwor
     if (!opend2k::parseRoomCode(code, region, joinCode_)) joinCode_.clear();
     code_ = joinCode_;
     region_ = region;
-    passwordHash_ = opend2k::passwordHash(password);
+    passwordHash_ = roomPasswordHash(password);
     status_ = Status::Connecting;
     started_ = now();
     peers_.clear();
@@ -299,11 +319,19 @@ void InternetTransport::onPunch(const Endpoint& from, std::span<const std::uint8
         return;
     }
     p.rttDirect = rtt;
+    const std::uint64_t tNow = now();
     if (p.path != Path::Direct) {  // our probe got through and back: a direct path (also after a relay fallback)
         p.path = Path::Direct;
         p.direct = from;
+        p.lastDirectRecv = tNow;
+    } else if (from == p.direct) {
+        p.lastDirectRecv = tNow;
+    } else if (tNow - p.lastDirectRecv >= kReprobeMs) {
+        // Only switch an already-direct route to an alternate endpoint if the current route has gone quiet,
+        // so a slower NAT-hairpin reply never replaces a healthy LAN direct route.
+        p.direct = from;
+        p.lastDirectRecv = tNow;
     }
-    if (from == p.direct) p.lastDirectRecv = now();
 }
 
 void InternetTransport::onServer(std::span<const std::uint8_t> d, int& peer, std::vector<std::uint8_t>& out, bool& delivered) {

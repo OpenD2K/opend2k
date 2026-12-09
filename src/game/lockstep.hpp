@@ -18,7 +18,7 @@
 namespace d2k::game {
 
 // Version of the start description + order encoding; peers with another one cannot play together.
-inline constexpr std::uint32_t kMpProtocol = 19;  // 2: campaign co-op fields, pauses, leaver policy (Phase C); 3: co-op modes (own base);
+inline constexpr std::uint32_t kMpProtocol = 24;  // 2: campaign co-op fields, pauses, leaver policy (Phase C); 3: co-op modes (own base);
                                                 // 4: adaptive delay, pause configuration, resumed saves (startTick, absent players)
                                                 // 5: co-op briefing phase (LobbyState::briefPhase, LobbyPlayer::briefDone, LobbySettings::briefing)
                                                 // 6: content fingerprints in the lobby (LobbySettings::contentHash, LobbyPlayer::content / files), community maps and missions
@@ -40,6 +40,15 @@ inline constexpr std::uint32_t kMpProtocol = 19;  // 2: campaign co-op fields, p
                                                 // 17: AI: Modern v2 (forward staging, convoys, threat avoidance; save v16)
                                                 // 18: AI: Modern retreat sends damaged vehicles to a repair pad
                                                 // 19: AI: Modern assault starts on contact; idle members attack the nearest building
+                                                // 20: offline team skirmish: per computer player house / colour / AI difficulty (MpPlayer::aiHouse,
+                                                //     aiColor, difficulty; LobbyPlayer::difficulty); save v17 (per-side difficulty tail)
+                                                // 21: rule "retry blocked deliveries": a carryall delivery over an own building's exit
+                                                //     tile retargets to the nearest free tile; co-op harvester replacement at the real dock
+                                                // 22: player names, chat, room titles and lobby text are UTF-8 on the wire (clipped at a character
+                                                //     boundary), non-ASCII room passwords hashed as UTF-8 unless CP1252 (Simplified Chinese, PR #72)
+                                                // 23: lobby rule "Wall repair" (mp_rules::kWallRepair; save v20, rules tail bit 8 when on)
+                                                // 24: lobby rule "Starport order limit" (mp_rules bits 11..13, an index into
+                                                //     kStarportLimits; save v21, rules tail bit 16 + a byte when not 6)
 
 // One player's order in the stream. Issued while the world shows gameTicks() == T, it runs in
 // tick T + 1 + inputDelay on every peer. `player` is the issuing person (co-op shared command:
@@ -117,6 +126,9 @@ struct MpPlayer {
     bool absent = false;
     int pausesUsed = 0;
     std::uint32_t customRgb = 0;  // free colour 0x00RRGGBB (formats/colour_ramp.hpp); 0 = the preset `color`
+    // Protocol 20 (team skirmish): a computer player's house 0..2, colour 0..7 and AI difficulty 0..2 chosen in
+    // the lobby; -1 = the original's choice (house / colour drawn by the RNG, difficulty = MpStart::difficulty).
+    int aiHouse = -1, aiColor = -1, difficulty = -1;
 };
 
 // The pause rules of a multiplayer game (docs/multiplayer.md "Tactical pause"): the shared pause always stops
@@ -146,7 +158,7 @@ struct MpStart {
     std::uint32_t startingCredits = 5000;
     int unitCount = 10;
     int worms = 1;
-    int difficulty = 1;      // the computer players' difficulty (and the humans' cost/speed level)
+    int difficulty = 1;      // the computer players' default difficulty (MpPlayer::difficulty) and the humans' cost/speed level
     bool crates = false;
     std::uint32_t rules = 0;  // mp_rules bits (World::setMpRules); cheats are always off
     int gameSpeed = 100;      // Settings::gameSpeed of the host: ticks per second for everyone

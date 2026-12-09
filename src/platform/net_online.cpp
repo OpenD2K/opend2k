@@ -1,4 +1,5 @@
 // Internet play on the platform side (docs/online-play.md): the NetConnect of an online room (hosted
+#include "formats/content_manifest.hpp"
 // or joined through an OpenD2K online server of one region), the region choice of the command line,
 // the waiting-screen lines. The transport is net::InternetTransport; the lobby and the lockstep are the
 // same as for LAN games.
@@ -8,13 +9,13 @@
 #include "common/rendezvous.hpp"
 #include "net/protocol.hpp"
 #include "platform/app_update.hpp"
+#include "platform/community_menu.hpp"
 #include "render/ui_text.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
 #include <thread>
 
 namespace d2k::platform {
@@ -56,7 +57,27 @@ bool matchPattern(const std::string& s, const std::string& pat, std::vector<std:
 
 }  // namespace
 
+namespace {
+std::string trNetPlain(const std::string& s);
+}  // namespace
+
+// The 1998 CD's data (docs/cd-vs-106.md): a rules mismatch says why when one side is the CD with its own rules (its
+// fingerprint) or this machine has the CD's data.
 std::string trNet(const std::string& s) {
+    std::string out = trNetPlain(s);
+    if (s.rfind("game data mismatch", 0) != 0 && s.find(": game data mismatch") == std::string::npos) return out;
+    constexpr const char* kCdOwnRules = "17b2c13cd94ee1ad";  // formats::rulesFingerprint of the CD as installed
+    if (s.find(kCdOwnRules) != std::string::npos)
+        out += std::string(" ") +
+               render::tr("One player has game data version 1.00 (the 1998 CD) with its own rules: to play with 1.06 or Gruntmods players, that player chooses Options > Game rules > Game rules (1998 CD data): 1.06 or Auto.");
+    else if (formats::installedDataIsCd() && formats::cdRules106())
+        out += std::string(" ") +
+               render::tr("Your game data is version 1.00 (the 1998 CD), played with the 1.06 rules: it matches 1.06 and Gruntmods 1.6.7 players; the other player's data is different.");
+    return out;
+}
+
+namespace {
+std::string trNetPlain(const std::string& s) {
     if (s.empty() || render::uiLanguage() == 0) return s;
     if (const char* t = render::tr(s.c_str()); t != s.c_str() && s != t) return t;
     static const char* const kPatterns[] = {
@@ -65,24 +86,19 @@ std::string trNet(const std::string& s) {
         "version mismatch: the host runs network protocol %s, you run %s (use the same OpenD2K build)",
         "game data mismatch: the rules files (data/bin: Templates.bin, VARS.BIN, ...) differ%s",
         "cannot read the host's game (%s): use the same OpenD2K build", "cannot create a UDP socket: %s", "cannot use UDP port %s: %s",
-        "cannot find the address of \"%s\"", "bad address \"%s\" (HOST or HOST:PORT)", "%s joined from %s", "%s left (connection lost)",
-        "%s was removed", "%s left", "Missing original game data: install the game data (%s)", "the joiner cancelled: %s",
+        "cannot find the address of \"%s\"", "bad address \"%s\" (HOST or HOST:PORT)",
+        "Missing original game data: install the game data (%s)", "the joiner cancelled: %s",
         "the received files do not match the host's (fingerprint %s, host %s)"};
     std::vector<std::string> a;
     for (const char* pat : kPatterns) {
         if (!matchPattern(s, pat, a)) continue;
-        const char* f = render::tr(pat);
-        char buf[1024];
-        if (a.size() == 1) std::snprintf(buf, sizeof buf, f, a[0].c_str());
-        else std::snprintf(buf, sizeof buf, f, a[0].c_str(), a[1].c_str());
-        return buf;
-    }
-    if (matchPattern(s, "Refused %s: %s", a)) {  // the host's log: "Refused <peer>: <why>"
-        std::string r = render::trf("Refused %s: %s", a[0].c_str(), trNet(a[1]).c_str());
-        return r;
+        for (auto& arg : a) arg = uiUtf8(arg);
+        if (a.size() == 1) return render::trf(pat, a[0].c_str());
+        return render::trf(pat, a[0].c_str(), a[1].c_str());
     }
     return s;
 }
+}  // namespace
 
 std::string trRegion(const net::OnlineRegion& r) { return render::tr(net::regionLabel(r)); }
 
@@ -111,7 +127,8 @@ std::unique_ptr<NetConnect> NetConnect::hostOnline(const net::LobbySettings& set
     if (!t->open(online.server, error)) return nullptr;
     if (online.relayOnly) t->setPunchEnabled(false);
     net::OnlineRoom room;
-    room.name = !online.roomName.empty() ? online.roomName : me.name + "'s game";
+    const std::string roomName = online.roomName.empty() ? render::trf("%s's game", uiUtf8(me.name).c_str()) : online.roomName;
+    room.name = multiplayerWireText(roomName, opend2k::kMaxNameLength);
     room.map = onlineRoomMap(set);
     room.version = appVersion();
     room.password = online.password;
@@ -125,7 +142,9 @@ std::unique_ptr<NetConnect> NetConnect::hostOnline(const net::LobbySettings& set
     c->regions_ = online.regions;
     c->address_ = online.server;
     c->t_ = std::move(t);
-    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, me, rulesHash);
+    net::LobbyPlayer host = me;
+    host.name = multiplayerWireText(me.name, 32);
+    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, std::move(host), rulesHash);
     return c;
 }
 
@@ -144,7 +163,7 @@ std::unique_ptr<NetConnect> NetConnect::joinOnline(const std::string& server, co
     c->online_ = t.get();
     c->address_ = "room " + t->displayCode();
     c->t_ = std::move(t);
-    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, /*hostPeer*/ 0, name, rulesHash, nowMs);
+    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, /*hostPeer*/ 0, multiplayerWireText(name, 32), rulesHash, nowMs);
     // The mesh: the START table names every player's machine by its room member id; each becomes a peer of this
     // transport (direct after a punch, else through the room's relay).
     c->join_->setPeerResolver(c->online_->meshResolver());

@@ -11,6 +11,7 @@
 #include "platform/game_data.hpp"
 #include "platform/resolution3d.hpp"
 #include "platform/saves.hpp"
+#include "platform/key_bindings_page.hpp"
 #include "platform/keybindings.hpp"
 #include "platform/settings.hpp"
 #include "render/control_groups.hpp"
@@ -57,6 +58,9 @@ class Effects;
 class Bloom;
 class Hdr;
 struct ClassicAction;
+struct SidebarAction;
+struct BuildRingItem;
+enum class BuildRingPage;
 }  // namespace d2k::render
 
 namespace d2k::render3d {
@@ -93,6 +97,7 @@ struct SessionConfig {
     bool selectAll = false; // select all own units
     bool asyncModels = false;  // Graphics previews: 3D models load on a worker thread (Session::setAsyncModels)
     bool reveal = false;    // no shroud (debug / screenshots)
+    int gameEnd = 0;        // --game-end won|lost (one-frame runs): myEndState() reports it (banner screenshots)
     int killX = -1, killY = -1;  // --kill-building: destroyed before the --ticks run (debug)
     int cursorMode = 0;     // initial click mode (debug: cursor screenshots of repair/sell/target)
     // Screenshot runs (--cursor-at): the mouse rests here (window output pixels), so hover
@@ -147,6 +152,16 @@ public:
     void setFixedStep(double dt) { fixedStep_ = dt; }
     // Draws the frame; with the pause menu / end banner drawn and handled through `ui`.
     void render(Ui& ui);
+    // Stereo 3D (VR) (Settings::stereo3d; docs/3d-mode.md "Stereo 3D (VR)"): with Graphics: 3D the frame is drawn
+    // once per eye - render() leaves the UI layer as the render target, the App draws its own overlays (touch
+    // buttons, notices, the game cursor) into it and then calls endStereoFrame(), which lays both eyes and the UI
+    // into the window halves (nothing when this frame is mono). stereoMapEvent / stereoMapPoint turn a mouse
+    // position in either half (output pixels) into the mono frame's (identity when mono).
+    bool stereoFrame() const { return stereoFrame_; }
+    bool stereoWanted() const;
+    void endStereoFrame();
+    void stereoMapPoint(float& x, float& y) const;
+    void stereoMapEvent(SDL_Event& e) const;
 
     SessionResult result() const { return result_; }
     game::GameEnd endState() const;
@@ -188,7 +203,8 @@ public:
     // PlayMentatSound 0x46f900 from the UI (e.g. "GAMESAVED"): H_/O_/S_ + name by the
     // player's house through the speech queue (E_ for the Emperor: OpenD2K's own announcer).
     void mentatSpeech(const char* name, bool queue);
-    const char* mentatPrefix() const;  // S_ / H_ / O_ / E_ by the player's house, nullptr = silent
+    const char* mentatPrefix() const;
+    int mentatSample(const char* name) const;  // the advisor line's sample id (Emperor: E_, else H_ fallback)  // S_ / H_ / O_ / E_ by the player's house, nullptr = silent
     // FUN_004762f0: a UI sample by name on any channel (in-game menus: "BUTTON").
     void uiSound(const char* name);
     void runTicks(int n);  // simulate n model ticks now (command line: --load N --ticks M)
@@ -246,6 +262,59 @@ public:
     void snapToDrawnInfantry(float& wx, float& wy) const;
     int groupNumbersMode() const;        // Settings::groupNumbers as drawn (0 off in Graphics: Original)
 
+    // Gamepad (platform/gamepad.hpp, docs/gamepad.md). The layer sends synthetic mouse events (output pixels) through
+    // handleEvent plus these calls. While gamepad input is on, the left click follows the Original scheme (select /
+    // smart order, as the touch scheme) whatever Settings::controls says - only for the clicks (the keys keep the mouse
+    // scheme's table) - and the real pointer's fullscreen edge scrolling is off.
+    void setGamepadInput(bool on) { gamepadInput_ = on; }
+    bool gamepadInput() const { return gamepadInput_; }
+    // The sidebar while a gamepad is the active device: 0 = as for the mouse, 1 = translucent (the PS1's map focus;
+    // Enhanced panel and the classic sidebar alike), 2 = solid (panel focus). Presentation only.
+    void setGamepadSidebar(int mode) { padSidebar_ = mode; }
+    // TV mode (Settings::tvMode, docs/gamepad.md): the Enhanced panel and its text one step (1.25x) larger.
+    void setTvMode(bool on) { tvMode_ = on; }
+    void gamepadCancel();            // B: placement / attack-move / click mode first, else deselect
+    void gamepadCycleCursorMode();   // X: normal -> repair -> sell -> normal (PS1 Square)
+    void gamepadKeyAction(KeyAction a);  // a KeyAction bound to a button (as its key; AttackMove arms it)
+    bool gamepadArmAttackMove();     // the ring's Attack-move: as the A key (needs a selection)
+    bool attackMoveArmed() const { return attackMoveArmed_; }
+    void gamepadForceMove(float x, float y);  // the ring's Force move: the selected units move to that point
+    bool gamepadRepeatBuild();       // R3 / the ring: +1 of the last picked unit (or building) type
+    void gamepadScroll(float vx, float vy, double dt);  // right stick: -1..1 of the scroll speed for dt seconds
+    // The radar highlighted in the gamepad's panel: the left stick moves the view at the map's scale (full tilt crosses
+    // the whole map in about 2 s; at least 3x the normal scroll speed) - owner 2026-12-06: normal speed was too slow.
+    void gamepadRadarScroll(float vx, float vy, double dt);
+    void gamepadZoom(float factor);  // triggers: around the battlefield's centre (Enhanced / 3D)
+    bool gamepadOverObject(float x, float y);  // a unit or building drawn under the point (the cursor slows)
+    void gamepadCentreSelection() { centreOnSelection(); }
+    bool anyOwnUnitSelected() const { return anyUnitSelected(); }
+    // Panel mode: the sidebar's items in output pixels (icons, buttons, tabs, the radar) as laid out last frame.
+    struct PadItem {
+        enum Kind { Icon, Button, Tab, Radar, Strip } kind = Icon;
+        SDL_FRect r{};
+        int strip = 0;  // Original: 0 the building strip, 1 the unit strip
+    };
+    std::vector<PadItem> gamepadPanelItems();
+    int gamepadPanelTab() const;     // Enhanced: the open tab (0..3); Original: -1
+    void gamepadSwitchTab(int dir);  // Enhanced: the next (1) / previous (-1) tab with something in it
+    void gamepadScrollPanel(float x, float y, int dir);  // the list under (x, y) one row up (dir < 0) / down
+    bool gamepadPlacing() const { return touchPlacing() || cursorMode_ != 0; }
+    float gamepadUiScale() const;    // output pixels per UI point for the gamepad's overlays
+    bool gamepadClassic() const { return classicUi(); }
+    // The build ring (gamepad RB held; docs/gamepad.md "Build ring"): the sidebar's lists by page (render::Sidebar::
+    // ringItems), a click on one of them / the starport's PURCHASE through the same dispatch as the panel's mouse click
+    // (`mod` = the keyboard modifiers that click would carry: Ctrl = one fewer in the Extended queue), and one slot's
+    // icon drawn like the panel's (Graphics: Original: the original strip's icon at the classic scale).
+    std::vector<render::BuildRingItem> gamepadRingItems(render::BuildRingPage p);
+    void gamepadRingClick(const render::BuildRingItem& it, int button, SDL_Keymod mod);
+    bool gamepadRingPurchase();
+    // RB released over a ready building: its placement starts (the panel's left click on it); false otherwise.
+    bool gamepadRingBeginPlacement(const render::BuildRingItem& it);
+    SDL_FPoint gamepadRingIconSize() const;  // output pixels
+    void gamepadDrawRingIcon(const SDL_FRect& rc, const render::BuildRingItem& it, bool hot);
+    std::string gamepadRingName(const render::BuildRingItem& it) const;  // UTF-8
+    int gamepadCredits() const;
+
     // Phone layout (Settings::touchLayout; render/phone_hud.hpp, docs/ios.md "Phone layout"):
     // decided per frame in layout() (Enhanced / 3D only).
     bool phoneLayout() const { return phone_; }
@@ -274,12 +343,23 @@ public:
     bool classicPeek() const;
 
 private:
-    bool originalControls() const { return touchInput_ || settings_.controls == Settings::Controls::Original; }
+    // "Drag scrolling: Push" (Settings::dragScroll; C&C style): the right-button drag scrolls toward the pointer's offset.
+    // "Health bars: Selected + hover" (Settings::HealthBars::Hover): the unit or building under the pointer on the
+    // battlefield (picked as a click picks it; not under the shroud, no cloaked enemy); -1 / -1 = none.
+    void hoveredObject(int& unitSide, int& unit, int& buildingSide, int& building) const;
+    bool pushDragScroll() const { return settings_.dragScroll == Settings::DragScroll::Push; }
+    bool originalControls() const { return touchInput_ || gamepadInput_ || settings_.controls == Settings::Controls::Original; }
     // Window point -> the battlefield coordinates handleEvent uses (Original: game pixels
     // below the options bar); false when (x, y) is not on the battlefield.
     bool toBattlefield(float& x, float& y) const;
     void zoomAround(float factor, float mx, float my);  // wheel / pinch zoom around a view point
     bool touchInput_ = false;
+    bool gamepadInput_ = false;
+    int padSidebar_ = 0;  // setGamepadSidebar
+    bool tvMode_ = false;
+    SDL_Texture* padSideTex_ = nullptr;  // Original: the map under the sidebar column (translucent sidebar)
+    int lastBuildType_ = -1;
+    bool lastBuildBuilding_ = false;
     // Phone layout state (render/phone_hud.hpp).
     bool phoneWanted(int ptW, int ptH) const;
     void layoutPhone(int ptW, int ptH);
@@ -344,6 +424,7 @@ private:
     // A unit icon click from either sidebar: the original pick / cancel orders, or with
     // Settings::productionQueue Extended the counted queue (re/notes/economy.md §10).
     void unitIconClick(int type, bool cancel);
+    void sidebarAction(const render::SidebarAction& act);  // the Enhanced panel's click result (mouse, build ring)
     void classicMapClick(float mx, float my);  // repair / sell / weapon-target cursor modes
     void drawPlacement(const game::World& world);
     void unitResponse(bool order);
@@ -358,11 +439,14 @@ private:
     void selectInRect(float x0, float y0, float x1, float y1, bool additive);
     // Original mouse scheme (HandleBattlefieldClick 0x4433a0, left button released).
     void originalLeftClick(float sx, float sy);
-    bool originalBoxSelect(float x0, float y0, float x1, float y1, bool additive);  // SelectAllUnitsInArea 0x4a5ae0
+    // skipEconomy: "Box select harvesters: No" (render/selection.hpp skipEconomyUnits; the touch / gamepad box only).
+    bool originalBoxSelect(float x0, float y0, float x1, float y1, bool additive, bool skipEconomy = false);  // SelectAllUnitsInArea 0x4a5ae0
     void deselectAll();
     bool anyUnitSelected() const;
     // The battlefield hotkeys (keybindings.hpp, the one key table): the key's action; false = not handled here.
     KeyContext keyContext() const;
+    // The in-game Key bindings page is waiting for a key / asking about a conflict: the battlefield keys stay quiet.
+    bool keyCaptureActive() const { return pauseOptions_ && pauseKeysOpen_ && pauseKeyEditor_.busy(); }
     bool doHotkey(KeyAction a);
     void centreOnSelection();  // Home: the selected units (else buildings), CenterViewportOnSelectedUnits 0x4a5c00
     void centreOnBase();       // H: the primary construction yard, CSide_46CF10_HKEY_BattleFieldPos 0x46cf10
@@ -502,6 +586,14 @@ private:
     bool tiltAbsolute_ = false;  // a scripted / explicit tilt: Tilt with zoom does not apply
     float tiltZoomDelta() const;
     float clampManualTilt(float t) const;
+    // Zoom-out limit (Settings::zoomLimit; render/zoom_limit.hpp): the 3D tilt cap, the shown 3D tilt at a zoom, the
+    // smallest zoom the limit allows (view px per world px; 0 = no limit), the player's zoom floor (the view's own
+    // minimum and the limit) and the per-frame clamp (keeps the view centre).
+    float maxShownTilt() const;
+    float shownTiltAt(float zoom) const;
+    float zoomLimitMin() const;
+    float minZoom() const;
+    void enforceZoomLimit();
     // Classic view: the original-graphics battlefield, built on first use and kept while the
     // session lives (instant afterwards): the original tile atlas, a 1x sprite cache (no art pack)
     // and a MapRenderer set up like Graphics: Original; drawn at 1 world pixel per texel into
@@ -516,6 +608,16 @@ private:
     std::unique_ptr<render::SpriteCache> originalSprites_;
     std::unique_ptr<render::MapRenderer> peekMap_;
     SDL_Texture* peekTarget_ = nullptr;
+    // Stereo 3D: the two eyes' pictures and the UI layer (premultiplied alpha) at the output size; the target the
+    // frame was meant for; whether this frame is drawn in stereo, its layout.
+    SDL_Texture* stereoEye_[2] = {nullptr, nullptr};
+    SDL_Texture* stereoUi_ = nullptr;
+    SDL_Texture* stereoPrev_ = nullptr;
+    bool stereoFrame_ = false;
+    int stereoLayout_ = 0;  // Settings::Stereo3D of the frame (also the input mapping until the next one)
+    int stereoW_ = 0, stereoH_ = 0;
+    bool beginStereoTargets();
+    void stereoEyeRects(SDL_FRect out[2]) const;
     bool peekHeld_ = false, peekToggled_ = false, peekWasOn_ = false;
     Uint64 lastRenderNs_ = 0;
     // 3D resolution (Settings::resolution3d; platform/resolution3d.hpp): the Auto scale, and this
@@ -683,6 +785,10 @@ private:
     // Layout of the current frame.
     int outW_ = 0, outH_ = 0, viewW_ = 0, viewH_ = 0;
     float ppp_ = 1;  // output pixels per window point (layout(); >1 at Render resolution: Full on Retina)
+    // Sets drawW_. In 3D the camera looks at the drawn area's centre and glides to a new look-at, so a width change (the
+    // gamepad panel turning the sidebar solid / translucent) made the picture jump and slide back (owner, Apple TV):
+    // a changed width snaps the 3D camera instead.
+    void setDrawW(int w);
     int drawW_ = 0;  // drawn battlefield width: viewW_, or the whole window under a translucent panel  // outW_/outH_: the window's output pixels
     // Original graphics: the frame (battlefield + original UI) is drawn into classicTarget_ at
     // the game resolution (Settings::resolution) and scaled into present_ (window pixels).
@@ -707,6 +813,8 @@ private:
     void drawTacticalPauseMark(float cx, float y, float scale);  // the "PAUSED" mark centred on cx
     bool pauseOpened_ = false;  // reset the menu focus on the next pause frame
     bool pauseOptions_ = false; // pause menu shows the in-game options page
+    bool pauseKeysOpen_ = false;  // ... its Controls -> Key bindings page (platform/key_bindings_page.hpp)
+    KeyEditorState pauseKeyEditor_;
     int pauseOptionsTab_ = 0;       // the in-game options tab: 0 General, 1 Controls, 2 Game rules, 3 Graphics
     float pauseOptionsScroll_ = 0;  // its rows scroll when the window is too small
     bool liveAdjust_ = false;   // the options page is in its live adjust mode (drawLiveAdjust)

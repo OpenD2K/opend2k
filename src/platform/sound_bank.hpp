@@ -49,9 +49,13 @@ public:
     // campaigns/emperor/voice/<EVENT>.AUD appended to the sample table as "E_<EVENT>" (after the game's own
     // entries, so their ids stay). PlayMentatSound has no prefix for house 3; the session uses this one.
     // The same folder holds the Emperor unit replies: crew VSEL1-3 / VCONF1-3 (E_VSELn / E_VCONFn) and infantry
-    // ISEL1-3 / ICONF1-3 (E_ISELn / E_ICONFn; Session::unitVoice). With a Russian speech language its ru/ subfolder
-    // (the same names; German de/, French fr/, Spanish es/) is taken first, file by file; anything missing there stays English.
+    // ISEL1-3 / ICONF1-3 (E_ISELn / E_ICONFn; Session::unitVoice), and the territory announcements MAP1-10.
+    // The speech language's campaign subfolder takes priority file by file.
     static constexpr const char* kEmperorPrefix = "E_";
+    // When the game data has no stock speech in this language and OpenD2K ships the Emperor voice in it
+    // (uk, zh-CN, nl), the Emperor's announcer E_ replaces the Harkonnen advisor (H_) and the
+    // Sardaukar answers with the trooper lines E_ISELn / E_ICONFn instead of its own (English) replies.
+    bool emperorAnnouncer() const { return emperorAnnouncer_; }
 
 private:
     const formats::AudClip* resolve(const std::string& file);
@@ -64,7 +68,8 @@ private:
     std::string dataDir_;
     std::string voicesDir_;  // the speech language's GAMESFX folder (searched first; "" = none)
     std::unique_ptr<formats::ps1::SpeechBanks> ps1_;  // Русский (PS1): the disc's speech banks
-    bool logFiles_ = false;  // D2K_SOUND_LOG: log which file each sample comes from
+    bool logFiles_ = false;
+    bool emperorAnnouncer_ = false;  // D2K_SOUND_LOG: log which file each sample comes from
     formats::StringTable samples_;
     formats::StringTable baseSamples_;
     std::optional<formats::SoundArchive> archive_;

@@ -19,8 +19,10 @@
 // 64-bit), so adding a member to Unit/Side/World/... without updating savegame.cpp fails to
 // compile. Determinism round trips (tests/game_test.cpp, --simtest) check the result.
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -31,7 +33,7 @@ namespace d2k::game {
 class World;
 
 inline constexpr char kSaveMagic[8] = {'D', '2', 'K', 'S', 'A', 'V', 'E', '\0'};
-inline constexpr std::uint32_t kSaveVersion = 16;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
+inline constexpr std::uint32_t kSaveVersion = 21;  // 2: cheat state (World::cheats_); 3: Side::autoQueue;
                                                   // 4: community extended events (World::ext_, tags);
                                                   // 5: cheat reinforcements, rally points, Order payload
                                                   // 6: play as any side (World::scriptSide_, SaveMeta::playAsSide)
@@ -69,6 +71,23 @@ inline constexpr std::uint32_t kSaveVersion = 16;  // 2: cheat state (World::che
                                                   //    tail, then World::modernArmies_), only when it is on;
                                                   //    SaveMeta::modernAi (bit 4 of the v13 meta byte)
                                                   // 16: ModernAiArmy::wpX / wpY / stageTick (AI: Modern v2)
+                                                  // 17: per-side AI difficulty (World::sideDifficulty_, the
+                                                  //    offline team skirmish) in a marked tail at the end,
+                                                  //    written only when a side has its own level (else the
+                                                  //    same bytes as version 16)
+                                                  // 18: SaveMeta::cdRules106 (bit 8 of the v13 meta byte:
+                                                  //    the 1998 CD's data played with the 1.06 rules,
+                                                  //    docs/cd-vs-106.md); world section unchanged
+                                                  // 19: "Your house" (World::houseSwapped_) in a marked tail
+                                                  //    written only when a house was changed (else the same
+                                                  //    bytes as version 18); SaveMeta::yourHouse
+                                                  // 20: "Wall repair" (World::wallRepair_, bit 8 of the rules
+                                                  //    tail, only when it is on); SaveMeta::wallRepair (bit
+                                                  //    16 of the v13 meta byte)
+                                                  // 21: "Starport order limit" (World::starportOrderLimit_, bit
+                                                  //    16 of the rules tail + a byte, only when it is not 6);
+                                                  //    SaveMeta::starportOrderLimit (bit 32 of the v13 meta
+                                                  //    byte + a byte after yourHouse, only when not 6)
 inline constexpr std::uint32_t kOldestSaveVersion = 6;
 
 struct SaveError : std::runtime_error {
@@ -92,7 +111,13 @@ public:
 
 private:
     void le(std::uint64_t v, int n) {
-        for (int i = 0; i < n; ++i) buf_.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        const std::size_t at = buf_.size();
+        buf_.resize(at + static_cast<std::size_t>(n));
+        if constexpr (std::endian::native == std::endian::little) {
+            std::memcpy(buf_.data() + at, &v, static_cast<std::size_t>(n));
+        } else {
+            for (int i = 0; i < n; ++i) buf_[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v >> (8 * i));
+        }
     }
     std::vector<std::uint8_t> buf_;
 };
@@ -125,7 +150,12 @@ private:
     std::uint64_t le(int n) {
         need(static_cast<std::size_t>(n));
         std::uint64_t v = 0;
-        for (int i = 0; i < n; ++i) v |= std::uint64_t(d_[pos_++]) << (8 * i);
+        if constexpr (std::endian::native == std::endian::little) {
+            std::memcpy(&v, d_.data() + pos_, static_cast<std::size_t>(n));
+            pos_ += static_cast<std::size_t>(n);
+        } else {
+            for (int i = 0; i < n; ++i) v |= std::uint64_t(d_[pos_++]) << (8 * i);
+        }
         return v;
     }
     std::span<const std::uint8_t> d_;
@@ -143,7 +173,7 @@ enum class SaveKind : std::uint8_t { Battle = 0, CampaignMap = 1 };
 // data for the slot list and the camera.
 struct SaveMeta {
     SaveKind kind = SaveKind::Battle;
-    // CampaignMap: MissionNumber (1..9) of the territory map; the house is campaignHouse (0..2)
+    // CampaignMap: MissionNumber (1..9) of the territory map; the house is campaignHouse (0..2; 3 = OpenD2K's Emperor)
     // and gDifficultyLevel is difficulty. The territory owners are not stored: CreateGlobe
     // 0x42bc60 derives them from the house and MissionNumber (game/campaign.hpp globeState).
     int missionNumber = 0;
@@ -158,9 +188,14 @@ struct SaveMeta {
     int campaignHouse = -1, missionIndex = -1;  // where the menu returns after the game
     int playerSide = 0;
     int playAsSide = -1;  // GameStart::playAsSide ("Play as any side"; -1 = the mission's own side)
+    int yourHouse = -1;   // GameStart::yourHouse ("Your house" 0..2; -1 = the mission's / campaign's; v19). CampaignMap
+                          // saves: the house the whole campaign is played with
     bool starportRetry = false;   // GameStart::starportRetry (v13)
     bool buildTopRow = false;     // GameStart::buildTopRow (v13)
     bool modernAi = false;        // GameStart::modernAi ("AI: Modern"; v15, bit 4 of the v13 rules byte)
+    bool wallRepair = false;      // GameStart::wallRepair ("Wall repair"; v20, bit 16 of the v13 rules byte)
+    int starportOrderLimit = 6;   // GameStart::starportLimitRule ("Starport order limit" 6/10/15/20, 0 Unlimited; v21)
+    bool cdRules106 = false;      // GameStart::cdRules106Rule (the CD's data with the 1.06 rules; v18, bit 8)
     bool modernMovement = false;  // GameStart::modernMovement ("Unit movement: Modern"; v10)
     float cameraX = 0, cameraY = 0, cameraZoom = 1;
     std::uint32_t gameTicks = 0;  // informational (also in the world section)

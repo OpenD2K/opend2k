@@ -219,5 +219,8 @@ struct Templates {
 
 Templates parseTemplates(std::span<const std::uint8_t> data);
 Templates loadTemplates(const std::string& path);
+// After `bin` was changed (formats/rules106.*): the explosion lists' first 64 entries, frame numbers and house
+// versions again.
+void recomputeDerived(Templates& t);
 
 }  // namespace d2k::formats

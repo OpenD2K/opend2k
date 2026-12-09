@@ -290,7 +290,17 @@ bool runProductionTest(const GameData& g) {
 bool runSaveTest(const GameData& g) {
     using namespace d2k::game;
     const int side = g.playerSide;
-    auto make = [&]() { return std::make_unique<World>(g.map, g.mission, g.tileAtr, g.tileData, rulesOf(g), side); };
+    // (--your-house: the round trip of a game whose houses were changed; -1 = the plain constructor's world)
+    const int yourHouse = g.start.skirmish ? -1 : g.start.yourHouse;
+    auto make = [&]() { return std::make_unique<World>(g.map, g.mission, g.tileAtr, g.tileData, rulesOf(g), side, -1, 1, yourHouse); };
+    if (yourHouse >= 0) {
+        const auto w = make();
+        std::string houses;
+        for (int s = 0; s < kMaxSides; ++s)
+            houses += std::string(s ? ", " : "") + std::to_string(s) + "=" + houseName(w->sides()[std::size_t(s)].house);
+        SDL_Log("simtest: your house %s: changed sides mask %02x, houses %s", houseName(yourHouse), unsigned(w->houseSwapped()),
+                houses.c_str());
+    }
     const RoundTripReport r =
         saveRoundTrip(make, 2000, 2000, [side](World& w, std::uint32_t step) { scriptedOrders(w, side, step); });
     SDL_Log("simtest: save/load round trip (side %d, 2000 + 2000 ticks): %s%s - world %zu bytes, file %zu bytes, "
@@ -629,7 +639,7 @@ int runBalanceProbe(const GameData& g, const ProbeOptions& o) {
     // a hostile ground unit within kRushSight tiles fights it (also when it was walking to a
     // building); otherwise, when idle, it goes for the nearest hostile building that is not a wall
     // (the nearest hostile unit anywhere once no building is left).
-    constexpr long kRushSight = 6;
+    constexpr std::int64_t kRushSight = 6;
     auto rush = [&] {
         const Side& P = world.sides()[me];
         for (int i = P.firstUnit; i != -1; i = P.nextObject(i)) {
@@ -638,14 +648,14 @@ int runBalanceProbe(const GameData& g, const ProbeOptions& o) {
             const bool idle = u.state == UnitState::Idle || u.state == UnitState::Guarding;
             if (!idle && u.state != UnitState::AttackingBuilding && u.state != UnitState::Moving) continue;
             int us = -1, ui = -1, bs = -1, bi = -1;
-            long bestUnit = 1L << 40, bestBuilding = 1L << 40;
+            std::int64_t bestUnit = std::int64_t(1) << 40, bestBuilding = std::int64_t(1) << 40;
             for (int s = 0; s < kMaxSides; ++s) {
                 if (relation(s) != 1) continue;
                 const Side& S = world.sides()[s];
                 for (int b = S.firstBuilding; b != -1; b = S.nextObject(b)) {
                     const Building& bd = S.buildings[b];
                     if (bd.state == 17 || T.buildings[bd.type].specialBehavior == building_behaviour::kWall) continue;
-                    const long dx = bd.tileX - u.blockFromX, dy = bd.tileY - u.blockFromY;
+                    const std::int64_t dx = bd.tileX - u.blockFromX, dy = bd.tileY - u.blockFromY;
                     if (dx * dx + dy * dy < bestBuilding) { bestBuilding = dx * dx + dy * dy; bs = s; bi = b; }
                 }
                 for (int e = S.firstUnit; e != -1; e = S.nextObject(e)) {
@@ -653,7 +663,7 @@ int runBalanceProbe(const GameData& g, const ProbeOptions& o) {
                     if (eu.state == UnitState::Dead || (eu.flags & unit_flags::kExcluded) ||
                         T.units[eu.type].specialBehavior == behaviour::kSandworm)
                         continue;
-                    const long dx = eu.blockFromX - u.blockFromX, dy = eu.blockFromY - u.blockFromY;
+                    const std::int64_t dx = eu.blockFromX - u.blockFromX, dy = eu.blockFromY - u.blockFromY;
                     if (dx * dx + dy * dy < bestUnit) { bestUnit = dx * dx + dy * dy; us = s; ui = e; }
                 }
             }
@@ -710,10 +720,10 @@ int runBalanceProbe(const GameData& g, const ProbeOptions& o) {
         bool wantsBuilding = false;
         if (q.active && q.ready) {
             int bx = -1, by = -1;
-            long best = 1L << 40;
+            std::int64_t best = std::int64_t(1) << 40;
             for (int y = std::max(0, ay - 14); y < std::min(world.height(), ay + 15); ++y)
                 for (int x = std::max(0, ax - 14); x < std::min(world.width(), ax + 15); ++x) {
-                    const long d = long(x - ax) * (x - ax) + long(y - ay) * (y - ay);
+                    const std::int64_t d = std::int64_t(x - ax) * (x - ax) + std::int64_t(y - ay) * (y - ay);
                     if (d < best && world.canPlaceBuilding(me, q.type, x, y)) { best = d; bx = x; by = y; }
                 }
             if (bx >= 0 && world.orderPlaceBuilding(me, q.type, bx, by)) ++builtBuildings;
@@ -777,11 +787,11 @@ int runBalanceProbe(const GameData& g, const ProbeOptions& o) {
             if (!armed(u) || (u.flags & unit_flags::kExcluded)) continue;
             if (u.state != UnitState::Idle && u.state != UnitState::Guarding) continue;
             int best = -1;
-            long bestD = 1L << 40;
+            std::int64_t bestD = std::int64_t(1) << 40;
             for (int e = S.firstUnit; e != -1; e = S.nextObject(e)) {
                 const Unit& eu = S.units[e];
                 if (eu.state == UnitState::Dead || (eu.flags & unit_flags::kExcluded)) continue;
-                const long dx = eu.blockFromX - u.blockFromX, dy = eu.blockFromY - u.blockFromY;
+                const std::int64_t dx = eu.blockFromX - u.blockFromX, dy = eu.blockFromY - u.blockFromY;
                 if (dx * dx + dy * dy < bestD) { bestD = dx * dx + dy * dy; best = e; }
             }
             if (best >= 0) world.orderAttackUnit(me, i, strike, best);
@@ -1130,7 +1140,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             static int found = -2, fx = 0, fy = 0;
             if (found == -2) {
                 found = -1;
-                long best = -1;
+                std::int64_t best = -1;
                 for (int y = 6; y + 4 < world.height(); ++y)
                     for (int x = 7; x + 5 < world.width(); ++x) {
                         bool ok = true;
@@ -1140,7 +1150,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                                 ok = (f & d2k::game::cell_flags::kBuildOn) && !(f & (d2k::game::cell_flags::kOccupied | d2k::game::cell_flags::kBuilding));
                             }
                         if (!ok) continue;
-                        const long dx = x - world.width() / 2, dy = y - world.height() / 2, d = dx * dx + dy * dy;
+                        const std::int64_t dx = x - world.width() / 2, dy = y - world.height() / 2, d = dx * dx + dy * dy;
                         if (best < 0 || d < best) best = d, fx = x, fy = y, found = 1;
                     }
                 SDL_Log("base demo: auto site %s %d,%d (barracks at %d,%d)", found == 1 ? "found at" : "NOT found, using", fx, fy,

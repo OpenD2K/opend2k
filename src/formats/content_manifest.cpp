@@ -2,6 +2,8 @@
 
 #include "formats/io.hpp"
 #include "formats/mission_ini.hpp"
+#include "formats/rules106.hpp"
+#include <atomic>
 
 #include <algorithm>
 #include <cctype>
@@ -155,9 +157,69 @@ std::uint64_t ContentManifest::fingerprint() const {
     return h;
 }
 
+namespace {
+std::atomic<bool> gCdRules106{true};
+}  // namespace
+
+void setCdRules106(bool on) { gCdRules106 = on; }
+bool cdRules106() { return gCdRules106; }
+
+bool dataIsCd100(const std::string& dataDir) {
+    const std::string bin = dataSubdir(dataDir, "bin");
+    const std::string p = bin.empty() ? std::string() : find(bin, "Templates.bin");
+    if (p.empty()) return false;
+    try {
+        return rules106::isCdTemplates(readFile(p));
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+namespace {
+std::atomic<bool> gInstalledCd{false};
+}  // namespace
+
+void noteInstalledData(const std::string& dataDir) { gInstalledCd = dataIsCd100(dataDir); }
+bool installedDataIsCd() { return gInstalledCd; }
+
 std::uint64_t rulesFingerprint(const std::string& dataDir) {
     std::uint64_t h = kFnvBasis;
     const std::string bin = dataSubdir(dataDir, "bin");
+    // The 1998 CD with the 1.06 table: the effective Templates / TECHPOS / TILEDATA (formats/rules106.hpp).
+    bool cd = false;
+    std::vector<std::uint8_t> effTemplates, effTechPos, effTileData;
+    if (gCdRules106 && !bin.empty()) {
+        try {
+            const std::string tp = find(bin, "Templates.bin");
+            if (!tp.empty()) {
+                const auto bytes = readFile(tp);
+                if (rules106::isCdTemplates(bytes)) {
+                    cd = true;
+                    Templates t = parseTemplates(bytes);
+                    rules106::applyTemplates(t);
+                    effTemplates = rules106::templatesBytes(t);
+                    if (const std::string p = find(bin, "TECHPOS.BIN"); !p.empty()) {
+                        const auto b = readFile(p);
+                        if (rules106::fnv1a(b) == rules106::kCdTechPos) {
+                            TechPos x = parseTechPos(b);
+                            rules106::applyTechPos(x);
+                            effTechPos = rules106::techPosBytes(x);
+                        }
+                    }
+                    if (const std::string p = find(bin, "TILEDATA.BIN"); !p.empty()) {
+                        const auto b = readFile(p);
+                        if (rules106::fnv1a(b) == rules106::kCdTileData) {
+                            TileData x = parseTileData(b);
+                            rules106::applyTileData(x);
+                            effTileData = rules106::tileDataBytes(x);
+                        }
+                    }
+                }
+            }
+        } catch (const std::exception&) {
+            cd = false;
+        }
+    }
     static const char* const kFiles[] = {"Templates.bin", "VARS.BIN",    "SPEED.BIN",    "ARMOUR.BIN",   "TILEDATA.BIN",
                                          "TECHPOS.BIN",   "BUILEXP.BIN", "CIRCLES.BIN",  "TILEATR1.BIN", "TILEATR2.BIN",
                                          "TILEATR3.BIN",  "TILEATR4.BIN", "TILEATR5.BIN", "TILEATR6.BIN", "TILEATR7.BIN"};
@@ -166,7 +228,22 @@ std::uint64_t rulesFingerprint(const std::string& dataDir) {
         hashBytes(h, name.data(), name.size());
         std::uint64_t size = 0, fh = 0;
         const std::string path = bin.empty() ? std::string() : find(bin, f);
-        if (path.empty()) {
+        const std::vector<std::uint8_t>* eff = !cd ? nullptr
+                                               : name == "TEMPLATES.BIN" ? &effTemplates
+                                               : name == "TECHPOS.BIN"   ? &effTechPos
+                                               : name == "TILEDATA.BIN"  ? &effTileData
+                                                                         : nullptr;
+        if (eff && !eff->empty()) {  // the effective file (rules106)
+            size = eff->size();
+            fh = rules106::fnv1a(*eff);
+            hashBytes(h, &size, sizeof size);
+            hashBytes(h, &fh, sizeof fh);
+        } else if (cd && path.empty() && name == "TILEATR7.BIN") {  // the CD lacks it: Gruntmods' (see the header)
+            size = rules106::kGmTileAtr7Size;
+            fh = rules106::kGmTileAtr7;
+            hashBytes(h, &size, sizeof size);
+            hashBytes(h, &fh, sizeof fh);
+        } else if (path.empty()) {
             hashBytes(h, "missing", 7);
         } else if (!fileHash(path, size, fh)) {
             hashBytes(h, "unreadable", 10);
@@ -237,7 +314,26 @@ ContentManifest skirmishContent(const std::string& dataDir, const std::string& m
     std::string misPath = find(dataMaps, "_SPAWN.MIS");
     if (misPath.empty()) misPath = find(dataMaps, "_PRAC.MIS");
     addDataFile(m, "map", mapPath, mapsDir);
-    add(m, "mission", misPath);
+    // The 1998 CD with the 1.06 rules plays Gruntmods' _SPAWN.MIS made from its _PRAC.MIS (formats/rules106.hpp).
+    std::vector<std::uint8_t> spawn;
+    if (gCdRules106 && !misPath.empty() && upper(fs::path(misPath).filename().string()) == "_PRAC.MIS" && dataIsCd100(dataDir)) {
+        try {
+            spawn = rules106::spawnMisFromPrac(readFile(misPath));
+        } catch (const std::exception&) {
+            spawn.clear();
+        }
+    }
+    if (!spawn.empty()) {
+        ContentFile f;
+        f.name = "mission";
+        f.path = misPath;
+        f.size = spawn.size();
+        f.hash = rules106::fnv1a(spawn);
+        f.origin = ContentOrigin::Original;
+        m.files.push_back(std::move(f));
+    } else {
+        add(m, "mission", misPath);
+    }
     m.complete = !mapPath.empty() && !misPath.empty();
     if (const std::string src = communityMapMis(root, map); !src.empty()) {
         addDataFile(m, "tilesource", src, mapsDir);

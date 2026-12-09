@@ -132,4 +132,16 @@ Templates parseTemplates(std::span<const std::uint8_t> data) {
 
 Templates loadTemplates(const std::string& path) { return parseTemplates(readFile(path)); }
 
+void recomputeDerived(Templates& t) {
+    const auto& b = t.bin;
+    for (int i = 0; i < kMaxOrigExplosions && i < static_cast<int>(t.explosions.size()); ++i) {
+        t.explosions[std::size_t(i)] = b.explosions[i];
+        t.explosionNames[std::size_t(i)].assign(b.explosionNames[i], strnlen(b.explosionNames[i], 50));
+        t.animationArtFrames[std::size_t(i)] = b.animationArtFrames[i];
+        t.animationArtFlags[std::size_t(i)] = b.animationArtFlags[i];
+    }
+    computeImageIndexes(t);
+    computeHouseVersions(t);
+}
+
 }  // namespace d2k::formats

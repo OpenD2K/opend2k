@@ -89,7 +89,9 @@ public:
     // Enhanced (classicSelection off): health bars. 0 Selected (selected units and buildings
     // only), 1 Damaged (also buildings below full health), 2 Always (every building and unit).
     // A selected building always shows corner brackets and its bar.
-    int healthBars = 3;  // Settings::healthBars: 0 selected, 1 damaged buildings, 2 + damaged units, 3 always
+    int healthBars = 3;  // Settings::healthBars: 0 selected, 1 damaged buildings, 2 + damaged units, 3 always, 4 + hover
+    // Mode 4 ("Selected + hover"): the object under the pointer (side, pool index; -1 = none), set per frame by Session.
+    int hoverUnitSide = -1, hoverUnit = -1, hoverBuildingSide = -1, hoverBuilding = -1;
     // Enhanced (Settings::groupNumbers): own units' control-group badges. 0 off, 1 selected units,
     // 2 every grouped unit; drawn with groupFont (the UI's Play font; nullptr = none).
     int groupNumbers = 0;

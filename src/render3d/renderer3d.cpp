@@ -1,4 +1,5 @@
 #include "render3d/renderer3d.hpp"
+#include "render/selection.hpp"
 #include "render/target_log.hpp"
 #include "render/cloak.hpp"
 
@@ -499,15 +500,57 @@ void Renderer3D::setAtlas(render::TileAtlas& atlas) {
 void Renderer3D::releaseTargets() {
     if (sceneSdl_) SDL_DestroyTexture(sceneSdl_);
     sceneSdl_ = nullptr;
-    for (SDL_GPUTexture** t : {&sceneTex_, &msaaTex_, &depthTex_}) {
+    if (sceneSdlB_) SDL_DestroyTexture(sceneSdlB_);
+    sceneSdlB_ = nullptr;
+    for (SDL_GPUTexture** t : {&sceneTex_, &msaaTex_, &depthTex_, &sceneTexB_}) {
         if (*t) SDL_ReleaseGPUTexture(dev_, *t);
         *t = nullptr;
     }
     tw_ = th_ = 0;
 }
 
+// Hands a resolved scene texture to the SDL_Renderer (it does not take ownership).
+SDL_Texture* Renderer3D::wrapScene(SDL_GPUTexture* t, int w, int h) {
+    SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, t);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, hdrScene() ? SDL_PIXELFORMAT_RGBA64_FLOAT : SDL_PIXELFORMAT_ABGR8888);
+    // The shaders write sRGB-coded values: SDL passes them through (no linear -> sRGB conversion
+    // of a float texture) when the scene is drawn or sampled as usual (render/hdr.hpp).
+    if (hdrScene()) SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+    SDL_Texture* s = SDL_CreateTextureWithProperties(r_, p);
+    SDL_DestroyProperties(p);
+    if (s) {
+        SDL_SetTextureBlendMode(s, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(s, SDL_SCALEMODE_NEAREST);
+    }
+    return s;
+}
+
 bool Renderer3D::ensureTargets(int w, int h) {
-    if (w == tw_ && h == th_ && sceneSdl_) return true;
+    if (w == tw_ && h == th_ && sceneSdl_ && (!wantSceneB_ || sceneSdlB_)) return true;
+    if (w == tw_ && h == th_ && sceneSdl_ && wantSceneB_) {
+        // Stereo 3D switched on: only the second eye's picture is new.
+        SDL_GPUTextureCreateInfo ci{};
+        ci.type = SDL_GPU_TEXTURETYPE_2D;
+        ci.width = Uint32(w);
+        ci.height = Uint32(h);
+        ci.layer_count_or_depth = 1;
+        ci.num_levels = 1;
+        ci.format = colorFormat_;
+        ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        sceneTexB_ = SDL_CreateGPUTexture(dev_, &ci);
+        sceneSdlB_ = sceneTexB_ ? wrapScene(sceneTexB_, w, h) : nullptr;
+        render::logTarget("3D scene (second eye)", w, h, hdrScene() ? 8 : 4, sceneSdlB_ != nullptr);
+        if (!sceneSdlB_) {
+            if (sceneTexB_) SDL_ReleaseGPUTexture(dev_, sceneTexB_);
+            sceneTexB_ = nullptr;
+            wantSceneB_ = false;  // (the second eye then draws through the first eye's picture: stalls, see render())
+        }
+        return true;
+    }
     releaseTargets();
     if (w <= 0 || h <= 0) return false;
     SDL_GPUTextureCreateInfo ci{};
@@ -539,26 +582,15 @@ bool Renderer3D::ensureTargets(int w, int h) {
         return false;
     }
     // Hand the resolved picture to the SDL_Renderer (it does not take ownership).
-    SDL_PropertiesID p = SDL_CreateProperties();
-    SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, sceneTex_);
-    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, hdrScene() ? SDL_PIXELFORMAT_RGBA64_FLOAT : SDL_PIXELFORMAT_ABGR8888);
-    // The shaders write sRGB-coded values: SDL passes them through (no linear -> sRGB conversion
-    // of a float texture) when the scene is drawn or sampled as usual (render/hdr.hpp).
-    if (hdrScene()) SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
-    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
-    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
-    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
-    sceneSdl_ = SDL_CreateTextureWithProperties(r_, p);
-    SDL_DestroyProperties(p);
+    sceneSdl_ = wrapScene(sceneTex_, w, h);
     if (!sceneSdl_) {
         SDL_Log("3D: scene texture failed: %s", SDL_GetError());
         releaseTargets();
         return false;
     }
-    SDL_SetTextureBlendMode(sceneSdl_, SDL_BLENDMODE_NONE);
-    SDL_SetTextureScaleMode(sceneSdl_, SDL_SCALEMODE_NEAREST);
     tw_ = w;
     th_ = h;
+    if (wantSceneB_) return ensureTargets(w, h);  // (+ the second eye's picture)
     return true;
 }
 
@@ -2387,7 +2419,23 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     const float rs = std::clamp(o.renderScale, 0.25f, rsMax);
     auto px = [](int v, float s) { return s >= 0.999f ? v : std::max(1, int(std::lround(float(v) * s))); };
     const int rw = std::min(px(viewW, rs), px(viewW, rsMax)), rh = std::min(px(viewH, rs), px(viewH, rsMax));
+    if (o.stereoEye != 0) wantSceneB_ = true;  // (kept once asked for: switching the stereo off and on reallocates nothing)
     if (!ensureTargets(px(viewW, rsMax), px(viewH, rsMax))) return;
+    // Stereo 3D, the second eye: its own scene texture (the first eye's is still to be drawn by the SDL_Renderer); without
+    // one (allocation failed) the first eye's work is submitted and waited for first.
+    const bool secondEye = o.stereoEye == 2;
+    struct SceneSwap {
+        Renderer3D& r;
+        bool on;
+        SceneSwap(Renderer3D& rr, bool o) : r(rr), on(o) { swap(); }
+        ~SceneSwap() { swap(); }
+        void swap() {
+            if (!on) return;
+            std::swap(r.sceneTex_, r.sceneTexB_);
+            std::swap(r.sceneSdl_, r.sceneSdlB_);
+        }
+    } sceneSwap(*this, secondEye && sceneSdlB_);
+    if (secondEye && !sceneSdlB_) submitRendererWork(r_);
     if (models_) models_->setEffects(o.effects);
     rw_ = rw;
     rh_ = rh;
@@ -2558,15 +2606,17 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
             clutter_->refreshBeyond(surround_);
         }
     }
-    // Tile indices (spice fields, concrete, rubble change tiles during play).
-    const int tileCount = atlas_ ? atlas_->tileCount() : 0;
-    for (int y = 0; y < w.height(); ++y)
-        for (int x = 0; x < w.width(); ++x) {
-            int tile = w.cell(x, y).tile;
-            if (tile >= tileCount) tile = 0;
-            std::uint16_t& old = tileMapCpu_[std::size_t(y) * w.width() + x];
-            if (old != tile) { old = std::uint16_t(tile); tileMapDirty_ = true; }
-        }
+    // Tile indices (spice fields, concrete, rubble change tiles during play). Unused in Designed/Reimagined mode.
+    if (!designed) {
+        const int tileCount = atlas_ ? atlas_->tileCount() : 0;
+        for (int y = 0; y < w.height(); ++y)
+            for (int x = 0; x < w.width(); ++x) {
+                int tile = w.cell(x, y).tile;
+                if (tile >= tileCount) tile = 0;
+                std::uint16_t& old = tileMapCpu_[std::size_t(y) * w.width() + x];
+                if (old != tile) { old = std::uint16_t(tile); tileMapDirty_ = true; }
+            }
+    }
 
     // Camera: the look-at height is the mean terrain height around the centre (no bobbing over
     // single cliffs).
@@ -2577,6 +2627,7 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     constrainPose(pose.yaw, pose.tilt);
     cam_.setShake(o.shakeX, o.shakeY);
     cam_.setViewport(viewW, viewH);
+    cam_.setStereo(o.stereoShift, o.stereoConvergence);  // (0, 0 = mono: the camera as before)
     // (D2K_CAMERA_GROUND=y, checks only: a fixed look-at height - the Sandstorm leak check compares two maps through the
     // very same camera)
     static const char* camGround = std::getenv("D2K_CAMERA_GROUND");
@@ -2685,12 +2736,14 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     // Vehicle wrecks (docs/3d-mode.md "Vehicle wrecks"): this frame's deaths become hulks before the particles
     // (which set them off and burn them) and the models (which draw them) look.
     const bool wrecksOn = cineActive_ && o.vehicleWrecks && models_ && models_->active();
-    if (wrecksOn) wrecks_.update(*o.effects, w, terrain_, dt, cineHidden, [this](int type) { return models_->hasUnitModel(type); });
+    if (wrecksOn && !secondEye) wrecks_.update(*o.effects, w, terrain_, dt, cineHidden, [this](int type) { return models_->hasUnitModel(type); });
     else if (wrecks_.any()) wrecks_.reset();
     if (models_) models_->setWrecks(wrecksOn ? &wrecks_ : nullptr);
     if (cine_) cine_->setWrecks(wrecksOn ? &wrecks_ : nullptr);
     if (cine_) {
-        if (cinematic) {
+        if (cinematic && secondEye) {
+            // (stereo, second eye: the particles of the first eye's update, drawn from this eye)
+        } else if (cinematic) {
             render::FrameProbe::Scope ps("3dCinematic");
             // Ground dust: trails + placement rings (Drop-in raises its own landing dust instead of the ring).
             cine_->setGroundDust(o.groundDust, !o.dropInPlacement);
@@ -2704,7 +2757,7 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     int shroudMaskW = 0, shroudMaskH = 0;  // (its texels: the sand smoke's time-eased copy)
     if (o.showShroud && shroud_) {
         render::FrameProbe::Scope ps("3dShroud");
-        shroud_->setFrame(dt, o.shroudFade);
+        if (!secondEye) shroud_->setFrame(dt, o.shroudFade);
         if (SDL_Texture* m = shroud_->mask(w)) {
             if (seen_.insert(m).second) newTextures_ = true;
             if (SDL_GPUTexture* g = gpuTextureOf(m)) {
@@ -2940,7 +2993,7 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
         if (surroundVB_) upload(cp, sv.data(), Uint32(sv.size() * sizeof(TerrainVertex)), surroundVB_);
         surroundNew_ = surroundDirty_ = false;
     }
-    if (tileMapDirty_ && tileMap_) {
+    if (!designed && tileMapDirty_ && tileMap_) {
         tileMapDirty_ = false;
         const std::vector<float> idx(tileMapCpu_.begin(), tileMapCpu_.end());
         uploadTex(cp, idx.data(), Uint32(idx.size() * 4), tileMap_, w.width(), w.height());
@@ -3229,10 +3282,12 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     // from the camera (terrain, rocks, models through their depth-only pipelines), the occlusion from it and its
     // blur; the scene pass's lit shaders then scale their sky light by it (PointLightsU::ssao).
     for (float& v : lightsU_.ssao) v = 0;
+    bool ssaoDepthReady = false;
     if (ssaoWanted_ && terrainDepthPipe_ && terrainVB_ && terrainIB_) {
         if (!ssao_) ssao_ = std::make_unique<Ssao>(dev_);
         if (ssao_->ensure(tw_, th_, shadowFmt_)) {
             if (viewDepthPass(ssao_->depth())) {
+                ssaoDepthReady = true;
                 Ssao::Params sp;
                 sp.tanY = float(cam_.viewH()) * 0.5f / cam_.pixelsPerUnit(1.0f);
                 sp.tanX = sp.tanY * float(cam_.viewW()) / float(std::max(1, cam_.viewH()));
@@ -3471,42 +3526,47 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     // of the scene (terrain, rocks, models through their depth-only pipelines from the camera), the puffs on a
     // half-size colour target, then blended over the resolved scene (CinematicFx::composite).
     if (pass && cine_ && cinematic && cine_->halfActiveThisFrame()) {
+        // Reuse the half-res camera depth buffer already rendered for SSAO (enable_depth_write is false
+        // for cinematic particles), avoiding a 4th full-scene geometry rasterization per frame.
+        const bool reuseSsaoDepth = ssaoDepthReady && ssao_ && ssao_->depth();
         SDL_GPUColorTargetInfo hc{};
         hc.texture = cine_->halfColor();
         hc.clear_color = SDL_FColor{0, 0, 0, 0};
         hc.load_op = SDL_GPU_LOADOP_CLEAR;
         hc.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPUDepthStencilTargetInfo hd{};
-        hd.texture = cine_->halfDepth();
+        hd.texture = reuseSsaoDepth ? ssao_->depth() : cine_->halfDepth();
         hd.clear_depth = 1;
-        hd.load_op = SDL_GPU_LOADOP_CLEAR;
-        hd.store_op = SDL_GPU_STOREOP_DONT_CARE;
+        hd.load_op = reuseSsaoDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+        hd.store_op = reuseSsaoDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
         hd.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
         hd.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
         if (SDL_GPURenderPass* hp = SDL_BeginGPURenderPass(cmd, &hc, 1, &hd)) {
             const SDL_GPUViewport hv{0, 0, float(rw) * 0.5f, float(rh) * 0.5f, 0, 1};
             SDL_SetGPUViewport(hp, &hv);
-            SDL_BindGPUGraphicsPipeline(hp, terrainViewDepthPipe_ ? terrainViewDepthPipe_ : terrainDepthPipe_);  // exact camera depth (no shadow bias)
-            TerrainVU hvu;
-            std::memcpy(hvu.viewProj, vp.m, sizeof hvu.viewProj);
-            SDL_PushGPUVertexUniformData(cmd, 0, &hvu, sizeof hvu);
-            SDL_GPUBufferBinding hvb{terrainVB_, 0};
-            SDL_BindGPUVertexBuffers(hp, 0, &hvb, 1);
-            SDL_GPUBufferBinding hib{terrainIB_, 0};
-            SDL_BindGPUIndexBuffer(hp, &hib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            SDL_DrawGPUIndexedPrimitives(hp, terrainIndexCount_, 1, 0, 0, 0);
-            ++drawCalls_;
-            if (designed) drawCalls_ += designed_->drawShadow(hp, cmd, vp, shadowFmt_, designed_->viewRocks(), false);
-            if (drawModels) {
-                // Only the models round the smoke (a margin for their size and for tall ones in front of it).
-                ModelFrame hmf = mf;
-                hmf.lightViewProj = vp;
-                hmf.shadowFormat = shadowFmt_;
-                const float* hb = cine_->halfBounds();
-                const float m = 96;
-                hmf.depthCull[0] = hb[0] - m, hmf.depthCull[1] = hb[1] - m, hmf.depthCull[2] = hb[2] + m, hmf.depthCull[3] = hb[3] + m;
-                hmf.depthBias = false;  // seen from the camera: exact (the bias let smoke behind a tank show on its sides)
-                drawCalls_ += models_->drawShadowDepth(hp, cmd, hmf);
+            if (!reuseSsaoDepth) {
+                SDL_BindGPUGraphicsPipeline(hp, terrainViewDepthPipe_ ? terrainViewDepthPipe_ : terrainDepthPipe_);  // exact camera depth (no shadow bias)
+                TerrainVU hvu;
+                std::memcpy(hvu.viewProj, vp.m, sizeof hvu.viewProj);
+                SDL_PushGPUVertexUniformData(cmd, 0, &hvu, sizeof hvu);
+                SDL_GPUBufferBinding hvb{terrainVB_, 0};
+                SDL_BindGPUVertexBuffers(hp, 0, &hvb, 1);
+                SDL_GPUBufferBinding hib{terrainIB_, 0};
+                SDL_BindGPUIndexBuffer(hp, &hib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                SDL_DrawGPUIndexedPrimitives(hp, terrainIndexCount_, 1, 0, 0, 0);
+                ++drawCalls_;
+                if (designed) drawCalls_ += designed_->drawShadow(hp, cmd, vp, shadowFmt_, designed_->viewRocks(), false);
+                if (drawModels) {
+                    // Only the models round the smoke (a margin for their size and for tall ones in front of it).
+                    ModelFrame hmf = mf;
+                    hmf.lightViewProj = vp;
+                    hmf.shadowFormat = shadowFmt_;
+                    const float* hb = cine_->halfBounds();
+                    const float m = 96;
+                    hmf.depthCull[0] = hb[0] - m, hmf.depthCull[1] = hb[1] - m, hmf.depthCull[2] = hb[2] + m, hmf.depthCull[3] = hb[3] + m;
+                    hmf.depthBias = false;  // seen from the camera: exact (the bias let smoke behind a tank show on its sides)
+                    drawCalls_ += models_->drawShadowDepth(hp, cmd, hmf);
+                }
             }
             drawCalls_ += cine_->drawHalf(hp, cmd, cf);
             SDL_EndGPURenderPass(hp);
@@ -4087,7 +4147,9 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
             if (t.specialBehavior == game::building_behaviour::kConcrete || t.hitPoints == 0) continue;
             if (buildingHidden(b)) continue;
             const float frac = std::clamp(float(b.health) / float(t.hitPoints), 0.f, 1.f);
-            if (!b.selected && (o.healthBars == 0 || (o.healthBars < 3 && frac >= 1.0f))) continue;  // 1/2 damaged, 3 always
+            if (!render::healthBarShown(o.healthBars, false, b.selected, frac < 1.0f,
+                                        o.hoverBuildingSide == b.side && o.hoverBuilding == i))
+                continue;  // 1/2 damaged, 3 always, 4 the hovered one
             const int fw = std::max(1, int(t.artWidth) / 32), fh = std::max(1, int(t.artHeight) / 32);
             const float top = terrain_.maxHeight(b.tileX, b.tileY, b.tileX + fw - 1, b.tileY + fh - 1);
             // Billboard: the top edge of the art box. Model: above the model's top over the middle
@@ -4140,8 +4202,8 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
             const bool badge = own && o.groupNumbers > 0 && o.groupFont && grp >= 1 && grp <= 10 &&
                                (u.selected || o.groupNumbers == 2);
             const auto& ut = t_.bin.units[u.type];
-            const bool showBar = u.selected || o.healthBars == 3 ||
-                                 (o.healthBars == 2 && ut.hitPoints > 0 && u.health < ut.hitPoints);  // damaged units
+            const bool showBar = render::healthBarShown(o.healthBars, true, u.selected, ut.hitPoints > 0 && u.health < ut.hitPoints,
+                                                        o.hoverUnitSide == u.side && o.hoverUnit == i);  // (selection.hpp)
             if (!showBar && !badge) continue;
             if ((u.flags & 0x4) && u.side != o.playerSide) continue;
             if (pointHidden(float(game::fixToPixel(u.posX)), float(game::fixToPixel(u.posY)))) continue;

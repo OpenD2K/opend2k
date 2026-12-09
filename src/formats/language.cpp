@@ -6,6 +6,8 @@
 #include <cctype>
 #include <filesystem>
 #include <functional>
+#include <optional>
+#include <vector>
 
 namespace d2k::formats::lang {
 
@@ -30,7 +32,12 @@ constexpr Info kInfo[kCount] = {
     {Id::RussianPc, "ru-pc",
      "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB2\xD0\xBE\xD0\xB4)",
      "Russian (translation)", "Rus", 'e'},
-    {Id::RussianAi, "ru-ai", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (AI, \xD0\xBE\xD1\x80\xD0\xB8\xD0\xB3\xD0\xB8\xD0\xBD\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD1\x8B\xD0\xB5 \xD0\xB3\xD0\xBE\xD0\xBB\xD0\xBE\xD1\x81\xD0\xB0)", "Russian (AI voices)", "Rus", 'e'},
+    // The plain Russian entry (0.0.6; "ru-ai" before: Русский (AI, оригинальные голоса)): always offered with OpenD2K's own
+    // shipped text, the AI voices when downloaded.
+    {Id::Russian, "ru", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9", "Russian", "Rus", 'e'},
+    {Id::Ukrainian, "uk", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0", "Ukrainian", "Ukr", 'e'},
+    {Id::ChineseSimplified, "zh-CN", "简体中文", "Simplified Chinese", "", 'e'},
+    {Id::Dutch, "nl", "Nederlands", "Dutch", "", 'e'},
 };
 const Info& info(Id id) { return kInfo[static_cast<int>(id)]; }
 
@@ -92,6 +99,37 @@ std::string translit(std::uint32_t u) {
     if (u == 0x2013 || u == 0x2014) return "-";
     if (u == 0x2026) return "...";
     return "?";
+}
+
+bool gTranslitUkrainian = false;
+
+bool isLetter(std::uint32_t u) {
+    return (u < 0x80 && std::isalpha(int(u))) || (u >= 0xC0 && u <= 0x24F && u != 0xD7 && u != 0xF7) || (u >= 0x0400 && u <= 0x04FF);
+}
+
+// Ukrainian -> Latin, the national transliteration (Cabinet of Ministers resolution 55, 2010): Є Ї Й Ю Я are
+// Ye Yi Y Yu Ya at the start of a word and ie i i iu ia elsewhere, Ь is dropped, "зг" is "zgh". nullopt: not Cyrillic.
+std::optional<std::string> translitUk(std::uint32_t u, bool wordStart, std::uint32_t prev) {
+    const bool up = (u >= 0x0410 && u <= 0x042F) || u == 0x0404 || u == 0x0406 || u == 0x0407 || u == 0x0490;
+    const std::uint32_t l = u >= 0x0410 && u <= 0x042F ? u + 0x20 : u == 0x0490 ? 0x0491 : up ? u + 0x50 : u;
+    static const char* const kUk[32] = {"a", "b", "v", "h", "d", "e", "zh", "z", "y", "", "k", "l", "m", "n", "o", "p",
+                                        "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "", ""};
+    std::string t;
+    switch (l) {
+        case 0x0439: t = wordStart ? "y" : "i"; break;    // й
+        case 0x044E: t = wordStart ? "yu" : "iu"; break;  // ю
+        case 0x044F: t = wordStart ? "ya" : "ia"; break;  // я
+        case 0x0454: t = wordStart ? "ye" : "ie"; break;  // є
+        case 0x0457: t = wordStart ? "yi" : "i"; break;   // ї
+        case 0x0456: t = "i"; break;                      // і
+        case 0x0491: t = "g"; break;                      // ґ
+        case 0x0433: t = prev == 0x0437 || prev == 0x0417 ? "gh" : "h"; break;  // г (зг -> zgh)
+        default:
+            if (l >= 0x0430 && l <= 0x044F) t = kUk[l - 0x0430];
+            else return std::nullopt;
+    }
+    if (up && !t.empty()) t[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(t[0])));
+    return t;
 }
 
 // UTF-8 decoding (invalid bytes become U+FFFD).
@@ -190,47 +228,72 @@ const char* nativeName(Id id) { return info(id).native; }
 const char* englishName(Id id) { return info(id).english; }
 
 std::optional<Id> fromCode(const std::string& c) {
+    // Aliases: "ua" (the country code) = Ukrainian; "ru-ai" (the Russian AI-voices entry before 0.0.6) = Russian.
+    std::string l = lowerStr(c);
+    if (l == "ua") l = "uk";
+    else if (l == "ru-ai") l = "ru";
     for (const Info& i : kInfo)
-        if (lowerStr(c) == i.code) return i.id;
+        if (l == lowerStr(i.code)) return i.id;  // ("zh-CN", "zh-cn")
     return std::nullopt;
 }
 
-bool isRussian(Id id) { return id == Id::RussianPs1 || id == Id::RussianPc || id == Id::RussianAi; }
+bool isRussian(Id id) { return id == Id::RussianPs1 || id == Id::RussianPc || id == Id::Russian; }
 
 const char* campaignSuffix(Id id) {
     switch (id) {
         case Id::French: return "fr";
         case Id::German: return "de";
         case Id::Spanish: return "es";
+        case Id::ChineseSimplified: return code(id);
         case Id::English: return "";
+        case Id::Ukrainian: return "uk";
+        case Id::Dutch: return "nl";
         default: return "ru";
     }
 }
 
-int codepageOf(Id id) { return isRussian(id) ? 1251 : 1252; }
+int codepageOf(Id id) {
+    if (id == Id::ChineseSimplified) return kUtf8;
+    return isRussian(id) || id == Id::Ukrainian ? 1251 : 1252;
+}
 
-std::string displayName(Id id, int cp, bool brief) {
-    const char* n = brief && id == Id::RussianAi ? "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9 (AI)" : nativeName(id);
+std::string displayName(Id id, int cp) {
+    const char* n = nativeName(id);
     return encodable(n, cp) ? toCodepage(n, cp) : std::string(englishName(id));
 }
 
 std::string toCodepage(const std::string& utf8, int cp) {
+    if (cp == kUtf8) return utf8;
+    std::vector<std::uint32_t> cps;
+    forEachCodePoint(utf8, [&](std::uint32_t u) { cps.push_back(u); });
+    auto upperCyr = [](std::uint32_t u) { return (u >= 0x0400 && u <= 0x042F) || u == 0x0490; };
     std::string out;
-    forEachCodePoint(utf8, [&](std::uint32_t u) {
+    for (std::size_t i = 0; i < cps.size(); ++i) {
+        const std::uint32_t u = cps[i];
         const int b = encodeChar(u, cp);
-        if (b >= 0) out += static_cast<char>(b);
-        else out += translit(u);
-    });
+        if (b >= 0) { out += static_cast<char>(b); continue; }
+        const std::uint32_t prev = i ? cps[i - 1] : 0;
+        const bool inWord = isLetter(prev) || prev == '\'' || prev == 0x2019 || prev == 0x02BC;
+        const auto uk = gTranslitUkrainian ? translitUk(u, !inWord, prev) : std::nullopt;
+        if (!uk) { out += translit(u); continue; }
+        std::string t = *uk;
+        // a word in capitals stays in capitals (ЩУКА -> SHCHUKA, not ShchUKA)
+        if (t.size() > 1 && upperCyr(u) && ((i + 1 < cps.size() && upperCyr(cps[i + 1])) || upperCyr(prev)))
+            for (char& c : t) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        out += t;
+    }
     return out;
 }
 
 bool encodable(const std::string& utf8, int cp) {
+    if (cp == kUtf8) return true;
     bool ok = true;
     forEachCodePoint(utf8, [&](std::uint32_t u) { ok = ok && encodeChar(u, cp) >= 0; });
     return ok;
 }
 
 std::string toUtf8(const std::string& bytes, int cp) {
+    if (cp == kUtf8) return bytes;
     std::string out;
     for (unsigned char b : bytes) {
         const std::uint32_t u = decodeByte(b, cp);
@@ -243,19 +306,20 @@ std::string upper(std::string s, int cp) {
     for (auto& ch : s) {
         const unsigned char c = static_cast<unsigned char>(ch);
         if (c >= 'a' && c <= 'z') ch = static_cast<char>(c - 32);
-        else if (c >= 0xE0 && (cp == 1251 || (c != 0xF7 && c != 0xFF))) ch = static_cast<char>(c - 32);  // а-я / à-þ
+        else if (c >= 0xE0 && (cp == 1251 || (cp == 1252 && c != 0xF7 && c != 0xFF))) ch = static_cast<char>(c - 32);
         else if (cp == 1251 && c == 0xB8) ch = static_cast<char>(0xA8);                 // ё
     }
     return s;
 }
 
 int activeCodepage() { return gActiveCodepage; }
-void setActiveCodepage(int cp) { gActiveCodepage = cp == 1251 ? 1251 : 1252; }
+void setActiveCodepage(int cp) { gActiveCodepage = cp == 1251 || cp == kUtf8 ? cp : 1252; }
 
 namespace {
 bool gBitmapFontsCyrillic = false;
 }
 bool bitmapFontsCyrillic() { return gBitmapFontsCyrillic; }
+void setTranslitUkrainian(bool on) { gTranslitUkrainian = on; }
 void setBitmapFontsCyrillic(bool on) { gBitmapFontsCyrillic = on; }
 
 const char* ruTextCode(RuText t) {
@@ -351,8 +415,15 @@ int detectCodepage(const std::string& bytes) {
 }
 
 std::string sourceToUtf8(const std::string& bytes, int cp) {
-    if (cp == kUtf8) return bytes;
     return toUtf8(bytes, cp);
+}
+
+std::string expandUibBreaks(const std::string& text, int cp) {
+    std::string expanded = text;
+    const std::string marker = cp == kUtf8 ? "\xC2\xAC" : "\xAC";
+    for (std::size_t pos = expanded.find(marker); pos != std::string::npos; pos = expanded.find(marker, pos + 1))
+        expanded.replace(pos, marker.size(), 1, '\n');
+    return expanded;
 }
 
 std::string recode(const std::string& bytes, int from, int to) {
@@ -420,6 +491,12 @@ Availability availability(Id id, const Sources& s) {
         a.voices = !s.dataDir.empty();
         a.movies = true;
         break;
+    case Id::ChineseSimplified:
+        // Voices as Ukrainian: the Chinese AI set (zhVoicesDir) when present, file by file, else the English speech;
+        // the Emperor announcer and replies are Chinese either way (campaigns/emperor/voice/zh-CN, SoundBank).
+        a.text = !s.zhOwnText.empty();
+        a.voices = a.text;
+        break;
     case Id::French:
     case Id::German:
     case Id::Spanish:
@@ -430,7 +507,8 @@ Availability availability(Id id, const Sources& s) {
         else if (!a.movies) a.needs = std::string("no ") + englishName(id) + " cutscenes (English ones play)";
         break;
     case Id::RussianPc:
-        a.text = !s.translation.textDir.empty() || !s.ruOwnText.empty();
+        // OpenD2K's own text counts only with the folder: without it this entry is not offered (plain Русский is).
+        a.text = !s.translation.textDir.empty() || (s.translation.any() && !s.ruOwnText.empty());
         a.voices = !s.translation.voicesDir.empty();
         a.movies = !s.translation.moviesDir.empty();
         if (!a.any()) a.needs = "needs the Russian translation folder (ru-pc)";
@@ -440,19 +518,36 @@ Availability availability(Id id, const Sources& s) {
     case Id::RussianPs1:
         a.voices = s.ps1Russian;
         a.movies = s.ps1Russian;
-        a.text = !s.translation.textDir.empty() || !s.ruOwnText.empty();
+        a.text = !s.translation.textDir.empty() || (s.ps1Russian && !s.ruOwnText.empty());  // (as Русский (перевод))
         if (!s.ps1Russian) a.needs = "needs the Russian PS1 disc image";
         else if (!a.text) a.needs = "text needs the Russian translation folder (ru-pc)";
         break;
-    case Id::RussianAi:
-        // Offered only with the generated voice set; text and movies as Russian (translation).
-        a.voices = !s.aiVoicesDir.empty();
-        // Text: the translation's, or OpenD2K's own (text_ru.tsv, shipped with the voices).
-        a.text = a.voices && (!s.translation.textDir.empty() || !s.ruOwnText.empty());
-        a.movies = a.voices && !s.translation.moviesDir.empty();
-        if (!a.voices) a.needs = "no AI voices: download them in Options > Art pack";  // (the ru-ai-voices extra)
-        else if (!a.text) a.needs = "no Russian text: update the AI voices download";
-        else if (!a.movies) a.needs = "no Russian cutscenes in the translation folder (English ones play)";
+    case Id::Russian:
+        // Always offered (0.0.6): OpenD2K's own text (text_ru.tsv, shipped with the game) or the translation folder's
+        // text (the Russian text option). Voices as Ukrainian: the Russian AI set (aiVoicesDir, the optional
+        // ru-ai-voices download) when present, else the English speech; it counts as a voice language either way, so
+        // the Emperor announcer and replies are Russian (campaigns/emperor/voice/ru, SoundBank). Cutscenes: the
+        // translation folder's Russian-dubbed ones when present, else English.
+        a.text = !s.translation.textDir.empty() || !s.ruOwnText.empty();
+        a.voices = a.text || !s.aiVoicesDir.empty();
+        a.movies = !s.translation.moviesDir.empty();
+        // (No hint without the AI voices: they are optional, like the Ukrainian set; the Original Language page names
+        // their folder and the download.)
+        if (!a.text) a.needs = "no Russian text (assets/lang/ru/text_ru.tsv)";
+        break;
+    case Id::Dutch:
+        // The bundled Dutch text enables the Emperor's Dutch speech. Stock lines use the optional AI pack.
+        a.text = !s.nlOwnText.empty();
+        a.voices = a.text;
+        if (!a.text) a.needs = "no Dutch text (assets/lang/nl/text_nl.tsv)";
+        break;
+    case Id::Ukrainian:
+        // OpenD2K's own text_uk.tsv. Voices: the Ukrainian AI set (ukVoicesDir) when present, file by file, else the
+        // English speech; the Emperor announcer is Ukrainian either way (campaigns/emperor/voice/uk, SoundBank).
+        // Cutscenes: English.
+        a.text = !s.ukOwnText.empty();
+        a.voices = a.text;
+        if (!a.text) a.needs = "no Ukrainian text (assets/lang/uk/text_uk.tsv)";
         break;
     }
     return a;
@@ -463,13 +558,15 @@ Resolved resolve(const Selection& sel, const Sources& s) {
     r.sel = sel;
     // Text + fonts.
     const Availability at = availability(sel.text, s);
-    const Id text = at.text ? sel.text : Id::English;
+    // A Russian entry whose source is gone (no translation folder / PS1 disc any more) keeps Russian text: plain Русский.
+    const Id text = at.text ? sel.text : isRussian(sel.text) && availability(Id::Russian, s).text ? Id::Russian : Id::English;
     r.sel.text = text;
     r.codepage = codepageOf(text);
     if (isRussian(text)) {
         const std::string& d = s.translation.textDir;
         const std::string fargus = findFileNoCase(subDir(d, "Ui_data"), "Text.uib");
-        // The fonts with Cyrillic glyphs exist only in the translation folder (Fargus); OpenD2K's text uses them too.
+        // The game's fonts with Cyrillic glyphs exist only in the translation folder (Fargus); OpenD2K's text uses them
+        // too when present.
         r.fontFnt = findFileNoCase(d, "font.fnt");
         r.fontColFnt = findFileNoCase(d, "fontcol.fnt");
         r.fontBin = findFileNoCase(subDir(d, "Bin"), "Font.bin");
@@ -487,15 +584,20 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         // Gruntmods credit — so data/UI_GFX stays; uiGfxDir remains for translations that have some.)
         // The Gruntmods data has a Russian sidebar art file too (Setup__LoadUI_LanguageFile "ui_%s.r16").
         r.uiR16 = findFileNoCase(s.dataDir, "UI_RUS.R16");
-        // Graphics: Original draws all text with the bitmap fonts: without Cyrillic ones, English text (our own
-        // Cyrillic bitmap font is a later step; docs/languages.md).
-        if (sel.bitmapFontsOnly && !r.bitmapCyrillic) {
-            const Selection keep = r.sel;
-            r = Resolved{};
-            r.sel = keep;
-            r.sel.text = Id::English;
-            r.codepage = 1252;
-        }
+        // Without the Fargus fonts the bitmap fonts (Graphics: Original) get OpenD2K's own Cyrillic glyphs
+        // (formats/cyrillic_font.hpp, added by platform::loadGameFont).
+    } else if (text == Id::Ukrainian) {
+        // English fonts and sidebar art; Graphics: Original draws the Ukrainian letters with OpenD2K's own Cyrillic
+        // bitmap glyphs (formats/cyrillic_font.hpp).
+        r.ownTextTsv = s.ukOwnText;
+    } else if (text == Id::Dutch) {
+        // CP1252 with the English fonts and sidebar art: the game's English FONT.BIN maps the Latin-1 accents (ë é ï ...)
+        // to glyphs (the French / German / Spanish fonts are the same files), so Graphics: Original draws Dutch as is.
+        r.ownTextTsv = s.nlOwnText;
+    } else if (text == Id::ChineseSimplified) {
+        // UTF-8 text (codepageOf = kUtf8): the bitmap fonts keep their Latin glyphs, the Chinese characters are drawn
+        // with Noto Sans SC over them (render::TtfFont::needsBitmapFallback, render/text.cpp, classic_sidebar.cpp).
+        r.ownTextTsv = s.zhOwnText;
     } else if (text != Id::English) {
         const std::string suf = info(text).suffix;
         r.textUib = gruntmodsText(s.dataDir, text);
@@ -511,8 +613,13 @@ Resolved resolve(const Selection& sel, const Sources& s) {
     const Id voices = av.voices ? sel.voices : Id::English;
     r.sel.voices = voices;
     if (voices == Id::RussianPc) r.voicesDir = s.translation.voicesDir;
-    // The AI set alone: lines it lacks play in English (SoundBank's next folders), never the Stream dub.
-    else if (voices == Id::RussianAi) r.voicesDir = s.aiVoicesDir;
+    // The AI set alone: lines it lacks play in English (SoundBank's next folders), never the Stream dub. No set: English.
+    else if (voices == Id::Russian) r.voicesDir = s.aiVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.aiVoicesDir;
+    else if (voices == Id::Ukrainian) r.voicesDir = s.ukVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.ukVoicesDir;
+    else if (voices == Id::ChineseSimplified)
+        r.voicesDir = s.zhVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.zhVoicesDir;
+    else if (voices == Id::Dutch)
+        r.voicesDir = s.nlVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.nlVoicesDir;
     else if (voices == Id::RussianPs1) {
         r.ps1Speech = s.ps1Image;
         // Lines the disc lacks (campaign-map briefings, game saved/loaded, Ordos saboteur): the
@@ -521,9 +628,10 @@ Resolved resolve(const Selection& sel, const Sources& s) {
     }
     else r.voicesDir = gruntmodsVoices(s.dataDir, voices);
     // Cutscenes.
-    const Id movies = sel.movies;
+    const Id movies = sel.movies == Id::ChineseSimplified ? Id::English : sel.movies;
+    r.sel.movies = movies;
     r.movieLetter = info(movies).movie;
-    if ((movies == Id::RussianPc || movies == Id::RussianAi) && !s.translation.moviesDir.empty())
+    if ((movies == Id::RussianPc || movies == Id::Russian) && !s.translation.moviesDir.empty())
         r.movieDirs.push_back(s.translation.moviesDir);
     if (movies == Id::RussianPs1 && s.ps1Russian) r.ps1Movies = s.ps1Image;
     return r;
@@ -551,6 +659,8 @@ StringTable mergeTranslation(const StringTable& base, const StringTable& english
     StringTable out = base;
     const auto tOcc = occurrences(translated);
     const auto bOcc = occurrences(base);
+    const bool standardTable = &base == &english;
+    const auto eOcc = standardTable ? decltype(occurrences(english)){} : occurrences(english);
     std::unordered_map<std::string, std::size_t> seen;
     for (auto& [k, v] : out.entries) {
         const std::size_t n = seen[k]++;
@@ -563,8 +673,10 @@ StringTable mergeTranslation(const StringTable& base, const StringTable& english
         if (nb > 1 && t->second.size() != nb) continue;
         const std::string& tv = *t->second[nb > 1 ? n : 0];
         if (tv.empty() && !v.empty()) continue;  // empty in the translation: keep
-        const std::string* e = english.find(k);
-        if (&base == &english || !e || *e == v) v = tv;
+        const auto e = eOcc.find(k);
+        // With a mission-specific table, compare the same occurrence. If the count changed,
+        // we cannot know which original occurrence the mission author kept.
+        if (standardTable || (e != eOcc.end() && e->second.size() == nb && *e->second[n] == v)) v = tv;
     }
     for (const auto& [k, v] : translated.entries)
         if (!out.index.count(k)) appendKey(out, k, v);

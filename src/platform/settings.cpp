@@ -3,6 +3,7 @@
 #include "formats/language.hpp"
 #include "formats/utf8_bom.hpp"
 #include "platform/user_data.hpp"
+#include "platform/platform_info.hpp"
 
 #include "render/art_pack.hpp"
 
@@ -10,10 +11,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
 namespace d2k::platform {
+
+namespace {
+// A known language code in its canonical form ("ua" -> "uk", "ru-ai" -> "ru"); anything else as written.
+std::string canonicalLanguage(const std::string& v) {
+    const auto id = formats::lang::fromCode(v);
+    return id ? std::string(formats::lang::code(*id)) : v;
+}
+}  // namespace
 
 std::string Settings::path() {
     const std::string p = prefPath();  // platform/user_data.hpp: the same folder in every build
@@ -109,7 +119,7 @@ Settings Settings::load() {
     }
     formats::skipUtf8Bom(in);  // Notepad / PowerShell 5 "UTF-8" (formats/utf8_bom.hpp)
     std::string line;
-    bool sawGraphics = false, legacyHq = false, sawShroud = false, sawLighting = false, sawQuality = false, sawCycleDefault = false, sawLimits = false, sawAttackMove = false, sawTacticalPause = false, sawAnnouncer = false, sawSmoothCamera = false, sawUpgradeReminder = false, sawSmoothDriving = false, sawPlacement = false, sawPlacementRev = false, sawReimagined = false, sawMovement = false, sawStarportRetry = false, sawBuildTopRow = false, sawWildlife = false, sawWildlifeRev = false, sawInfantryRev = false, sawFpsRev = false, sawMinimapRev = false, sawAutoSave = false;
+    bool sawGraphics = false, legacyHq = false, sawShroud = false, sawLighting = false, sawQuality = false, sawCycleDefault = false, sawLimits = false, sawAttackMove = false, sawTacticalPause = false, sawAnnouncer = false, sawSmoothCamera = false, sawUpgradeReminder = false, sawSmoothDriving = false, sawPlacement = false, sawPlacementRev = false, sawReimagined = false, sawMovement = false, sawStarportRetry = false, sawBuildTopRow = false, sawWallRepair = false, sawWildlife = false, sawWildlifeRev = false, sawInfantryRev = false, sawFpsRev = false, sawMinimapRev = false, sawAutoSave = false;
     auto toF = [](const std::string& v, float def) {
         try { return std::clamp(std::stof(v), 0.0f, 1.0f); } catch (...) { return def; }
     };
@@ -124,6 +134,13 @@ Settings Settings::load() {
         // (Own checks, not in the long chain below: MSVC stops at 128 nested blocks.)
         if (k == "cursorSize") { s.cursorSize = v == "100" || v == "150" || v == "200" || v == "300" ? v : std::string("auto"); continue; }
         if (k == "shiftAddsGroup") { s.shiftAddsGroup = v != "0"; continue; }
+        if (k == "doubleClickSelect") { s.doubleClickRadius = doubleClickRadiusFrom(v); continue; }
+        if (k == "boxSelectHarvesters") { s.boxSelectHarvesters = v != "0"; continue; }
+        if (k == "dragScroll") { s.dragScroll = v == "push" ? DragScroll::Push : DragScroll::Grab; continue; }
+        if (parseKeySetting(s.keys, k, v)) continue;  // keys.base / key.<action> (platform/keybindings.hpp)
+        if (parsePadSetting(s.pad, k, v)) continue;  // pad.preset / pad.<action> (platform/gamepad_bindings.hpp)
+        if (k == "tvMode") { s.tvMode = v == "on" ? Settings::TvMode::On : v == "off" ? Settings::TvMode::Off : Settings::TvMode::Auto; continue; }
+        if (false) continue;  // keys.base / key.<action> (platform/keybindings.hpp)
         if (k == "autoSave") { const int m = toI(v, 0); s.autoSave = m == 5 || m == 10 || m == 15 ? m : 0; sawAutoSave = true; continue; }
         bool rest = false;
         if (k == "dataDir") s.dataDir = expandPortablePath(v);
@@ -147,6 +164,7 @@ Settings Settings::load() {
         else if (k == "dustHaze") s.dustHaze = v == "on" || v == "1";
         else if (k == "groundDust") s.groundDust = v == "on" || v == "1";
         else if (k == "tiltWithZoom") s.tiltWithZoom = v == "on" || v == "1";
+        else if (k == "zoomLimit") s.zoomLimit = zoomLimitFrom(v);
         else if (k == "aerialHaze") s.aerialHaze = v == "on" || v == "1";
         else if (k == "sandDrift") s.sandDrift = v == "on" || v == "1";
         else if (k == "mapSurroundings") s.mapSurroundings = v == "on" || v == "1";
@@ -156,6 +174,11 @@ Settings Settings::load() {
         else if (k == "headlights") s.headlights = headlightsFrom(v);
         else if (k == "photoTerrain") s.photoTerrain = v == "on" || v == "1";
         else if (k == "ambientOcclusion") s.ambientOcclusion = v == "on" || v == "1";
+        else if (k == "stereo3d") s.stereo3d = stereo3dFrom(v);
+        else if (k == "stereoSeparation") s.stereoSeparation = std::clamp(toI(v, 50), 0, 100);
+        else if (k == "stereoConvergence") s.stereoConvergence = std::clamp(toI(v, 100), kMinStereoConvergence, kMaxStereoConvergence);
+        else if (k == "stereoWorldScale") s.stereoWorldScale = std::clamp(toI(v, 100), kMinStereoScale, kMaxStereoScale);
+        else if (k == "stereoSwap") s.stereoSwap = v == "on" || v == "1";
         else if (k == "timeOfDay") s.timeOfDay = timeOfDayFrom(v);
         else if (k == "lighting") { s.lighting = lightingFrom(v); sawLighting = true; }
         else if (k == "cycleDefault") sawCycleDefault = true;
@@ -193,7 +216,7 @@ Settings Settings::load() {
         else if (k == "stormLightning") s.stormLightning = v == "on" || v == "1";
         else if (k == "shroud") { s.shroud = v == "classic" ? Shroud::Classic : Shroud::Soft; sawShroud = true; }
         else if (k == "panelTransparency") s.panelTransparency = panelTransparencyFrom(v);
-        else if (k == "healthBars") s.healthBars = v == "always" ? HealthBars::Always : v == "damaged-all" ? HealthBars::DamagedAll : v == "damaged" ? HealthBars::Damaged : HealthBars::Selected;
+        else if (k == "healthBars") s.healthBars = v == "hover" ? HealthBars::Hover : v == "always" ? HealthBars::Always : v == "damaged-all" ? HealthBars::DamagedAll : v == "damaged" ? HealthBars::Damaged : HealthBars::Selected;
         else if (k == "groupNumbers") s.groupNumbers = groupNumbersFrom(v);
         else if (k == "infantryScale") s.infantryScale = infantryScaleFrom(v);
         else if (k == "infantryRev") sawInfantryRev = true;
@@ -217,7 +240,10 @@ Settings Settings::load() {
             else if (k == "unitMovement") { s.modernMovement = v == "modern"; sawMovement = true; }
             else if (k == "starportRetry") { s.starportRetry = v != "0"; sawStarportRetry = true; }
             else if (k == "buildTopRow") { s.buildTopRow = v != "0"; sawBuildTopRow = true; }
+            else if (k == "wallRepair") { s.wallRepair = v != "0"; sawWallRepair = true; }
             else if (k == "modernAi") s.modernAi = v != "0";
+            else if (k == "starportOrderLimit") { const int n = toI(v, 6); s.starportOrderLimit = n == 10 || n == 15 || n == 20 || n == 0 ? n : 6; }
+            else if (k == "cdRules") s.cdRules = v == "1.00" ? Settings::CdRules::Installed : v == "1.06" ? Settings::CdRules::V106 : Settings::CdRules::Auto;
             else if (k == "scrollDevice") s.scrollDevice = scrollDeviceFrom(v);
             else if (k == "rightDragKeepsSelection") s.rightDragKeepsSelection = v != "0";
             else if (k == "attackMove") { s.attackMove = v != "0"; sawAttackMove = true; }
@@ -237,10 +263,11 @@ Settings Settings::load() {
             else if (k == "introOnStartup") s.introOnStartup = v != "0";
             else if (k == "introSeen") s.introSeen = v != "0";
             else if (k == "ps1Image") s.ps1Image = expandPortablePath(v);
-            else if (k == "language") s.language = v.empty() ? "en" : v;
-            else if (k == "languageText") s.languageText = v;
-            else if (k == "languageVoices") s.languageVoices = v;
-            else if (k == "languageMovies") s.languageMovies = v;
+            // Language codes in their canonical form: "ua" -> "uk", "ru-ai" (Русский (AI) before 0.0.6) -> "ru".
+            else if (k == "language") s.language = v.empty() ? "en" : canonicalLanguage(v);
+            else if (k == "languageText") s.languageText = canonicalLanguage(v);
+            else if (k == "languageVoices") s.languageVoices = canonicalLanguage(v);
+            else if (k == "languageMovies") s.languageMovies = canonicalLanguage(v);
             else if (k == "translationDir") s.translationDir = expandPortablePath(v);
             else if (k == "aiVoicesDir") s.aiVoicesDir = expandPortablePath(v);
             else if (k == "russianText") s.russianText = formats::lang::ruTextFromCode(v) ? v : std::string("fixes");
@@ -262,6 +289,18 @@ Settings Settings::load() {
             else if (k == "skirmishColour") s.skirmishColour = std::clamp(toI(v, 0), 0, 7);
             else if (k == "customColour") s.customColour = std::clamp(toI(v, 0), 0, 0xFFFFFF);
             else if (k == "skirmishCrates") s.skirmishCrates = v == "1";
+            else if (k == "skirmishTeam") s.skirmishTeam = std::clamp(toI(v, 0), 0, 4);
+            else if (k == "skirmishAiSlots") {
+                std::size_t i = 0, at = 0;
+                while (i < s.skirmishAiSlots.size() && at <= v.size()) {
+                    const std::size_t end = std::min(v.find(';', at), v.size());
+                    int h = -1, c = -1, t = 0, d = -1;
+                    if (std::sscanf(v.substr(at, end - at).c_str(), "%d,%d,%d,%d", &h, &c, &t, &d) == 4)
+                        s.skirmishAiSlots[i] = {std::clamp(h, -1, 2), std::clamp(c, -1, 7), std::clamp(t, 0, 4), std::clamp(d, -1, 2)};
+                    ++i;
+                    at = end + 1;
+                }
+            }
             else if (k == "playerName") s.playerName = v;
             else if (k == "mpLastIp") s.mpLastIp = v;
             else if (k == "mpPort") s.mpPort = std::clamp(toI(v, 47100), 1024, 65535);
@@ -332,6 +371,7 @@ Settings Settings::load() {
     if (s.graphicsPreset == GraphicsPreset::Enhanced || isThreeDPreset(s.graphicsPreset)) {
         if (!sawStarportRetry) s.starportRetry = true;
         if (!sawBuildTopRow) s.buildTopRow = true;
+        if (!sawWallRepair) s.wallRepair = true;  // ("Wall repair", 2026-12-08)
     }
     if (!sawReimagined && s.graphicsPreset == GraphicsPreset::ThreeD && s.deviceProfile != "lite") s.reimagined = true;
     // Building placement: Drop-in was the Enhanced / 3D presets' default 2026-11-15, Assemble since 2026-11-16
@@ -417,7 +457,9 @@ void Settings::applyPreset(GraphicsPreset p) {
         reimagined = false;
         tiltWithZoom = false;  // (3D only)
         starportRetry = buildTopRow = false;  // the original rules (blocked deliveries give up; row 0 stays empty)
+        wallRepair = false;  // the original never repairs walls
         modernAi = false;  // the original computer player
+        starportOrderLimit = 6;  // the original's 6 units per starport order (no preset raises it: balance)
         modernMovement = false;  // the original tile-by-tile movement (a per-game rule, new games)
     } else if (p == GraphicsPreset::Enhanced || isThreeDPreset(p)) {
         graphics = isThreeDPreset(p) ? Graphics::ThreeD : Graphics::Enhanced;
@@ -449,9 +491,13 @@ void Settings::applyPreset(GraphicsPreset p) {
         vehicleAnimation = VehicleAnimation::Modern;
         applyQuality(Quality::High);
         starportRetry = buildTopRow = true;  // not original (PR #44; issue #28)
+        wallRepair = true;  // not original (Wolfblade / TAK02, Discord)
         modernMovement = true;  // Unit movement: Modern for new games (game/modern_move.cpp; owner 2026-11-16)
         reimagined = false;
         tiltWithZoom = isThreeDPreset(p);  // Emperor-style camera in the 3D presets (owner 2026-12-03)
+        // Zoom-out limit (Nixon / Polf-h7t; TAK02: an option): 3D Classic - the original look in 3D - stops at a view a
+        // little wider than the 1998 battlefield; Enhanced / 3D keep the free zoom.
+        zoomLimit = p == GraphicsPreset::ThreeDClassic ? ZoomLimit::Wider : ZoomLimit::Free;
         if (p == GraphicsPreset::ThreeD) {
             terrain3d = Terrain3D::Faithful;
             shadows3d = true;
@@ -504,7 +550,7 @@ std::string Settings::previewCacheDir() {
 
 bool Settings::fullPixelDensity() const {
     if (renderResolution != RenderResolution::Auto) return renderResolution == RenderResolution::Full;
-    return !(kTouchPlatform && deviceTier() == DeviceTier::Low);
+    return !(kDevicePlatform && deviceTier() == DeviceTier::Low);
 }
 
 void Settings::applyLiteProfile() {
@@ -557,6 +603,7 @@ void Settings::write(std::ostream& out) const {
         << "dustHaze=" << (dustHaze ? "on" : "off") << "\n"
         << "groundDust=" << (groundDust ? "on" : "off") << "\n"
         << "tiltWithZoom=" << (tiltWithZoom ? "on" : "off") << "\n"
+        << "zoomLimit=" << zoomLimitName(zoomLimit) << "\n"
         << "aerialHaze=" << (aerialHaze ? "on" : "off") << "\n"
         << "sandDrift=" << (sandDrift ? "on" : "off") << "\n"
         << "mapSurroundings=" << (mapSurroundings ? "on" : "off") << "\n"
@@ -566,6 +613,11 @@ void Settings::write(std::ostream& out) const {
         << "headlights=" << headlightsName(headlights) << "\n"
         << "photoTerrain=" << (photoTerrain ? "on" : "off") << "\n"
         << "ambientOcclusion=" << (ambientOcclusion ? "on" : "off") << "\n"
+        << "stereo3d=" << stereo3dName(stereo3d) << "\n"
+        << "stereoSeparation=" << stereoSeparation << "\n"
+        << "stereoConvergence=" << stereoConvergence << "\n"
+        << "stereoWorldScale=" << stereoWorldScale << "\n"
+        << "stereoSwap=" << (stereoSwap ? "on" : "off") << "\n"
         << "timeOfDay=" << timeOfDayName(timeOfDay) << "\n"
         << "cycleDefault=1\n"
         << "cyclePhase=" << cyclePhase << "\n"
@@ -625,7 +677,10 @@ void Settings::write(std::ostream& out) const {
         << "unitMovement=" << (modernMovement ? "modern" : "original") << "\n"
         << "starportRetry=" << (starportRetry ? 1 : 0) << "\n"
         << "buildTopRow=" << (buildTopRow ? 1 : 0) << "\n"
+        << "wallRepair=" << (wallRepair ? 1 : 0) << "\n"
         << "modernAi=" << (modernAi ? 1 : 0) << "\n"
+        << "starportOrderLimit=" << starportOrderLimit << "\n"
+        << "cdRules=" << (cdRules == CdRules::Installed ? "1.00" : cdRules == CdRules::V106 ? "1.06" : "auto") << "\n"
         << "attackMove=" << (attackMove ? 1 : 0) << "\n"
         << "scrollDevice=" << scrollDeviceName(scrollDevice) << "\n"
         << "rightDragKeepsSelection=" << (rightDragKeepsSelection ? 1 : 0) << "\n"
@@ -638,6 +693,9 @@ void Settings::write(std::ostream& out) const {
         << "upgradeReminder=" << (upgradeReminder ? 1 : 0) << "\n"
         << "cursorSize=" << cursorSize << "\n"
         << "shiftAddsGroup=" << (shiftAddsGroup ? 1 : 0) << "\n"
+        << "doubleClickSelect=" << (doubleClickRadius > 0 ? std::to_string(doubleClickRadius) : std::string("screen")) << "\n"
+        << "boxSelectHarvesters=" << (boxSelectHarvesters ? 1 : 0) << "\n"
+        << "dragScroll=" << (dragScroll == DragScroll::Push ? "push" : "grab") << "\n"
         << "autoSave=" << autoSave << "\n"
         << "smoothDriving=" << (smoothDriving ? 1 : 0) << "\n"
         << "buildingPlacement=" << buildingPlacementName(buildingPlacement) << "\n"
@@ -672,6 +730,14 @@ void Settings::write(std::ostream& out) const {
         << "skirmishColour=" << skirmishColour << "\n"
         << "customColour=" << customColour << "\n"
         << "skirmishCrates=" << (skirmishCrates ? 1 : 0) << "\n"
+        << "skirmishTeam=" << skirmishTeam << "\n"
+        << "skirmishAiSlots=" << [&] {
+               std::string out;
+               for (const SkirmishAiSlot& a : skirmishAiSlots)
+                   out += (out.empty() ? "" : ";") + std::to_string(a.house) + "," + std::to_string(a.color) + "," + std::to_string(a.team) + "," +
+                          std::to_string(a.difficulty);
+               return out;
+           }() << "\n"
         << "playerName=" << playerName << "\n"
         << "mpLastIp=" << mpLastIp << "\n"
         << "mpPort=" << mpPort << "\n"
@@ -680,6 +746,15 @@ void Settings::write(std::ostream& out) const {
         << "mpRelayOnly=" << (mpRelayOnly ? 1 : 0) << "\n"
         << "mpOnlinePublic=" << (mpOnlinePublic ? 1 : 0) << "\n"
         << "mpRoomCode=" << mpRoomCode << "\n";
+    writePadSettings(pad, out);  // the gamepad (platform/gamepad_bindings.hpp)
+    out << "tvMode=" << (tvMode == TvMode::On ? "on" : tvMode == TvMode::Off ? "off" : "auto") << "\n";
+    writeKeySettings(keys, out);  // only the changed actions (platform/keybindings.hpp)
+}
+
+bool Settings::tvLayout() const {
+    if (touchLayout == TouchLayout::Tv) return true;
+    if (touchLayout != TouchLayout::Auto) return false;
+    return kTVOS || SDL_IsTV();
 }
 
 }  // namespace d2k::platform

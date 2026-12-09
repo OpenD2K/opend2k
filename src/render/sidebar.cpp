@@ -252,7 +252,10 @@ void Sidebar::drawItem(const Item& it, const game::World& w, int side, bool hove
     }
     case Item::Cancel: {
         const bool busy = w.starportBusy(side), picked = w.starportPickedTotal(side) > 0;
-        const std::string status = busy ? std::string(tr("FRIGATE ON ITS WAY")) : std::string(tr("ORDER")) + " $" + std::to_string(w.starportOrderValue(side));
+        std::string status = busy ? std::string(tr("FRIGATE ON ITS WAY")) : std::string(tr("ORDER")) + " $" + std::to_string(w.starportOrderValue(side));
+        // "Starport order limit" (not original): with a limit other than the original 6, the units picked / the limit.
+        if (!busy && w.starportOrderCap() != 6)
+            status += "  " + std::to_string(w.starportPickedTotal(side)) + "/" + std::to_string(w.starportOrderCap());
         skin_.label(status, rc.x + skin_.px(3), rc.y + (rc.h - skin_.lineH()) / 2, busy ? UiSkin::kWarn : UiSkin::kSand);
         const SDL_FRect cr{rc.x + rc.w - skin_.px(46), rc.y, skin_.px(46), rc.h};
         skin_.button(cr, UiSkin::Icon::None, !picked ? S::Disabled : hover ? S::Hot : S::Normal, tr("CANCEL"));
@@ -481,7 +484,77 @@ void Sidebar::draw(const SDL_FRect& area, const game::World& w, int side, float 
     drawFooter(mouseX, mouseY);
 }
 
+std::vector<Sidebar::NavRect> Sidebar::navRects() const {
+    std::vector<NavRect> v;
+    for (int i = 0; i < 4; ++i)
+        if (tabRc_[i].w > 0) v.push_back({tabRc_[i], 1});
+    const float top = tray_.y + skin_.px(2), bottom = tray_.y + tray_.h - skin_.px(2);
+    for (const auto& it : laid_) {
+        if (it.kind == Item::Header) continue;
+        const float cy = it.rc.y + it.rc.h / 2;
+        if (cy < top || cy > bottom) continue;  // scrolled out of the tray
+        SDL_FRect r = it.rc;
+        if (it.kind == Item::Cancel) r = {it.rc.x + it.rc.w - skin_.px(46), it.rc.y, skin_.px(46), it.rc.h};
+        v.push_back({r, 0});
+    }
+    return v;
+}
+
+SidebarAction Sidebar::selectTab(int i, const game::World& w, int side) {
+    if (!tabUsable(i, w, side) || Tab(i) == tab_) return {};
+    const bool leaving = tab_ == Tab::Special && w.starportPickedTotal(side) > 0;
+    tab_ = Tab(i);
+    section_ = Section::None;
+    return leaving ? SidebarAction{SidebarAction::StarportCancel} : SidebarAction{};
+}
+
 // --- input ---
+
+// One item's click rule (click() and the gamepad's build ring).
+SidebarAction Sidebar::itemAction(const Item& it, int button, const game::World& w, int side, bool onCancel) const {
+    const bool picked = w.starportPickedTotal(side) > 0;
+    switch (it.kind) {
+    case Item::Header: return {};
+    case Item::Purchase:
+        if (button == SDL_BUTTON_LEFT && picked && !w.starportBusy(side)) return {SidebarAction::StarportPurchase};
+        return {};
+    case Item::Cancel:
+        if (onCancel && picked) return {SidebarAction::StarportCancel};
+        return {};
+    case Item::Port:
+        if (w.starportBusy(side)) return {};
+        return {button == SDL_BUTTON_RIGHT ? SidebarAction::StarportUnpick : SidebarAction::StarportPick, it.type};
+    case Item::Upgrade: {
+        // Original page: left = GenerateUpgradePickOrder (starts it, or resumes it from hold),
+        // right = GenerateUpgradeCancelOrder for that type (hold, then cancel).
+        const game::QueueState uq = w.upgradeQueue(side);
+        if (button == SDL_BUTTON_RIGHT)
+            return uq.active && uq.type == it.type ? SidebarAction{SidebarAction::CancelUpgrade, it.type} : SidebarAction{};
+        if (uq.active && uq.type != it.type) return {};
+        return {SidebarAction::Upgrade, it.group};
+    }
+    case Item::Building: {
+        const auto q = w.buildingQueue(side);
+        const bool mine = q.active && q.type == it.type;
+        if (button == SDL_BUTTON_RIGHT) return mine ? SidebarAction{SidebarAction::CancelBuilding, it.type} : SidebarAction{};
+        if (mine && q.ready) return {SidebarAction::BeginPlacement, it.type};
+        return {SidebarAction::BuildBuilding, it.type};
+    }
+    case Item::Unit: {
+        // Palace weapons / air strike are built automatically and launched when ready.
+        const int beh = w.rules().templates->bin.units[it.type].specialBehavior;
+        if (launchable(beh)) {
+            if (button == SDL_BUTTON_RIGHT || !w.unitQueueFor(side, it.type).ready) return {};
+            if (beh == game::behaviour::kOrnithopter || beh == game::behaviour::kDeathHand)
+                return {SidebarAction::TargetWeapon, beh};
+            return {SidebarAction::SpecialWeapon, beh};
+        }
+        if (button == SDL_BUTTON_RIGHT) return {SidebarAction::CancelUnit, it.type};
+        return {SidebarAction::BuildUnit, it.type};
+    }
+    }
+    return {};
+}
 
 SidebarAction Sidebar::click(float x, float y, int button, const game::World& w, int side) {
     if (!contains(x, y)) return {};
@@ -503,48 +576,89 @@ SidebarAction Sidebar::click(float x, float y, int button, const game::World& w,
     for (const auto& it : laid_) {
         if (!inRect(it.rc, x, y)) continue;
         pressed_ = button == SDL_BUTTON_LEFT;
-        switch (it.kind) {
-        case Item::Header: return {};
-        case Item::Purchase:
-            if (button == SDL_BUTTON_LEFT && picked && !w.starportBusy(side)) return {SidebarAction::StarportPurchase};
-            return {};
-        case Item::Cancel:
-            if (x >= it.rc.x + it.rc.w - skin_.px(46) && picked) return {SidebarAction::StarportCancel};
-            return {};
-        case Item::Port:
-            if (w.starportBusy(side)) return {};
-            return {button == SDL_BUTTON_RIGHT ? SidebarAction::StarportUnpick : SidebarAction::StarportPick, it.type};
-        case Item::Upgrade: {
-            // Original page: left = GenerateUpgradePickOrder (starts it, or resumes it from hold),
-            // right = GenerateUpgradeCancelOrder for that type (hold, then cancel).
-            const game::QueueState uq = w.upgradeQueue(side);
-            if (button == SDL_BUTTON_RIGHT)
-                return uq.active && uq.type == it.type ? SidebarAction{SidebarAction::CancelUpgrade, it.type} : SidebarAction{};
-            if (uq.active && uq.type != it.type) return {};
-            return {SidebarAction::Upgrade, it.group};
-        }
-        case Item::Building: {
-            const auto q = w.buildingQueue(side);
-            const bool mine = q.active && q.type == it.type;
-            if (button == SDL_BUTTON_RIGHT) return mine ? SidebarAction{SidebarAction::CancelBuilding, it.type} : SidebarAction{};
-            if (mine && q.ready) return {SidebarAction::BeginPlacement, it.type};
-            return {SidebarAction::BuildBuilding, it.type};
-        }
-        case Item::Unit: {
-            // Palace weapons / air strike are built automatically and launched when ready.
-            const int beh = w.rules().templates->bin.units[it.type].specialBehavior;
-            if (launchable(beh)) {
-                if (button == SDL_BUTTON_RIGHT || !w.unitQueueFor(side, it.type).ready) return {};
-                if (beh == game::behaviour::kOrnithopter || beh == game::behaviour::kDeathHand)
-                    return {SidebarAction::TargetWeapon, beh};
-                return {SidebarAction::SpecialWeapon, beh};
-            }
-            if (button == SDL_BUTTON_RIGHT) return {SidebarAction::CancelUnit, it.type};
-            return {SidebarAction::BuildUnit, it.type};
-        }
-        }
+        return itemAction(it, button, w, side, it.kind == Item::Cancel && x >= it.rc.x + it.rc.w - skin_.px(46));
     }
     return {};
+}
+
+// --- the gamepad's build ring (platform/gamepad.hpp) ---
+
+Sidebar::Item Sidebar::fromRing(const BuildRingItem& r) {
+    Item it;
+    it.kind = r.kind == BuildRingItem::Building  ? Item::Building
+              : r.kind == BuildRingItem::Upgrade ? Item::Upgrade
+              : r.kind == BuildRingItem::Port    ? Item::Port
+                                                 : Item::Unit;
+    it.type = r.type;
+    it.group = r.group;
+    it.iconFrame = r.iconFrame;
+    it.cost = r.cost;
+    it.level = r.level;
+    it.stock = r.stock;
+    it.ordered = r.ordered;
+    it.available = r.available;
+    return it;
+}
+
+std::vector<BuildRingItem> Sidebar::ringItems(BuildRingPage p, const game::World& w, int side) const {
+    std::vector<Item> src;
+    switch (p) {
+    case BuildRingPage::Units:
+        src = items(Tab::Infantry, w, side);
+        for (const Item& it : items(Tab::Vehicles, w, side)) src.push_back(it);
+        break;
+    case BuildRingPage::Buildings: src = items(Tab::Buildings, w, side); break;
+    case BuildRingPage::Special:
+    case BuildRingPage::Starport: {
+        Section sec = Section::None;
+        for (const Item& it : items(Tab::Special, w, side)) {
+            if (it.kind == Item::Header) sec = it.section;
+            else if ((sec == Section::Starport) == (p == BuildRingPage::Starport)) src.push_back(it);
+        }
+        break;
+    }
+    default: break;
+    }
+    std::vector<BuildRingItem> out;
+    for (const Item& it : src) {
+        BuildRingItem r;
+        switch (it.kind) {
+        case Item::Building: r.kind = BuildRingItem::Building; break;
+        case Item::Unit: r.kind = BuildRingItem::Unit; break;
+        case Item::Upgrade: r.kind = BuildRingItem::Upgrade; break;
+        case Item::Port: r.kind = BuildRingItem::Port; break;
+        default: continue;  // (headers, the PURCHASE / CANCEL rows: the ring has its own buttons)
+        }
+        r.type = it.type;
+        r.group = it.group;
+        r.iconFrame = it.iconFrame;
+        r.cost = it.cost;
+        r.level = it.level;
+        r.stock = it.stock;
+        r.ordered = it.ordered;
+        r.available = it.available;
+        out.push_back(r);
+    }
+    return out;
+}
+
+SidebarAction Sidebar::ringClick(const BuildRingItem& it, int button, const game::World& w, int side) const {
+    return itemAction(fromRing(it), button, w, side, false);
+}
+
+SidebarAction Sidebar::ringPurchase(const game::World& w, int side) const {
+    Item p;
+    p.kind = Item::Purchase;
+    return itemAction(p, SDL_BUTTON_LEFT, w, side, false);
+}
+
+void Sidebar::drawRingIcon(const SDL_FRect& rc, const BuildRingItem& r, const game::World& w, int side, bool hot) {
+    Item it = fromRing(r);
+    it.rc = rc;
+    const bool wasPressed = pressed_;
+    pressed_ = false;
+    drawItem(it, w, side, hot);
+    pressed_ = wasPressed;
 }
 
 // --- names and tooltips ---
@@ -606,8 +720,7 @@ void Sidebar::drawTooltip(float x, float y, const game::World& w, int side, floa
         case Item::Cancel: lines = {{tr("Cancel"), gold}, {tr("Drop all picks"), hint}}; break;
         case Item::Upgrade: {
             const game::QueueState uq = w.upgradeQueue(side);
-                        // Game names are in the active code page: UTF-8 before mixing them with our labels.
-            const std::string name = formats::lang::toUtf8(buildingName(w, it.type), formats::lang::activeCodepage());
+            const std::string name = buildingName(w, it.type);  // already UTF-8
             lines.push_back({trf("Upgrade %s", name.c_str()), gold});
             lines.push_back({trf("Level %d to %d", it.level, it.level + 1) + "   $" + std::to_string(it.cost), gold});
             if (uq.active && uq.type == it.type) {

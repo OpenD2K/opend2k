@@ -1,4 +1,5 @@
 #include "render/ui_text.hpp"
+#include "formats/language.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -6,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace d2k::render {
 
@@ -115,9 +117,47 @@ constexpr Row kRows[] = {
 #include "render/ui_text_artpack.inc"
 #include "render/ui_text_welcome.inc"
 #include "render/ui_text_multiplayer.inc"
+#include "render/ui_text_keys.inc"
+#include "render/ui_text_wifi.inc"
+#include "render/ui_text_messages.inc"
 };
 
-int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru
+// Ukrainian: {English, Ukrainian}, a table of its own (generated from the rows above; same keys).
+struct UkRow {
+    const char* en;
+    const char* uk;
+};
+constexpr UkRow kUkRows[] = {
+#include "render/ui_text_uk.inc"
+};
+
+// Dutch: {English, Dutch} rows (ui_text_nl.inc), labels and option descriptions keyed by the English text as for
+// Ukrainian; the terms follow assets/lang/nl/glossary.tsv.
+constexpr UkRow kNlRows[] = {
+#include "render/ui_text_nl.inc"
+};
+
+// Simplified Chinese: {English, Chinese} rows (ui_text_zh_cn.inc) and the option descriptions keyed by the option's
+// English label (ui_text_option_help_zh_cn.inc); the terms follow assets/lang/zh-CN/glossary.tsv.
+constexpr int kUkrainian = 5;
+constexpr int kChinese = 6;
+constexpr int kDutch = 7;
+int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 uk, 6 zh-CN, 7 nl
+
+using TranslationTable = std::unordered_map<std::string_view, const char*>;
+const TranslationTable& chineseText() {
+    static const TranslationTable text = {
+#include "render/ui_text_zh_cn.inc"
+    };
+    return text;
+}
+
+const TranslationTable& chineseHelp() {
+    static const TranslationTable help = {
+#include "render/ui_text_option_help_zh_cn.inc"
+    };
+    return help;
+}
 
 // Hover descriptions of the option rows (ui_text_option_help.inc).
 struct HelpRow {
@@ -142,22 +182,56 @@ const std::unordered_map<std::string_view, const Row*>& table() {
     return t;
 }
 
+const std::unordered_map<std::string_view, const char*>& ukTable() {
+    static const std::unordered_map<std::string_view, const char*> t = [] {
+        std::unordered_map<std::string_view, const char*> m;
+        for (const UkRow& r : kUkRows) m.emplace(r.en, r.uk);
+        return m;
+    }();
+    return t;
+}
+
+const std::unordered_map<std::string_view, const char*>& nlTable() {
+    static const std::unordered_map<std::string_view, const char*> t = [] {
+        std::unordered_map<std::string_view, const char*> m;
+        for (const UkRow& r : kNlRows) m.emplace(r.en, r.uk);
+        return m;
+    }();
+    return t;
+}
+
 }  // namespace
 
 void setUiLanguage(const std::string& code) {
-    lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : 0;
+    lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : code == "uk" || code == "ua" ? kUkrainian : code == "nl" ? kDutch : 0;
+    // Called per frame; only look up remaining codes that could be zh-CN.
+    if (lang == 0 && code.size() == 5 && formats::lang::fromCode(code) == formats::lang::Id::ChineseSimplified)
+        lang = kChinese;
 }
 
 int uiLanguage() { return lang; }
+
+const char* skirmishCreditsOverride(const formats::lang::Resolved& language) {
+    // OpenD2K's Text.UIB overlays use "Credits" for the authors. Our UI table uses it for money.
+    return language.ownTextTsv.empty() ? nullptr : tr("Credits");
+}
 
 std::string trf(const char* englishFormat, ...) {
     const char* f = tr(englishFormat);
     char buf[1024];
     va_list ap;
     va_start(ap, englishFormat);
-    std::vsnprintf(buf, sizeof buf, f, ap);
+    const int size = std::vsnprintf(buf, sizeof buf, f, ap);
     va_end(ap);
-    return buf;
+    if (size < 0) return {};
+    if (static_cast<std::size_t>(size) < sizeof buf) return std::string(buf, static_cast<std::size_t>(size));
+
+    std::string result(static_cast<std::size_t>(size) + 1, '\0');
+    va_start(ap, englishFormat);
+    std::vsnprintf(result.data(), result.size(), f, ap);
+    va_end(ap);
+    result.resize(static_cast<std::size_t>(size));
+    return result;
 }
 
 namespace {
@@ -177,7 +251,11 @@ const OptionHelp* optionHelp(const std::string& label) {
         map.clear();
         builtFor = lang;
         for (const HelpRow& h : kHelp) {
-            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : h.en;
+            // Ukrainian: in ui_text_uk.inc, keyed by the English text; Chinese: keyed by the label.
+            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : lang == kUkrainian || lang == kDutch ? tr(h.en) : h.en;
+            if (lang == kChinese) {
+                if (auto it = chineseHelp().find(h.label); it != chineseHelp().end()) text = it->second;
+            }
             if (!text || !*text) text = h.en;
             const OptionHelp v{text, h.clip};
             // "Game speed (%d ticks/s)": matched without the bracket, in English and in the current language.
@@ -194,8 +272,65 @@ const OptionHelp* optionHelp(const std::string& label) {
     return it == map.end() ? nullptr : &it->second;
 }
 
+std::vector<std::string> coverageGaps(const std::string& code) {
+    std::vector<std::string> gaps;
+    std::unordered_map<std::string_view, bool> keys, labels;
+    for (const Row& r : kRows) keys.emplace(r.en, true);
+    for (const HelpRow& h : kHelp) {
+        if (h.en && *h.en) keys.emplace(h.en, true);
+        labels.emplace(h.label, true);
+    }
+    if (code == "zh-CN") {
+        // Every English label has a row; every option description has one by its label.
+        for (const Row& r : kRows)
+            if (!chineseText().count(r.en)) gaps.emplace_back(r.en);
+        for (const HelpRow& h : kHelp)
+            if (h.en && *h.en && !chineseHelp().count(h.label)) gaps.push_back(std::string("help: ") + h.label);
+        for (const auto& [en, zh] : chineseText()) {
+            if (!keys.count(en)) gaps.push_back(std::string("stale: ") + std::string(en));
+            if (!zh || !*zh) gaps.push_back(std::string("empty: ") + std::string(en));
+        }
+        for (const auto& [label, zh] : chineseHelp())
+            if (!labels.count(label)) gaps.push_back(std::string("stale help: ") + std::string(label));
+        return gaps;
+    }
+    // Ukrainian (ui_text_uk.inc) and Dutch (ui_text_nl.inc): labels and descriptions are both rows keyed by the English
+    // text.
+    const bool dutch = code == "nl";
+    const auto& table = dutch ? nlTable() : ukTable();
+    for (const Row& r : kRows)
+        if (!table.count(r.en)) gaps.emplace_back(r.en);
+    for (const HelpRow& h : kHelp)
+        if (h.en && *h.en && !table.count(h.en)) gaps.emplace_back(h.en);
+    auto check = [&](const UkRow& u) {
+        if (!keys.count(u.en)) gaps.push_back(std::string("stale: ") + u.en);
+        if (!u.uk || !*u.uk) gaps.push_back(std::string("empty: ") + u.en);
+    };
+    if (dutch) {
+        for (const UkRow& u : kNlRows) check(u);
+    } else {
+        for (const UkRow& u : kUkRows)
+            if (!keys.count(u.en)) gaps.push_back(std::string("stale: ") + u.en);
+    }
+    return gaps;
+}
+
+std::vector<std::string> ukrainianCoverageGaps() { return coverageGaps("uk"); }
+
 const char* tr(const char* english) {
     if (lang == 0 || !english) return english;
+    if (lang == kUkrainian) {
+        const auto it = ukTable().find(english);
+        return it != ukTable().end() && *it->second ? it->second : english;
+    }
+    if (lang == kDutch) {
+        const auto it = nlTable().find(english);
+        return it != nlTable().end() && *it->second ? it->second : english;
+    }
+    if (lang == kChinese) {
+        const auto it = chineseText().find(english);
+        return it != chineseText().end() && *it->second ? it->second : english;
+    }
     const auto& t = table();
     const auto it = t.find(english);
     if (it == t.end()) return english;

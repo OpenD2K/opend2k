@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate the Emperor units' replies "over the radio" (docs/emperor-campaign.md G7) with Yandex SpeechKit.
+"""Generate the Emperor units' radio replies (docs/emperor-campaign.md G7) with SpeechKit, Piper or FireRedTTS3.
 
-Two reply sets (--set), each with 3 select + 3 order lines like the game's reply events, in two languages (--lang):
+Two reply sets (--set), each with 3 select + 3 order lines like the game's reply events:
   crew      vehicles and aircraft (VSEL1-3 / VCONF1-3): the crew on the vehicle radio ("radio A");
   infantry  every Emperor infantry type except the Sardaukar, which keeps its original replies from the player's
             data (ISEL1-3 / ICONF1-3): a trooper on the gated infantry radio.
@@ -11,6 +11,15 @@ Lines: tools/voice/emperor_unit_radio.tsv (en) / emperor_unit_radio_ru.tsv (ru);
 
 German / French / Spanish: --engine piper (Piper TTS, local; tools/voice/piper_take.py): male CC0 voices
 (de_DE-thorsten-high, fr_FR-gilles-low, es_ES-davefx-medium); SpeechKit has no male German and no French / Spanish voice.
+Ukrainian: --engine piper too, uk_UA-ukrainian_tts-medium speaker 1 (mykyta, CC0 dataset), with the stress marks of
+emperor_unit_radio_uk.tsv; no SpeechKit-derived audio.
+Simplified Chinese: --engine firered (FireRedTTS3, local, Apache-2.0; uk_ai_voices.bootstrapped_takes) in Mandarin,
+zero-shot from Piper takes of CC0-dataset voices (no game audio, no SpeechKit audio): the crew from the German crew
+voice (de_DE-thorsten-high, emperor_unit_radio_de.tsv V* lines), the infantry from the Ukrainian infantry voice
+(uk_UA-ukrainian_tts mykyta, emperor_unit_radio_uk.tsv I* lines), each then 2 rounds in Chinese before its lines
+(emperor_unit_radio_zh.tsv -> campaigns/emperor/voice/zh-CN/). An optional third column "seed=N" regenerates a line.
+Dutch: --lang nl uses the same two Piper references as Chinese, followed by two FireRedTTS3 rounds in Dutch
+(emperor_unit_radio_nl.tsv -> campaigns/emperor/voice/nl/).
 
 Voices (Yandex SpeechKit v3 stock voices; the owner's picks):
   crew      en `john` speed 1.15, pitch -90 ("john-gruff", 2026-11-25); ru `zahar` (neutral) speed 1.15, pitch -80
@@ -43,8 +52,8 @@ with the request; NAME = the event without its set letter, e.g. SEL1):
 Rerunning re-processes the cache without API calls; --resynth calls the API again. Preview WAVs go to
 WORK/preview-<set>[-ru]/.
 
-  uv run --no-project --with numpy --with scipy python -I tools/voice/emperor_unit_radio.py
-      [--set crew|infantry|all] [--lang en|ru|all] [--out DIR] [--work ~/.cache/opend2k/emperor-voice] [--resynth]
+  python -I tools/voice/emperor_unit_radio.py [--set crew|infantry|all] [--lang en|ru|de|fr|es|uk|zh|nl|all]
+      [--engine yandex|piper|firered] [--out DIR] [--work DIR] [--resynth] [--piper-home DIR] [--firered-home DIR]
 Needs: Python 3.10+, numpy, scipy."""
 import argparse, json, os, subprocess, sys, wave
 import numpy as np
@@ -85,12 +94,17 @@ SETS = {
     ('infantry', 'ru'): dict(voice=dict(voice='anton', role='neutral', speed=1.2), cache='raw-ru/inf-anton'),
 }
 # --engine piper (free, local, MIT; CC0 datasets, docs/ai-voices.md): male stock voices where SpeechKit has none.
-PIPER_VOICES = {'de': 'de_DE-thorsten-high', 'fr': 'fr_FR-gilles-low', 'es': 'es_ES-davefx-medium'}
+PIPER_VOICES = {'de': 'de_DE-thorsten-high', 'fr': 'fr_FR-gilles-low', 'es': 'es_ES-davefx-medium',
+                'uk': 'uk_UA-ukrainian_tts-medium'}
+PIPER_SPEAKER = {'uk': 1}  # multi-speaker model: 1 = mykyta
 PIPER_LENGTH = {'crew': 1.0, 'infantry': 0.9}  # Piper length_scale (< 1 = faster)
 PIPER_HOME = '/Volumes/T7/OpenD2K-work/emperor-voice/piper'
 RADIOS = {'crew': RADIO_CREW, 'infantry': RADIO_INF}
 SET_LETTER = {'crew': 'V', 'infantry': 'I'}
-LINES = {l: 'emperor_unit_radio%s.tsv' % ('' if l == 'en' else '_' + l) for l in ('en', 'ru', 'de', 'fr', 'es')}
+LINES = {l: 'emperor_unit_radio%s.tsv' % ('' if l == 'en' else '_' + l) for l in ('en', 'ru', 'de', 'fr', 'es', 'uk', 'zh', 'nl')}
+# --engine firered (zh, nl): the round-1 reference per set = Piper takes of another language's lines of that set
+FIRERED_REFS = {'crew': ('de', 'de_DE-thorsten-high', None), 'infantry': ('uk', 'uk_UA-ukrainian_tts-medium', 1)}
+OUT_DIR = {'zh': 'zh-CN'}  # campaigns/emperor/voice/<folder> when it is not the language code
 
 
 def sos(kind, f, order=4): return butter(order, f, kind, fs=SR, output='sos')
@@ -232,32 +246,64 @@ def frame(v, r, seed):
 
 def piper_take(rawdir, name, text, lang, kind, a):
     model = os.path.join(a.piper_home, 'voices', PIPER_VOICES[lang] + '.onnx')
-    want = dict(text=text, model=os.path.basename(model), length_scale=PIPER_LENGTH[kind])
+    spk = PIPER_SPEAKER.get(lang)
+    want = dict(text=text, model=os.path.basename(model), length_scale=PIPER_LENGTH[kind], **({'speaker': spk} if spk is not None else {}))
     cache, meta = os.path.join(rawdir, name + '.npy'), os.path.join(rawdir, name + '.json')
     if not a.resynth and os.path.exists(cache) and os.path.exists(meta) and json.load(open(meta, encoding='utf-8')) == want:
         return np.load(cache), False
     subprocess.run([os.path.join(a.piper_home, 'venv', 'bin', 'python'), os.path.join(HERE, 'piper_take.py'), model, rawdir,
-                    name, text, str(PIPER_LENGTH[kind])], check=True, capture_output=True)
+                    name, text, str(PIPER_LENGTH[kind])] + ([str(spk)] if spk is not None else []), check=True, capture_output=True)
     return np.load(cache), True
 
 
+def firered_set(kind, lang, lines, a):
+    """{event: 48 kHz take}: FireRedTTS3 bootstrapped from Piper takes of FIRERED_REFS[kind] (see the docstring)."""
+    import uk_ai_voices as ai
+    ai.use_lang(lang)
+    ref_lang, model, spk = FIRERED_REFS[kind]
+    rawdir = os.path.join(a.work, f'raw-firered-{lang}', kind)
+    letter = SET_LETTER[kind]
+    rows = [ln for ln in speechkit.read_lines(os.path.join(HERE, LINES[ref_lang])) if ln[0].startswith(letter)]
+    p = dict(model=model, speaker=spk, length_scale=PIPER_LENGTH[kind])
+    import emperor_announcer as ea
+    parts = []
+    for ev, _t, spoken in rows:
+        x, _ = ea.piper_take(os.path.join(rawdir, 'ref-piper'), ev, spoken, p, a.piper_home, a.resynth)
+        parts += [trim(x, SYNTH_SR), np.zeros(SYNTH_SR // 4)]
+    ref, ref_text = os.path.join(rawdir, 'ref.wav'), os.path.join(rawdir, 'ref.txt')
+    with wave.open(ref, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SYNTH_SR)
+        w.writeframes(np.round(np.clip(np.concatenate(parts[:-1]), -1, 1) * 32767).astype(np.int16).tobytes())
+    with open(ref_text, 'w', encoding='utf-8') as f:
+        f.write(' '.join(t for _, t, _ in rows) + '\n')
+    seeds = {ev: int(sp.split('=', 1)[1]) for ev, _t, sp in lines if sp.startswith('seed=')}
+    return ai.bootstrapped_takes(kind.upper(), [(ev, t) for ev, t, _ in lines], ref, ref_text, rawdir, a, seeds)
+
+
 def generate(kind, lang, a):
-    if a.engine == 'piper':
-        SETS[(kind, lang)] = dict(cache=f'raw-piper/{kind}-{PIPER_VOICES[lang]}')
-    cfg, r = SETS[(kind, lang)], RADIOS[kind]
+    if a.engine == 'firered':
+        cfg = dict(cache=f'raw-firered-{lang}/{kind}')
+    elif a.engine == 'piper':
+        cfg = dict(cache=f'raw-piper/{kind}-{PIPER_VOICES[lang]}')
+    else:
+        cfg = SETS[(kind, lang)]
+    r = RADIOS[kind]
     letter = SET_LETTER[kind]
     lines = [ln for ln in speechkit.read_lines(os.path.join(HERE, LINES[lang])) if ln[0].startswith(letter)]
     if len(lines) != 6:
         sys.exit(f'{LINES[lang]}: expected 6 {kind} lines ({letter}SEL1-3 / {letter}CONF1-3), found {len(lines)}')
-    out = a.out or os.path.join(REPO, 'campaigns', 'emperor', 'voice', '' if lang == 'en' else lang)
+    out = a.out or os.path.join(REPO, 'campaigns', 'emperor', 'voice', '' if lang == 'en' else OUT_DIR.get(lang, lang))
     rawdir = os.path.join(a.work, cfg['cache'])
     preview = os.path.join(a.work, f'preview-{kind}' + ('' if lang == 'en' else '-' + lang))
     for d in (out, preview):
         os.makedirs(d, exist_ok=True)
     # the voice EQ is fitted to all lines of the set together, so every line is processed on each run
     takes, calls = [], 0
+    fr = firered_set(kind, lang, lines, a) if a.engine == 'firered' else {}
     for ev, _text, spoken in lines:
-        if a.engine == 'piper':
+        if a.engine == 'firered':
+            x48, new = fr[ev], False
+        elif a.engine == 'piper':
             x48, new = piper_take(rawdir, ev[1:], spoken, lang, kind, a)
         else:
             x48, new = speechkit.take(rawdir, ev[1:], spoken, cfg['voice'], a.key, a.resynth)
@@ -277,23 +323,31 @@ def generate(kind, lang, a):
         total += len(data)
         print(f'{ev:7s} {len(y) / SR:4.2f} s (voice {len(v) / SR:4.2f} s)  voice rms {rms_db(v):5.1f}  '
               f'peak {20 * np.log10(np.abs(y).max()):5.1f}  {len(data):6d} B  "{text}"', flush=True)
-    print(f'{kind}/{lang}: {len(lines)} lines ({calls} synthesized), {total / 1024:.0f} KB -> {out}')
+    source = 'FireRedTTS3' if a.engine == 'firered' else f'{calls} synthesized'
+    print(f'{kind}/{lang}: {len(lines)} lines ({source}), {total / 1024:.0f} KB -> {out}')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--set', dest='kind', choices=['crew', 'infantry', 'all'], default='all')
-    ap.add_argument('--lang', choices=['en', 'ru', 'de', 'fr', 'es', 'all'], default='all')
+    ap.add_argument('--lang', choices=[*LINES, 'all'], default='all')
     ap.add_argument('--out', help='output folder (default: campaigns/emperor/voice for en, .../voice/ru for ru)')
     ap.add_argument('--work', default=os.path.expanduser('~/.cache/opend2k/emperor-voice'))
-    ap.add_argument('--engine', choices=['yandex', 'piper'], default='yandex')
+    ap.add_argument('--engine', choices=['yandex', 'piper', 'firered'], help='default: firered for nl, yandex otherwise')
+    ap.add_argument('--firered-home', default=os.path.expanduser('~/.cache/opend2k/firered-tts3'))
+    ap.add_argument('--boot-rounds', type=int, default=2, help='zh, nl: target-language rounds between the reference and the lines')
     ap.add_argument('--piper-home', default=PIPER_HOME)
     ap.add_argument('--key', default=speechkit.DEFAULT_KEY)
-    ap.add_argument('--resynth', action='store_true', help='call the API again even when a cached take exists')
+    ap.add_argument('--resynth', action='store_true', help='synthesize again even when a cached take exists')
     a = ap.parse_args()
+    a.engine = a.engine or ('firered' if a.lang == 'nl' else 'yandex')
+    if a.lang == 'nl' and a.engine != 'firered':
+        ap.error('--lang nl requires --engine firered')
     for lang in (['en', 'ru', 'de'] if a.lang == 'all' else [a.lang]):
         if a.engine == 'piper' and lang not in PIPER_VOICES:
-            sys.exit('--engine piper: de, fr, es only')
+            sys.exit('--engine piper: de, fr, es, uk only')
+        if a.engine == 'firered' and lang not in ('zh', 'nl'):
+            sys.exit('--engine firered: zh, nl only')
         for kind in (['crew', 'infantry'] if a.kind == 'all' else [a.kind]):
             if a.engine == 'yandex' and (kind, lang) not in SETS:
                 sys.exit(f'no SpeechKit voice for {lang}')

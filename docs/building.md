@@ -181,9 +181,8 @@ README.md  CHANGELOG.md  LICENSE.txt
   runtime statically too. An installer (Inno Setup / NSIS / WiX) and an `.ico` resource are release-time work.
 - **Linux**: tarball (CI artifact). AppImage plan: `cmake --install build --prefix AppDir/usr/bin`, add a
   `.desktop` file + icon, run `linuxdeploy --appdir AppDir --output appimage` (it bundles `libSDL3.so.0`;
-  SDL loads X11/Wayland/PulseAudio/PipeWire dynamically, so those stay on the host). Flatpak (with the
-  freedesktop runtime) is the alternative for Flathub; the game data then has to come in through the file
-  portal (the installer picker already does that).
+  SDL loads X11/Wayland/PulseAudio/PipeWire dynamically, so those stay on the host). Flatpak / Flathub:
+  `packaging/flatpak` + `-DD2K_FLATPAK=ON`, see docs/flathub.md (the game data comes in through the file portal).
 - **macOS**: `Dune 2000.app` (ad-hoc signed; CI artifact zip). A public release needs a Developer ID signature +
   notarisation, and SDL3 built with `-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0` (+ `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`
   for a universal app).

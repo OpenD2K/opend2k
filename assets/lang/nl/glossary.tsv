@@ -1,0 +1,109 @@
+# OpenD2K Dutch term list (docs/languages.md "Nederlands (Dutch)"). One fixed Dutch term per game term, used by
+# text_nl.tsv, the Emperor campaign (campaigns/emperor/E?V1.nl.ini) and the interface (src/render/ui_text_nl.inc).
+# Columns: term (English) <TAB> Dutch <TAB> note. Lines starting with '#' are comments. UTF-8.
+# Address: the interface talks to the player with "je" / "jij" (as Dutch games do); characters in the story (mentats,
+# the Emperor's officers, mission messages) say "u" to their commander.
+# --- Houses and factions (names stay as in the game) ---
+House	Huis	"Huis Atreides", "Huis Harkonnen", "Huis Ordos"; plural "Huizen".
+Atreides	Atreides	House name; people / army "de Atreides".
+Harkonnen	Harkonnen	House name; "de Harkonnen", "baron Harkonnen".
+Ordos	Ordos	House name; "de Ordos".
+Emperor	Keizer	Padishah-keizer; capitalised as a title. Imperial = "keizerlijk", "Keizerlijk paleis".
+Sardaukar	Sardaukar	Imperial troops; singular and plural the same.
+Fremen	Fremen	Singular and plural the same.
+Smugglers	Smokkelaars
+Mercenaries	Huurlingen
+Guild	Gilde	The Spacing Guild ("de Gilde"); Starport trade.
+Bene Gesserit	Bene Gesserit
+Mentat	mentat	Lower case in running text.
+# --- World ---
+Arrakis	Arrakis
+Dune	Dune	The planet's popular name and the game title stay "Dune" (the Dutch book title "Duin" is not used in the game).
+spice	specerij	One term everywhere: "specerij", "specerijveld", "specerijbloei". UI short label "Specerij". Chosen over the English "spice" so the text reads as Dutch; X3M to confirm (Dutch players also say "spice").
+Solaris	solaris	Currency; "1000 solaris". The HUD keeps "Credits".
+credits	credits	HUD money label "Credits".
+sietch	sietch	Fremen cave settlement; "Sietch Tabr".
+sandworm	zandworm	Unit label "Zandworm"; Fremen name "Shai-Hulud".
+spice bloom	specerijbloei	The spice mound that bursts.
+Shield Wall	Schildmuur
+Ix / Ixian	Ix / Ixiaans	"Ix-onderzoekscentrum", "Ixiaanse wapens".
+CHOAM	CHOAM
+# --- Buildings ---
+Construction Yard	Bouwplaats
+Concrete	Betonplaat	Concrete slab; in prose "beton".
+Wind Trap	Windval	Gives power and water.
+Refinery	Raffinaderij	Spice refinery.
+Silo	Silo	Spice silo.
+Barracks	Kazerne
+Radar Outpost	Radarpost
+Light Factory	Lichte fabriek
+Heavy Factory	Zware fabriek
+High Tech Factory	Hightechfabriek	Builds aircraft.
+Starport	Ruimtehaven
+Repair Pad	Reparatieplatform
+Ix Research Center	Ix-onderzoekscentrum
+Palace	Paleis	"Paleis van de Atreides", "Keizerlijk paleis".
+Wall	Muur
+Gun Turret	Geschutstoren
+Rocket Turret	Raketstoren
+# --- Units ---
+Light Infantry	Lichte infanterie
+Trooper	Raketsoldaat	Missile infantry.
+Engineer	Ingenieur
+Saboteur	Saboteur
+Grenadier	Grenadier
+Thumper Infantry	Thumper-infanterie	The thumper itself: "thumper" (lures sandworms).
+Fremen	Fremen
+Sardaukar	Sardaukar
+Trike	Trike
+Quad	Quad
+Raider	Raider	Ordos trike; "Stealth-raider".
+Harvester	Oogstmachine	"oogsten" = to harvest.
+MCV	MCV	Mobile Construction Vehicle = "mobiel bouwvoertuig"; label "MCV".
+Combat Tank	Gevechtstank
+Siege Tank	Belegeringstank
+Missile Tank	Raketentank
+Sonic Tank	Sonische tank
+Devastator	Verwoester
+Deviator	Deviator	Keeps the game's name (it makes a vehicle "deviate" to your side).
+Carryall	Carryall
+Ornithopter	Ornithopter
+Frigate	Fregat
+Death Hand	Death Hand	The Harkonnen missile keeps its name ("Death Hand-raket").
+# --- Commands and interface ---
+unit	eenheid	Plural "eenheden".
+building	gebouw	Plural "gebouwen".
+build	bouwen	"Bouwen", "in aanbouw".
+sell	verkopen
+repair	repareren	Button "Repareren"; noun "reparatie".
+upgrade	upgrade	Noun "upgrade", verb "upgraden".
+guard	bewaken	Button "Bewaken".
+retreat	terugtrekken	Button "Terugtrekken".
+attack	aanvallen
+move	verplaatsen
+deploy	opstellen	MCV / Devastator: "Opstellen".
+primary building	primair gebouw
+rally point	verzamelpunt
+power	energie	HUD "Energie".
+shroud	mist	The black unexplored area; "zachte mist" = soft shroud.
+radar	radar
+queue	wachtrij
+production	productie
+skirmish	schermutseling	Game mode label "Schermutseling".
+campaign	campagne
+mission	missie
+briefing	briefing
+difficulty	moeilijkheid	Easy / Normal / Hard = Makkelijk / Normaal / Moeilijk.
+save / load	opslaan / laden
+options	opties	Menu "Opties"; settings = "instellingen".
+graphics	graphics	"Graphics: Origineel / Verbeterd / 3D"; Original = "Origineel", Enhanced = "Verbeterd".
+cutscenes	tussenfilmpjes
+voices	stemmen
+cheats	cheats
+art pack	art pack	The downloadable art pack keeps its name ("art pack").
+multiplayer	multiplayer
+lobby	lobby
+host / join	hosten / deelnemen
+ready	klaar
+player	speler
+ally / enemy	bondgenoot / vijand

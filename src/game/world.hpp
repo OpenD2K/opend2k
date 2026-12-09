@@ -468,7 +468,7 @@ struct Side {
     std::array<std::uint8_t, formats::kMaxBuildingTypes> buildable{};  // +0x24718 sticky per template
     std::array<std::uint8_t, formats::kMaxBuildingTypes> upgrades{};   // +0x24544 level per building group
     std::vector<int> buildingIcons, unitIcons;                         // +0x260bc / +0x261b4 template indexes
-    std::size_t prevBuildingIcons = 0, prevUnitIcons = 0;              // +0x260b8 / +0x261b0
+    std::uint64_t prevBuildingIcons = 0, prevUnitIcons = 0;            // +0x260b8 / +0x261b0 (fixed 64-bit: saved, and in the sync hash - the same on 32-bit ABIs)
     int baseMinX = 0, baseMinY = 0, baseMaxX = 0, baseMaxY = 0;        // +0x262ea/+0x262e8/+0x262eb/+0x262e9
     // Production.
     ProductionSlot buildingQueue;                                      // +0x2651c
@@ -724,6 +724,24 @@ inline constexpr std::uint32_t kTacticalPause = 1u << 6;    // pause requests (f
 inline constexpr std::uint32_t kBuildTopRow = 1u << 8;     // "Build on the top row of the map" (issue #28)
 inline constexpr std::uint32_t kStarportRetry = 1u << 7;    // "Starport: retry blocked deliveries" (PR #44)
 inline constexpr std::uint32_t kModernAi = 1u << 9;         // "AI: Modern" (staged massed attacks, ai_modern.cpp)
+inline constexpr std::uint32_t kWallRepair = 1u << 10;      // "Wall repair" (Wolfblade / TAK02, Discord)
+// "Starport order limit" (Duke Falcon, forum.dune2k.com): a 3-bit value in bits 11..13, the index into
+// kStarportLimits (0 = 6, the original, so a lobby without the rule keeps rules == 0 there).
+inline constexpr int kStarportLimitShift = 11;
+inline constexpr std::uint32_t kStarportLimitMask = 7u << kStarportLimitShift;
+inline constexpr int kStarportLimits[5] = {6, 10, 15, 20, 0};  // 0 = Unlimited (World::starportOrderCap)
+// The limit a rules word carries (6 / 10 / 15 / 20 / 0 = Unlimited; an unknown index reads as the original 6).
+constexpr int starportLimitOf(std::uint32_t rules) {
+    const std::uint32_t i = (rules & kStarportLimitMask) >> kStarportLimitShift;
+    return i < 5 ? kStarportLimits[i] : 6;
+}
+// The rules word with that limit (any other value -> 6).
+constexpr std::uint32_t withStarportLimit(std::uint32_t rules, int limit) {
+    std::uint32_t i = 0;
+    for (std::uint32_t k = 0; k < 5; ++k)
+        if (kStarportLimits[k] == limit) i = k;
+    return (rules & ~kStarportLimitMask) | (i << kStarportLimitShift);
+}
 // (Cheats have no bit: always off in multiplayer - cheat orders are dropped.)
 }  // namespace mp_rules
 
@@ -758,6 +776,13 @@ struct SkirmishSetup {
     };
     std::vector<Human> humans;
     std::vector<int> aiTeams;  // team of each computer player (missing = 0, no team)
+    // Per computer player (not original; the team skirmish lobbies), missing or -1 = the original's choice:
+    // the house (else drawn by the RNG, which is still drawn so the rest of the game start is unchanged), the
+    // colour 0..7 (else drawn), and the AI difficulty 0..2 (else `difficulty`).
+    std::vector<int> aiHouses, aiColors, aiDifficulties;
+    // The local player's team in a single-human skirmish (`humans` empty; with `humans` their own `team` counts).
+    // With any non-zero team the lobby teams set the diplomacy (applyTeams) as in multiplayer.
+    int playerTeam = 0;
     // Multiplayer lobby rules (mp_rules bits; only with `humans`): they replace the frontend's
     // own settings (Rules::unlimitedObjects, Modern movement, rally points, order limit...).
     std::uint32_t mpRules = 0;
@@ -860,9 +885,12 @@ public:
     // gets one (its .MIS AI block), and the outcome follows the play-as rules (mission.cpp).
     // `difficultyLevel` = gDifficultyLevel, set before Game_Init as the DIFFICULTY page does: ActivateAI
     // reads it (Hard: UnitBuildRate x1.5), so it must be known before the computer players start.
+    // `yourHouse` (not original, "Your house", docs/play-as.md): 0..2 = the human side plays that house
+    // instead of the mission's (a side that already has it takes the human side's house; house-only map
+    // objects and event units of the changed sides become their new house's); -1 = the mission's houses.
     World(const formats::MapFile& map, const formats::MisFile& mission, const formats::TileAtr& tileAtr,
           const formats::TileData& tileData, Rules rules, int mySide = 0, int scriptSide = -1,
-          int difficultyLevel = 1);
+          int difficultyLevel = 1, int yourHouse = -1);
     // Skirmish start on a multiplayer map with _SPAWN.MIS: AI sides, random AI houses, an MCV
     // and TECHPOS starting units per player at the map's spawn locations; default win/lose rules.
     World(const formats::MapFile& map, const formats::MisFile& mission, const formats::TileAtr& tileAtr,
@@ -1101,6 +1129,27 @@ public:
     // placement search (canAIPlaceBuilding) and MCV deployment keep the row-0 refusal in the patch too.
     bool buildTopRow() const { return buildTopRow_; }
     void setBuildTopRow(bool on) { buildTopRow_ = mp_.active ? (mp_.rules & mp_rules::kBuildTopRow) != 0 : on; }
+    // "Wall repair" (not original; production.cpp / economy.cpp; Wolfblade and TAK02, Discord 2026-12-07): the
+    // original never repairs walls (the wall template lacks the repairable flag 0x200). With the rule on, repair
+    // mode works on own walls at the normal building rate (Model_RepairBuildings: ((cost * BuildingRepairValue) >> 1)
+    // / maxHP credits, min 1, per BuildingRepairValue HP), and a finished wall placed on an own damaged wall
+    // restores it to full health (C&C style). Off = the original rules, bit-exact. Saved in the rules tail (v20).
+    bool wallRepair() const { return wallRepair_; }
+    void setWallRepair(bool on) { wallRepair_ = mp_.active ? (mp_.rules & mp_rules::kWallRepair) != 0 : on; }
+    // "Starport order limit" (not original; economy.cpp / ai.cpp; Duke Falcon, forum.dune2k.com 2026-12-08): the
+    // original refuses a starport pick once 6 units are picked in total (ModelStarportPick 0x456fd0). The rule
+    // allows 10 / 15 / 20 or Unlimited (0), which stops at kStarportUnlimitedCap = 40: one frigate's cargo
+    // (Delivery::units) and also every unit the 8 starport types can hold (5 each). 6 = the original rules,
+    // bit-exact. Saved in the rules tail (v21) only when it is not 6.
+    static constexpr int kStarportUnlimitedCap = 40;
+    int starportOrderLimit() const { return starportOrderLimit_; }
+    int starportOrderCap() const { return starportOrderLimit_ <= 0 ? kStarportUnlimitedCap : std::min(starportOrderLimit_, kStarportUnlimitedCap); }
+    void setStarportOrderLimit(int limit) { starportOrderLimit_ = mp_.active ? mp_rules::starportLimitOf(mp_.rules) : validStarportLimit(limit); }
+    static constexpr int validStarportLimit(int v) { return v == 10 || v == 15 || v == 20 || v == 0 ? v : 6; }
+    // Whether repair mode may start on this building: the template's repairable flag, or an own wall with the rule.
+    bool repairable(const Building& b) const;
+    // The own wall on a tile a finished wall may be placed on to restore it ("Wall repair"; kNoIndex = none).
+    int damagedWallAt(int side, int tileX, int tileY) const;
     // "AI: Modern" (not original; ai_modern.cpp, re/notes/ai.md "Modern AI"): the computer players gather their attack
     // units at a staging point outside the target's defences, in rows (infantry in front, siege at the back), wait for
     // a wave size per difficulty, then attack together with attack-move; survivors regroup. Base building, economy
@@ -1125,6 +1174,13 @@ public:
     // Object lookup with the original tile semantics (pixel inputs for units).
     const Unit* unitAt(int pixelX, int pixelY, int& sideOut, int& indexOut) const;  // GetUnitOnTile 0x4a5270
     const Building* buildingAt(int tileX, int tileY, int& sideOut, int& indexOut) const;  // GetBuildingOnTile_0 0x4a5640
+    // Not original (UI helper, no simulation state): the selected own ground unit a click at (pixelX, pixelY) means -
+    // the one the cell hit test (GetUnitOnTile) finds, else the selected one whose centre is nearest to the point
+    // within `radius` px on both axes. A sprite is bigger than its cell and a moving unit holds one cell (two in the
+    // original mover mid-step), so a click on the body of a driving MCV often lands on the next cell; the original
+    // click then became a move order there (X3M, Discord 2026-12-05: "if you try to redeploy, it moves to another
+    // location"). Returns the unit index or -1.
+    int selectedUnitNear(int side, int pixelX, int pixelY, int radius) const;
     // Read-only queries for the UI (mouse cursor choice, render/cursor.cpp).
     const Unit* unitAt(int pixelX, int pixelY, int& sideOut, int& indexOut, bool skipCloaked) const {
         return getUnitOnTile(pixelX, pixelY, sideOut, indexOut, skipCloaked);
@@ -1149,6 +1205,21 @@ public:
     // The original decrements Unit/Building::flicker once per drawn frame; call once per frame.
     void decayFlicker();
     int difficulty = 1;  // gDifficultyLevel (0 easy, 1 normal, 2 hard): cost % for survivors
+    // Per-side computer-player difficulty (not original; the offline team skirmish lets each computer player
+    // have its own): the level a side's AI uses (skirmish starting credits, ActivateAI's Hard bonus, AI: Modern
+    // wave sizes, the Easy delivery skip). -1 (the default) = `difficulty`, so every original setup is unchanged.
+    int sideDifficulty(int side) const {
+        const int d = sideDifficulty_[static_cast<std::size_t>(side & 7)];
+        return d < 0 ? difficulty : d;
+    }
+    void setSideDifficulty(int side, int level) {
+        sideDifficulty_[static_cast<std::size_t>(side & 7)] = static_cast<std::int8_t>(level < 0 ? -1 : std::min(level, 2));
+    }
+    bool hasSideDifficulties() const {
+        for (std::int8_t d : sideDifficulty_)
+            if (d >= 0) return true;
+        return false;
+    }
 
     // Model functions (also used by tests). Return the object index or -1.
     int addUnit(int side, int type, int x, int y, int targetX, int targetY, int pxOffX = 0, int pxOffY = 0);
@@ -1319,6 +1390,12 @@ public:
     // as "the player" (the Spice Harvested condition, extended "my side" filters); = mySide()
     // in a normal game.
     bool playAs() const { return scriptSide_ >= 0; }
+    // "Your house" (not original; your_house.hpp): the sides whose house was changed at the start (bit per
+    // side; 0 = the mission's own houses). The unit / building template a changed side gets for `type`
+    // (vanilla and extended events, map objects); unchanged sides: `type`.
+    std::uint8_t houseSwapped() const { return houseSwapped_; }
+    int yourHouseUnit(int side, int type) const;
+    int yourHouseBuilding(int side, int type) const;
     int scriptSide() const { return scriptSide_ >= 0 ? scriptSide_ : mySide_; }
     bool buildingsExist(int side) const { return buildingsExist_[side & 7] != 0; }  // gBuildingsExist
     bool unitsExist(int side) const { return unitsExist_[side & 7] != 0; }          // gUnitsExist
@@ -1804,6 +1881,7 @@ private:
     void aiDefaults(int side);                     // InitAI FUN_0041af50 for one side
     // Play as any side (not original; mission.cpp).
     void setupPlayAs(const formats::MisFile& mission);
+    void setupYourHouse(int house);          // "Your house": swap the houses, before the map objects
     bool playAsHostile(int other) const;     // enemy of the human side either way (diplomacy 1)
     void missionOutcome(bool scriptWin);      // Mission Win / Fail events (10/11, extended ET_WIN/ET_LOSE)
     void checkPlayAsEnd();                    // elimination rules, after the mission's events
@@ -1856,6 +1934,8 @@ private:
     // sides seen hostile with objects since the start (bit per side; the elimination win needs one).
     int scriptSide_ = -1;
     std::uint8_t playAsHostiles_ = 0;
+    // "Your house" (not original): the sides whose house changed (saved in the v19 tail, only when set).
+    std::uint8_t houseSwapped_ = 0;
     // Several human sides (docs/multiplayer.md). Saved in the v11 multiplayer tail, present only
     // when `active` (single-player saves and hashes are unchanged). The single-player copies of
     // the per-side fields (Cell::shroud, lowMoneyWarned_, radarOnline_, win_/lose_) stay
@@ -1893,6 +1973,7 @@ private:
     int numCratesAllowed_ = 0;
     bool netWorms_ = true;  // gNetWorms (skirmish/MP setup, not saved: a load rebuilds the world from the same setup); the Thumper needs it
     std::array<int, kMaxSides> playerColors_{-1, -1, -1, -1, -1, -1, -1, -1};
+    std::array<std::int8_t, kMaxSides> sideDifficulty_{-1, -1, -1, -1, -1, -1, -1, -1};  // sideDifficulty (save v17 tail)
     CheatState cheats_;
     std::vector<RallyPoint> rallyPoints_;    // not original (rally.cpp)
     std::vector<RallyPending> rallyPending_;
@@ -1901,12 +1982,16 @@ private:
     // section's modern tail); the rest is scratch rebuilt every tick, not saved.
     bool modernMovement_ = false;
     bool buildTopRow_ = false;               // not original (production.cpp); saved from v13 in the rules tail
+    bool wallRepair_ = false;                // not original (production.cpp); saved from v20 in the rules tail
+    int starportOrderLimit_ = 6;             // "Starport order limit": 6 original, 10/15/20, 0 Unlimited; saved from v21
     bool starportRetry_ = false;             // not original (economy.cpp); saved from v13 in its own tail
     bool modernAi_ = false;                  // not original (ai_modern.cpp); saved from v14 in the rules tail
     std::array<ModernAiArmy, kMaxSides> modernArmies_{};
     std::vector<std::int32_t> vehicleAt_;    // per cell: (side << 16 | index) + 1 of the vehicle there, 0 = none
     std::uint32_t vehicleAtTick_ = 0xFFFFFFFFu;
     std::vector<std::int32_t> astarG_, astarFrom_;  // A* scratch (per cell)
+    std::vector<std::uint64_t> astarOpen_;
+    std::vector<int> astarPath_;
     struct RouteCell {
         std::uint32_t seen = 0, terrainStamp = 0;
         int cost = 0;  // entry surcharge, or -1 if this vehicle cannot enter in this search

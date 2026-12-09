@@ -49,9 +49,10 @@ MissionIni parseMissionIni(const IniFile& ini);
 MissionIni loadMissionIni(const std::string& path);
 
 // Localized campaign texts (OpenD2K's own missions, docs/campaign-localization.md): next to <stem>.ini a
-// <stem>.<suffix>.ini ("fr", "de", "es", "ru", UTF-8) holds the same keys in another language. The values of its
-// [Basic] and [Text] sections replace the base file's, key by key; every key it lacks stays as the base file has
-// it. The merged text is UTF-8 (MissionIni::codepage = kUtf8 when any non-ASCII text is in it).
+// <stem>.<suffix>.ini ("fr", "de", "es", "ru", "uk", "zh-CN", "nl", UTF-8) holds the same keys in another language. Its
+// Name/Briefing in [Basic] and its messages in [Text] replace the base file's values, key by key (other [Basic] keys
+// are ignored: a translation never changes how the mission plays); every key it lacks stays as the base file has it.
+// The merged text is UTF-8 (MissionIni::codepage = kUtf8 when any non-ASCII text is in it).
 // `suffix` "" = the base file alone.
 MissionIni loadMissionIni(const std::string& path, const std::string& suffix);
 // The path of the localized file for `path` ("<dir>/E5V1.ini" + "de" -> "<dir>/E5V1.de.ini", found case-
@@ -66,6 +67,7 @@ IniFile mergeLocalizedIni(const IniFile& base, const IniFile& overlay);
 // "Briefing=" text: '_' is a line break (the launcher / in-game-briefing.c replace it with the
 // font's 0xAC line break). Returns '\n'-separated text.
 std::string missionBriefingText(const std::string& raw);
+std::string missionBriefingUtf8(const MissionIni& mission);
 
 // Paths in the game folder (the parent of the data folder). Empty when missing.
 //   CustomCampaignData/<campaignFolder>

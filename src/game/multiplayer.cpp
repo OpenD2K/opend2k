@@ -44,6 +44,8 @@ void World::applyMpRules() {
     modernMovement_ = (mp_.rules & mp_rules::kModernMovement) != 0;
     starportRetry_ = (mp_.rules & mp_rules::kStarportRetry) != 0;
     buildTopRow_ = (mp_.rules & mp_rules::kBuildTopRow) != 0;
+    wallRepair_ = (mp_.rules & mp_rules::kWallRepair) != 0;
+    starportOrderLimit_ = mp_rules::starportLimitOf(mp_.rules);
     modernAi_ = (mp_.rules & mp_rules::kModernAi) != 0;
     orderUnitLimit_ = (mp_.rules & mp_rules::kUnlimitedOrders) ? 0 : kOrderUnitsOriginal;
 }
@@ -127,6 +129,7 @@ void World::applyTeams(const SkirmishSetup& setup, int humans) {
     for (int p = 0; p < players; ++p) {
         int t = 0;
         if (p < humans && p < static_cast<int>(setup.humans.size())) t = setup.humans[static_cast<std::size_t>(p)].team;
+        else if (p < humans) t = setup.playerTeam;  // a single-human skirmish (SkirmishSetup::humans empty)
         else if (p >= humans && p - humans < static_cast<int>(setup.aiTeams.size())) t = setup.aiTeams[static_cast<std::size_t>(p - humans)];
         team[static_cast<std::size_t>(p)] = t;
         any = any || t != 0;

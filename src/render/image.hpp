@@ -20,8 +20,10 @@ public:
     // Loads `name` from `dir` (case-insensitive). Returns an empty texture on failure.
     // `magentaKey`: pure magenta (255, 0, 255) pixels of a .BMP become transparent (the
     // original UI's colour key for its 8-bit pictures).
+    // `hueDegrees` >= 0: every pixel gets that hue (saturation and value kept) - a run-time recolour of the
+    // player's own art (the Emperor's violet territories, not original; nothing recoloured is stored).
     static Texture load(SDL_Renderer* r, const std::string& dir, const std::string& name, bool linear = true,
-                        bool magentaKey = false);
+                        bool magentaKey = false, float hueDegrees = -1);
 
     // Loads a .png or .bmp file by its full path; empty (and silent) when it does not exist.
     static Texture loadFile(SDL_Renderer* r, const std::string& path, bool linear = true);

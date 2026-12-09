@@ -18,18 +18,27 @@ struct Settings;
 //            language, cutscenes, volumes, art pack / updates, folders; the pause menu the volumes.
 //   Controls (controlsOptionRows): mouse controls | attack-move, scroll speed, scroll wheel / trackpad, tactical pause |
 //            drag keeps selection, smooth unit motion | smooth camera, production queue | factory rally points,
-//            upgrade reminder | cursor size, minimap without radar, Shift + group key adds (Modern controls).
+//            upgrade reminder | cursor size, minimap without radar, Shift + group key adds (Modern controls), double-click
+//            selects, box select harvesters | drag scrolling, and the
+//            "Key bindings" button (platform/key_bindings_page.hpp) when `openKeys` is set.
 //   Game rules (rulesOptionRows, what a new game uses): unit movement, unit limit, order limit, starport retries,
-//            build on the top row, cheats.
+//            build on the top row, cheats, AI, wall repair, starport order limit.
 //   Graphics: the Graphics page (presets / Custom) in the main menu; in game inGameGraphicsRows below.
 enum class OptionsTab { General, Controls, Rules, Graphics };
 constexpr int kOptionsTabCount = 4;
 int generalGameRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
 constexpr int kGeneralGameRows = 3;
-int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kControlsOptionRows = 9;
+int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row,
+                       const std::function<void()>& openKeys = {});
+constexpr int kControlsOptionRows = 12;
 int rulesOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kRulesOptionRows = 7;
+// 9, or 10 with the 1998 CD's data (the "Game rules (1998 CD data)" row; formats::installedDataIsCd).
+int rulesOptionRowCount();
+// "Starport order limit" (Duke Falcon, forum.dune2k.com): the choice values 6 / 10 / 15 / 20 / 0 = Unlimited, their
+// translated names ("Original (6)" ... "Unlimited") and the index of a value (unknown -> 0 = the original 6).
+inline constexpr int kStarportLimitChoices[5] = {6, 10, 15, 20, 0};
+std::vector<std::string> starportLimitNames();
+int starportLimitIndex(int limit);
 // The tab names (untranslated), in OptionsTab order.
 inline const char* optionsTabName(int tab) {
     static const char* const kNames[kOptionsTabCount] = {"General", "Controls", "Game rules", "Graphics"};

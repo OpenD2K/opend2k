@@ -48,9 +48,10 @@ public:
     void setSmooth(bool smooth);
 
     // UI_GFX/<name>.tga, else .bmp (magenta = transparent); cached; null when missing.
-    const render::Texture* image(const std::string& name);
+    // `hue` >= 0: a copy with that hue (render::Texture::load; the Emperor's violet, not original).
+    const render::Texture* image(const std::string& name, float hue = -1);
     // UI_GFX/<sub>/<name>.bmp (the territory pictures in Regions/).
-    const render::Texture* imageIn(const std::string& sub, const std::string& name);
+    const render::Texture* imageIn(const std::string& sub, const std::string& name, float hue = -1);
     // UI_DATA/<file>.uil (file stem, any case); cached; null when missing.
     const formats::UilPage* page(const std::string& file);
     // menus.uib: page file stem of a menu name ("GLOBE" -> "Globe"); "" when unknown.
@@ -77,6 +78,7 @@ struct UilOverrides {
     std::map<std::string, std::string> text;  // widget name -> text (replaces the text key)
     std::set<std::string> hidden;             // widgets not drawn
     std::set<std::string> disabled;           // buttons drawn dimmed, not clickable
+    std::set<std::string> utf8Edits;           // edit fields persisted as UTF-8
     bool inert = false;                       // drawn as is, no input (a page under a dialog)
 };
 
@@ -93,10 +95,12 @@ struct UilList {
 };
 
 struct UilState {
+    void setEdit(const std::string& widget, const std::string& value);
     std::map<std::string, bool> checks;          // CHECKBOX
     std::map<std::string, int> values;           // VALUEBAR value, MULTISTATEBOX state
     std::map<std::string, UilList> lists;        // LISTBOX / LISTBOXEMPTYSLOT
     std::map<std::string, std::string> edits;    // EDITBOX text
+    std::set<std::string> legacyEdits;          // original encoding, retained through deletions
     std::string focus;                           // edit box receiving the keyboard ("" = none)
 };
 

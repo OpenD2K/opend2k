@@ -2,7 +2,11 @@
 
 #include "formats/io.hpp"
 #include "formats/language.hpp"
+#include "platform/community_menu.hpp"
+#include "platform/text_input.hpp"
 #include "formats/mission_ini.hpp"
+#include "platform/community_menu.hpp"
+#include "platform/data_dir.hpp"
 #include "platform/ingame_pages.hpp"
 #include "platform/movies.hpp"
 #include "platform/saves.hpp"
@@ -32,6 +36,11 @@ const char* const kHouseKey[3] = {"Atreides", "Harkonnen", "Ordos"};
 const char kBarColour[3] = {'b', 'r', 'g'};  // CreateScore 0x43d820: u1_b / u1_r / u1_g
 const char* const kScoreLogo[3] = {"at_score", "hk_score", "od_score"};
 const char* const kPointer[3] = {"ATpoint", "HKpoint", "ORpoint"};
+// The Emperor's violet (not original): the hue of the Emperor's COLOURS.BIN ramp (row 3, about 290-300
+// degrees). Harkonnen's red pictures (the most saturated of the three) take it at run time.
+constexpr float kEmperorHue = 290.0f;
+constexpr int kEmperor = game::kEmperorHouse;
+const char* houseKey(int h) { return h == kEmperor ? "Emperor" : kHouseKey[std::clamp(h, 0, 2)]; }
 const char* const kScoreBoxes[2][3] = {{"ourUnitCasualty", "ourBuildingCasualty", "ourSpiceHarvested"},
                                        {"theirUnitCasualty", "theirBuildingCasualty", "theirSpiceHarvested"}};
 
@@ -46,6 +55,12 @@ std::string highScorePath() {
     const std::string p = Settings::path();
     if (p.empty()) return {};
     return (std::filesystem::path(p).parent_path() / "highscores.txt").string();
+}
+
+std::string progressPath() {
+    const std::string p = Settings::path();
+    if (p.empty()) return {};
+    return (std::filesystem::path(p).parent_path() / "campaign_progress.ini").string();
 }
 
 }  // namespace
@@ -65,6 +80,7 @@ void CampaignScreens::setData(const std::string& dataDir, const Catalog* catalog
     dialog_.reset();  // rebuilt with the new data on the next Save / Load
     dialogOpen_ = false;
     houseSelBuilt_ = false;
+    playPagesBuilt_ = {};
     table_ = {};
     if (dataDir.empty()) return;
     const std::string ui = formats::findFileNoCase(dataDir, "UI_DATA");
@@ -73,6 +89,22 @@ void CampaignScreens::setData(const std::string& dataDir, const Catalog* catalog
         if (!path.empty()) table_ = game::CampaignTable::parse(formats::readFile(path));
     } catch (const std::exception& e) {
         SDL_Log("campaign.uib: %s", e.what());
+    }
+    emperorBriefingBuilt_ = false;
+    // OpenD2K's Emperor campaign (not original): its territory table from campaigns/emperor/campaign.ini.
+    if (const std::string camp = builtinCampaignsDir(); !camp.empty()) {
+        const std::string dir = formats::findFileNoCase(camp, kEmperorCampaignFolder);
+        const std::string ini = dir.empty() ? std::string() : formats::findFileNoCase(dir, "campaign.ini");
+        if (!ini.empty()) {
+            try {
+                const auto bytes = formats::readFile(ini);
+                std::string err;
+                if (!game::parseEmperorCampaign(std::string(bytes.begin(), bytes.end()), table_, &err))
+                    SDL_Log("%s: territory map: %s", ini.c_str(), err.c_str());
+            } catch (const std::exception& e) {
+                SDL_Log("%s: %s", ini.c_str(), e.what());
+            }
+        }
     }
     globe_.dirty = true;
 }
@@ -95,15 +127,60 @@ bool CampaignScreens::parseCampaignMap(const std::string& map, int& house, int& 
 // ---- entry points ------------------------------------------------------------------------
 
 void CampaignScreens::openHouseSelect() {
+    yourHouse_ = -1;
     moviePending_ = false;
     dialogOpen_ = false;
     stack_ = {"HOUSESELECTION"};
     enter();
 }
 
-void CampaignScreens::openGlobe(int house, int missionNumber) {
-    house_ = std::clamp(house, 0, 2);
-    mission_ = std::clamp(missionNumber, 1, 9);
+int CampaignScreens::shownHouse(int house) const {
+    if (yourHouse_ < 0 || yourHouse_ == house_) return house;
+    return house == house_ ? yourHouse_ : house == yourHouse_ ? house_ : house;
+}
+
+const MissionInfo* CampaignScreens::emperorMissionInfo(int missionNumber, int* index) const {
+    if (!catalog_ || !table_.emperorLoaded || missionNumber < 1 || missionNumber > 9) return nullptr;
+    const std::string want = upper(table_.at(kEmperor, missionNumber).mission[0]);
+    for (std::size_t i = 0; i < catalog_->custom.size(); ++i) {
+        const MissionInfo& m = catalog_->custom[i];
+        if (m.builtin != kEmperorCampaignFolder || upper(m.stem) != want) continue;
+        if (index) *index = static_cast<int>(i);
+        return &m;
+    }
+    return nullptr;
+}
+
+bool CampaignScreens::emperorAvailable() const { return emperorMissionInfo(1) != nullptr; }
+
+int CampaignScreens::emperorMission(const std::string& map) const {
+    return game::emperorMissionNumber(table_, std::filesystem::path(map).stem().string());
+}
+
+bool CampaignScreens::openEmperor() {
+    if (!emperorAvailable()) return false;
+    house_ = kEmperor;
+    yourHouse_ = -1;
+    mission_ = 1;
+    noteReached(house_, mission_);
+    moviePending_ = false;
+    dialogOpen_ = false;
+    // Like the houses' "Yes" (playAT.uil): the map unfolds (MVE_UNFOLD -> BackMenuAndJumpTo GLOBE).
+    stack_ = {"HOUSESELECTION"};
+    if (res_.page(pageFile("MVE_UNFOLD"))) {
+        run({"JumpToMenu MVE_UNFOLD"});
+    } else {
+        stack_.push_back("GLOBE");
+        enter();
+    }
+    return true;
+}
+
+void CampaignScreens::openGlobe(int house, int missionNumber, int yourHouse) {
+    house_ = house == kEmperor && table_.emperorLoaded ? kEmperor : std::clamp(house, 0, 2);
+    setYourHouse(yourHouse);
+    mission_ = std::clamp(missionNumber, 1, game::lastGlobeMission(table_, house_));  // (10: the Emperor's final map)
+    noteReached(house_, mission_);
     moviePending_ = false;
     dialogOpen_ = false;
     stack_ = {"MAINMENU", "GLOBE"};
@@ -112,7 +189,7 @@ void CampaignScreens::openGlobe(int house, int missionNumber) {
 
 void CampaignScreens::openSaved(const game::SaveMeta& m) {
     settings_.skirmishDifficulty = std::clamp(m.difficulty, 0, 2);  // gDifficultyLevel (LoadGame 0x4418b0)
-    openGlobe(m.campaignHouse, m.missionNumber);
+    openGlobe(m.campaignHouse, m.missionNumber, m.yourHouse);
 }
 
 bool CampaignScreens::onGlobe() const { return current() == "GLOBE" && !dialogOpen_ && !moviePending_; }
@@ -122,12 +199,13 @@ bool CampaignScreens::saveToSlot(int slot, const std::string& name, std::string&
         error = "not on the territory map";
         return false;
     }
-    const game::SaveMeta m = campaignSaveMeta(house_, mission_, settings_.skirmishDifficulty, name);
+    game::SaveMeta m = campaignSaveMeta(house_, mission_, settings_.skirmishDifficulty, name);
+    m.yourHouse = yourHouse_;
     if (!writeSaveSlot(slot, game::writeCampaignSaveFile(m), error)) return false;
     // FUN_00474e20: PlayMentatSound(H_/O_/S_GAMESAVED) after the file is written.
     static const char* const kMentat[3] = {"S_", "H_", "O_"};
-    sounds_.push_back({std::string(kMentat[house_]) + "GAMESAVED", true});
-    SDL_Log("Saved the territory map (%s, mission %d) to %s", kHouseKey[house_], mission_, slotPath(slot).c_str());
+    if (house_ != kEmperor) sounds_.push_back({std::string(kMentat[house_]) + "GAMESAVED", true});  // (the Emperor's advisor is silent)
+    SDL_Log("Saved the territory map (%s, mission %d) to %s", houseKey(house_), mission_, slotPath(slot).c_str());
     return true;
 }
 
@@ -147,11 +225,15 @@ void CampaignScreens::openDialog(const std::string& menu) {
 
 void CampaignScreens::openScore(const game::ScoreInput& in) {
     score_ = in;
-    house_ = std::clamp(in.myHouse, 0, 2);
+    house_ = in.myHouse == kEmperor && table_.emperorLoaded ? kEmperor : std::clamp(in.myHouse, 0, 2);
     mission_ = in.missionNumber;
+    const int last = game::lastGlobeMission(table_, house_);
+    noteReached(house_, std::min(mission_, last));
     moviePending_ = false;
     // FUN_004738b0 "SCORE": MAINMENU, then GLOBE (CREDITS after the last mission), then the page.
-    stack_ = {"MAINMENU", mission_ < 10 ? "GLOBE" : "CREDITS", "SCORE_SINGLE"};
+    // Not original: after E9 the Emperor's final map (MissionNumber 10, every region violet) comes between the
+    // score page and the credits, in place of a House's victory movie (drawGlobe sends it on to CREDITS).
+    stack_ = {"MAINMENU", mission_ <= last ? "GLOBE" : "CREDITS", "SCORE_SINGLE"};
     enter();
 }
 
@@ -167,6 +249,12 @@ bool CampaignScreens::openByName(const std::string& name) {
         openHouseSelect();
     } else if (name == "house-confirm") {
         house_ = 0;
+        yourHouse_ = -1;
+        stack_ = {"HOUSESELECTION", "PLAY_ATREIDES"};
+        enter();
+    } else if (startsWith(name, "house-confirm-as")) {  // house-confirm-as<h>: "Play as" switched to house h
+        house_ = 0;
+        setYourHouse(std::atoi(name.c_str() + 16));
         stack_ = {"HOUSESELECTION", "PLAY_ATREIDES"};
         enter();
     } else if (name == "campaign-map-save" || name == "campaign-map-load") {
@@ -174,9 +262,35 @@ bool CampaignScreens::openByName(const std::string& name) {
         finishGlobe();
         openDialog(name == "campaign-map-save" ? "SAVE" : "LOAD");
     } else if (startsWith(name, "campaign-map")) {
-        const int h = name == "campaign-map-h" ? 1 : name == "campaign-map-o" ? 2 : 0;
-        openGlobe(h, 3);
-        finishGlobe();
+        // campaign-map[-a|-h|-o|-e][N][-as<h>][-reached<R>][-at<U>]: MissionNumber N (default 3); "-as<h>" = the
+        // campaign played with house h ("Play as"); "-reached<R>" = the furthest map reached (Prev / Next);
+        // "-at<U>" = the map after U page updates of its animation (30 per second) instead of finished.
+        const int h = startsWith(name, "campaign-map-h") ? 1 : startsWith(name, "campaign-map-o") ? 2
+                      : startsWith(name, "campaign-map-e") ? kEmperor : 0;
+        if (h == kEmperor && !table_.emperorLoaded) return false;
+        int n = 3;
+        if (name.size() > 14 && std::isdigit(static_cast<unsigned char>(name[14]))) n = std::atoi(name.c_str() + 14);
+        const auto as = name.find("-as");
+        const auto rch = name.find("-reached");
+        reached_ = {};
+        progressLoaded_ = true;  // (no progress file in a screenshot run)
+        if (rch != std::string::npos) reached_[std::size_t(h)] = std::atoi(name.c_str() + rch + 8);
+        openGlobe(h, n, as == std::string::npos ? -1 : std::atoi(name.c_str() + as + 3));
+        if (const auto at = name.find("-at"); at != std::string::npos) {
+            for (int k = std::atoi(name.c_str() + at + 3); k > 0; --k) stepGlobe();
+            sounds_.clear();
+        } else {
+            finishGlobe();
+        }
+    } else if (startsWith(name, "briefing-emperor")) {
+        // "briefing-emperor<N>": the picture-book briefing of Emperor mission N.
+        if (!table_.emperorLoaded) return false;
+        house_ = kEmperor;
+        yourHouse_ = -1;
+        mission_ = std::clamp(name.size() > 16 ? std::atoi(name.c_str() + 16) : 1, 1, 9);
+        pendingMap_ = table_.at(kEmperor, mission_).mission[0];
+        stack_ = {"MAINMENU", "GLOBE", "PRECAP"};
+        enter();
     } else if (startsWith(name, "briefing-original")) {
         // "briefing-original-<PAGE>" opens a later picture-book page, e.g. A7L_Page_2 (the units).
         house_ = 0;
@@ -196,6 +310,7 @@ bool CampaignScreens::openByName(const std::string& name) {
         in.myHouse = 0;
         in.lost = name == "score-lost";
         in.missionNumber = in.lost ? 3 : 4;
+        if (name == "score-e" && table_.emperorLoaded) in.myHouse = kEmperor;  // the Emperor's score page
         in.sides[0] = {true, 0, 12, 2, 4200};
         in.sides[1] = {true, 1, 31, 9, 1900};
         in.sides[2] = {true, 2, 0, 0, 0};
@@ -216,6 +331,7 @@ bool CampaignScreens::openByName(const std::string& name) {
 
 std::string CampaignScreens::pageFile(const std::string& menu) const {
     if (menu == "PRECAP") {
+        if (house_ == kEmperor) return "LA1MIS";  // (the layout of emperorBriefingPage)
         char buf[16];
         std::snprintf(buf, sizeof buf, "L%c%dMIS", kHouseLetter[house_], mission_);
         return buf;
@@ -240,9 +356,53 @@ CampaignAction CampaignScreens::special(const std::string& menu, bool& handled) 
     return a;
 }
 
+const formats::UilPage* CampaignScreens::emperorBriefingPage() {
+    if (emperorBriefingBuilt_) return emperorBriefing_.widgets.empty() ? nullptr : &emperorBriefing_;
+    emperorBriefingBuilt_ = true;
+    const formats::UilPage* base = res_.page("LA1MIS");
+    if (!base) return nullptr;
+    emperorBriefing_ = *base;
+    // Our missions have no unit / building pages: the arrows to them go; the texts come from frame().
+    auto& w = emperorBriefing_.widgets;
+    w.erase(std::remove_if(w.begin(), w.end(),
+                           [](const formats::UilWidget& x) {
+                               if (x.kind != "BUTTON") return false;
+                               for (const std::string& c : x.commands())
+                                   if (startsWith(c, "JumpToMenu")) return true;
+                               return false;
+                           }),
+            w.end());
+    return &emperorBriefing_;
+}
+
 const formats::UilPage* CampaignScreens::pageFor(const std::string& menu) {
+    if (menu == "PRECAP" && house_ == kEmperor) return emperorBriefingPage();
     const formats::UilPage* base = res_.page(pageFile(menu));
-    if (!base || upper(menu) != "HOUSESELECTION") return base;
+    if (!base) return base;
+    // PLAY_<HOUSE>: our "Play as: <house>" button (not original, "Your house"): a text button like Yes / No (no art,
+    // transparent), centred under them, so the page looks as it was until it is used.
+    for (int h = 0; h < 3; ++h) {
+        if (upper(menu) != std::string("PLAY_") + kHouseMenu[h]) continue;
+        if (playPagesBuilt_[std::size_t(h)]) return &playPages_[std::size_t(h)];
+        playPagesBuilt_[std::size_t(h)] = true;
+        formats::UilPage& pg = playPages_[std::size_t(h)];
+        pg = *base;
+        const formats::UilWidget* yes = base->find("yes");
+        const std::size_t fixed = formats::UilWidget::fixedFields("BUTTON");
+        if (!yes || yes->fields.size() < fixed) return &pg;
+        formats::UilWidget b = *yes;
+        b.name = "yourHouse";
+        b.w = 200;
+        b.h = 18;
+        b.x = 320 - b.w / 2;
+        b.y = std::min(yes->y + yes->h + 12, 400 - b.h - 2);
+        b.fields.resize(fixed);
+        b.fields[0] = "NoText";  // (the label comes from frame(): our text, in the UI language)
+        b.fields.push_back("D2kCycleYourHouse");
+        pg.widgets.push_back(std::move(b));
+        return &pg;
+    }
+    if (upper(menu) != "HOUSESELECTION") return base;
     if (houseSelBuilt_) return &houseSelPage_;
     houseSelBuilt_ = true;
     houseSelPage_ = *base;
@@ -284,8 +444,15 @@ void CampaignScreens::enter() {
         globe_ = {};
         globe_.state = game::globeState(table_, house_, mission_);
         globe_.reveal = game::revealOrder(table_, globe_.state, house_, mission_);
+        // CreateGlobe: DUNEMAP gets the territories that are not fresh (FUN_0042c370), so a region that changes
+        // hands is bare until its turn comes. Not original, the Emperor's map only: a changing region keeps its
+        // previous owner's picture until the new one fades in over it (it is taken, it does not come from nowhere;
+        // owner feedback 2026-12-07). The Houses' maps stay as the original draws them.
         for (int i = 0; i < game::kRegionCount; ++i)
-            globe_.shown[i] = globe_.state.fresh[i] ? game::kNoOwner : globe_.state.owner[i];
+            globe_.shown[i] = !globe_.state.fresh[i] ? globe_.state.owner[i]
+                              : house_ == kEmperor  ? globe_.state.ownerBefore[i]
+                                                    : game::kNoOwner;
+        globe_.finalNs = 0;
     } else if (cur == "SCORE_SINGLE") {
         const game::CampaignRecord& rec = table_.at(house_, mission_ - 1);
         counter_ = game::ScoreCounter(score_, table_.loaded ? rec.scoreMultiplier : 1.0f);
@@ -339,15 +506,39 @@ CampaignAction CampaignScreens::startPending() {
     CampaignAction a;
     if (!catalog_ || pendingMap_.empty()) return a;
     const std::string want = upper(pendingMap_);
+    if (house_ == kEmperor) {
+        // Our mission as the Emperor's tab / campaign page starts it (Menu::startFor, community path), so the
+        // battle, its saves and the in-game briefing are the same; Menu::returnFromGame brings it back here.
+        int idx = -1;
+        const MissionInfo* m = emperorMissionInfo(mission_, &idx);
+        if (!m) {
+            a.kind = CampaignAction::Error;
+            a.message = render::trf("Mission %s cannot start: it is not in the campaigns/%s folder.", want.c_str(), kEmperorCampaignFolder);
+            return a;
+        }
+        a.kind = CampaignAction::Start;
+        a.start.map = m->map;
+        a.start.title = m->name;
+        a.start.campaignHouse = kCommunityHouse;
+        a.start.missionIndex = idx;
+        a.start.briefing = m->briefing;
+        a.start.sk.difficulty = settings_.skirmishDifficulty;
+        for (const auto& c : catalog_->community)
+            if (c.builtin == kEmperorCampaignFolder) a.start.communityCampaign = c.id;
+        return a;
+    }
     const auto& list = catalog_->campaign[house_];
     for (std::size_t i = 0; i < list.size(); ++i) {
         const std::string stem = upper(list[i].map.substr(0, list[i].map.find_last_of('.')));
         if (stem != want) continue;
         a.kind = CampaignAction::Start;
         a.start.map = list[i].map;
-        a.start.title = std::string(kHouseNames[house_]) + " - " + list[i].shortName;
+        const bool chinese = formats::lang::activeCodepage() == formats::lang::kUtf8;
+        a.start.title = chinese ? originalMissionTitle(list[i], render::tr(kHouseNames[house_]))
+                                : std::string(kHouseNames[house_]) + " - " + list[i].shortName;
         a.start.campaignHouse = house_;
         a.start.missionIndex = static_cast<int>(i);
+        a.start.yourHouse = yourHouse_;  // "Play as" (not original): -1 = the campaign's house
         a.start.sk.difficulty = settings_.skirmishDifficulty;  // gDifficultyLevel (skill.uil)
         return a;
     }
@@ -376,6 +567,13 @@ CampaignAction CampaignScreens::run(const std::vector<std::string>& cmds) {
             a = quitTo(arg);
         } else if (op == "SetValueS4To" && startsWith(arg, "gSideId ")) {
             house_ = std::clamp(std::atoi(arg.c_str() + 8), 0, 2);
+            yourHouse_ = -1;
+        } else if (op == "D2kCycleYourHouse") {  // our "Play as: <house>" button (pageFor)
+            const std::vector<int> v = yourHouseChoices(house_);
+            const int cur = yourHouse_ < 0 ? house_ : yourHouse_;
+            const auto it = std::find(v.begin(), v.end(), cur);
+            const std::size_t next = it == v.end() ? 0 : (std::size_t(it - v.begin()) + 1) % v.size();
+            setYourHouse(v.empty() ? -1 : v[next]);
         } else if (op == "SetValueU1To" && startsWith(arg, "gMissionNumber ")) {
             mission_ = std::clamp(std::atoi(arg.c_str() + 15), 1, 10);
         } else if (op == "SetValueECTo" && arg == "gGameState GameStateMainLoop") {
@@ -391,11 +589,18 @@ CampaignAction CampaignScreens::run(const std::vector<std::string>& cmds) {
                 house_ = h;
                 mission_ = n;
                 a = jump(std::string("MVE_") + kHouseMenu[h] + std::to_string(n));
+            } else if (const int e = game::emperorMissionNumber(table_, arg); e > 0) {
+                // The Emperor (not original): no briefing movie, straight to the picture book.
+                house_ = kEmperor;
+                mission_ = e;
+                a = jump("PRECAP");
             }
         } else if (op == "PreviousMission" || op == "NextMission") {
-            // FUN_0042d0e0 / FUN_0042d110: MissionNumber -/+ 1 (1..9) and the globe again.
-            const int n = mission_ + (op == "NextMission" ? 1 : -1);
-            if (n >= 1 && n <= 9) {
+            // FUN_0042d0e0 / FUN_0042d110: MissionNumber -/+ 1 (1..9) and the globe again. Not original: Next
+            // only goes as far as the furthest map reached by winning (the original lets it skip any mission).
+            const int n = game::globeStep(mission_, op == "NextMission" ? 1 : -1, reached(house_),
+                                          game::lastGlobeMission(table_, house_));
+            if (n != mission_) {
                 mission_ = n;
                 enter();
             }
@@ -441,6 +646,17 @@ CampaignAction CampaignScreens::frame() {
     UilOverrides ov;
     if (page == &houseSelPage_)  // our Emperor button: our word, in the UI language and the page font's code page
         ov.text["emperor"] = formats::lang::toCodepage(render::tr("Emperor"), formats::lang::activeCodepage());
+    if (page == &emperorBriefing_) {  // the Emperor's briefing: our mission's title and text
+        if (const MissionInfo* m = emperorMissionInfo(mission_)) {
+            std::string t = m->name;
+            if (const auto d = t.find(" - "); d != std::string::npos) t = t.substr(d + 3);
+            ov.text["briefText1"] = formats::lang::toCodepage(t, formats::lang::activeCodepage());
+            ov.text["briefText2"] = formats::lang::toCodepage(m->briefing, formats::lang::activeCodepage());
+        }
+    }
+    if (page >= playPages_.data() && page < playPages_.data() + playPages_.size())  // "Play as" (not original)
+        ov.text["yourHouse"] = formats::lang::toCodepage(render::trf("Play as: %s", render::tr(houseName(shownHouse(house_)))),
+                                                         formats::lang::activeCodepage());
     const std::string hit = view_.draw(res_, ui_, *page, st_, ov);
     const formats::UilWidget* pressed = hit.empty() ? nullptr : page->find(hit);
     // Keyboard: Enter = the button marked EnterActions (else Yes); Esc = Cancel / No / back.
@@ -570,9 +786,7 @@ void CampaignScreens::rebuildMap() {
     }
     const auto& shapes = game::regionShapes();
     for (int i = 0; i < game::kRegionCount; ++i) {
-        const int o = globe_.shown[i];
-        if (o < 0 || o > 2) continue;
-        const auto* t = res_.imageIn("Regions", std::string(1, kHouseLetter[o]) + std::to_string(i + 1));
+        const auto* t = regionPicture(shownHouse(globe_.shown[i]), i + 1);
         if (!t) continue;
         const SDL_FRect d{float(shapes[i].x), float(shapes[i].y), float(t->width()), float(t->height())};
         SDL_RenderTexture(r_, t->get(), nullptr, &d);
@@ -609,18 +823,52 @@ CampaignAction CampaignScreens::drawGlobe(const formats::UilPage& page) {
     if (mapTex_) ui_.image(mapTex_, st_.r(0, 0, 640, 400), a0);
     if (globe_.phase == 1 && globe_.step >= 0 && globe_.step < static_cast<int>(globe_.reveal.size())) {
         const int r = globe_.reveal[globe_.step].region - 1;
-        const int o = globe_.state.owner[r];
-        if (o >= 0 && o <= 2)
-            if (const auto* t = res_.imageIn("Regions", std::string(1, kHouseLetter[o]) + std::to_string(r + 1))) {
-                const auto& sh = game::regionShapes()[r];
-                ui_.image(t->get(), st_.r(float(sh.x), float(sh.y), float(t->width()), float(t->height())),
-                          std::min(globe_.counter, 32) / 32.0f);
-            }
+        if (const auto* t = regionPicture(shownHouse(globe_.state.owner[r]), r + 1)) {
+            const auto& sh = game::regionShapes()[r];
+            ui_.image(t->get(), st_.r(float(sh.x), float(sh.y), float(t->width()), float(t->height())),
+                      std::min(globe_.counter, 32) / 32.0f);
+        }
     }
     // The two territories to attack: animated pointers (FUN_0042c400, 72x70 frames at 14 fps).
     const game::CampaignRecord& rec = table_.at(house_, mission_);
-    if (globe_.phase == 3) {
-        if (const auto* t = res_.image(kPointer[house_])) {
+    const bool finalMap = mission_ >= game::kCampaignRecords;  // the Emperor's final map (not original): no target
+    if (finalMap) {
+    } else if (globe_.phase == 3 && shownHouse(house_) == kEmperor) {
+        // The Emperor has no pointer art (the three show their House's crest): four violet arrows of our own
+        // round the 72x70 box, moving in and out at the pointers' 20 frames / 14 fps.
+        for (int v = 0; v < 2; ++v) {
+            if (rec.region[v] == 0) continue;
+            int x = rec.pointerX[v], y = rec.pointerY[v];
+            if (x == 0 && y == 0) {
+                const auto p = game::regionPointerPos(rec.region[v]);
+                x = p[0];
+                y = p[1];
+            }
+            const float ph = float(SDL_GetTicks() % 1430) / 1430.0f;
+            const float d = 4.0f * std::sin(ph * 6.2831853f);  // in / out
+            const float cx = x + 36.0f, cy = y + 35.0f;
+            const SDL_FColor fill{0.66f, 0.30f, 0.86f, 1}, edge{0.25f, 0.04f, 0.33f, 1};
+            for (int k = 0; k < 4; ++k) {
+                // arrow k points at the centre from above / right / below / left
+                const float dx = k == 1 ? 1.0f : k == 3 ? -1.0f : 0.0f, dy = k == 0 ? -1.0f : k == 2 ? 1.0f : 0.0f;
+                const float dist = 27.0f + d, len = 9.0f, half = 8.0f;
+                const float tipX = cx + dx * (dist - len), tipY = cy + dy * (dist - len);
+                const float bX = cx + dx * dist, bY = cy + dy * dist;
+                for (int pass = 0; pass < 2; ++pass) {
+                    const float g = pass == 0 ? 1.5f : 0.0f;  // dark rim, then the violet face
+                    SDL_Vertex vt[3];
+                    const SDL_FRect a = st_.r(tipX - dx * g, tipY - dy * g, 0, 0);
+                    const SDL_FRect b = st_.r(bX + dy * (half + g) + dx * g, bY + dx * (half + g) + dy * g, 0, 0);
+                    const SDL_FRect c = st_.r(bX - dy * (half + g) + dx * g, bY - dx * (half + g) + dy * g, 0, 0);
+                    vt[0] = {{a.x, a.y}, pass == 0 ? edge : fill, {0, 0}};
+                    vt[1] = {{b.x, b.y}, pass == 0 ? edge : fill, {0, 0}};
+                    vt[2] = {{c.x, c.y}, pass == 0 ? edge : fill, {0, 0}};
+                    SDL_RenderGeometry(r_, nullptr, vt, 3, nullptr, 0);
+                }
+            }
+        }
+    } else if (globe_.phase == 3) {
+        if (const auto* t = res_.image(kPointer[shownHouse(house_)])) {
             const int frames = std::max(1, t->width() / 72);
             const int f = static_cast<int>(SDL_GetTicks() * 14 / 1000 % static_cast<Uint64>(frames));
             for (int v = 0; v < 2; ++v) {
@@ -638,7 +886,23 @@ CampaignAction CampaignScreens::drawGlobe(const formats::UilPage& page) {
         }
     }
     if (savesDir().empty()) ov.disabled.insert("save");  // no folder for save games
+    // Prev / Next (not original: only the maps already reached; the original's Next skips missions).
+    if (mission_ <= 1) ov.disabled.insert("prev");
+    if (mission_ >= std::min(reached(house_), game::lastGlobeMission(table_, house_))) ov.disabled.insert("next");
+    if (finalMap) ov.hidden.insert("title");  // ("Choose a territory to attack": there is none left)
     const std::string hit = view_.draw(res_, ui_, page, st_, ov);
+    if (finalMap) {
+        // Not original: the whole of Arrakis violet, the final line, then the credits (as a House's campaign ends
+        // with its victory movie, the score page and CREDITS). A click, Enter or Esc goes on at once; otherwise
+        // 6 s after the territories and the speech are done.
+        if (!hit.empty()) {
+            if (const auto* w = page.find(hit)) return run(w->commands());
+        }
+        if (globe_.phase == 3 && globe_.finalNs == 0) globe_.finalNs = now;
+        const bool timeUp = globe_.finalNs != 0 && now - globe_.finalNs > Uint64(6) * 1000000000ULL;
+        if (ui_.clicked() || ui_.takeActivate() || ui_.takeBack() || timeUp) return run({"JumpToMenu CREDITS"});
+        return {};
+    }
 
     const int mx = static_cast<int>(std::floor(st_.pageX(ui_.mouseX())));
     const int my = static_cast<int>(std::floor(st_.pageY(ui_.mouseY())));
@@ -657,6 +921,51 @@ CampaignAction CampaignScreens::drawGlobe(const formats::UilPage& page) {
         return back();
     }
     return {};
+}
+
+const render::Texture* CampaignScreens::regionPicture(int owner, int region) {
+    if (region < 1 || region > game::kRegionCount) return nullptr;
+    if (owner == kEmperor) return res_.imageIn("Regions", "H" + std::to_string(region), kEmperorHue);
+    if (owner < 0 || owner > 2) return nullptr;
+    return res_.imageIn("Regions", std::string(1, kHouseLetter[owner]) + std::to_string(region));
+}
+
+// ---- Prev / Next: the maps reached (not original) ---------------------------------------------
+
+void CampaignScreens::loadProgress() {
+    if (progressLoaded_) return;
+    progressLoaded_ = true;
+    reached_ = {};
+    if (!persistHighScores) return;  // (screenshot runs)
+    const std::string path = progressPath();
+    if (path.empty()) return;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        // "Atreides=4": the furthest MissionNumber reached in that House's campaign
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = upper(line.substr(0, eq));
+        for (int h = 0; h < game::kTableHouses; ++h)
+            if (k == upper(houseKey(h))) reached_[std::size_t(h)] = std::clamp(std::atoi(line.c_str() + eq + 1), 0, 10);
+    }
+}
+
+int CampaignScreens::reached(int house) const {
+    return house >= 0 && house < game::kTableHouses ? std::max(reached_[std::size_t(house)], 1) : 1;
+}
+
+void CampaignScreens::noteReached(int house, int missionNumber) {
+    loadProgress();
+    if (house < 0 || house >= game::kTableHouses || missionNumber <= reached_[std::size_t(house)]) return;
+    reached_[std::size_t(house)] = std::clamp(missionNumber, 1, 10);
+    if (!persistHighScores) return;
+    const std::string path = progressPath();
+    if (path.empty()) return;
+    std::ofstream out(path, std::ios::trunc);
+    out << "; OpenD2K: the furthest territory map reached per campaign (Prev / Next on the map go no further)\n";
+    for (int h = 0; h < game::kTableHouses; ++h)
+        if (reached_[std::size_t(h)] > 0) out << houseKey(h) << '=' << reached_[std::size_t(h)] << '\n';
 }
 
 // ---- score ---------------------------------------------------------------------------------------
@@ -719,11 +1028,16 @@ void CampaignScreens::drawHighScores() {
         UilView::text(ui_, st_, std::to_string(i + 1), 90, y, white);
         const game::HighScore& h = highScores_[i];
         if (!h.used) continue;
-        std::string name = h.name;
-        if (editing_ && i == newEntry_ && (SDL_GetTicks() / 400) % 2 == 0) name += "_";
+        const bool editName = editing_ && i == newEntry_;
+        const float cursorW = editName ? ui_.textWidth("_", st_.s) : 0.0f;
+        std::string name = ui_.ellipsize(h.name, (210 - 110 - 4) * st_.s - cursorW, st_.s);
+        if (editName && (SDL_GetTicks() / 400) % 2 == 0) name += "_";
         UilView::text(ui_, st_, name, 110, y, white);
         UilView::text(ui_, st_, res_.text("Rank" + std::to_string(std::clamp(h.rank, 0, 11) + 1)), 210, y, white);
-        UilView::text(ui_, st_, h.house >= 0 && h.house < 3 ? res_.text(kHouseKey[h.house]) : std::string(), 370, y, white);
+        const std::string hn = h.house >= 0 && h.house < 3 ? res_.text(kHouseKey[h.house])
+                               : h.house == kEmperor ? formats::lang::toCodepage(render::tr("Emperor"), formats::lang::activeCodepage())
+                                                     : std::string();
+        UilView::text(ui_, st_, hn, 370, y, white);
         UilView::text(ui_, st_, std::to_string(h.mission), 450, y, white);
         UilView::text(ui_, st_, std::to_string(h.score), 500, y, white);
     }
@@ -765,7 +1079,13 @@ CampaignAction CampaignScreens::drawScore(const formats::UilPage& page) {
             if (const auto* t = res_.image(w.name)) ui_.image(t->get(), st_.r(0, 0, 640, 400));
         }
     // CreateScore: the house picture at (16, 12).
-    if (const auto* t = res_.image(kScoreLogo[house_])) ui_.image(t->get(), st_.r(16, 12, float(t->width()), float(t->height())));
+    if (shownHouse(house_) == kEmperor) {
+        // No crest for the Emperor (not original): the House's name in the logo's place, in violet.
+        UilView::text(ui_, st_, formats::lang::toCodepage(render::tr("Emperor"), formats::lang::activeCodepage()), 16 + 70, 74,
+                      render::Colour{200, 120, 230, 255}, 1);
+    } else if (const auto* t = res_.image(kScoreLogo[shownHouse(house_)])) {
+        ui_.image(t->get(), st_.r(16, 12, float(t->width()), float(t->height())));
+    }
     for (int side = 0; side < 2; ++side)
         for (int c = 0; c < 3; ++c) ov.text[kScoreBoxes[side][c]] = std::to_string(counter_.shown(side == 0, c));
     ov.text["ourScore"] = std::to_string(counter_.ourTotal());
@@ -776,9 +1096,10 @@ CampaignAction CampaignScreens::drawScore(const formats::UilPage& page) {
     static const char* const kBar[3] = {"u", "b", "s"};
     for (int c = 0; c < 3; ++c)
         for (int side = 0; side < 2; ++side) {
-            const int house = side == 0 ? house_ : enemyHouse_;
-            const std::string name = std::string(kBar[c]) + (side == 0 ? "1_" : "2_") + kBarColour[house];
-            const auto* t = res_.image(name);
+            const int house = shownHouse(side == 0 ? house_ : enemyHouse_);
+            // (the Emperor: Harkonnen's red bars in violet)
+            const std::string name = std::string(kBar[c]) + (side == 0 ? "1_" : "2_") + kBarColour[house == kEmperor ? 1 : house];
+            const auto* t = res_.image(name, house == kEmperor ? kEmperorHue : -1);
             const int w = std::min(counter_.barWidth(side == 0, c), t ? t->width() : 0);
             if (!t || w <= 0) continue;
             const float y = 40.0f + 60 * c + 20 * side;
@@ -790,9 +1111,8 @@ CampaignAction CampaignScreens::drawScore(const formats::UilPage& page) {
 
     if (editing_ && newEntry_ >= 0) {
         std::string& name = highScores_[newEntry_].name;
-        name += ui_.takeTextInput();
-        for (int n = ui_.takeBackspaces(); n > 0 && !name.empty(); --n) name.pop_back();
-        if (name.size() > 15) name.resize(15);
+        appendInputCharacters(name, ui_.takeTextInput(true), 15);
+        for (int n = ui_.takeBackspaces(); n > 0 && !name.empty(); --n) eraseInputCharacter(name);
         ui_.takeBack();  // Backspace edits the name here
         if (ui_.takeActivate()) commitName();
         if (!hit.empty()) {

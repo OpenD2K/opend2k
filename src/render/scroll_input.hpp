@@ -5,6 +5,17 @@
 
 namespace d2k::render {
 
+// "Drag scrolling: Push" (Settings::dragScroll; not original; C&C style): the view's speed in screen pixels per second for
+// a right-button drag `offsetPx` output pixels past the dead zone (ppp = output pixels per point). Grows linearly with
+// the distance (6 points/s per point at the default ScrollRate 20, scaled by it) up to twice the edge-scroll speed
+// (ScrollRate * 60 points/s, Settings::scrollPixelsPerSecond).
+inline float pushScrollSpeed(float offsetPx, float ppp, float scrollRate) {
+    if (offsetPx <= 0 || ppp <= 0) return 0.0f;
+    const float rate = scrollRate / 20.0f, points = offsetPx / ppp;
+    const float speed = points * 6.0f * rate, cap = 2.0f * scrollRate * 60.0f;
+    return (speed < cap ? speed : cap) * ppp;
+}
+
 enum class ScrollKind { Mouse, Trackpad };
 
 // "Auto" classifier with hysteresis. Evidence per wheel event:

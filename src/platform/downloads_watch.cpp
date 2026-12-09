@@ -58,7 +58,7 @@ std::string xdgDownloadDir(const std::string& home) {
 
 std::string downloadsDir() {
     if (std::string o = envOr("D2K_DOWNLOADS_DIR"); !o.empty()) return o == "-" ? std::string() : o;
-    if constexpr (kTouchPlatform) return {};
+    if constexpr (kDevicePlatform) return {};
 #if defined(_WIN32)
     PWSTR wide = nullptr;
     std::string out;

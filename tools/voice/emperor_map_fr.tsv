@@ -1,0 +1,15 @@
+# The Emperor's territory-map announcer lines (French; tools/voice/emperor_announcer.py --map --lang fr,
+# docs/emperor-campaign.md section 12): OpenD2K's own wording, one line per map E1..E9 plus the final map (MAP10),
+# like the original's AI_/HI_/OI_MAPnX lines (campaign.uib record[n] speech). File campaigns/emperor/voice/fr/MAP<n>.AUD,
+# sample E_MAP<n> (campaigns/emperor/campaign.ini Speech<House>=).
+# event	text	[spoken: the spelling sent to the TTS when the plain one is mispronounced]
+MAP1	Les Grandes Maisons ont débarqué sur Arrakis. La main du trône reste cachée.	Les Grandes Maisons ont débarqué sur Arrakisse. La main du trône reste cachée.
+MAP2	Un avant-poste sans bannière tient le désert profond.
+MAP3	Le poste Harkonnen est réduit au silence. Il ne reste aucun témoin.
+MAP4	Les Ordos sont brisés. Le Duc ne sait pas qui remercier.
+MAP5	Les preuves sont en cendres. Les forces impériales tiennent le nord.
+MAP6	Le port de la Guilde est sécurisé. Les troupes impériales débarquent en force.
+MAP7	Le spatioport appartient au trône. Le Duc offre son rocher du sud.
+MAP8	Le Palais impérial s'est posé. Le trône ne se cache plus.
+MAP9	Les Maisons sont repoussées là où elles ont commencé. Le Trône du Lion tiendra.
+MAP10	Arrakis appartient à l'Empereur.	Arrakisse appartient à l'Empereur.

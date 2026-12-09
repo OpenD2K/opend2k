@@ -61,7 +61,7 @@ Cursor pickCursor(const game::World& w, const CursorQuery& q) {
     case 2: {  // repair: own damaged repairable building, or own damaged vehicle when a repair pad exists
         if (const Building* b = w.buildingAt(tx, ty, bs, bi)) {
             const auto& t = w.buildingTemplate(*b);
-            return bs == q.side && b->health < std::int32_t(t.hitPoints) && (t.flags & building_flags::kSelectable)
+            return bs == q.side && b->health < std::int32_t(t.hitPoints) && w.repairable(*b)  // ("Wall repair": walls too)
                        ? Cursor::Repair
                        : Cursor::NoRepair;
         }

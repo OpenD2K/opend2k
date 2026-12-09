@@ -214,7 +214,7 @@ struct ModernAiController {
         for (int i = S.firstUnit; i != -1; i = S.nextObject(i))
             if (S.units[i].groupId == static_cast<std::uint8_t>(nu) && eligible(S.units[i])) ++waiting;
         if (waiting == 0) return;
-        const int reserve = 4 + 2 * std::clamp(w.difficulty, 0, 2);
+        const int reserve = 4 + 2 * std::clamp(w.sideDifficulty(s), 0, 2);
         const int dg = aiB(kDefendGroup);
         const bool defended = aiB(kGuardBase) == 0 || aiB(kAreaCount) == 0 || dg == 0xff ||
                               countGroup(dg) >= reserve || waiting > 2 * reserve;
@@ -695,7 +695,7 @@ struct ModernAiController {
             a.peak = ready;
             a.peakTick = now;
         }
-        const int want = World::modernWaveSize(w.difficulty);
+        const int want = World::modernWaveSize(w.sideDifficulty(s));
         const std::uint32_t waited = now - a.phaseTick;
         bool go = ready >= want || (waited >= kGatherTimeout && ready * 2 >= want) ||
                   (now - a.peakTick >= kStallTicks && ready >= kMinWave) || (waited >= kGatherHardTimeout && ready >= kMinWave);

@@ -4,6 +4,7 @@
 #include "render/side_colour.hpp"
 #include "platform/pointer.hpp"
 #include "render/map_renderer.hpp"
+#include "render/selection.hpp"
 #include "render/tex_upload.hpp"
 #include "render/target_log.hpp"
 
@@ -2486,7 +2487,9 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             const auto& t = templates_.bin.buildings[b.type];
             if (t.specialBehavior == game::building_behaviour::kConcrete || t.hitPoints == 0) continue;
             const float frac = std::clamp(float(b.health) / float(t.hitPoints), 0.f, 1.f);
-            if (!b.selected && (healthBars == 0 || (healthBars < 3 && frac >= 1.0f))) continue;  // 1/2 damaged, 3 always
+            // 1/2 damaged, 3 always, 4 the hovered one (render/selection.hpp healthBarShown)
+            const bool hovered = hoverBuildingSide == b.side && hoverBuilding == i;
+            if (!healthBarShown(healthBars, false, b.selected, frac < 1.0f, hovered)) continue;
             // The whole footprint (tilesOccupiedAll: the art including its skirt rows), the same
             // box for every building type; the bar centred over it at the top of the drawn art
             // (the original anchors its box there too: Y - main.yoff, rendering.md §3).
@@ -2566,14 +2569,15 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
                 const float h = std::round(half * zoom);
                 drawGroupBadge(r_, groupFont, grp, cx - h - std::round(2 * z), cy - h - std::round(5 * z) + std::round(1.5f * z), z);
             }
-        if (healthBars < 2) continue;  // units: 2 = damaged ones, 3 = all
+        if (healthBars < 2) continue;  // units: 2 = damaged ones, 3 = all, 4 = the hovered one
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const auto& u = side.units[i];
             if (!u.alive || u.selected || (u.flags & 0x1200100) || u.state == game::UnitState::Dead) continue;
             if ((u.flags & 0x4) && u.side != playerSide) continue;  // cloaked enemies
             const auto& t = templates_.bin.units[u.type];
             if (t.hitPoints == 0) continue;
-            if (healthBars == 2 && u.health >= t.hitPoints) continue;
+            const bool hovered = hoverUnitSide == u.side && hoverUnit == i;
+            if (!healthBarShown(healthBars, true, false, u.health < t.hitPoints, hovered)) continue;
             float bx = unitPx(u.posX), by = unitPx(u.posY - u.posZ), half = t.isInfantry ? 9.0f : 14.0f;
             if (t.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
             const float cx = std::round(bx * zoom - ox);

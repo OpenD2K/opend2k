@@ -1366,11 +1366,15 @@ void AiController::buyUnitsFromStarport() {
     if ((w.gameTicks_ & 0x7f) != 0 || primary(7) == -1 || S.starportFrigateBusy) return;
     bool bought = false;
     int types = 0;
+    // The original takes at most 6 types (its picks past 6 units are refused by ModelStarportPick). "Starport order
+    // limit" (not original): with a larger limit all 8 types may be taken; World::starportPick still refuses every
+    // pick past the limit, so the AI never orders more than a player could.
+    const int maxTypes = w.starportOrderCap() <= 6 ? 6 : 8;
     const int mcv = gid(group_ids::kMcv);
     for (int t : S.starportTypes) {
         if (t < 0 || t >= formats::kMaxUnitTypes) continue;  // (vanilla always lists 8 types)
         const int type = t & 0xff;  // (byte read of the int list)
-        if (!shouldIBuyUnit(type) || types >= 6) continue;
+        if (!shouldIBuyUnit(type) || types >= maxTypes) continue;
         ++types;
         auto cnt = static_cast<std::uint8_t>(S.starportStock[type]);
         // Quirk: the "one MCV" rule compares the template's SpecialBehavior with the MCV *type
@@ -1667,7 +1671,7 @@ void AiController::doRepairs() {
     forBuildings([&](Building& b) {
         if (static_cast<std::uint32_t>(b.index) % every != w.gameTicks_ % every) return;
         const auto& t = T.buildings[b.type];
-        if (!(t.flags & building_flags::kSelectable)) return;
+        if (!w.repairable(b)) return;  // (the template's repairable flag 0x200; "Wall repair" rule: own walls too)
         if (b.health < static_cast<std::int32_t>(x87Ftol(static_cast<double>(t.hitPoints) * F(0x13ac + b.type * 4))) &&
             10 < credits())
             b.flags |= building_flags::kRepairing;
@@ -2518,7 +2522,7 @@ void AiController::activate() {
         const std::int32_t v = rp - static_cast<std::int32_t>(rp * 2 ? r % static_cast<std::uint32_t>(rp * 2) : 0) + 100;
         SD(0xf24, x87Ftol(static_cast<double>(D(0xf1c)) * (static_cast<double>(v) * kF001)));
     }
-    if (w.difficulty == 2) SD(0x1d2c, x87Ftol(static_cast<double>(D(0x1d2c)) * 1.5));
+    if (w.sideDifficulty(s) == 2) SD(0x1d2c, x87Ftol(static_cast<double>(D(0x1d2c)) * 1.5));
     getInitialBuildingPositions();
     for (int g = 0; g < 32; ++g) {
         const std::ptrdiff_t o = go(g);

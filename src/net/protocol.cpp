@@ -1,5 +1,7 @@
 #include "net/protocol.hpp"
 
+#include "common/utf8.hpp"
+
 #include <algorithm>
 
 namespace d2k::net {
@@ -33,7 +35,7 @@ std::vector<std::uint8_t> encodeHello(const HelloMsg& m) {
     SaveWriter w = header(MsgType::Hello);
     w.u32(m.protocol);
     w.u64(m.rulesHash);
-    w.str(m.name.substr(0, 32));
+    w.str(opend2k::clipUtf8(m.name, 32));
     return std::move(w.data());
 }
 
@@ -42,8 +44,7 @@ HelloMsg decodeHello(std::span<const std::uint8_t> d) {
     HelloMsg m;
     m.protocol = r.u32();
     m.rulesHash = r.u64();
-    m.name = r.str();
-    if (m.name.size() > 32) m.name.resize(32);
+    m.name = opend2k::clipUtf8(r.str(), 32);
     return m;
 }
 

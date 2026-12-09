@@ -31,10 +31,46 @@ std::string uiUtf8(const std::string& s) {
         const int n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
         bool ok = n > 0 && i + n <= s.size();
         for (int k = 1; k < n && ok; ++k) ok = (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
-        if (!ok) return formats::lang::toUtf8(s, formats::lang::activeCodepage());
+        if (!ok) {
+            const int cp = formats::lang::activeCodepage();
+            return formats::lang::toUtf8(s, cp == formats::lang::kUtf8 ? 1252 : cp);
+        }
         i += std::size_t(n);
     }
     return s;
+}
+
+std::string missionLabel(const std::string& shortName) {
+    if (shortName.rfind("Mission ", 0) != 0) return shortName;
+    std::string label = render::tr("Mission %s");
+    const auto at = label.find("%s");
+    const std::string suffix = uiUtf8(shortName.substr(8));
+    if (at == std::string::npos) label += " " + suffix;
+    else label.replace(at, 2, suffix);
+    return label;
+}
+
+std::string originalMissionLabel(const MissionInfo& m) {
+    if (m.standardName) return missionLabel(m.shortName);
+    return formats::lang::activeCodepage() == formats::lang::kUtf8 ? m.name : m.shortName;
+}
+
+std::string originalMissionTitle(const MissionInfo& m, const char* houseName) {
+    if (formats::lang::activeCodepage() == formats::lang::kUtf8 && !m.standardName) return m.name;
+    return std::string(houseName) + " - " + originalMissionLabel(m);
+}
+
+std::pair<std::string, std::string> splitMapLabel(const SkirmishMap& map) {
+    const std::string& label = map.name;
+    if (const auto at = label.find(" ("); at != std::string::npos) {
+        std::string detail = label.substr(at + 2);
+        if (detail.ends_with(')')) detail.pop_back();
+        return {label.substr(0, at), std::move(detail)};
+    }
+    constexpr std::string_view open = "（", close = "）";
+    if (const auto at = label.find(open); map.localizedName && at != std::string::npos && label.ends_with(close))
+        return {label.substr(0, at), label.substr(at + open.size(), label.size() - at - open.size() - close.size())};
+    return {label, {}};
 }
 
 std::vector<CommunityRow> communityRows(const Catalog& cat, const formats::CommunityCampaign& c,
@@ -55,7 +91,7 @@ std::vector<CommunityRow> communityRows(const Catalog& cat, const formats::Commu
             r.text = c.chapters > 0 ? m.name : m.shortName;
             if (c.chapters > 0 && st.chapter > 0) r.text = F(translated, "Arc %d", st.chapter) + "  " + (translated ? uiUtf8(r.text) : r.text);
             r.bonus = st.bonus;
-            r.won = p.isWon(c.id, m.stem);
+            r.won = formats::communityMissionWon(c, m.stem, p);
             r.locked = !open;
             if (r.won) r.status = T(translated, r.bonus ? "Bonus - won" : "Won");
             else if (r.locked) r.status = T(translated, "Locked");

@@ -104,7 +104,7 @@ Settings and save games live in Application Support (`SDL_GetPrefPath`), not in 
 The page shows a status line: "Game data: found / missing" and "Cutscenes: N of 41 / none".
 
 ### Cutscenes
-The Gruntmods Edition installer contains **no movies**: the cutscenes are a separate download. Any of these
+The Gruntmods Edition installer contains **no movies**: the cutscenes come separately. Any of these
 works (copy it into the OpenD2K folder the same way):
 - the Gruntmods cutscene installer `Dune 2000 <Language> Cutscene Installer.exe`: tap "Add cutscenes from ..."
   (unpacked into the app's private Movies folder; the .exe can be deleted afterwards);
@@ -126,9 +126,9 @@ Built on the Original mouse scheme (left-click semantics), `platform/touch_contr
 | tap on empty ground with no own unit selected | deselect (also a viewed enemy / own building) |
 | **three-finger tap** (anywhere) | deselect all (the original's right click: DeselectAllForAllSides; also leaves a click mode) |
 | four-finger tap | frame-time overlay on / off (also Options > "Frame time") |
-| double tap on an own unit | select every own unit of that type on screen |
+| double tap on an own unit | select every own unit of that type on screen (or within 5 / 10 / 15 cells: Options → Controls → *Double-click selects*) |
 | one-finger drag | scroll the map; on the radar: drag the view; on the panel: scroll the build list |
-| long press | hover (tooltip); keep holding and drag = selection box |
+| long press | hover (tooltip); keep holding and drag = selection box (*Box select harvesters* Off: harvesters / MCVs left out when other units are in it) |
 | long press on the panel | popup: Build, Build x10, Hold/Cancel (Extended queue: Repeat/Cancel), One fewer |
 | two-finger drag / pinch / twist | scroll / zoom (Enhanced, 3D) / turn the camera (3D) |
 | building placement | first tap shows the footprint, a second tap on it places |
@@ -206,6 +206,11 @@ booted screenshot` captures the portrait framebuffer, rotate it by 90 degrees fo
   3.5 GB of memory get the **lite** profile once: Effects Classic, Shroud Classic, 3D -> Enhanced, built-in
   "Upscaled" art, panel transparency off (`Settings::applyLiteProfile`). Everything can be switched back in
   Options; `deviceProfile=` in settings.ini records that it ran.
+- Graphics: 3D on A10-class GPUs (checked on the A10X Apple TV, docs/tvos.md "Graphics: 3D on the A10X works"): low-tier
+  devices without BC texture formats keep 3D model textures at most 1024 texels (the full RGBA8 textures pushed the
+  memory so high that the OS killed the GPU shader compiler); shaders an older GPU rejects get their lite form
+  (`D2K_LITE`). 3D Classic runs at 60 fps there; Reimagined needs the Designed terrain layout and its heavy options off.
+  Not yet checked on an A10 iPad.
 - Measured on the Mac (Release, 1080x810 like a 10.2" iPad, H5V1, 400 frames, `--frames`): the CPU side is
   small and nearly flat across the options (Original 1.0 ms, Enhanced 0.7, Enhanced classic effects + classic
   shroud 0.6, 3D 0.8 ms per frame), while the Debug build costs 2-3x (Enhanced 1.7 ms avg, p95 5 ms vs 1.3). So

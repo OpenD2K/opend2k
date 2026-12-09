@@ -8,6 +8,7 @@
 
 #include "formats/io.hpp"
 #include "formats/map.hpp"
+#include "formats/content_manifest.hpp"
 #include "platform/data_dir.hpp"
 #include "platform/app_update.hpp"
 #include "platform/artpack_download.hpp"
@@ -19,6 +20,7 @@
 #include "platform/settings.hpp"
 #include "platform/ui.hpp"
 #include "platform/user_data.hpp"
+#include "platform/wifi_receive.hpp"
 #include "render/art_pack.hpp"
 #include "render/ui_text.hpp"
 
@@ -51,7 +53,7 @@ const std::vector<int> kUnits = {0, 3, 5, 10};
 using render::tr;
 using render::trf;
 
-// "<pattern with one %s>" filled with a string of any length (trf has a fixed buffer).
+// "<pattern with one %s>" filled with a display string.
 std::string trs(const char* english, const std::string& arg) {
     const std::string pat = tr(english), a = uiUtf8(arg);
     const auto at = pat.find("%s");
@@ -69,11 +71,11 @@ std::string trs2(const char* english, const std::string& a0, const std::string& 
     return at2 == std::string::npos ? pat : pat.substr(0, at2) + b + pat.substr(at2 + 2);
 }
 
-// Messages from the installer import / PS1 check (English, possibly "<fixed text>: <detail>").
+// Render the stored installer and folder messages in the current UI language.
 std::string trMessage(const std::string& msg) {
     if (const char* t = tr(msg); t != msg.c_str() && msg != t) return t;
     for (const char* prefix : {"Not a usable installer: ", "Not a usable Dune 2000 CD: ", "Cannot move the unpacked files into place: ",
-                               "Cannot unpack the CD: "}) {
+                               "Cannot unpack the CD: ", "No Dune 2000 data found in ", "No translation text, voices or movies found in "}) {
         const std::string p(prefix);
         if (msg.rfind(p, 0) == 0) return trs((p.substr(0, p.size() - 1) + " %s").c_str(), msg.substr(p.size()));
     }
@@ -89,11 +91,6 @@ std::string playAsLabel(const std::vector<PlayAsOption>& v, std::size_t i) {
     if (same > 1) l = trf("%s (side %d)", l.c_str(), o.side);
     if (o.original) l = trf("%s - mission side", l.c_str());
     return l;
-}
-
-// A campaign mission's short name ("Mission 1a", cut from the mission list) in the UI language.
-std::string missionLabel(const std::string& shortName) {
-    return shortName.rfind("Mission ", 0) == 0 ? trs("Mission %s", shortName.substr(8)) : shortName;
 }
 
 // The modern Movies page title of a gallery entry (Movies::gallery() keeps the English).
@@ -124,6 +121,9 @@ void Menu::setMovies(Movies* m) {
 void Menu::setData(const std::string& dataDir) {
     dataDir_ = dataDir;
     previewFor_ = -1;
+    mpMapsRead_ = false;
+    mpMissionsCache_.clear();
+    lobbyDownloadedOverlay_.clear();
     if (dataDir.empty()) return;
     const std::string gfx = formats::findFileNoCase(dataDir, "UI_GFX");
     const std::string d = gfx.empty() ? dataDir + "/UI_GFX" : gfx;
@@ -154,6 +154,7 @@ void Menu::openOriginal(const std::vector<std::string>& stack) {
 }
 
 void Menu::open(MenuPage p) {
+    if (p != MenuPage::WifiReceive) stopWifiReceive();  // (also before the original pages below)
     // Graphics: Original -> the original pages for the screens that have one.
     if (!settings_.enhanced() && hasData()) {
         switch (p) {
@@ -183,6 +184,10 @@ void Menu::open(MenuPage p) {
         ArtPackDownloader::instance().autoCheck(settings_.artPackUpdateCheck);
     if (p == MenuPage::Options || p == MenuPage::Updates) AppUpdateChecker::instance().autoCheck(settings_.artPackUpdateCheck);
     page_ = p;
+    // The Wi-Fi receiver runs only while its page is open (a reopen keeps it: the App reopens the page after a
+    // received game data folder was loaded).
+    if (p == MenuPage::WifiReceive) startWifiReceive();
+    if (p == MenuPage::Lobby) lobbyDownloadedOverlay_.clear();
     // The option hover clips stay loaded while Options / Graphics / the skirmish lobby are open.
     if (p != MenuPage::Options && p != MenuPage::Graphics && p != MenuPage::Skirmish) OptionClips::release();
     if (p != MenuPage::Missions && p != MenuPage::Briefing) emperorTab_ = false;
@@ -233,8 +238,8 @@ bool Menu::openByName(const std::string& name) {
     if (name.rfind("multiplayer", 0) == 0 || name.rfind("lobby", 0) == 0 || name == "mp-result") return openMultiplayerPreview(name);
     if (name.empty() || name == "main") open(MenuPage::Main);
     else if (name == "campaign" || name == "house") open(MenuPage::Campaign);
-    else if (name == "house-confirm" || name.rfind("campaign-map", 0) == 0 || name.rfind("briefing-original", 0) == 0 ||
-             name.rfind("score", 0) == 0 || name == "quit-campaign") {
+    else if (name.rfind("house-confirm", 0) == 0 || name.rfind("campaign-map", 0) == 0 || name.rfind("briefing-original", 0) == 0 ||
+             name.rfind("briefing-emperor", 0) == 0 || name.rfind("score", 0) == 0 || name == "quit-campaign") {
         page_ = MenuPage::Campaign;
         return campaign_->openByName(name);
     }
@@ -268,6 +273,7 @@ bool Menu::openByName(const std::string& name) {
         open(MenuPage::Briefing);
         if (const MissionInfo* m = selectedMission()) refreshPlayAs(*m);
         if (const auto at = name.find("-as"); at != std::string::npos) playAsSel_ = std::atoi(name.c_str() + at + 3);
+        if (const auto at = name.find("-house"); at != std::string::npos) yourHouseSel_ = std::atoi(name.c_str() + at + 6);
     }
     else if (name == "custom") open(MenuPage::Custom);
     else if (name == "community") { communityTab_ = 0; open(MenuPage::Community); }
@@ -289,15 +295,20 @@ bool Menu::openByName(const std::string& name) {
         briefingFromCommunity_ = true;
         open(MenuPage::Briefing);
     }
-    else if (name == "emperor" || name.rfind("emperor-briefing", 0) == 0) {
-        // Our Emperor campaign as the house-selection page's button opens it; "emperor-briefing[-N]":
-        // the briefing of its N-th mission row (Enhanced: the briefing page; Original: that row
-        // selected, the briefing beside the list).
+    else if (name == "emperor" || name == "emperor-list" || name.rfind("emperor-briefing", 0) == 0) {
+        // Our Emperor campaign as the house-selection page's button opens it (its territory map);
+        // "emperor-list": its mission list (community page); "emperor-briefing[-N]": the briefing of its
+        // N-th mission row (Enhanced: the briefing page; Original: that row selected, the briefing beside the list).
         const int idx = emperorCampaignIndex();
         if (idx < 0) return false;
         const int n = name.size() > 17 ? std::atoi(name.c_str() + 17) : 0;
-        openEmperorCampaign();
-        if (name == "emperor") return true;
+        if (name == "emperor") {
+            openEmperorCampaign();
+            if (page_ == MenuPage::Campaign) campaign_->openByName("campaign-map-e1");  // (finished animation)
+            return true;
+        }
+        openEmperorList();
+        if (name == "emperor-list") return true;
         const auto rows = communityRows(catalog_, catalog_.community[std::size_t(idx)], progress_);
         if (rows.empty()) return false;
         const int row = std::clamp(n, 0, int(rows.size()) - 1);
@@ -311,9 +322,36 @@ bool Menu::openByName(const std::string& name) {
         }
     }
     else if (name == "skirmish") open(MenuPage::Skirmish);
+    else if (name == "skirmish-team" || name == "skirmish-team-phone") {  // the Players table: you + an ally vs two computers
+        for (std::size_t i = 0; i < catalog_.skirmish.size(); ++i)
+            if (catalog_.skirmish[i].maxPlayers >= 4) {
+                mapSel_ = int(i);
+                break;
+            }
+        settings_.skirmishAi = 3;
+        settings_.skirmishTeam = 1;
+        settings_.skirmishAiSlots[0] = {2, 2, 1, 2};
+        settings_.skirmishAiSlots[1] = {1, -1, 2, -1};
+        settings_.skirmishAiSlots[2] = {-1, 5, 2, 0};
+        skirmishPlayersTab_ = name == "skirmish-team-phone";
+        open(MenuPage::Skirmish);
+    }
     else if (name == "options" || name == "options-general") { optionsTab_ = 0; open(MenuPage::Options); }
     else if (name == "options-controls") { optionsTab_ = 1; open(MenuPage::Options); }
     else if (name == "options-rules") { optionsTab_ = 2; open(MenuPage::Options); }
+    else if (name == "keys" || name == "keys-capture" || name == "keys-conflict" || name == "keys-wasd") {
+        // Options -> Controls -> Key bindings; -capture: waiting for a key; -conflict: the swap question (D for Stop);
+        // -wasd: the WASD preset applied (one-frame runs never save settings).
+        keyEditor_ = KeyEditorState{};
+        if (name == "keys-wasd") settings_.keys = keyPreset(KeyPreset::Wasd);
+        if (name == "keys-capture") keyEditor_.startCapture(KeyAction::Stop, 0);
+        if (name == "keys-conflict") {
+            keyEditor_.askAction = KeyAction::Stop;
+            keyEditor_.askChord = KeyChord{SDL_SCANCODE_D, false};
+        }
+        optionsTab_ = 1;
+        open(MenuPage::Keys);
+    }
     else if (name == "graphics") open(MenuPage::Graphics);
     else if (name.rfind("artpack", 0) == 0) return openArtPackPreview(name);
     else if (name.rfind("welcome", 0) == 0) return openWelcomePreview(name);
@@ -349,6 +387,7 @@ bool Menu::openByName(const std::string& name) {
     else if (name == "datadir-nocutscenes") { previewCutscenes_ = 0; open(MenuPage::DataDir); }
     else if (name == "load") open(MenuPage::Load);
     else if (name == "movies") open(MenuPage::Movies);
+    else if (name.rfind("wifi", 0) == 0) return openWifiPreview(name);
     else return false;
     return true;
 }
@@ -400,6 +439,7 @@ void Menu::returnFromGame(const GameStart& start, bool won, const game::ScoreInp
             in.myHouse = house;
             in.missionNumber = won ? mission + 1 : mission;
             campaign_->openScore(in);
+            campaign_->setYourHouse(start.yourHouse);  // "Play as" (not original): the campaign goes on with it
             // ... after the movie: MVE_LOSE (lost.uil, "mve_lost" + the house letter) or, after
             // the last mission, MVE_<HOUSE>_END (AMisEnd.uil etc.: mve_<house>_wins).
             static const char* const kHouseKeys[3] = {"atreides", "harkonnen", "ordos"};
@@ -408,7 +448,7 @@ void Menu::returnFromGame(const GameStart& start, bool won, const game::ScoreInp
                 else if (mission >= 9) movies_->play(std::string("mve_") + kHouseKeys[house] + "_wins", house);
             }
         } else {
-            campaign_->openGlobe(house, mission);
+            campaign_->openGlobe(house, mission, start.yourHouse);
         }
         return;
     }
@@ -424,6 +464,25 @@ void Menu::returnFromGame(const GameStart& start, bool won, const game::ScoreInp
         }
         missionSel_[house_] = std::clamp(sel, 0, std::max(0, n - 1));
         open(MenuPage::Missions);
+        return;
+    }
+    // OpenD2K's Emperor campaign (not original; docs/emperor-campaign.md "The territory map"): its missions
+    // return to the territory map like the Houses' - the score page, then the map (+1 when won).
+    if (!playAs && start.campaignHouse == kCommunityHouse && isEmperorMission(start)) {
+        const int mission = campaign_->emperorMission(start.map);
+        if (won) {  // (the Emperor's list and the community page show it won too)
+            recordCommunityWin(catalog_, progress_, std::filesystem::path(start.map).stem().string());
+            saveCommunityProgress();
+        }
+        page_ = MenuPage::Campaign;
+        if (score) {
+            game::ScoreInput in = *score;
+            in.myHouse = game::kEmperorHouse;
+            in.missionNumber = won ? mission + 1 : mission;
+            campaign_->openScore(in);  // (no lose / end movie of our own: the score page at once)
+        } else {
+            campaign_->openGlobe(game::kEmperorHouse, mission);
+        }
         return;
     }
     if (start.campaignHouse == kCommunityHouse || start.campaignHouse == kCustomMissionsHouse) {
@@ -517,7 +576,7 @@ void Menu::forcePhoneUi(float dpPixels, const std::array<float, 4>& safeInsetsPt
 bool Menu::phoneUi() const {
     if (gForcedPhoneDp > 0) return true;
     if constexpr (!kTouchPlatform) return false;  // desktop: the 640x400 stage, always
-    if (settings_.touchLayout == Settings::TouchLayout::Tablet) return false;
+    if (settings_.touchLayout == Settings::TouchLayout::Tablet || settings_.tvLayout()) return false;
     if (settings_.touchLayout == Settings::TouchLayout::Phone || isPhoneDevice()) return true;
     if constexpr (kIOS) {  // any window under 600 pt on its short side (Split View / Slide Over too)
         int w = 0, h = 0;
@@ -593,7 +652,7 @@ const MissionInfo* Menu::selectedMission() const {
 GameStart Menu::startFor(const MissionInfo& m, int house, int index) const {
     GameStart s;
     s.map = m.map;
-    s.title = house >= kCustomMissionsHouse ? m.name : std::string(tr(kHouseNames[house])) + " - " + missionLabel(m.shortName);
+    s.title = house >= kCustomMissionsHouse ? m.name : originalMissionTitle(m, tr(kHouseNames[house]));
     s.campaignHouse = house;
     s.missionIndex = index;
     s.briefing = m.briefing;
@@ -604,13 +663,15 @@ GameStart Menu::startFor(const MissionInfo& m, int house, int index) const {
 // ---- frame ---------------------------------------------------------------------------------
 
 MenuResult Menu::frame() {
-    if (dataDir_.empty() && page_ != MenuPage::DataDir) page_ = MenuPage::DataDir;
+    if (dataDir_.empty() && page_ != MenuPage::DataDir && page_ != MenuPage::WifiReceive) open(MenuPage::DataDir);
     applyInstalledArtPack();
     if (welcomeDue()) {  // first run: once the game data is there
         SDL_Log("First run: welcome page");
         welcomeStep_ = 0;
         open(MenuPage::Welcome);
     }
+    // The Wi-Fi receiver never outlives its page (also when a page was set without open(): the original page stacks).
+    if (page_ != MenuPage::WifiReceive && wifi_) stopWifiReceive();
     ui_.beginFrame();
     MenuResult res;
     // A graphics switch on a settings page hands the screen to the other menu set.
@@ -642,9 +703,11 @@ MenuResult Menu::frame() {
     case MenuPage::Skirmish: res = pageSkirmish(); break;
     case MenuPage::Options: res = pageOptions(); break;
     case MenuPage::Graphics: res = pageGraphics(); break;
+    case MenuPage::Keys: res = pageKeys(); break;
     case MenuPage::ArtPack: res = pageArtPack(); break;
     case MenuPage::Updates: res = pageUpdates(); break;
     case MenuPage::DataDir: res = pageDataDir(); break;
+    case MenuPage::WifiReceive: res = pageWifiReceive(); break;
     case MenuPage::Load: res = pageLoad(); break;
     case MenuPage::Community: res = pageCommunity(); break;
     case MenuPage::CommunityCampaign: res = pageCommunityCampaign(); break;
@@ -722,7 +785,7 @@ MenuResult Menu::pageMain() {
         if (ui_.button(cell(), tr("Options"))) open(MenuPage::Options);
         if (ui_.button(cell(), tr("Movies"))) open(MenuPage::Movies);
         if (ui_.button(cell(), tr("Quit"))) res.kind = MenuResult::Quit;
-        if (ui_.takeBack()) res.kind = MenuResult::Quit;
+        if (ui_.takeBack() && !kTVOS) res.kind = MenuResult::Quit;  // (Apple TV: Menu never quits; the TV button goes Home)
         // The version (ROADMAP 0.0.4), small in the bottom-right corner as on the desktop layout.
         const float vs = std::max(1.0f, std::round(10 * d / 8)), m = std::round(8 * d);
         const std::string ver = std::string("OpenD2K v") + appVersion();
@@ -764,7 +827,7 @@ MenuResult Menu::pageMain() {
     if (ui_.button(st_.r(x, y, w, h), tr("Movies"))) open(MenuPage::Movies);
     y += h + gap;
     if (ui_.button(st_.r(x, y, w, h), tr("Quit"))) res.kind = MenuResult::Quit;
-    if (ui_.takeBack()) res.kind = MenuResult::Quit;
+    if (ui_.takeBack() && !kTVOS) res.kind = MenuResult::Quit;  // (Apple TV: Menu never quits; the TV button goes Home)
     const SDL_FRect foot = st_.r(632, 388, 0, 0);
     // The version (ROADMAP 0.0.4: the owner could not find it; also on Options -> Updates): under the label, a
     // little larger and with a soft shadow so it reads over the bright sand.
@@ -782,7 +845,7 @@ bool Menu::takeFolderResult(MenuResult& res) {
     folderPicked_ = false;
     const std::string d = normalizeDataDir(pickedFolder_);
     if (d.empty()) {
-        dataDirError = tr("No Dune 2000 data found there.");
+        dataDirError = "No Dune 2000 data found there.";
         SDL_Log("%s (%s)", dataDirError.c_str(), pickedFolder_.c_str());
         return false;
     }
@@ -825,6 +888,7 @@ MenuResult Menu::pageOriginal() {
             res.kind = MenuResult::Start;
             res.start = startFor(catalog_.custom[std::size_t(a.slot)], kCustomMissionsHouse, a.slot);
             res.start.playAsSide = a.playAsSide;
+            res.start.yourHouse = a.yourHouse;
         }
         break;
     case OriginalMenuAction::CommunityMission:
@@ -836,6 +900,7 @@ MenuResult Menu::pageOriginal() {
             res.start = startFor(catalog_.custom[std::size_t(a.slot)], kCommunityHouse, a.slot);
             res.start.communityCampaign = catalog_.community[std::size_t(a.campaign)].id;
             res.start.playAsSide = a.playAsSide;
+            res.start.yourHouse = a.yourHouse;
         }
         break;
     }
@@ -870,11 +935,11 @@ MenuResult Menu::pageLoad() {
             y += ui_.textHeight(ts_) + 5 * ts_;
         };
         if (m.kind == game::SaveKind::CampaignMap) {
-            static const char* const kHouse[3] = {"Atreides", "Harkonnen", "Ordos"};
+            static const char* const kHouse[4] = {"Atreides", "Harkonnen", "Ordos", "Emperor"};
             static const char* const kSkill[3] = {"Easy", "Normal", "Hard"};
             line(tr("Campaign map"));
             line(trf("Territory map before mission %d", m.missionNumber));
-            line(trs("House: %s", tr(kHouse[std::clamp(m.campaignHouse, 0, 2)])));
+            line(trs("House: %s", tr(kHouse[std::clamp(m.campaignHouse, 0, 3)])));
             line(trs("Difficulty: %s", tr(kSkill[std::clamp(m.difficulty, 0, 2)])));
         } else {
             line(m.skirmish ? trf("Skirmish - %d computer players", int(m.aiPlayers)) : std::string(tr("Campaign mission")));
@@ -886,7 +951,7 @@ MenuResult Menu::pageLoad() {
     } else if (sel && sel->used) {
         ui_.text(tr("This save cannot be loaded:"), x, y, theme::kBad, ts_);
         y += ui_.textHeight(ts_) + 6 * ts_;
-        ui_.wrapped(sel->error, SDL_FRect{x, y, info.w - 24 * st_.s, info.y + info.h - y - 10 * st_.s}, theme::kDim, ts_);
+        ui_.wrapped(slotDetail(*sel), SDL_FRect{x, y, info.w - 24 * st_.s, info.y + info.h - y - 10 * st_.s}, theme::kDim, ts_);
     } else {
         ui_.text(savesDir().empty() ? tr("No folder for save games.") : tr("Empty slot."), x, y, theme::kDim, ts_);
         y += ui_.textHeight(ts_) + 6 * ts_;
@@ -894,7 +959,7 @@ MenuResult Menu::pageLoad() {
                     theme::kDim, ts_);
     }
     if (!loadError.empty())
-        ui_.wrapped(loadError, SDL_FRect{x, info.y + info.h - 60 * st_.s, info.w - 24 * st_.s, 50 * st_.s}, theme::kBad, ts_);
+        ui_.wrapped(saveErrorText(loadError), SDL_FRect{x, info.y + info.h - 60 * st_.s, info.w - 24 * st_.s, 50 * st_.s}, theme::kBad, ts_);
     const bool canLoad = sel && sel->valid;
     if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) {
         if (loadFromGlobe_) {
@@ -987,7 +1052,25 @@ int Menu::emperorCampaignIndex() const {
     return -1;
 }
 
+bool Menu::isEmperorMission(const GameStart& start) const {
+    if (campaign_->emperorMission(start.map) <= 0) return false;
+    if (start.missionIndex >= 0 && start.missionIndex < int(catalog_.custom.size()))
+        return catalog_.custom[std::size_t(start.missionIndex)].builtin == kEmperorCampaignFolder;
+    const int idx = emperorCampaignIndex();
+    return idx >= 0 && start.communityCampaign == catalog_.community[std::size_t(idx)].id;
+}
+
 void Menu::openEmperorCampaign() {
+    // The original flow (not original: the Emperor is ours): the territory map of the Emperor's campaign
+    // (CampaignScreens::openEmperor); the mission list when its table or missions are missing.
+    if (hasData() && campaign_->openEmperor()) {
+        page_ = MenuPage::Campaign;
+        return;
+    }
+    openEmperorList();
+}
+
+void Menu::openEmperorList() {
     const int idx = emperorCampaignIndex();
     if (idx < 0) {
         SDL_Log("Emperor campaign: no missions (the campaigns/%s folder is not shipped with this build, or the game data "
@@ -1096,7 +1179,7 @@ MenuResult Menu::pageMissions(bool custom) {
     rows.reserve(list.size());
     for (const auto& m : list) {
         std::string stem = m.map.substr(0, m.map.find_last_of('.'));
-        rows.push_back({custom ? m.name : missionLabel(m.shortName), custom ? (m.author.empty() ? stem : m.author) : stem});
+        rows.push_back({custom ? m.name : originalMissionLabel(m), custom ? (m.author.empty() ? stem : m.author) : stem});
     }
     const SDL_FRect listR = st_.r(20, 60, custom ? 300 : 220, 296);
     const SDL_FRect info = st_.r(custom ? 332 : 252, 60, custom ? 288 : 368, 296);
@@ -1115,7 +1198,7 @@ MenuResult Menu::pageMissions(bool custom) {
             const float lw = 52 * st_.s, lhh = 55 * st_.s;
             ui_.image(logo_[lh].get(), {info.x + info.w - lw - 12 * st_.s, y, lw, lhh});
         }
-        ui_.text(ui_.ellipsize(custom ? m.name : missionLabel(m.shortName), info.w - 90 * st_.s, 2 * ts_), x, y, theme::kTitle, 2 * ts_);
+        ui_.text(ui_.ellipsize(custom ? m.name : originalMissionLabel(m), info.w - 90 * st_.s, 2 * ts_), x, y, theme::kTitle, 2 * ts_);
         y += ui_.textHeight(2 * ts_) + 6 * ts_;
         const std::string sub = m.author.empty() ? m.map : trs2("%s  -  by %s", m.map, m.author);
         ui_.text(ui_.ellipsize(sub, info.w - 28 * st_.s, ts_), x, y, theme::kDim, ts_);
@@ -1196,7 +1279,7 @@ MenuResult Menu::pageBriefing() {
     const float tx = box.x + pad + 64 * st_.s;
     ui_.text(tr("MISSION BRIEFING"), tx, box.y + pad, theme::kAccent, ts_);
     const float hs = ui_.textScale + 1;
-    ui_.text(ui_.ellipsize(briefingFromCustom_ ? m->name : std::string(tr(kHouseNames[house])) + " - " + uiUtf8(missionLabel(m->shortName)),
+    ui_.text(ui_.ellipsize(briefingFromCustom_ ? m->name : originalMissionTitle(*m, tr(kHouseNames[house])),
                            box.x + box.w - tx - pad, hs),
              tx, box.y + pad + ui_.textHeight(ts_) + 4 * ts_, theme::kTitle, hs);
     const std::string mapLabel = missionMapLabel(*m);  // (our own missions: the original map they run on)
@@ -1224,6 +1307,16 @@ MenuResult Menu::pageBriefing() {
         playAsSel_ = std::clamp(playAsSel_, 0, int(opts.size()) - 1);
         ui_.choice(st_.r(330, 326, 270, 24), tr("Play as"), playAsSel_, opts);
     }
+    // "Your house" (not original; docs/play-as.md): the house of the side played, or another great house.
+    const std::vector<int> houses =
+        playAs_.empty() ? std::vector<int>{} : yourHouseChoices(playAs_[std::size_t(std::clamp(playAsSel_, 0, int(playAs_.size()) - 1))].house);
+    if (!houses.empty()) {
+        std::vector<std::string> opts;
+        for (std::size_t i = 0; i < houses.size(); ++i)
+            opts.push_back(i == 0 ? trf("%s (mission's house)", tr(houseName(houses[i]))) : std::string(tr(houseName(houses[i]))));
+        yourHouseSel_ = std::clamp(yourHouseSel_, 0, int(opts.size()) - 1);
+        ui_.choice(st_.r(160, 362, 290, 24), tr("Your house"), yourHouseSel_, opts);
+    }
     const bool go = ui_.button(st_.r(460, 362, 140, 24), tr("Start mission"), ButtonStyle::Primary);
     if (back || ui_.takeBack()) open(backTo);
     if (go) {
@@ -1235,6 +1328,7 @@ MenuResult Menu::pageBriefing() {
             res.start = briefingFromCustom_ ? startFor(*m, kCustomMissionsHouse, customSel_) : startFor(*m, house_, missionSel_[house_]);
         }
         if (playAsSel_ > 0 && playAsSel_ < int(playAs_.size())) res.start.playAsSide = playAs_[std::size_t(playAsSel_)].side;
+        if (yourHouseSel_ > 0 && yourHouseSel_ < int(houses.size())) res.start.yourHouse = houses[std::size_t(yourHouseSel_)];
     }
     return res;
 }
@@ -1243,6 +1337,7 @@ void Menu::refreshPlayAs(const MissionInfo& m) {
     if (playAsMap_ == m.map) return;
     playAsMap_ = m.map;
     playAsSel_ = 0;  // per start: a new mission begins on its own side
+    yourHouseSel_ = 0;  // ... and with its own house
     playAs_ = playAsOptions(dataDir_, m.map);
 }
 
@@ -1264,10 +1359,13 @@ MenuResult Menu::pageSkirmish() {
     backdrop(multi_);
     // Rectangles: the 640x400 stage, or (phoneUi) a phone layout in pixels: map list on the left, the
     // preview and two columns of 48 dp choices on the right, Back / Start along the bottom.
-    SDL_FRect listR = st_.r(28, 56, 282, 296), pv = st_.r(326, 56, 286, 60), backR = st_.r(84, 367, 82, 22),
-              goR = st_.r(470, 367, 82, 22);
-    // (13 rows since "AI": a slightly tighter pitch keeps the last one above Back / Start.)
-    std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 125 + i * 18.2f, 286, 17); };
+    // (The map list leaves its lower part to the Players table: team skirmish, per computer player house / colour /
+    // team / AI difficulty.)
+    SDL_FRect listR = st_.r(28, 56, 282, 134), pv = st_.r(326, 56, 286, 54), backR = st_.r(84, 367, 82, 22),
+              goR = st_.r(470, 367, 82, 22), playersR = st_.r(28, 196, 282, 156), playersBtnR{};
+    float playerRowH = 17 * st_.s, playerTs = ts_;
+    // (15 rows since "Starport order limit": a shorter preview and a tighter pitch keep the last one above Back / Start.)
+    std::function<SDL_FRect(int)> choiceR = [&](int i) { return st_.r(326, 117 + i * 16.3f, 286, 15); };
     const bool phone = phoneUi();
     if (phone) {
         int w = 0, h = 0;
@@ -1281,29 +1379,35 @@ MenuResult Menu::pageSkirmish() {
         const float lw = std::round(w * 0.36f);
         listR = {m, top, lw, bottom - top};
         const float rx = m + lw + 2 * gap, rw = w - m - rx, cw = (rw - gap) / 2;
-        const float choicesY = bottom - 7 * bh - 6 * gap;  // 13 choices in two columns
+        const float choicesY = bottom - 8 * bh - 7 * gap;  // 15 choices in two columns
         pv = {rx, top, rw, std::max(40 * d, choicesY - gap - top)};
+        // The Players table (a toggle between Back and Start) takes the place of the preview and the choices.
+        playersR = {rx, top, rw, bottom - top};
+        playersBtnR = {backR.x + backR.w + gap, barY, goR.x - gap - (backR.x + backR.w + gap), bh};
+        playerRowH = std::min(bh, (bottom - top) / 9.0f);
+        playerTs = std::round(ui_.textScale * 1.2f);
         choiceR = [=](int i) { return SDL_FRect{rx + (i % 2) * (cw + gap), choicesY + (i / 2) * (bh + gap), cw, bh}; };
     } else {
         title(tr("Skirmish"), 30, 22);
     }
     std::vector<ListRow> rows;
     for (const auto& m : catalog_.skirmish) {
-        std::string name = m.name, detail;
-        if (const auto p = name.find(" ("); p != std::string::npos) {
-            detail = name.substr(p + 2);
-            if (!detail.empty() && detail.back() == ')') detail.pop_back();
-            name = name.substr(0, p);
-        }
-        rows.push_back({name, detail});
+        auto [name, detail] = splitMapLabel(m);
+        rows.push_back({std::move(name), std::move(detail)});
     }
     ui_.list(listR, rows, mapSel_, listScroll_);
     refreshPreview();
     const SkirmishMap* map = mapSel_ >= 0 && mapSel_ < int(catalog_.skirmish.size()) ? &catalog_.skirmish[mapSel_] : nullptr;
 
+    const bool playersOnly = phone && skirmishPlayersTab_;
+    if (phone && ui_.button(playersBtnR, playersOnly ? tr("Game") : tr("Players"))) skirmishPlayersTab_ = !skirmishPlayersTab_;
+    // Clicks on the hidden half of the phone page must not change anything: the choices are drawn off screen.
+    if (playersOnly) choiceR = [](int) { return SDL_FRect{-10000, -10000, 1, 1}; };
+    if (!playersOnly) {
     ui_.fill(pv, Colour{0, 0, 0, 170});
     preview_.draw({pv.x + 4, pv.y + 4, pv.w - 8, pv.h - 8});
     ui_.outline(pv, Colour{0, 0, 0, 220});
+    }
     if (map && !phone) {
         const std::string buf = trf("%d x %d cells  -  up to %d players", preview_.width(), preview_.height(), map->maxPlayers);
         ui_.text(ui_.ellipsize(buf, pv.w, ts_), pv.x, pv.y + pv.h + 4 * ts_, theme::kDim, ts_);
@@ -1339,10 +1443,14 @@ MenuResult Menu::pageSkirmish() {
     {
         int sr = settings_.starportRetry ? 1 : 0, tr0 = settings_.buildTopRow ? 1 : 0;
         const SDL_FRect r10 = choiceR(10), r11 = choiceR(11);
-        if (ui_.choice(r10, tr("Starport retries"), sr, {tr("Off"), tr("On")})) settings_.starportRetry = sr == 1;
+        if (ui_.choice(r10, tr("Delivery retries"), sr, {tr("Off"), tr("On")})) settings_.starportRetry = sr == 1;
         if (ui_.choice(r11, tr("Build on top row"), tr0, {tr("Off"), tr("On")})) settings_.buildTopRow = tr0 == 1;
         int ai = settings_.modernAi ? 1 : 0;  // the computer players' attack logic (game/ai_modern.cpp)
         if (ui_.choice(choiceR(12), tr("AI"), ai, {tr("Original"), tr("Modern")})) settings_.modernAi = ai == 1;
+        int wr = settings_.wallRepair ? 1 : 0;  // "Wall repair" (Wolfblade / TAK02, Discord)
+        if (ui_.choice(choiceR(13), tr("Wall repair"), wr, {tr("Off"), tr("On")})) settings_.wallRepair = wr == 1;
+        int sl = starportLimitIndex(settings_.starportOrderLimit);  // "Starport order limit" (Duke Falcon, forum.dune2k.com)
+        if (ui_.choice(choiceR(14), tr("Starport order limit"), sl, starportLimitNames())) settings_.starportOrderLimit = kStarportLimitChoices[sl];
     }
     // The original page's Crates / Worms (gNetCrates / gNetWorms, Skirmish.uil): the same Settings values as
     // original_menus.cpp, so both menu sets share them (defaults: crates off, worms Low = 1).
@@ -1366,16 +1474,85 @@ MenuResult Menu::pageSkirmish() {
             settings_.skirmishColour = kColours[std::clamp(colourIndex, 0, int(std::size(kColours)) - 1)];
     }
 
+    // Players (team skirmish; not original): you and each computer player - house, colour, team, AI difficulty.
+    // Equal non-zero teams are allies; with no teams at all it is the original every-side-for-itself skirmish.
+    if (!phone || playersOnly) {
+        const SDL_FRect P = playersR;
+        ui_.panel(P);
+        const float pad = 4 * (phone ? dp() : st_.s), rh = playerRowH, ts = playerTs;
+        const float x0 = P.x + pad, wAll = P.w - 2 * pad;
+        // Columns as fractions of the table: name, house, colour, team, AI.
+        const float cx[] = {x0, x0 + wAll * 0.25f, x0 + wAll * 0.49f, x0 + wAll * 0.69f, x0 + wAll * 0.80f, x0 + wAll};
+        auto cell = [&](int c, float y) { return SDL_FRect{cx[c], y, cx[c + 1] - cx[c] - pad, rh - 1}; };
+        const char* heads[] = {"Player", "House", "Colour", "Team", "AI"};
+        float y = P.y + pad;
+        for (int c = 0; c < 5; ++c) ui_.text(ui_.ellipsize(tr(heads[c]), cx[c + 1] - cx[c] - pad, ts), cx[c], y, theme::kDim, ts);
+        y += ui_.textHeight(ts) + pad;
+        static const char* const kColourNames[8] = {"Blue", "Red", "Green", "Purple", "Grey", "Brown", "Gold", "White"};
+        static constexpr int kAiColours[] = {0, 1, 2, 3, 5, 6};
+        static const char* const kTeams[] = {"-", "1", "2", "3", "4"};
+        static const char* const kLevels[] = {"Easy", "Normal", "Hard"};
+        auto label = [&](const std::string& t, const SDL_FRect& r, Colour c = theme::kText) {
+            ui_.text(ui_.ellipsize(t, r.w, ts), r.x, r.y + (r.h - ui_.textHeight(ts)) / 2, c, ts);
+        };
+        const int computers = std::clamp(settings_.skirmishAi, 1, maxAi);
+        for (int row = 0; row <= computers && y + rh <= P.y + P.h + 0.5f; ++row, y += rh) {
+            if (row == 0) {  // you: house and colour from the choices, the team here
+                label(tr("You"), cell(0, y));
+                label(tr(kHouseNames[std::clamp(settings_.skirmishHouse, 0, 2)]), cell(1, y), theme::kDim);
+                label(tr(kColourNames[settings_.skirmishColour & 7]), cell(2, y), theme::kDim);
+                if (ui_.button(cell(3, y), kTeams[std::clamp(settings_.skirmishTeam, 0, 4)], ButtonStyle::Normal, true, ts / ui_.textScale))
+                    settings_.skirmishTeam = (std::clamp(settings_.skirmishTeam, 0, 4) + 1) % 5;
+                continue;
+            }
+            Settings::SkirmishAiSlot& a = settings_.skirmishAiSlots[static_cast<std::size_t>(row - 1)];
+            const float bs = ts / ui_.textScale;
+            label(trf("Computer %d", row), cell(0, y), theme::kDim);
+            const std::string house = a.house < 0 ? std::string(tr("Random")) : std::string(tr(kHouseNames[std::clamp(a.house, 0, 2)]));
+            if (ui_.button(cell(1, y), house, ButtonStyle::Normal, true, bs)) a.house = a.house >= 2 ? -1 : a.house + 1;
+            const std::string colour = a.color < 0 ? std::string(tr("Auto")) : std::string(tr(kColourNames[a.color & 7]));
+            if (ui_.button(cell(2, y), colour, ButtonStyle::Normal, true, bs)) {
+                // Auto, then the Skirmish page's six presets, skipping yours and the other computers' fixed colours.
+                int at = -1;
+                for (int i = 0; i < 6; ++i)
+                    if (kAiColours[i] == a.color) at = i;
+                for (int step = 0; step < 7; ++step) {
+                    at = at >= 5 ? -1 : at + 1;
+                    if (at < 0) break;
+                    bool used = kAiColours[at] == settings_.skirmishColour;
+                    for (int o = 0; o < computers; ++o)
+                        if (o != row - 1 && settings_.skirmishAiSlots[static_cast<std::size_t>(o)].color == kAiColours[at]) used = true;
+                    if (!used) break;
+                }
+                a.color = at < 0 ? -1 : kAiColours[at];
+            }
+            if (ui_.button(cell(3, y), kTeams[std::clamp(a.team, 0, 4)], ButtonStyle::Normal, true, bs)) a.team = (std::clamp(a.team, 0, 4) + 1) % 5;
+            const int level = a.difficulty >= 0 ? std::min(a.difficulty, 2) : std::clamp(settings_.skirmishDifficulty, 0, 2);
+            if (ui_.button(cell(4, y), tr(kLevels[level]), ButtonStyle::Normal, true, bs)) a.difficulty = (level + 1) % 3;
+        }
+    }
+    // Teams that leave nobody to fight (every computer player on your team): the start waits for a change.
+    bool enemies = settings_.skirmishTeam == 0;
+    for (int o = 0; o < std::clamp(settings_.skirmishAi, 1, maxAi); ++o) {
+        const int t = settings_.skirmishAiSlots[static_cast<std::size_t>(o)].team;
+        if (t == 0 || t != settings_.skirmishTeam) enemies = true;
+    }
+    if (!enemies) {
+        const std::string why = tr("Every computer player is on your team");
+        const SDL_FRect at = phone ? SDL_FRect{goR.x, goR.y - ui_.textHeight(ts_) - 2, goR.w, 0} : st_.r(326, 356, 286, 0);
+        ui_.text(ui_.ellipsize(why, phone ? goR.w : at.w, ts_), phone ? goR.x + goR.w : at.x + at.w, at.y, theme::kBad, ts_, Align::Right);
+    }
+
     const bool back = ui_.button(backR, tr("Back"));
-    const bool go = ui_.button(goR, tr("Start"), ButtonStyle::Primary, map != nullptr);
+    const bool go = ui_.button(goR, tr("Start"), ButtonStyle::Primary, map != nullptr && enemies);
     if (back || ui_.takeBack()) open(MenuPage::Main);
-    if (go && map) {
+    if (go && map && enemies) {
         settings_.skirmishMap = map->stem;
         res.kind = MenuResult::Start;
         GameStart& s = res.start;
         s.map = map->file;
         s.skirmish = true;
-        s.title = "Skirmish - " + rows[mapSel_].text;
+        s.title = std::string(tr("Skirmish")) + " - " + uiUtf8(rows[mapSel_].text);
         s.sk.playerHouse = settings_.skirmishHouse;
         s.sk.aiPlayers = settings_.skirmishAi;
         s.sk.techLevel = settings_.skirmishTech;
@@ -1385,10 +1562,17 @@ MenuResult Menu::pageSkirmish() {
         s.sk.playerColor = settings_.skirmishColour;
         s.sk.worms = std::clamp(settings_.skirmishWorms, 0, 3);
         s.sk.crates = settings_.skirmishCrates;
+        s.sk.playerTeam = std::clamp(settings_.skirmishTeam, 0, 4);
+        for (int o = 0; o < s.sk.aiPlayers && o < int(settings_.skirmishAiSlots.size()); ++o) {
+            const Settings::SkirmishAiSlot& a = settings_.skirmishAiSlots[static_cast<std::size_t>(o)];
+            s.sk.computers.push_back({a.house, a.color, a.team, a.difficulty});
+        }
         s.movement = settings_.modernMovement ? 1 : 0;
         s.starportRetryRule = settings_.starportRetry ? 1 : 0;
         s.buildTopRowRule = settings_.buildTopRow ? 1 : 0;
         s.modernAiRule = settings_.modernAi ? 1 : 0;
+        s.wallRepairRule = settings_.wallRepair ? 1 : 0;
+        s.starportLimitRule = settings_.starportOrderLimit;
     }
     return res;
 }
@@ -1459,8 +1643,8 @@ MenuResult Menu::pageOptions() {
     }
     // The rows scroll inside the panel (Back stays below it): wheel, scroll bar, keyboard focus.
     const int tab = optionsTab_;
-    const int tabRows = tab == 0 ? kLanguageOptionRows + 4 + kGeneralGameRows : tab == 1 ? kControlsOptionRows : kRulesOptionRows;
-    const float contentH = std::max(2 + tabRows * (h + gap) + 4 + (tab == 0 ? 2 * (h + gap) + 30 + 22 + 4 + (kTouchPlatform ? 0 : 8 + 30 + 22 + 4) : 0),
+    const int tabRows = tab == 0 ? kLanguageOptionRows + 4 + kGeneralGameRows : tab == 1 ? kControlsOptionRows : rulesOptionRowCount();
+    const float contentH = std::max(2 + tabRows * (h + gap) + 4 + (tab == 0 ? 2 * (h + gap) + 30 + 22 + 4 + (kDevicePlatform ? 0 : 8 + 30 + 22 + 4) : 0),
                                     optionsListH_);
     float y = (ui_.beginScroll(view, optionsScroll_, contentH * sy, std::max(4.f, 5 * sy)) - oy) / sy + 2;
     const float optionsTop = y;
@@ -1510,9 +1694,9 @@ MenuResult Menu::pageOptions() {
         if (ui_.button(R(x + 5, y, 150, 22), tr("Change..."))) open(MenuPage::DataDir);  // folder or installer
         if (!dataDirError.empty()) {
             const SDL_FRect e = R(x + 165, y + 5, 0, 0);
-            ui_.text(ui_.ellipsize(tr(dataDirError), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
+            ui_.text(ui_.ellipsize(dataDirErrorText(), R(0, 0, w - 170, 0).w, ts_), e.x, e.y, theme::kBad, ts_);
         }
-        if constexpr (!kTouchPlatform) {  // the per-user folder (settings.ini, saves, imported data): user_data.hpp
+        if constexpr (!kDevicePlatform) {  // the per-user folder (settings.ini, saves, imported data): user_data.hpp
             y += 22 + 8;
             const SDL_FRect ul = R(x + 5, y, 0, 0);
             ui_.text(tr("Settings and saves:"), ul.x, ul.y, theme::kText, ui_.textScale);
@@ -1526,7 +1710,10 @@ MenuResult Menu::pageOptions() {
         y += 22;
     } else if (tab == static_cast<int>(OptionsTab::Controls)) {
         const float rowsY = y;
-        y += controlsOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
+        y += controlsOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }, [&] {
+                 keyEditor_ = KeyEditorState{};
+                 open(MenuPage::Keys);
+             }) * (h + gap);
     } else {
         const float rowsY = y;
         y += rulesOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
@@ -1538,8 +1725,26 @@ MenuResult Menu::pageOptions() {
     if (folderPicked_) {
         folderPicked_ = false;
         const std::string d = normalizeDataDir(pickedFolder_);
-        if (d.empty()) dataDirError = tr("No Dune 2000 data found there.");
+        if (d.empty()) dataDirError = "No Dune 2000 data found there.";
         else { dataDirError.clear(); res.kind = MenuResult::DataDirChosen; res.dataDir = d; }
+    }
+    return res;
+}
+
+// Options -> Controls -> Key bindings (platform/key_bindings_page.hpp): the wide panel of the Graphics page, the editor
+// inside it, Back to the Controls tab.
+MenuResult Menu::pageKeys() {
+    MenuResult res;
+    backdrop(back_, 0.25f);
+    title(tr("Key bindings"), 50, 30);
+    const float px = 40, pw = 560;
+    ui_.panel(st_.r(px, 56, pw, 318));
+    const SDL_FRect area = st_.r(px + 10, 63, pw - 20, 318 - 14);
+    keyBindingsEditor(ui_, settings_, keyEditor_, area, std::round(20 * st_.s), std::round(1 * st_.s));
+    if (!keyEditor_.busy() && (ui_.button(st_.r(px + 60, 377, 110, 22), tr("Back")) || ui_.takeBack())) {
+        optionsTab_ = static_cast<int>(OptionsTab::Controls);
+        open(MenuPage::Options);
+        ui_.resetFocus(0);
     }
     return res;
 }
@@ -1825,15 +2030,15 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
         docScanAt_ = now;
     }
     static const char* const kIosLines[] = {"OpenD2K plays with the data files of your own copy of Dune 2000.",
-                                            "Copy the Gruntmods Edition installer (.exe) or a \"Dune 2000\" game folder",
+                                            "Copy your Dune 2000 installer (.exe) or a \"Dune 2000\" game folder",
                                             "into this app's folder: Files app > On My iPad > OpenD2K,",
                                             "or from a Mac: Finder > your iPad > Files > OpenD2K (drag the file onto it).",
-                                            "Cutscenes: the Gruntmods cutscene installer (.exe), .VQA files or a PS1 disc (.cue + .bin).",
+                                            "Cutscenes: a cutscene installer (.exe), .VQA files or a PS1 disc (.cue + .bin).",
                                             "Original CD (if you own it): copy its .iso image here."};
     // Android: Android/data/<app> is hidden from most file managers (11+), so the main way in is the
     // system file picker (the installer, e.g. from Downloads); a computer can still copy into the folder.
     static const char* const kAndroidLines[] = {"OpenD2K plays with the data files of your own copy of Dune 2000.",
-                                                "Put the Gruntmods Edition installer (.exe) on this device (e.g. Downloads)",
+                                                "Put your Dune 2000 installer (.exe) on this device (e.g. Downloads)",
                                                 "and choose it below: it is unpacked once.",
                                                 "Or copy a \"Dune 2000\" game folder from a computer (USB) into",
                                                 "Android/data/com.opend2k.app/files."};
@@ -1867,11 +2072,9 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
         ui_.text(movieLine, x0 + gw + gap, y, found ? Colour{150, 220, 120, 255} : hasData() ? theme::kAccent : theme::kDim, s);
         y += ui_.textHeight(s) + 6 * s;
         if (hasData() && !found) {
-            ui_.text(ui_.ellipsize(tr("No cutscenes yet: the Gruntmods installer has none, they are a separate download."), w - 40.f, s),
+            ui_.text(ui_.ellipsize(tr("No cutscenes yet: add a cutscene installer (.exe), .VQA files or a PS1 disc image."), w - 40.f, s),
                      cx, y, theme::kDim, s, Align::Centre);
             y += ui_.textHeight(s) + 6 * s;
-            if (ui_.button({cx - bw / 2, y, bw, bh}, tr("Get cutscenes (Gruntmods page)"))) SDL_OpenURL(kCutsceneDownloadPage);
-            y += bh + 6 * s;
         }
     }
     y += 6 * s;
@@ -1934,9 +2137,16 @@ void Menu::startPickedImport() {
     if (!installerPicked_) return;
     installerPicked_ = false;
     dataDirError.clear();
-    importInfo_.clear();
+    importInfo_ = {};
     import_ = std::make_unique<InstallerImportTask>(pickedInstaller_, dataDir_, gameDataRoot, pickedIsCd_);
     pickedIsCd_ = false;
+}
+
+std::string Menu::dataDirErrorText() const { return trMessage(dataDirError); }
+
+std::string Menu::importInfoText() const {
+    if (importInfo_.moviesDir.empty()) return tr(importInfo_.key);
+    return trs(trf("Added %d cutscene files to %%s", int(importInfo_.files)).c_str(), importInfo_.moviesDir);
 }
 
 // The import's failure on the data-folder page: damaged / incomplete / wrong file get a friendly line (+ the file size),
@@ -1956,7 +2166,7 @@ void Menu::showImportError(const ImportResult& r) {
             dataDirError = "This file is not the Dune 2000 Gruntmods Edition installer.";
             dataDirNoteBytes = r.installerBytes;
             break;
-        default: dataDirError = trMessage(r.error); break;
+        default: dataDirError = r.error; break;
     }
     dataDirNoteFor = dataDirError;
 }
@@ -1971,10 +2181,10 @@ void Menu::pollImport(MenuResult& res) {
         showImportError(r);
     } else if (r.moviesOnly) {
         dataDirError.clear();
-        importInfo_ = trs(trf("Added %d cutscene files to %%s", int(r.files)).c_str(), r.moviesDir);
+        importInfo_ = {.moviesDir = r.moviesDir, .files = r.files};
     } else {
         dataDirError.clear();
-        importInfo_.clear();
+        importInfo_ = {};
         SDL_Log("Game data %s: %s", r.reused ? "reused" : "unpacked", r.dataDir.c_str());
         res.kind = MenuResult::DataDirChosen;
         res.dataDir = r.dataDir;
@@ -1998,6 +2208,13 @@ std::pair<int, int> Menu::cutsceneCount() {
 // progress view while it unpacks on a worker thread).
 MenuResult Menu::pageDataDir() {
     MenuResult res;
+    // Apple TV / Android TV without game data: no file manager, so the Wi-Fi page is the way in - open it by itself
+    // once (Back returns here; its button below opens it again).
+    if (!hasData() && !wifiAutoShown_ && !import_ && !previewImport_ && (kTVOS || SDL_IsTV())) {
+        wifiAutoShown_ = true;
+        open(MenuPage::WifiReceive);
+        return res;
+    }
     int w = 0, h = 0;
     d2k::platform::currentRenderOutputSize(r_, &w, &h);
     backdrop(render::Texture{}, 0);
@@ -2007,9 +2224,10 @@ MenuResult Menu::pageDataDir() {
     ui_.textScale = s;
     const float cx = w / 2.0f;
     const bool phone = phoneUi();
-    float y = h * (hasData() || phone || !kTouchPlatform ? 0.06f : 0.16f);  // desktop: room for the Downloads row
+    float y = h * (hasData() || phone || !kDevicePlatform ? 0.06f : 0.16f);  // desktop: room for the Downloads row
     const float titleS = phone ? 2.5f * s : 4 * s;
     ui_.text("DUNE 2000", cx, y, theme::kTitle, titleS, Align::Centre);
+    const float titleY = y;
     y += ui_.textHeight(titleS) + (phone ? 6 : 18) * s;
     float bw = 280 * s, bh = 18 * s + 8;
     if (phoneUi()) {  // >= 48 dp buttons
@@ -2048,8 +2266,31 @@ MenuResult Menu::pageDataDir() {
         return res;
     }
 
+    if (!hasData() && !languageSources().zhOwnText.empty()) {
+        namespace lang = formats::lang;
+        const bool chinese = languageSelection(settings_).text == lang::Id::ChineseSimplified;
+        const auto next = chinese ? lang::Id::English : lang::Id::ChineseSimplified;
+        const float buttonW = std::min(w * 0.4f, 104 * s);
+        const float right = w - buttonW - 8 * s;
+        const bool fitsBesideTitle = right >= cx + ui_.textWidth("DUNE 2000", titleS) / 2 + 8 * s;
+        const SDL_FRect switcher{fitsBesideTitle ? right : cx - buttonW / 2,
+                                 fitsBesideTitle ? titleY : y, buttonW, bh};
+        if (ui_.button(switcher, lang::nativeName(next))) settings_.languageText = lang::code(next);
+        if (!fitsBesideTitle) y += bh + 6 * s;
+    }
+
     if constexpr (kTouchPlatform) {
         documentsSection(y, float(cx), float(w), s, bw, bh);
+    } else if constexpr (kTVOS) {
+        // Apple TV (docs/tvos.md): no Files app, no file dialogs - the files come over Wi-Fi from a phone or computer
+        // (the Wi-Fi page, menu_wifi.cpp); a personal build may carry the data in its bundle.
+        const char* lines[] = {"OpenD2K plays with the data files of your own copy of Dune 2000.",
+                               "Send them from your phone or computer: choose Receive files over Wi-Fi below.",
+                               "Game installer (.exe), original CD image (.iso), cutscenes (.vqa or a PS1 disc) and saved games."};
+        for (const char* l : lines) {
+            ui_.text(ui_.ellipsize(tr(l), w - 40.f, s), cx, y, theme::kText, s, Align::Centre);
+            y += ui_.textHeight(s) + 6 * s;
+        }
     } else {
         const char* lines[] = {"This native rebuild plays with the data files of your own copy of Dune 2000.",
                                "Choose the game's \"Dune 2000\" folder (or its \"data\" folder),",
@@ -2062,12 +2303,19 @@ MenuResult Menu::pageDataDir() {
         }
     }
     y += 6 * s;
-    if (hasData() && !kTouchPlatform) {  // iPad: a sandbox path; documentsSection says "Game data: found"
+    if (hasData() && !kDevicePlatform) {  // iPad: a sandbox path; documentsSection says "Game data: found"
         // One line (room for the Downloads row below): "Current data folder: <path>".
         ui_.text(ui_.ellipsize(std::string(tr("Current data folder:")) + " " + dataDir_, w - 80.f, s), cx, y, theme::kDim, s,
                  Align::Centre);
         y += ui_.textHeight(s) + 4 * s;
-    } else if (!triedDataDirs.empty() && !kTouchPlatform) {  // iPad: the sandbox paths mean nothing to the player
+    }
+    if (hasData() && formats::installedDataIsCd()) {  // the 1998 CD's data (docs/cd-vs-106.md)
+        const char* note = settings_.cdRules != Settings::CdRules::Installed
+                               ? "Game data version 1.00 (the 1998 CD), played with the 1.06 rules in skirmish and multiplayer (Options > Game rules)."
+                               : "Game data version 1.00 (the 1998 CD), with its own rules: online games need the same version on every machine (Options > Game rules).";
+        ui_.text(ui_.ellipsize(tr(note), w - 40.f, s * 0.9f), cx, y, theme::kDim, s * 0.9f, Align::Centre);
+        y += ui_.textHeight(s * 0.9f) + 4 * s;
+    } else if (!triedDataDirs.empty() && !kDevicePlatform) {  // iPad: the sandbox paths mean nothing to the player
         ui_.text(tr("Looked in:"), cx, y, theme::kDim, s, Align::Centre);
         y += ui_.textHeight(s) + 6 * s;
         for (std::size_t i = 0; i < triedDataDirs.size() && i < 5; ++i) {
@@ -2084,7 +2332,7 @@ MenuResult Menu::pageDataDir() {
             else if (isCdSource(pickedFolder_)) {  // the original CD (mounted, or its files copied): unpack it
                 pickedInstaller_ = pickedFolder_;
                 pickedIsCd_ = installerPicked_ = true;
-            } else dataDirError = trs("No Dune 2000 data found in %s", pickedFolder_);
+            } else dataDirError = "No Dune 2000 data found in " + pickedFolder_;
         }
         startPickedImport();
         if (translationPicked_) {
@@ -2092,9 +2340,9 @@ MenuResult Menu::pageDataDir() {
             if (formats::lang::scanTranslation(pickedTranslation_).any()) {
                 settings_.translationDir = pickedTranslation_;
                 dataDirError.clear();
-                importInfo_ = tr("Translation folder set");
+                importInfo_ = {.key = "Translation folder set"};
             } else {
-                dataDirError = trs("No translation text, voices or movies found in %s", pickedTranslation_);
+                dataDirError = "No translation text, voices or movies found in " + pickedTranslation_;
             }
         }
         if (ps1Picked_) {
@@ -2103,49 +2351,44 @@ MenuResult Menu::pageDataDir() {
             if (why.empty()) {
                 settings_.ps1Image = pickedPs1_;
                 dataDirError.clear();
-                importInfo_ = ps1DiscIsRussian(pickedPs1_) ? tr("Russian PS1 disc image set: voices and cutscenes for \"Russian (PS1)\"")
-                                                           : tr("PS1 disc image set: its movies fill in for missing PC cutscenes");
+                importInfo_ = {.key = ps1DiscIsRussian(pickedPs1_)
+                                          ? "Russian PS1 disc image set: voices and cutscenes for \"Russian (PS1)\""
+                                          : "PS1 disc image set: its movies fill in for missing PC cutscenes"};
             } else {
-                dataDirError = trMessage(why);
+                dataDirError = why;
             }
         }
     }
     y += 14 * s;
     if (!dataDirError.empty()) {
         const bool note = dataDirNoteBytes && dataDirNoteFor == dataDirError;
-        ui_.text(ui_.ellipsize(tr(dataDirError), w - 80.f, s), cx, y, theme::kBad, s, Align::Centre);
+        ui_.text(ui_.ellipsize(dataDirErrorText(), w - 80.f, s), cx, y, theme::kBad, s, Align::Centre);
         y += ui_.textHeight(s) + (note ? 4 : 10) * s;
         if (note) {
             ui_.text(ui_.ellipsize(trs("File size: %s", formatBytes(dataDirNoteBytes)), w - 80.f, s), cx, y, theme::kDim, s,
                      Align::Centre);
             y += ui_.textHeight(s) + 10 * s;
         }
-    } else if (!importInfo_.empty()) {
-        ui_.text(ui_.ellipsize(importInfo_, w - 80.f, s), cx, y, theme::kAccent, s, Align::Centre);
+    } else if (const auto info = importInfoText(); !info.empty()) {
+        ui_.text(ui_.ellipsize(info, w - 80.f, s), cx, y, theme::kAccent, s, Align::Centre);
         y += ui_.textHeight(s) + 10 * s;
     }
-    if constexpr (!kTouchPlatform) {  // iPad: no file dialogs (documentsSection lists the files)
-        // ROADMAP 0.0.4 (within Gruntmods' rules: their page in the browser, the player downloads the installer
-        // himself, nothing is fetched here): "Get the free Gruntmods Edition", then the Downloads folder is watched
-        // for the finished "Dune 2000 Gruntmods Edition*.exe" and one click unpacks it like "Choose installer".
+    if constexpr (!kDevicePlatform) {  // iPad: no file dialogs (documentsSection lists the files)
+        // The player's own copy: a game folder, an installer they already have, or the original 1998 CD
+        // (platform/cd_import.hpp). No download links (owner 2026-12-06, GitHub #68): OpenD2K reads these formats
+        // but does not point to where to get the game. While no data is set up, the Downloads folder is watched
+        // for a "Dune 2000 Gruntmods Edition*.exe" and one click unpacks it like "Choose installer".
         if (!hasData()) y += 10 * s;
         const float b3 = (2 * bw - 16 * s) / 3, x3 = cx - bw - 8 * s;
-        if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Get the free Gruntmods Edition"), b3 - 12 * s, s),
-                       hasData() ? ButtonStyle::Normal : ButtonStyle::Primary)) {
-            SDL_OpenURL(kGruntmodsEditionPage);
-            downloadsWanted_ = true;
-        }
-        if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr("Choose folder..."), b3 - 12 * s, s), ButtonStyle::Primary))
+        if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Choose folder..."), b3 - 12 * s, s), ButtonStyle::Primary))
             requestFolder();
-        if (ui_.button({x3 + 2 * (b3 + 16 * s), y, b3, bh}, ui_.ellipsize(tr("Choose installer (.exe)..."), b3 - 12 * s, s),
+        if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr("Choose installer (.exe)..."), b3 - 12 * s, s),
                        ButtonStyle::Primary))
             requestInstaller();
-        y += bh + 8 * s;
-        // The original 1998 CD (platform/cd_import.hpp): under "Choose installer", the same width.
         if (ui_.button({x3 + 2 * (b3 + 16 * s), y, b3, bh}, ui_.ellipsize(tr("Original CD / ISO..."), b3 - 12 * s, s)))
             requestCd();
         y += bh + 10 * s;
-        if (!hasData() || downloadsWanted_ || SDL_getenv("D2K_DOWNLOADS_DIR")) {
+        if (!hasData() || SDL_getenv("D2K_DOWNLOADS_DIR")) {
             const std::string& found = downloadsWatch_.poll(SDL_GetTicks());
             if (!found.empty()) {
                 const std::string name = std::filesystem::path(found).filename().string();
@@ -2158,7 +2401,7 @@ MenuResult Menu::pageDataDir() {
                 }
                 y += bh + 10 * s;
             } else if (!downloadsWatch_.dir().empty()) {
-                ui_.text(ui_.ellipsize(trs("Watching %s for the downloaded installer...", downloadsWatch_.dir()), w - 80.f, s),
+                ui_.text(ui_.ellipsize(trs("Watching %s for a Dune 2000 installer...", downloadsWatch_.dir()), w - 80.f, s),
                          cx, y, theme::kDim, s, Align::Centre);
                 y += ui_.textHeight(s) + 8 * s;
             }
@@ -2170,23 +2413,23 @@ MenuResult Menu::pageDataDir() {
         const std::string img = movies_ ? movies_->ps1Image() : std::string();
         const std::string info = trs(trf("Cutscenes found: %d of %d   PS1 disc image: %%s", found, total).c_str(),
                                      img.empty() ? std::string(tr("none")) : img);
-        if (!kTouchPlatform || !img.empty()) {  // iPad: the count is in documentsSection's status line
+        if (!kDevicePlatform || !img.empty()) {  // iPad: the count is in documentsSection's status line
             ui_.text(ui_.ellipsize(info, w - 80.f, s), cx, y, theme::kDim, s, Align::Centre);
             y += ui_.textHeight(s) + 8 * s;
         }
-        if (!kTouchPlatform && found < total) {
-            // Cutscenes missing: the Gruntmods page as a third button of the PS1 row (the cutscene installer
-            // itself goes through "Choose installer (.exe)..." above). Touch: documentsSection has the button.
+        if (!kDevicePlatform && found < total) {
+            // Cutscenes missing: a cutscene installer the player has (the same import as "Choose installer") as the
+            // first button of the PS1 row.
             const float b3 = (2 * bw - 16 * s) / 3, x3 = cx - bw - 8 * s;
-            if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Get cutscenes (Gruntmods page)"), b3 - 12 * s, s), ButtonStyle::Primary))
-                SDL_OpenURL(kCutsceneDownloadPage);
+            if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Add cutscene installer..."), b3 - 12 * s, s), ButtonStyle::Primary))
+                requestInstaller();
             if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr("PS1 disc image..."), b3 - 12 * s, s))) requestPs1Image();
             if (ui_.button({x3 + 2 * (b3 + 16 * s), y, b3, bh}, ui_.ellipsize(tr("No PS1 disc image"), b3 - 12 * s, s), ButtonStyle::Normal,
                            !settings_.ps1Image.empty()))
                 settings_.ps1Image.clear();
         } else {
-            if (!kTouchPlatform && ui_.button({cx - bw - 8 * s, y, bw, bh}, tr("PS1 disc image..."))) requestPs1Image();
-            if (ui_.button({kTouchPlatform ? cx - bw / 2 : cx + 8 * s, y, bw, bh}, tr("No PS1 disc image"), ButtonStyle::Normal,
+            if (!kDevicePlatform && ui_.button({cx - bw - 8 * s, y, bw, bh}, tr("PS1 disc image..."))) requestPs1Image();
+            if (ui_.button({kDevicePlatform ? cx - bw / 2 : cx + 8 * s, y, bw, bh}, tr("No PS1 disc image"), ButtonStyle::Normal,
                            !settings_.ps1Image.empty()))
                 settings_.ps1Image.clear();
         }
@@ -2207,25 +2450,42 @@ MenuResult Menu::pageDataDir() {
         }
         ui_.text(ui_.ellipsize(tinfo, w - 80.f, s), cx, y, theme::kDim, s, Align::Centre);
         y += ui_.textHeight(s) + 8 * s;
-        if constexpr (!kTouchPlatform) {
+        if constexpr (!kDevicePlatform) {
             if (ui_.button({cx - bw - 8 * s, y, bw, bh}, tr("Translation folder..."))) requestTranslation();
             if (ui_.button({cx + 8 * s, y, bw, bh}, tr("No translation folder"), ButtonStyle::Normal, !settings_.translationDir.empty()))
                 settings_.translationDir.clear();
             y += bh + 10 * s;
         }
     }
-    if constexpr (!kTouchPlatform) {
+    if constexpr (!kDevicePlatform) {
         // Where settings.ini, saves/ and imported data live (user_data.hpp prefPath), with a button that shows
         // the folder in Finder / Explorer / the file manager. Touch platforms: a sandbox folder, no button.
         const std::string where = std::string(tr("Settings and saves:")) + " " + userDataFolderForDisplay();
         ui_.text(ui_.ellipsize(where, w - 80.f, s), cx, y, theme::kDim, s, Align::Centre);
         y += ui_.textHeight(s) + 8 * s;
-        if (ui_.button({cx - bw - 8 * s, y, bw, bh}, tr("Open data folder"), ButtonStyle::Normal, !prefPath().empty()))
-            openUserDataFolder();
     }
-    // Desktop: Back sits right of "Open data folder"; touch: centred.
-    const float backX = kTouchPlatform ? cx - bw / 2 : cx + 8 * s;
-    const bool back = ui_.button({backX, y, bw, bh}, hasData() ? tr("Back") : tr("Quit")) || ui_.takeBack();
+    // The last row. Desktop: Open data folder, Receive files over Wi-Fi, Back. Devices: Receive files over Wi-Fi and
+    // Back (phones: stacked; the TV's Wi-Fi button is the main way in, so it is the primary one there).
+    const char* wifiLabel = "Receive files over Wi-Fi";
+    float backX = cx - bw / 2, backW = bw;
+    if constexpr (!kDevicePlatform) {
+        const float b3 = (2 * bw - 16 * s) / 3, x3 = cx - bw - 8 * s;
+        if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Open data folder"), b3 - 12 * s, s), ButtonStyle::Normal, !prefPath().empty()))
+            openUserDataFolder();
+        if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr(wifiLabel), b3 - 12 * s, s))) open(MenuPage::WifiReceive);
+        backX = x3 + 2 * (b3 + 16 * s);
+        backW = b3;
+    } else if (phone) {
+        if (ui_.button({cx - bw / 2, y, bw, bh}, tr(wifiLabel), kTVOS || !hasData() ? ButtonStyle::Primary : ButtonStyle::Normal))
+            open(MenuPage::WifiReceive);
+        y += bh + 8 * s;
+    } else {
+        if (ui_.button({cx - bw - 8 * s, y, bw, bh}, tr(wifiLabel), kTVOS || SDL_IsTV() ? ButtonStyle::Primary : ButtonStyle::Normal))
+            open(MenuPage::WifiReceive);
+        backX = cx + 8 * s;
+    }
+    if (page_ != MenuPage::DataDir) return res;  // the Wi-Fi page was opened
+    const bool back = ui_.button({backX, y, backW, bh}, hasData() ? tr("Back") : tr("Quit")) || ui_.takeBack();
     if (back) {
         if (hasData()) open(MenuPage::Options);
         else res.kind = MenuResult::Quit;

@@ -9,6 +9,7 @@
 #include "platform/catalog.hpp"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace d2k::platform {
@@ -40,6 +41,10 @@ std::string communityBriefingText(const MissionInfo& m, bool translated = false)
 // The map shown for a mission: its file, or for one of our own missions (MissionInfo::builtin)
 // the original map it runs on ("H5V1.MAP").
 std::string missionMapLabel(const MissionInfo& m);
+std::string missionLabel(const std::string& shortName);
+std::string originalMissionLabel(const MissionInfo& m);
+std::string originalMissionTitle(const MissionInfo& m, const char* houseName);
+std::pair<std::string, std::string> splitMapLabel(const SkirmishMap& map);
 
 // A string for the modern pages' TrueType font: kept when it is valid UTF-8, else (a game string
 // in the active code page, e.g. "Coup de Gr\xe2ce") converted, so it can be joined with our UTF-8

@@ -50,13 +50,22 @@ int parenNumber(const std::string& s, const std::string& word) {
 }
 
 // Stable id from a display name: letters / digits, other runs -> '_'.
-std::string makeId(const std::string& name) {
+std::string makeId(const std::string& name, bool encodeWholeName = false) {
     std::string id;
     for (unsigned char c : name) {
         if (std::isalnum(c)) id += static_cast<char>(std::tolower(c));
         else if (!id.empty() && id.back() != '_') id += '_';
     }
     while (!id.empty() && id.back() == '_') id.pop_back();
+    if (!name.empty() && (id.empty() || encodeWholeName)) {
+        // A leading underscore keeps these IDs distinct from the existing ASCII IDs.
+        constexpr char hex[] = "0123456789abcdef";
+        id = "_utf8_";
+        for (unsigned char c : lower(name)) {
+            id += hex[c >> 4];
+            id += hex[c & 0x0F];
+        }
+    }
     return id;
 }
 
@@ -136,8 +145,12 @@ MissionNameParts parseCommunityMissionName(const std::string& name) {
     }
     // "Mission" in the languages of OpenD2K's own campaign texts (docs/campaign-localization.md).
     std::size_t missionWord = 0;
-    for (const char* w : {"Mission", "Misi\xC3\xB3n", "Mision", "\xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F"})
-        if (startsWithNoCase(rest, w)) missionWord = std::strlen(w);
+    for (const char* w : {"Mission", "Misi\xC3\xB3n", "Mision", "Missie", "\xD0\x9C\xD0\xB8\xD1\x81\xD1\x81\xD0\xB8\xD1\x8F",
+                          "\xD0\x9C\xD1\x96\xD1\x81\xD1\x96\xD1\x8F", "\xE4\xBB\xBB\xE5\x8A\xA1"})  // Миссия, Місія, 任务
+        if (startsWithNoCase(rest, w)) {
+            missionWord = std::strlen(w);
+            p.chineseMissionWord = std::strcmp(w, "\xE4\xBB\xBB\xE5\x8A\xA1") == 0;
+        }
     if (missionWord) {
         std::string r = trim(rest.substr(missionWord));
         if (startsWithNoCase(r, "Bonus")) {
@@ -265,9 +278,9 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
         c.series = groupNames[key].first;
         c.house = groupNames[key].second;
         c.name = c.house.empty() ? c.series : c.series + " - " + c.house;
-        c.id = makeId(c.name);
         std::vector<std::string> authors, folderNames;
         std::vector<int> sides;
+        bool chineseMissionWord = false;
         for (const Entry& e : entries) {
             const bool sameStep = !c.steps.empty() && !e.parts.bonus && !c.steps.back().bonus &&
                                   c.steps.back().label == "Mission " + std::to_string(e.parts.number) +
@@ -280,6 +293,7 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
                                                (e.parts.part ? " part " + std::to_string(e.parts.part) : "");
                 c.steps.push_back(st);
             }
+            chineseMissionWord |= e.parts.chineseMissionWord;
             c.steps.back().missions.push_back(e.mission);
             c.steps.back().stems.push_back(missions[std::size_t(e.mission)].stem);
             authors.push_back(missions[std::size_t(e.mission)].author);
@@ -288,7 +302,15 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
         }
         c.builtin = missions[std::size_t(entries.front().mission)].builtin;
         if (c.steps.size() < 2 && c.builtin.empty()) continue;  // a single mission is not a campaign
-        if (!c.builtin.empty()) c.id = "opend2k_" + makeId(c.builtin);  // (does not change with the title)
+        if (c.builtin.empty()) {
+            const std::string legacyId = makeId(c.name);
+            const std::string fullId = makeId(c.name, true);
+            const bool nonAsciiName = std::any_of(c.name.begin(), c.name.end(), [](unsigned char ch) { return ch >= 0x80; });
+            c.id = chineseMissionWord || nonAsciiName ? fullId : legacyId;
+            if (legacyId != fullId) c.alternateProgressId = c.id == fullId ? legacyId : fullId;
+        } else {
+            c.id = "opend2k_" + makeId(c.builtin);
+        }
         c.author = mostCommon(authors);
         c.folder = mostCommon(folderNames);
         c.side = mostCommonSide(sides);
@@ -354,10 +376,14 @@ void CommunityProgress::markWon(const std::string& campaign, const std::string& 
     won[lower(campaign)].insert(lower(stem));
 }
 
+bool communityMissionWon(const CommunityCampaign& c, const std::string& stem, const CommunityProgress& p) {
+    return p.isWon(c.id, stem) || (!c.alternateProgressId.empty() && p.isWon(c.alternateProgressId, stem));
+}
+
 bool communityStepWon(const CommunityCampaign& c, int step, const CommunityProgress& p) {
     if (step < 0 || step >= int(c.steps.size())) return false;
     for (const auto& s : c.steps[std::size_t(step)].stems)
-        if (p.isWon(c.id, s)) return true;
+        if (communityMissionWon(c, s, p)) return true;
     return false;
 }
 

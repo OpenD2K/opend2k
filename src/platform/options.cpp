@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -17,7 +18,19 @@ Options parseArgs(int argc, char** argv) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         try {
-            bool rest = false;
+            bool rest = false, rest2 = false;
+            if (a == "--cd-rules") {  // (outside the chain below: MSVC's nesting limit, C1061)
+                const std::string v = next();
+                o.cdRules = v == "1.06" || v == "106" ? 1 : v == "1.00" || v == "100" ? 0 : -1;
+                continue;
+            }
+            if (a == "--your-house") {  // "Your house" (not original): atreides|harkonnen|ordos or 0..2 (outside the chain: C1061)
+                std::string v = next();
+                for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                o.yourHouse = v == "atreides" || v == "a" || v == "0" ? 0 : v == "harkonnen" || v == "h" || v == "1" ? 1
+                              : v == "ordos" || v == "o" || v == "2" ? 2 : -1;
+                continue;
+            }
             if (a == "--data") o.dataDir = next();
             else if (a == "--install-from") o.installFrom = next();
             else if (a == "--install-from-cd") { o.installFrom = next(); o.installFromCd = true; }
@@ -91,6 +104,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--dust-haze") o.dustHaze = next();
             else if (a == "--ground-dust") o.groundDust = next();
             else if (a == "--tilt-with-zoom") o.tiltWithZoom = next();
+            else if (a == "--zoom-limit") o.zoomLimit = next();  // free | wider | original
             else if (a == "--aerial-haze") o.aerialHaze = next();
             else rest = true;   // (the chain in two halves: MSVC stops at 128 nested blocks, C1061)
             if (rest) {
@@ -101,6 +115,11 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--headlights") o.headlights = next();
             else if (a == "--photo-terrain") o.photoTerrain = next();
             else if (a == "--ambient-occlusion") o.ambientOcclusion = next();
+            else if (a == "--stereo") o.stereo = next();
+            else if (a == "--stereo-separation") o.stereoSeparation = next();
+            else if (a == "--stereo-convergence") o.stereoConvergence = next();
+            else if (a == "--stereo-scale") o.stereoScale = next();
+            else if (a == "--stereo-swap") o.stereoSwap = true;
             else if (a == "--game-speed") o.gameSpeed = std::stoi(next());
             else if (a == "--time-of-day") o.timeOfDay = next();
             else if (a == "--skirmish-ai") o.skirmishAi = std::atoi(next().c_str());
@@ -125,6 +144,7 @@ Options parseArgs(int argc, char** argv) {
             }
             else if (a == "--mp-view") o.mpView = std::atoi(next().c_str());
             else if (a == "--mp-selftest") o.mpSelftest = o.simtest = true;  // headless like --simtest
+            else if (a == "--wifi-receive-selftest") o.wifiSelftest = true;
             else if (a == "--host") { o.mpHost = true; o.skirmish = true; }
             else if (a == "--join") { o.mpJoin = next(); o.skirmish = true; }
             else if (a == "--port") o.mpPort = std::atoi(next().c_str());
@@ -183,7 +203,10 @@ Options parseArgs(int argc, char** argv) {
                     o.graphics.clear();
                 }
             }
-            else if (a == "--graphics-preset") {
+            else rest2 = true;  // (and the second half in two again: C1061)
+            }
+            if (rest2) {
+            if (a == "--graphics-preset") {
                 o.graphicsPreset = next();
                 if (o.graphicsPreset != "original" && o.graphicsPreset != "enhanced" && o.graphicsPreset != "3d" &&
                     o.graphicsPreset != "3d-classic") {
@@ -220,7 +243,7 @@ Options parseArgs(int argc, char** argv) {
                 o.infantryScale = next();
                 if (Settings::infantryScaleFrom(o.infantryScale) == 100 && o.infantryScale != "1" && o.infantryScale != "100" &&
                     o.infantryScale != "1x" && o.infantryScale != "1.0") {
-                    SDL_Log("--infantry-scale wants 0.8, 1, 1.25 or 1.5, not '%s'", o.infantryScale.c_str());
+                    SDL_Log("--infantry-scale wants 0.5, 0.8, 1, 1.25 or 1.5, not '%s'", o.infantryScale.c_str());
                     o.infantryScale.clear();
                 }
             }
@@ -246,6 +269,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--classic-peek") o.classicPeek = true;
             else if (a == "--tactical-pause") o.tacticalPause = true;
             else if (a == "--perf-overlay") o.perfOverlay = true;
+            else if (a == "--game-end") { const std::string v = next(); o.gameEnd = v == "won" ? 1 : v == "lost" ? 2 : 0; }
             else if (a == "--kill-building") { const int x = std::stoi(next()); const int y = std::stoi(next()); o.killBuilding = {x, y}; }
             else if (a == "--classic-ui") o.graphics = "original";
             else if (a == "--no-music") o.noMusic = true;
@@ -272,6 +296,10 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--resolution") o.resolution = next();
             else if (a == "--ui-scale") o.uiScale = next();
             else if (a == "--phone-layout") o.touchLayout = "phone";
+            else if (a == "--gamepad-script") o.gamepadScript = next();
+            else if (a == "--pad-preset") o.padPreset = next();
+            else if (a == "--gpu-probe") o.gpuProbe = next();
+            else if (a == "--gpu-probe-dump") o.gpuProbeDump = next();
             else if (a == "--phone-menus") o.phoneMenus = std::stof(next());
             else if (a == "--tablet-layout") o.touchLayout = "tablet";
             else if (a == "--ui-size") o.phoneUiSize = next();

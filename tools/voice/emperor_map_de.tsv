@@ -1,0 +1,15 @@
+# The Emperor's territory-map announcer lines (German; tools/voice/emperor_announcer.py --map --lang de,
+# docs/emperor-campaign.md section 12): OpenD2K's own wording, one line per map E1..E9 plus the final map (MAP10),
+# like the original's AI_/HI_/OI_MAPnX lines (campaign.uib record[n] speech). File campaigns/emperor/voice/de/MAP<n>.AUD,
+# sample E_MAP<n> (campaigns/emperor/campaign.ini Speech<House>=).
+# event	text
+MAP1	Die Großen Häuser sind auf Arrakis gelandet. Die Hand des Throns bleibt verborgen.
+MAP2	Ein Außenposten ohne Banner hält die tiefe Wüste.
+MAP3	Der Posten der Harkonnen schweigt. Es gibt keine Zeugen mehr.
+MAP4	Die Ordos sind geschlagen. Der Herzog weiß nicht, wem er danken soll.
+MAP5	Die Beweise sind Asche. Imperiale Truppen halten den Norden.
+MAP6	Der Hafen der Gilde ist gesichert. Imperiale Truppen landen in großer Zahl.
+MAP7	Der Raumhafen gehört dem Thron. Der Herzog bietet seinen südlichen Felsen an.
+MAP8	Der Imperiale Palast ist gelandet. Der Thron verbirgt sich nicht länger.
+MAP9	Die Häuser sind dorthin zurückgedrängt, wo sie begannen. Der Löwenthron wird bestehen.
+MAP10	Arrakis gehört dem Imperator.

@@ -36,10 +36,8 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
     } catch (const std::exception& e) {
         SDL_Log("Sound data unavailable: %s", e.what());
     }
-    // The Emperor announcer and unit replies E_VSELn / E_VCONFn (crew), E_ISELn / E_ICONFn (infantry)
-    // (campaigns/emperor/voice/*.AUD, tools/voice/emperor_announcer.py + emperor_unit_radio.py; Session::unitVoice).
-    // A Russian speech language (Русский, Русский (AI), Русский (PS1)) takes voice/ru/<EVENT>.AUD first (German de/, French fr/, Spanish es/ likewise); an event
-    // missing there keeps the English file.
+    // The Emperor announcer, unit replies and E_MAP1..10 all use campaigns/emperor/voice/<EVENT>.AUD.
+    // A translated file under the selected speech language's subfolder overrides the English event.
     namespace fs = std::filesystem;
     std::error_code ec;
     if (const std::string camp = builtinCampaignsDir(); !camp.empty()) {
@@ -47,21 +45,33 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
         const std::string dir = emp.empty() ? std::string() : findFileNoCase(emp, "voice");
         std::map<std::string, std::string> files;  // "E_EVENT" -> "*" + path
         auto scan = [&](const std::string& folder) {
-            if (folder.empty()) return;
+            std::size_t count = 0;
+            if (folder.empty()) return count;
             formats::forEachDirEntry(folder, [&](const fs::directory_entry& e) {
                 std::string ext = e.path().extension().string(), stem = e.path().stem().string();
                 for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
                 for (auto& c : stem) c = char(std::toupper(static_cast<unsigned char>(c)));
-                if (ext == ".aud" && e.is_regular_file(ec)) files[kEmperorPrefix + stem] = "*" + e.path().string();
+                if (ext == ".aud" && e.is_regular_file(ec)) {
+                    files[kEmperorPrefix + stem] = "*" + e.path().string();
+                    ++count;
+                }
             });
+            return count;
         };
         scan(dir);
         if (!dir.empty()) {
             using L = formats::lang::Id;
             const L v = activeLanguage().sel.voices;
             const char* sub = formats::lang::isRussian(v) ? "ru" : v == L::German ? "de" : v == L::French ? "fr"
-                              : v == L::Spanish ? "es" : nullptr;
-            if (sub) scan(findFileNoCase(dir, sub));
+                              : v == L::Spanish ? "es" : v == L::Ukrainian ? "uk" : v == L::Dutch ? "nl" : nullptr;
+            // (voice/zh-CN exists but is off for 0.0.6: zhouyq, the Chinese translator, asked for the original English
+            //  voices until the Mandarin takes are good enough - GitHub #72; Chinese speech plays the English set.)
+            if (sub) {
+                const std::size_t translated = scan(findFileNoCase(dir, sub));
+                // Ukrainian / Chinese / Dutch: the original game has no speech in them, so the Emperor takes this
+                // announcer instead of the (English) Harkonnen advisor (Session::mentatPrefix).
+                emperorAnnouncer_ = (v == L::Ukrainian || v == L::ChineseSimplified || v == L::Dutch) && translated > 0;
+            }
         }
         houseVoiceFiles_.assign(files.begin(), files.end());
     }

@@ -88,3 +88,79 @@ A loaded game recreates the World for the same start, then overwrites it.
 game_test `testPlayAs`: A9V1 played as the Sardaukar (side 3) — AI swapped, the Atreides AI
 builds/moves within 6000 ticks, outcome remap and elimination rules, save/load round trip
 identical; a normal start with scriptSide == mySide hashes equal to the plain constructor.
+
+## Your house (0.0.6)
+Requested by Luca (Discord #suggestions "faction choice versions", 2026-12-06; TAK02 commented there). Play a
+mission - or a whole campaign - with another of the three great houses. Not original; nothing changes unless the
+player picks it, and no game file is written: everything is applied when the mission loads.
+
+### Rules (`World(..., yourHouse)`, `World::setupYourHouse`, `game/your_house.*`)
+- The human side (the mission's side, or the "Play as" side) gets the chosen house (Atreides / Harkonnen / Ordos).
+- **Every other side that already has that house takes the human side's own house** (`swapHouses`): O6V1 (Ordos,
+  side 2, against an Atreides side 0) played as the Atreides makes side 0 Ordos. Nobody else changes.
+- Everything that follows the house follows automatically: build lists (Templates owner houses), the palace and its
+  weapon, the starport list, sidebar art, announcer / mentat, unit voices, the colours of the pre-placed objects
+  (campaign colour = house, `render/side_colour.hpp`).
+- The house-only units and buildings the mission gives a side whose house changed become the matching ones of its
+  new house: the map's pre-placed objects (spawn pass 2 places by group: `yourHouseUnitGroup` /
+  `yourHouseBuildingGroup`), the vanilla Reinforcement / Starport Delivery / Unit Spawn events (their unit lists are
+  rewritten once at the start), and the extended events' deliveries, Unit Spawn, Add Unit and Add Building (mapped
+  when they run). Cheat reinforcements, starport purchases and production are not touched (they already use the
+  side's own house).
+- Only the three great houses are offered, and only for a side that is one of them: the Emperor / Fremen / smuggler
+  ... sides have no full building set, sidebar art or announcer of their own, so they keep their house (Play as
+  still lets you play such a side as it is).
+- No RNG is drawn and the original order is kept: the mission's own house is bit-exact (the same world hash as the
+  plain start; game_test).
+- Progress: a mission played with another house counts like the mission itself (the same seat, the same events);
+  "Play as" another side still does not.
+
+### Counterparts (from bin/Templates.bin)
+How a template is mapped for the new house `h` (`yourHouseUnitType` / `yourHouseBuildingType`):
+1. `h` owns it (UnitTemplate / BuildingTemplate `ownerHouse` bit): unchanged (CARRYALL stays CARRYALL, not CARRYALL2).
+2. Its group has a version owned by `h`: that version (`unitHouseVersion` - the three combat tanks, the house
+   buildings).
+3. Its group is in a role below: the first member of the role that `h` owns, then step 2.
+4. Otherwise unchanged (no counterpart).
+
+Roles (group names of Templates.bin; ownership read from the data, the 1.06 data gives):
+
+| Role | Atreides | Harkonnen | Ordos |
+|---|---|---|---|
+| House tank | SONIC_TANK | DEVASTATOR | DEVIATOR |
+| Light vehicle | TRIKE | TRIKE | RAIDER (STEALTH_RAIDER -> TRIKE for the others) |
+| Palace infantry | FREMEN | (none: the Death Hand is a missile) | SABOTEUR |
+| Palace (building) | ATREIDES_PALACE | HARKONNEN_PALACE | ORDOS_PALACE |
+| High tech factory (building) | AT_HIGH_TECH_FACTORY | HIGH_TECH_FACTORY | HIGH_TECH_FACTORY |
+| Outpost (building) | OUTPOST (for SP_OUTPOST) | SP_OUTPOST stays | SP_OUTPOST stays |
+
+Without a counterpart (unchanged): MISSILE_TANK for the Ordos, GRENADIER (Atreides), SARDAUKAR / MP Sardaukar,
+FREMEN and SABOTEUR for the Harkonnen, NSFREMEN, sandworm, frigate, Death Hand. Example: O6V1 as the Atreides - the
+two Deviators of the reinforcements are Sonic Tanks, the player's Raider a Trike; the Atreides AI (now Ordos)
+would get Raiders for any Trikes of its own. As the Harkonnen the Deviators would be Devastators.
+
+### UI
+- **A. Per mission.** Enhanced briefing page (campaign mission list, custom and community missions): "Your house" -
+  "<house> (mission's house)" (default) and the other two great houses, between Back and Start mission; it follows
+  the "Play as" side and resets for every mission. Graphics: Original's custom / community pages (Maps & Missions
+  tab, a community campaign's mission list): a "House: <house>" button right of "As: <house>". Single player only
+  (the multiplayer / co-op lobbies do not offer it). `--map O6V1.MAP --your-house atreides` (or 0..2) starts with it;
+  `--simtest --map X --your-house h` runs the save round trip with it.
+- **B. Whole campaign.** The campaign flow's house confirmation page (PLAY_<HOUSE>, "Do you want to play House X?")
+  has a small text button "Play as: <house>" under Yes / No, drawn like them (no art), that cycles the three houses.
+  The campaign's story stays the chosen campaign (its missions, briefings, movies and mentat); every mission is
+  played with the chosen house, and the territory map and the score page show the two houses traded (your
+  territories in your house's colours and pointers, the enemy that had your house in the campaign house's). Kept with
+  the campaign: from mission to mission (`CampaignScreens::yourHouse_`, `GameStart::yourHouse`), in battle saves and in
+  territory-map saves (`SaveMeta::yourHouse`). Picking a house on the house-selection page resets it.
+
+### Saving
+World: `houseSwapped_` (the sides whose house changed) in a marked tail written only when it is set; the houses
+themselves are in `Side::house`. SaveMeta / GameStart: `yourHouse`. Save version 19; version 18 files load as
+"the mission's houses".
+
+### Tests
+game_test `testYourHouse` (`D2K_TEST_HOUSE_ONLY=1`): the counterpart table and the swap rule on synthetic
+templates; O6V1 as the Atreides (Atreides AI -> Ordos, Deviators -> Sonic Tanks in the events, no Raider / Deviator /
+Saboteur left on the player's side, same unit count and credits as the plain start, the mission's own house hashes
+equal to the plain start, save / load keeps the swap, round trip identical).

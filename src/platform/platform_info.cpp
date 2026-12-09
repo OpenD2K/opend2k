@@ -41,7 +41,7 @@ DeviceTier deviceTier() {
         if (major > 0 && (major <= 7 || major == 11)) return DeviceTier::Low;
         if (major > 0) return DeviceTier::Standard;
     }
-    if constexpr (kTouchPlatform) {
+    if constexpr (kDevicePlatform) {
         if (SDL_GetSystemRAM() > 0 && SDL_GetSystemRAM() < 3500) return DeviceTier::Low;
     }
     return DeviceTier::Standard;
@@ -52,6 +52,12 @@ bool isPhoneDevice() {
     // Android: a phone = the screen's short side under 600 dp (the platform's phone / tablet line);
     // SDL reports the display in pixels and the density as the content scale.
     static const bool phone = [] {
+        // Android TV is never a phone: a 1080p TV reports density 2.0 = 540 dp, under the line (owner's TCL TV got the
+        // phone layout). TVs use the normal layout with TV mode (docs/gamepad.md).
+        if (SDL_IsTV()) {
+            SDL_Log("Android TV: the TV layout (not the phone layout)");
+            return false;
+        }
         const SDL_DisplayID d = SDL_GetPrimaryDisplay();
         const SDL_DisplayMode* m = d ? SDL_GetDesktopDisplayMode(d) : nullptr;
         const float s = d ? SDL_GetDisplayContentScale(d) : 0.0f;

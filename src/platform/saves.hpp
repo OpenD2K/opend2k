@@ -46,6 +46,7 @@ std::vector<std::uint8_t> readSaveSlot(int slot, std::string& error);
 // List row text for a slot: "3. H5V1 - Harkonnen 5" / "3. (empty)", detail = save date.
 std::string slotTitle(const SaveSlot& s, bool translated = false);  // translated: render::tr (Enhanced pages only)
 std::string slotDetail(const SaveSlot& s);
+std::string saveErrorText(const std::string& error);
 // "Campaign map" / "Battle" ("" for an empty or unreadable slot).
 std::string slotKindLabel(const SaveSlot& s, bool translated = false);
 bool isCampaignMapSave(const SaveSlot& s);
