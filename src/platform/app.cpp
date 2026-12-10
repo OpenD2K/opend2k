@@ -1,5 +1,6 @@
 #include "platform/app.hpp"
 #include "platform/stereo.hpp"
+#include "platform/horizon_stereo.hpp"
 #include "render/tex_upload.hpp"
 #include "platform/mp_start.hpp"
 #include "platform/net_game.hpp"
@@ -974,11 +975,11 @@ bool App::initVideo() {
     updateHdrHeadroom(true);
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     applyRenderScale();
-    if (settings_.stereo != Settings::Stereo::Off) {  // Stereo: the logical frame from the start (a game started from the
-                                                      // command line lays itself out before the first frame)
+    if (stereoLayoutWanted() != Settings::Stereo::Off) {  // Stereo: the logical frame from the start (a game started from
+                                                          // the command line lays itself out before the first frame)
         int w = 0, h = 0;
         outputDrawingSize(renderer_, w, h);
-        logicalFrameOverride() = StereoOutput::frameSize(static_cast<StereoOutput::Layout>(settings_.stereo), w, h);
+        logicalFrameOverride() = StereoOutput::frameSize(static_cast<StereoOutput::Layout>(stereoLayoutWanted()), w, h);
     }
     logRendererInfo(renderer_);
     {
@@ -1128,11 +1129,44 @@ static_assert(int(StereoOutput::Layout::Off) == int(Settings::Stereo::Off) && in
               int(StereoOutput::Layout::SbsAspect) == int(Settings::Stereo::SbsAspect) &&
               int(StereoOutput::Layout::FullTb) == int(Settings::Stereo::FullTb) && int(StereoOutput::Layout::HalfTb) == int(Settings::Stereo::HalfTb));
 
+// The layout Settings::stereo asks for. Horizon OS (platform/horizon_stereo.hpp): the system composes Full SBS into
+// the eyes once it is set on a surface of its size (each eye then W x H); until a switch to it completes the frame is
+// mono (the eye's size), until a switch away completes it stays Full SBS.
+Settings::Stereo App::stereoLayoutWanted() const {
+    if (horizon::available()) {
+        if (horizon::status().sbs) return Settings::Stereo::FullSbs;
+        if (horizonWanted()) return Settings::Stereo::Off;
+    }
+    return settings_.stereo;
+}
+
+// Horizon OS: the composition for Full SBS, unless this setting's attempt failed.
+bool App::horizonWanted() const {
+    return renderer_ && settings_.stereo == Settings::Stereo::FullSbs && !horizonFailed_;
+}
+
+// Horizon OS: the system's composition follows the setting (no JNI while unchanged). A failed switch to it leaves the
+// usual surface and Full SBS, the setting as it is; a changed setting tries again.
+void App::syncHorizonStereo() {
+    if (!horizon::available()) return;
+    if (settings_.stereo != horizonSetting_) {
+        horizonSetting_ = settings_.stereo;
+        horizonFailed_ = false;
+    }
+    const bool want = horizonWanted();
+    horizon::request(want);  // (first: the status read next is then this request's)
+    if (!want || horizon::status().state != horizon::State::Failed) return;
+    SDL_Log("Stereo: Horizon OS stereo composition failed - the usual Full SBS");
+    horizonFailed_ = true;
+    horizon::request(false);
+}
+
 // Stereo (Settings::stereo): the frame's screen target becomes the flat layer at the logical frame's size (what
 // every screen lays itself out in: pointer.hpp logicalFrameOverride); off = nothing changes (mono).
 void App::beginStereo() {
     stereoFrame_ = stereoComposed_ = false;
-    const Settings::Stereo want = renderer_ ? settings_.stereo : Settings::Stereo::Off;
+    syncHorizonStereo();
+    const Settings::Stereo want = renderer_ ? stereoLayoutWanted() : Settings::Stereo::Off;
     if (want == Settings::Stereo::Off) {
         if (stereo_) {
             stereo_->release();
@@ -1148,7 +1182,8 @@ void App::beginStereo() {
     outputDrawingSize(renderer_, w, h);
     const StereoOutput::Layout layout = static_cast<StereoOutput::Layout>(want);
     if (!stereo_->begin(layout, w, h, canvasFrame_, float(settings_.stereoSeparation) / 100.0f, stereoWorldScale_,
-                        float(settings_.stereoConvergence) / 100.0f, settings_.stereoSwap)) {
+                        float(settings_.stereoConvergence) / 100.0f,
+                        settings_.stereoSwap && !horizon::status().sbs)) {  // (the system knows the eyes)
         setStereoFrame(nullptr);
         logicalFrameOverride() = SDL_Point{0, 0};
         return;

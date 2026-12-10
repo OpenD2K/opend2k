@@ -150,6 +150,12 @@ private:
     float stereoWorldScale_ = 1.0f;  // --stereo-scale (World scale: this run only, not a setting)
     bool stereoFrame_ = false, stereoComposed_ = false;
     void beginStereo();
+    Settings::Stereo stereoLayoutWanted() const;
+    // Horizon OS stereo composition (platform/horizon_stereo.hpp) for Full SBS.
+    bool horizonWanted() const;
+    void syncHorizonStereo();
+    bool horizonFailed_ = false;  // this setting's attempt failed (the usual Full SBS)
+    Settings::Stereo horizonSetting_ = Settings::Stereo::Off;  // the setting horizonFailed_ is for
     void composeStereo();
     bool frameResolved_ = false;  // canvas_ already drawn into the backbuffer (resolveFrame)
     render::DisplayAdjust displayAdjust() const;

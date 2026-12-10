@@ -364,6 +364,8 @@ if(APPLE)
 elseif(ANDROID)
     # java.net.HttpURLConnection through JNI (android/app/src/main/java/org/opend2k/HttpBridge.java).
     target_sources(d2k_frontend PRIVATE src/platform/http_client_android.cpp)
+    # Meta Horizon OS stereo surface composition (android/app/src/main/java/org/opend2k/HorizonStereo.java).
+    target_sources(d2k_frontend PRIVATE src/platform/horizon_stereo_android.cpp)
     target_compile_definitions(d2k_frontend PRIVATE D2K_HTTP_HAVE_NATIVE=1)
 elseif(WIN32)
     target_sources(d2k_frontend PRIVATE src/platform/http_client_win.cpp)

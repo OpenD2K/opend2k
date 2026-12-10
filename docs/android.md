@@ -46,6 +46,9 @@ Every future update must be signed with the same key or Android refuses to insta
 `package_android.sh` takes it from the environment: `D2K_KEYSTORE` (path), `D2K_KEYSTORE_PASS`
 (optional `D2K_KEY_ALIAS`, `D2K_KEY_PASS`), handed to Gradle as `ORG_GRADLE_PROJECT_*` properties.
 
+## Meta Horizon OS stereo
+On Meta Quest the system composes the side-by-side frame into the two eyes itself: [docs/horizon-os.md](horizon-os.md).
+
 ## Notes
 - Renderer: SDL's GPU renderer on Vulkan where available (the 3D mode needs it); otherwise SDL falls back
   to OpenGL ES (2D only).
