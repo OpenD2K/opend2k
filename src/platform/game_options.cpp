@@ -1,5 +1,6 @@
 #include "platform/game_options.hpp"
 
+#include "platform/horizon_stereo.hpp"
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
 #include "platform/window_mode.hpp"
@@ -572,10 +573,21 @@ void stereoConvergenceSlider(Ui& ui, Settings& s, const SDL_FRect& r) {
     stereo3dOnlyNote(ui, s, r, label);
 }
 
-int stereoRowCount(const Settings& s) { return s.stereo == Settings::Stereo::Off ? 1 : 4; }
+// Horizon OS stereo composition (platform/horizon_stereo.hpp): Off / On (native Full SBS), no Swap eyes.
+int stereoRowCount(const Settings& s) {
+    if (s.stereo == Settings::Stereo::Off) return 1;
+    return horizon::available() ? 3 : 4;
+}
 
 void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::function<void(const SDL_FRect&)>&)>& row) {
+    const bool native = horizon::available();
     row([&](const SDL_FRect& r) {
+        if (native) {
+            int on = s.stereo != Settings::Stereo::Off ? 1 : 0;
+            if (ui.choice(r, tr("Stereo"), on, trList({"Off", "On"})))
+                s.stereo = on ? Settings::Stereo::FullSbs : Settings::Stereo::Off;
+            return;
+        }
         int st = static_cast<int>(s.stereo);
         if (ui.choice(r, tr("Stereo"), st,
                       trList({"Off", "Side by side (full)", "Side by side (half)", "Side by side (true aspect)", "Top-bottom (full)",
@@ -585,7 +597,7 @@ void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::functio
     if (s.stereo == Settings::Stereo::Off) return;
     row([&](const SDL_FRect& r) { stereoSeparationSlider(ui, s, r); });
     row([&](const SDL_FRect& r) { stereoConvergenceSlider(ui, s, r); });
-    row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
+    if (!native) row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
 }
 
 int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn) {

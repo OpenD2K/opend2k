@@ -10,9 +10,9 @@ calls `metavr.view.SurfaceViewExt.setStereoComposition` through reflection; the 
 part of the OS, no Meta SDK is downloaded or packaged. SDL's Java code is unchanged.
 
 ## Settings
-On supported devices the Full SBS stereo format uses the native composition; the other
-formats work as on other devices. Swap eyes is ignored while the system composes the eyes
-(it knows which eye is which); the saved value is kept.
+On supported devices Stereo is **Off / On** (On = Full SBS), Eye separation and
+Convergence stay, Swap eyes is hidden (the system knows which eye is which).
+Other devices keep the usual stereo formats.
 
 ## Notes
 - Swapchain: in SBS the system doubles the default buffer width (Vulkan's `currentExtent`),
@@ -27,8 +27,8 @@ formats work as on other devices. Swap eyes is ignored while the system composes
   renderer's layout. The UI and rendering threads can still disagree for a frame
   (a stretched picture or two squeezed halves). The composition API provides no
   acknowledgement from the compositor; a call returning without an exception is treated as
-  success. A failed switch on restores the usual surface and Full SBS, keeping the setting;
-  it is tried again when the setting changes. The reason is logged.
+  success. A failed switch restores the previous setting and shows a notice; the reason is
+  logged.
 - Input: Android's pointer coordinates are relative to the view, SDL's to the surface.
   The touch and generic-motion listeners scale pointer events by surface / view size
   (joystick events unchanged). The wrappers are re-installed after SDL's resume handling

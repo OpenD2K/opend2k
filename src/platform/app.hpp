@@ -151,11 +151,9 @@ private:
     bool stereoFrame_ = false, stereoComposed_ = false;
     void beginStereo();
     Settings::Stereo stereoLayoutWanted() const;
-    // Horizon OS stereo composition (platform/horizon_stereo.hpp) for Full SBS.
+    // Horizon OS stereo composition (platform/horizon_stereo.hpp): Stereo Off / On.
     bool horizonWanted() const;
     void syncHorizonStereo();
-    bool horizonFailed_ = false;  // this setting's attempt failed (the usual Full SBS)
-    Settings::Stereo horizonSetting_ = Settings::Stereo::Off;  // the setting horizonFailed_ is for
     void composeStereo();
     bool frameResolved_ = false;  // canvas_ already drawn into the backbuffer (resolveFrame)
     render::DisplayAdjust displayAdjust() const;

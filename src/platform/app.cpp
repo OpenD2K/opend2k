@@ -1129,36 +1129,38 @@ static_assert(int(StereoOutput::Layout::Off) == int(Settings::Stereo::Off) && in
               int(StereoOutput::Layout::SbsAspect) == int(Settings::Stereo::SbsAspect) &&
               int(StereoOutput::Layout::FullTb) == int(Settings::Stereo::FullTb) && int(StereoOutput::Layout::HalfTb) == int(Settings::Stereo::HalfTb));
 
-// The layout Settings::stereo asks for. Horizon OS (platform/horizon_stereo.hpp): the system composes Full SBS into
-// the eyes once it is set on a surface of its size (each eye then W x H); until a switch to it completes the frame is
-// mono (the eye's size), until a switch away completes it stays Full SBS.
+// The layout Settings::stereo asks for. Horizon OS (platform/horizon_stereo.hpp): the setting is Off / On there, and
+// the layout follows the composition set - Full SBS once the system composes it on a surface of its size (each eye
+// then W x H), mono otherwise, also while a switch either way is not complete.
 Settings::Stereo App::stereoLayoutWanted() const {
-    if (horizon::available()) {
-        if (horizon::status().sbs) return Settings::Stereo::FullSbs;
-        if (horizonWanted()) return Settings::Stereo::Off;
-    }
+    if (horizon::available()) return horizon::status().sbs ? Settings::Stereo::FullSbs : Settings::Stereo::Off;
     return settings_.stereo;
 }
 
-// Horizon OS: the composition for Full SBS, unless this setting's attempt failed.
-bool App::horizonWanted() const {
-    return renderer_ && settings_.stereo == Settings::Stereo::FullSbs && !horizonFailed_;
-}
+// Horizon OS: the composition for On.
+bool App::horizonWanted() const { return renderer_ && settings_.stereo != Settings::Stereo::Off; }
 
-// Horizon OS: the system's composition follows the setting (no JNI while unchanged). A failed switch to it leaves the
-// usual surface and Full SBS, the setting as it is; a changed setting tries again.
+// Horizon OS: the system's composition follows the setting (no JNI while unchanged). A failed switch leaves the
+// composition it started from: the setting goes back to it and a notice says so (the menu's dialog, or in a game the
+// in-game notice line). Once they match the failure is not acted on again; a changed setting tries again.
 void App::syncHorizonStereo() {
     if (!horizon::available()) return;
-    if (settings_.stereo != horizonSetting_) {
-        horizonSetting_ = settings_.stereo;
-        horizonFailed_ = false;
-    }
     const bool want = horizonWanted();
     horizon::request(want);  // (first: the status read next is then this request's)
-    if (!want || horizon::status().state != horizon::State::Failed) return;
-    SDL_Log("Stereo: Horizon OS stereo composition failed - the usual Full SBS");
-    horizonFailed_ = true;
-    horizon::request(false);
+    const horizon::Status st = horizon::status();
+    if (st.state != horizon::State::Failed || want == st.sbs) return;
+    SDL_Log("Stereo: Horizon OS stereo composition failed to switch %s - Stereo %s", want ? "on" : "off",
+            st.sbs ? "On" : "Off");
+    settings_.stereo = st.sbs ? Settings::Stereo::FullSbs : Settings::Stereo::Off;
+    horizon::request(st.sbs);
+    const std::string notice = st.sbs ? render::tr("Stereo could not be switched off in the headset - Stereo is On.")
+                                      : render::tr("Stereo could not be switched on in the headset - Stereo is Off.");
+    if (session_) {
+        gameNotice_ = notice;
+        gameNoticeSince_ = SDL_GetTicks();
+    } else if (menu_) {
+        menu_->showNotice(notice);
+    }
 }
 
 // Stereo (Settings::stereo): the frame's screen target becomes the flat layer at the logical frame's size (what
