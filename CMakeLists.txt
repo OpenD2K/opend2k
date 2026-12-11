@@ -248,6 +248,7 @@ set(D2K_APP_SOURCES
     src/platform/session_net.cpp
     src/platform/session_replay.cpp
     src/platform/settings.cpp
+    src/platform/stereo.cpp
     src/platform/sim_test.cpp
     src/platform/sound_bank.cpp
     src/platform/touch_controls.cpp
@@ -363,6 +364,8 @@ if(APPLE)
 elseif(ANDROID)
     # java.net.HttpURLConnection through JNI (android/app/src/main/java/org/opend2k/HttpBridge.java).
     target_sources(d2k_frontend PRIVATE src/platform/http_client_android.cpp)
+    # Meta Horizon OS stereo surface composition (android/app/src/main/java/org/opend2k/HorizonStereo.java).
+    target_sources(d2k_frontend PRIVATE src/platform/horizon_stereo_android.cpp)
     target_compile_definitions(d2k_frontend PRIVATE D2K_HTTP_HAVE_NATIVE=1)
 elseif(WIN32)
     target_sources(d2k_frontend PRIVATE src/platform/http_client_win.cpp)
@@ -504,7 +507,8 @@ if(TARGET opend2k_server_core)
     add_test(NAME online_test COMMAND online_test)
 endif()
 
-add_executable(game_test tests/game_test.cpp)
+# (+ the 3D camera's maths for testStereoCamera: no SDL, not part of d2k_core)
+add_executable(game_test tests/game_test.cpp src/render3d/camera3d.cpp)
 target_link_libraries(game_test PRIVATE d2k_core d2k_net)
 if(TARGET opend2k_server_core)  # testOnlineMesh: internet games against an in-process online server
     target_link_libraries(game_test PRIVATE opend2k_server_core)

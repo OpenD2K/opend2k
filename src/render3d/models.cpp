@@ -2150,6 +2150,7 @@ void ModelRenderer::prepare(SDL_GPUDevice* dev, SDL_GPUCommandBuffer* cmd, const
     const Uint64 t0 = SDL_GetTicksNS();
     const std::size_t cached = poseCache_.size();
     collect(f);
+    sortDraws();
     uploadPalette(cmd);
     // D2K_ANIM_STATS=1: animation cost, logged every 120 frames (docs/3d-models.md "Animation").
     static const bool stats = [] {
@@ -3767,6 +3768,23 @@ void ModelRenderer::addWrecks(const ModelFrame& f) {
     }
 }
 
+void ModelRenderer::sortDraws() {
+    // (PBR as draw() picks it, without the shadow map, which is bound after prepare: a frame without one draws every
+    // model through the plain pipelines, still grouped by model.)
+    auto pbrMaps = [&](const Draw& d) {
+        const GpuModel& g = gpu_[std::size_t(d.model)];
+        return g.pbrTex && g.nrmTex && pbrPipe_ && pbrOpaquePipe_;
+    };
+    std::stable_sort(draws_.begin(), draws_.end(), [&](const Draw& a, const Draw& b) {
+        const int ga = drawGroup(a), gb = drawGroup(b);
+        if (ga != gb) return ga < gb;
+        if (ga != 0) return false;
+        const bool pa = pbrMaps(a), pb = pbrMaps(b);
+        if (pa != pb) return pa < pb;
+        return a.model < b.model;
+    });
+}
+
 int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const ModelFrame& f) {
     {  // dynamic point lights (fragment uniform buffer 1 of model_fs)
         static PointLightsU none{};
@@ -3806,7 +3824,10 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
     // Reimagined models with PBR maps go through model_pbr_fs (it needs the shadow map bound, which the 3D
     // renderer always does; without one they fall back to model_fs).
     auto pbr = [&](const GpuModel& g) { return g.pbrTex && g.nrmTex && f.shadowMap && pbrPipe_ && pbrOpaquePipe_; };
+    const GpuModel* lastBoundModel = nullptr;
     auto bind = [&](const GpuModel& g) {
+        if (&g == lastBoundModel) return;
+        lastBoundModel = &g;
         if (g.vb && g.vb != vb.buffer) {
             vb.buffer = g.vb;
             ib.buffer = g.ib;
@@ -3951,7 +3972,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         ref = r;
     };
     // Opaque first (without blending), then the blended ones: build-up holograms, translucent (stealth) last.
-    auto blended = [](const Draw& d) { return d.alpha < 1 || d.build[1] > 0; };
+    // (draws_ is in group order, the opaque ones grouped by (PBR maps, model): sortDraws in prepare, once per frame.)
     if (meshOpaquePipe_) {
         SDL_BindGPUGraphicsPipeline(pass, meshOpaquePipe_);
         SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
@@ -3970,30 +3991,30 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
         bindPalette();
         bound = p;
+        lastBoundModel = nullptr;
     };
     bool blendBound = !meshOpaquePipe_;
-    for (int pass2 = 0; pass2 < 3; ++pass2)
-        for (const Draw& d : draws_) {
-            if (d.shadowOnly) continue;
-            const int group = d.alpha < 1 ? 2 : blended(d) || !meshOpaquePipe_ ? 1 : 0;
-            if (group != pass2) continue;
-            if (group > 0 && !blendBound) {
-                SDL_BindGPUGraphicsPipeline(pass, meshPipe_);
-                SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-                SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-                bindPalette();
-                blendBound = true;
-                bound = meshPipe_;
-            }
-            if (anyPbr) {  // (Reimagined) switch between the plain and the PBR pipeline of the group
-                const bool p = pbr(gpu_[std::size_t(d.model)]);
-                use(group == 0 ? (p ? pbrOpaquePipe_ : meshOpaquePipe_) : (p ? pbrPipe_ : meshPipe_));
-            }
-            const bool walkBuilding = d.walkRef > 0 && d.walk[2] > 0;
-            walking |= walkBuilding;
-            stencilRef(d.walkRef > 0 && !walkBuilding ? d.walkRef : 0);
-            drawMesh(d, walkBuilding ? 1.0f : 0.0f);
+    for (const Draw& d : draws_) {
+        if (d.shadowOnly) continue;
+        const int group = drawGroup(d);
+        if (group > 0 && !blendBound) {
+            SDL_BindGPUGraphicsPipeline(pass, meshPipe_);
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            bindPalette();
+            blendBound = true;
+            bound = meshPipe_;
+            lastBoundModel = nullptr;
         }
+        if (anyPbr) {  // (Reimagined) switch between the plain and the PBR pipeline of the group
+            const bool p = pbr(gpu_[std::size_t(d.model)]);
+            use(group == 0 ? (p ? pbrOpaquePipe_ : meshOpaquePipe_) : (p ? pbrPipe_ : meshPipe_));
+        }
+        const bool walkBuilding = d.walkRef > 0 && d.walk[2] > 0;
+        walking |= walkBuilding;
+        stencilRef(d.walkRef > 0 && !walkBuilding ? d.walkRef : 0);
+        drawMesh(d, walkBuilding ? 1.0f : 0.0f);
+    }
     // Then those parts, depth-tested as usual, except over the pixels where one of the building's
     // own units is the front-most surface: the unit stays drawn over them, from any camera angle,
     // while the building's solid cells, other buildings and the terrain still hide it.
@@ -4004,6 +4025,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
         bindPalette();
         bound = walkPipe_;
+        lastBoundModel = nullptr;
         for (const Draw& d : draws_) {
             if (d.walkRef <= 0 || d.walk[2] <= 0 || d.shadowOnly) continue;
             if (anyPbr) use(pbr(gpu_[std::size_t(d.model)]) && pbrWalkPipe_ ? pbrWalkPipe_ : walkPipe_);

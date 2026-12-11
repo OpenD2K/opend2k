@@ -199,6 +199,10 @@ Settings Settings::load() {
         else if (k == "infantryRev") sawInfantryRev = true;
         else if (k == "fullscreen") s.fullscreen = v == "1";
         else if (k == "fullscreenScale") s.fullscreenScale = fullscreenScaleFrom(toI(v, 100));
+        else if (k == "stereo") s.stereo = stereoFrom(v);
+        else if (k == "stereoSeparation") s.stereoSeparation = std::clamp(toI(v, 50), kMinStereoSeparation, kMaxStereoSeparation);
+        else if (k == "stereoConvergence") s.stereoConvergence = std::clamp(toI(v, 100), kMinStereoConvergence, kMaxStereoConvergence);
+        else if (k == "stereoSwap") s.stereoSwap = v == "on" || v == "1";
         else if (k == "musicVolume") s.musicVolume = toF(v, s.musicVolume);
         else rest = true;
         if (rest) {  // (the chain in two: MSVC C1061 "blocks nested too deeply" past ~128 else-ifs)
@@ -609,6 +613,10 @@ void Settings::write(std::ostream& out) const {
         << "panelTransparency=" << panelTransparencyName(panelTransparency) << "\n"
         << "fullscreen=" << (fullscreen ? 1 : 0) << "\n"
         << "fullscreenScale=" << fullscreenScale << "\n"
+        << "stereo=" << stereoName(stereo) << "\n"
+        << "stereoSeparation=" << stereoSeparation << "\n"
+        << "stereoConvergence=" << stereoConvergence << "\n"
+        << "stereoSwap=" << (stereoSwap ? "on" : "off") << "\n"
         << "musicVolume=" << musicVolume << "\n"
         << "musicShuffle=" << (musicShuffle ? 1 : 0) << "\n"
         << "soundVolume=" << soundVolume << "\n"

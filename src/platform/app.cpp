@@ -1,4 +1,6 @@
 #include "platform/app.hpp"
+#include "platform/stereo.hpp"
+#include "platform/horizon_stereo.hpp"
 #include "render/tex_upload.hpp"
 #include "platform/mp_start.hpp"
 #include "platform/net_game.hpp"
@@ -202,6 +204,15 @@ App::App(Options opt) : opt_(std::move(opt)) {
             settings_.saturation = std::clamp(sa, Settings::kMinDisplayAdjust, Settings::kMaxDisplayAdjust);
         }
     }
+    if (!opt_.stereo.empty()) settings_.stereo = Settings::stereoFrom(opt_.stereo);
+    if (opt_.stereoSeparation >= 0)
+        settings_.stereoSeparation = std::clamp(opt_.stereoSeparation, Settings::kMinStereoSeparation, Settings::kMaxStereoSeparation);
+    // World scale: the command line only, this run only (not a setting, never saved).
+    if (opt_.stereoScale >= 0)
+        stereoWorldScale_ = float(std::clamp(opt_.stereoScale, Settings::kMinStereoScale, Settings::kMaxStereoScale)) / 100.0f;
+    if (opt_.stereoConvergence >= 0)
+        settings_.stereoConvergence = std::clamp(opt_.stereoConvergence, Settings::kMinStereoConvergence, Settings::kMaxStereoConvergence);
+    if (!opt_.stereoSwap.empty()) settings_.stereoSwap = onOff(opt_.stereoSwap);
     if (opt_.msaa > 0) settings_.msaa = opt_.msaa >= 4 ? 4 : opt_.msaa >= 2 ? 2 : 1;
     if (!opt_.resolution3d.empty()) settings_.resolution3d = Settings::resolution3dFrom(opt_.resolution3d);
     if (opt_.aniso > 0) settings_.aniso = opt_.aniso >= 16 ? 16 : opt_.aniso >= 4 ? 4 : 1;
@@ -361,13 +372,14 @@ void App::decideSafeMode() {
     }
 #endif
     if (!safeReason_.empty()) {
-        SDL_Log("Safe mode (%s): windowed, Graphics API %s, no 3D / HDR output, render scale 100%%; settings.ini stays as saved "
+        SDL_Log("Safe mode (%s): windowed, Graphics API %s, no 3D / HDR output / stereo, render scale 100%%; settings.ini stays as saved "
                 "until something is changed",
                 safeReason_.c_str(), safeDriver_.empty() ? "auto" : (safeDriver_ + " (the last start used the other)").c_str());
         settings_.fullscreen = false;
         settings_.gpuDriver = "auto";
         settings_.fullscreenScale = 100;
         settings_.hdrOutput = false;
+        settings_.stereo = Settings::Stereo::Off;
         if (settings_.threeD()) settings_.graphics = Settings::Graphics::Enhanced;  // (no 3D)
         safeMode_ = true;
         safeBaseline_ = stableSettingsText(settings_);
@@ -963,6 +975,12 @@ bool App::initVideo() {
     updateHdrHeadroom(true);
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     applyRenderScale();
+    if (stereoLayoutWanted() != Settings::Stereo::Off) {  // Stereo: the logical frame from the start (a game started from
+                                                          // the command line lays itself out before the first frame)
+        int w = 0, h = 0;
+        outputDrawingSize(renderer_, w, h);
+        logicalFrameOverride() = StereoOutput::frameSize(static_cast<StereoOutput::Layout>(stereoLayoutWanted()), w, h);
+    }
     logRendererInfo(renderer_);
     {
         int ww = 0, wh = 0, ow = 0, oh = 0;
@@ -1089,10 +1107,11 @@ void App::beginFrame() {
             canvas_ = nullptr;
         }
         render::setScreenTarget(nullptr);
+        beginStereo();
         return;
     }
     int w = 0, h = 0;
-    scaledOutputSize(renderer_, w, h);  // (the logical presentation's size at a fullscreen render scale)
+    outputDrawingSize(renderer_, w, h);  // (the logical presentation's size at a fullscreen render scale)
     float cw = 0, ch = 0;
     if (canvas_) SDL_GetTextureSize(canvas_, &cw, &ch);
     if (!canvas_ || int(cw) != w || int(ch) != h) {
@@ -1101,6 +1120,95 @@ void App::beginFrame() {
     }
     render::setScreenTarget(canvas_);
     SDL_SetRenderTarget(renderer_, canvas_);
+    beginStereo();
+}
+
+// Settings::Stereo and StereoOutput::Layout list the layouts in the same order (App maps one onto the other).
+static_assert(int(StereoOutput::Layout::Off) == int(Settings::Stereo::Off) && int(StereoOutput::Layout::FullSbs) == int(Settings::Stereo::FullSbs) &&
+              int(StereoOutput::Layout::HalfSbs) == int(Settings::Stereo::HalfSbs) &&
+              int(StereoOutput::Layout::SbsAspect) == int(Settings::Stereo::SbsAspect) &&
+              int(StereoOutput::Layout::FullTb) == int(Settings::Stereo::FullTb) && int(StereoOutput::Layout::HalfTb) == int(Settings::Stereo::HalfTb));
+
+// The layout Settings::stereo asks for. Horizon OS (platform/horizon_stereo.hpp): the setting is Off / On there, and
+// the layout follows the composition set - Full SBS once the system composes it on a surface of its size (each eye
+// then W x H), mono otherwise, also while a switch either way is not complete.
+Settings::Stereo App::stereoLayoutWanted() const {
+    if (horizon::available()) return horizon::status().sbs ? Settings::Stereo::FullSbs : Settings::Stereo::Off;
+    return settings_.stereo;
+}
+
+// Horizon OS: the composition for On.
+bool App::horizonWanted() const { return renderer_ && settings_.stereo != Settings::Stereo::Off; }
+
+// Horizon OS: the system's composition follows the setting (no JNI while unchanged). A failed switch leaves the
+// composition it started from: the setting goes back to it and a notice says so (the menu's dialog, or in a game the
+// in-game notice line). Once they match the failure is not acted on again; a changed setting tries again.
+void App::syncHorizonStereo() {
+    if (!horizon::available()) return;
+    const bool want = horizonWanted();
+    horizon::request(want);  // (first: the status read next is then this request's)
+    const horizon::Status st = horizon::status();
+    if (st.state != horizon::State::Failed || want == st.sbs) return;
+    SDL_Log("Stereo: Horizon OS stereo composition failed to switch %s - Stereo %s", want ? "on" : "off",
+            st.sbs ? "On" : "Off");
+    settings_.stereo = st.sbs ? Settings::Stereo::FullSbs : Settings::Stereo::Off;
+    horizon::request(st.sbs);
+    const std::string notice = st.sbs ? render::tr("Stereo could not be switched off in the headset - Stereo is On.")
+                                      : render::tr("Stereo could not be switched on in the headset - Stereo is Off.");
+    if (session_) {
+        gameNotice_ = notice;
+        gameNoticeSince_ = SDL_GetTicks();
+    } else if (menu_) {
+        menu_->showNotice(notice);
+    }
+}
+
+// Stereo (Settings::stereo): the frame's screen target becomes the flat layer at the logical frame's size (what
+// every screen lays itself out in: pointer.hpp logicalFrameOverride); off = nothing changes (mono).
+void App::beginStereo() {
+    stereoFrame_ = stereoComposed_ = false;
+    syncHorizonStereo();
+    const Settings::Stereo want = renderer_ ? stereoLayoutWanted() : Settings::Stereo::Off;
+    if (want == Settings::Stereo::Off) {
+        if (stereo_) {
+            stereo_->release();
+            SDL_Log("Stereo: off");
+        }
+        stereo_.reset();
+        setStereoFrame(nullptr);
+        logicalFrameOverride() = SDL_Point{0, 0};
+        return;
+    }
+    if (!stereo_) stereo_ = std::make_unique<StereoOutput>(renderer_);
+    int w = 0, h = 0;
+    outputDrawingSize(renderer_, w, h);
+    const StereoOutput::Layout layout = static_cast<StereoOutput::Layout>(want);
+    if (!stereo_->begin(layout, w, h, canvasFrame_, float(settings_.stereoSeparation) / 100.0f, stereoWorldScale_,
+                        float(settings_.stereoConvergence) / 100.0f,
+                        settings_.stereoSwap && !horizon::status().sbs)) {  // (the system knows the eyes)
+        setStereoFrame(nullptr);
+        logicalFrameOverride() = SDL_Point{0, 0};
+        return;
+    }
+    stereoFrame_ = true;
+    setStereoFrame(stereo_.get());
+    logicalFrameOverride() = SDL_Point{stereo_->width(), stereo_->height()};
+    render::setScreenTarget(stereo_->flat());
+    SDL_SetRenderTarget(renderer_, stereo_->flat());
+}
+
+// SBS: both eyes into the frame's real target - the canvas (EDR / display adjustments: resolveFrame decodes it next) or
+// the window. Once per frame (an EDR screenshot composes before it reads the canvas).
+void App::composeStereo() {
+    if (!stereoFrame_ || stereoComposed_ || !stereo_) return;
+    stereoComposed_ = true;
+    SDL_SetRenderTarget(renderer_, canvasFrame_ ? canvas_ : nullptr);
+    render::setScreenTarget(canvasFrame_ ? canvas_ : nullptr);
+    SDL_SetRenderViewport(renderer_, nullptr);
+    SDL_SetRenderClipRect(renderer_, nullptr);
+    int w = 0, h = 0;
+    outputDrawingSize(renderer_, w, h);
+    stereo_->compose(w, h);
 }
 
 // The canvas into the backbuffer, with the display adjustments: EDR decoded to linear light (the
@@ -1109,12 +1217,13 @@ void App::beginFrame() {
 void App::resolveFrame() {
     if (frameResolved_) return;
     frameResolved_ = true;
+    composeStereo();
     if (canvasFrame_ && canvas_ && hdrOut_) {
         SDL_SetRenderTarget(renderer_, nullptr);
         SDL_SetRenderViewport(renderer_, nullptr);
         SDL_SetRenderClipRect(renderer_, nullptr);
         int w = 0, h = 0;
-        scaledOutputSize(renderer_, w, h);
+        outputDrawingSize(renderer_, w, h);
         hdrOut_->presentCanvas(canvas_, SDL_FRect{0, 0, float(w), float(h)}, hdrExtended_, displayAdjust());
     } else if (SDL_GetRenderTarget(renderer_)) {
         SDL_SetRenderTarget(renderer_, nullptr);
@@ -1228,6 +1337,9 @@ void App::shutdownVideo() {
     startMarker(false);  // a clean exit
     if (window_) SDL_RemoveEventWatch(&App::appEventWatch, this);
     hdrOut_.reset();
+    stereo_.reset();
+    setStereoFrame(nullptr);
+    logicalFrameOverride() = SDL_Point{0, 0};
     if (canvas_) SDL_DestroyTexture(canvas_);
     canvas_ = nullptr;
     render::setScreenTarget(nullptr);
@@ -1668,7 +1780,12 @@ void App::drawCursor() {
             SDL_Log("Pointer: %s", gameCursor ? "drawn by the game" : "the system cursor (animated)");
         }
     }
-    const bool system = !kTouchPlatform && persist_ && !opt_.cursorAt && SDL_GetMouseFocus() == window_ && !systemCursorFailed_ && !gameCursor;
+    // Stereo SBS (platform/stereo.hpp): the game draws the pointer into the frame's flat / UI layer - the layer both eyes
+    // show - at the position of the window -> one eye's frame mapping (pointer.hpp windowToFrame); the system cursor
+    // (one, at the window's position) hides.
+    const bool stereo = stereoFrame_;
+    const bool system = !kTouchPlatform && persist_ && !opt_.cursorAt && SDL_GetMouseFocus() == window_ && !systemCursorFailed_ && !gameCursor &&
+                        !stereo;
     float x = 0, y = 0;
     if (opt_.cursorAt) {
         x = opt_.cursorAt->first;
@@ -1680,7 +1797,11 @@ void App::drawCursor() {
     int ww = 0, wh = 0, ow = 0, oh = 0;
     SDL_GetWindowSize(window_, &ww, &wh);
     d2k::platform::currentRenderOutputSize(renderer_, &ow, &oh);
-    if (!opt_.cursorAt && ww > 0 && wh > 0) {
+    if (stereo && !opt_.cursorAt) {  // (the same mapping as the mouse events)
+        const SDL_FPoint k = windowToFrame(window_);
+        x *= k.x;
+        y *= k.y;
+    } else if (!opt_.cursorAt && ww > 0 && wh > 0) {
         x *= float(ow) / float(ww);
         y *= float(oh) / float(wh);
     }
@@ -1950,9 +2071,11 @@ int App::run() {
         watchdog::phase("events");
         if (quitAfter > 0 && double(cpuStart - runStart) / 1e9 > quitAfter) running = false;
         SDL_Event e;
-        const float pixelsPerPt = windowToPixels(window_);  // 1 unless Render resolution: Full on Retina
+        // Window points -> the frame's pixels: 1 unless Render resolution: Full on Retina; with SBS the whole window onto
+        // one eye's logical frame (platform/pointer.hpp windowToFrame).
+        const SDL_FPoint pixelsPerPt = windowToFrame(window_);
         while (SDL_PollEvent(&e)) {
-            eventToPixels(e, pixelsPerPt);  // mouse positions in output pixels from here on (platform/pointer.hpp)
+            eventToFrame(e, pixelsPerPt);  // mouse positions in the frame's pixels from here on (platform/pointer.hpp)
             if (e.type == SDL_EVENT_QUIT) running = false;
             if (audio_) {
                 if (e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED && !e.adevice.recording) audio_->deviceEvent(true);
@@ -2233,6 +2356,7 @@ int App::run() {
         perfCpuEnd_ = SDL_GetTicksNS();
         if (opt_.frames > 1) cpuMs.push_back(double(perfCpuEnd_ - cpuStart) / 1e6);
         if (!shot.empty() && !hdrExtended_) resolveFrame();  // SDR: the shot shows the display adjustments
+        else if (!shot.empty()) composeStereo();               // (EDR SBS: the shot reads the composed canvas)
         if (!shot.empty() && !saveScreenshot(shot)) {
             SDL_Log("Screenshot failed: %s", SDL_GetError());
             rc = 1;

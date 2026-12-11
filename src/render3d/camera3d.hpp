@@ -67,6 +67,36 @@ public:
     void groundPoint(float sx, float sy, float& wx, float& wz) const;
     float farDepth() const { return dist_ * 12.0f; }
 
+    // Stereo: one eye of a parallel-axis pair around this (centre) camera. The eye sits `offset` world px along
+    // right() (negative: the left eye) with the same forward / right / up, so every view depth (depthOf), every
+    // pixelsPerUnit and the vertical screen position are those of the centre camera; its projection is off-axis
+    // (an asymmetric frustum) so that the plane `convergence` world px ahead (view depth) shows at the same screen
+    // point in both eyes. A point at view depth d moves by pixelsPerUnit(1) * offset * (1 / convergence - 1 / d)
+    // view px (behind the plane: away from the nose), so the centre camera's picture point is the eyes' midpoint.
+    // A snapshot for drawing, never update()d (update() rebuilds a centre camera); offset 0: an exact copy.
+    Camera3D eyeCamera(float offset, float convergence) const;
+    // The same from the stereo settings (Settings: Eye separation, Convergence; World scale: the command line):
+    //   separation   scales the eyes' distance (interaxial) linearly: B = kStereoBaseline * distance() * separation /
+    //                worldScale - 0.5 (50 %, the default) = 3 % of the camera distance. 0: both eyes the centre camera
+    //                (a flat picture in the stereo format). It follows the zoom (the camera distance) and does not
+    //                depend on the view's aspect.
+    //   worldScale   divides it (2 = half: a bigger-feeling world, less depth; 0.5 = a miniature).
+    //   convergenceK the zero-parallax (screen-depth) plane in camera distances (1 = the look-at point: the ground in
+    //                the middle of the view at screen depth), moved by the projections' shift alone: the eyes' distance
+    //                and the relative parallax of any two points stay.
+    // side -1 left, +1 right. separation or worldScale <= 0: no distance (the centre camera).
+    static constexpr float kStereoBaseline = 0.06f;
+    Camera3D stereoEye(int side, float separation, float worldScale, float convergenceK) const;
+    // The distance between the two eyes (world px): kStereoBaseline * distance() * separation / worldScale.
+    float interaxial(float separation, float worldScale) const {
+        return separation > 0 && worldScale > 0 ? kStereoBaseline * dist_ * separation / worldScale : 0.0f;
+    }
+    // Each eye's shift of a point at infinity from the centre camera's picture, in NDC x (= the pair's parallax there
+    // as a fraction of the view width): proj(0, 0) * interaxial / 2 / (convergenceK * distance()).
+    float farParallax(float separation, float worldScale, float convergenceK) const;
+    float eyeOffset() const { return eyeOffset_; }    // world px along right() from the centre camera (0: mono)
+    float ndcShiftX() const { return ndcShiftX_; }    // the projection's x shift: proj(0, 2) (0: a symmetric frustum)
+
 private:
     void rebuild();
     int vw_ = 1, vh_ = 1;
@@ -78,6 +108,7 @@ private:
     Mat4 view_, proj_, viewProj_;
     Vec3 eye_, fwd_, right_, up_;
     float dist_ = 1000, projScale_ = 1;
+    float eyeOffset_ = 0, ndcShiftX_ = 0;  // stereo eye (eyeCamera); rebuild() makes a centre camera
 };
 
 }  // namespace d2k::render3d

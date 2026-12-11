@@ -343,10 +343,43 @@ public:
         // The largest renderScale expected for this view (the targets are allocated at it; a smaller
         // renderScale draws into their top-left part, so a dynamic scale never reallocates them).
         float renderScaleMax = 1.0f;
+        // Stereo (the views drawView will be given: Camera3D::stereoEye with these): what prepareFrame culls to the
+        // centre camera keeps the parallax margin of both eyes (stereoSeparation 0: none, mono).
+        float stereoSeparation = 0, stereoWorldScale = 1, stereoConvergence = 1;
     };
-    // Draws the battlefield into (0, 0, viewW, viewH) of the current render target.
+    // Draws the battlefield into (0, 0, viewW, viewH) of the current render target: prepareFrame + drawView.
     void render(const game::World& w, const CameraPose& want, int viewW, int viewH, float dt, const Options& o);
-    // Health bars of the frame just rendered (SDL_Renderer, over the 3D picture).
+    // The two halves of render(), for drawing more than one view of a frame (stereo). prepareFrame: everything that
+    // steps with the frame time or is the frame's own state, once per drawn frame - the terrain, the camera's easing
+    // (the centre camera), the collected objects and their sorted vertices, the particles, wrecks, flyers, the
+    // shroud's fade, the models' clocks, the lights (picked and faded with the centre camera), the storm's clock,
+    // lightning, gusts and its eased mask - the frame's uploads and the sun shadow map (one per frame: the same
+    // shadows in every view); with the centre camera: the culled rocks / clutter / models, the sprites' vertices,
+    // the particles' and the lights' picks. False: nothing to draw (no targets / GPU).
+    // drawView: the passes seen from the camera - the view's depth pre-passes (ambient occlusion, the storm), the
+    // scene, the particles' half-size pass, the storm, the submit and the picture into (0, 0, viewW, viewH) of the
+    // current render target with its tone map / bloom / grade / refraction / sun glare. Any number of views of one
+    // prepared frame: `view` = the camera (nullptr: the centre camera; a stereo eye: camera().stereoEye(...), the
+    // same viewport), `slot` = the scene target (0 or 1) - the SDL_Renderer reads it only when it submits (present),
+    // so two views of a frame that are both shown take one slot each (a slot drawn again in the same frame first waits
+    // for the renderer: correct, but a stall). The first view records into prepareFrame's command buffer.
+    bool prepareFrame(const game::World& w, const CameraPose& want, int viewW, int viewH, float dt, const Options& o);
+    void drawView(const game::World& w, const Options& o, const Camera3D* view = nullptr, int slot = 0);
+    // The camera that worldToScreen / fillGroundRect / drawOverlays project with (the view being drawn): the centre
+    // camera, or a view's camera for the lifetime of a ViewScope (the overlays of an eye). Picking, screenToGround,
+    // outsidePoint and camera() always use the centre camera.
+    class ViewScope {
+    public:
+        ViewScope(Renderer3D& r, const Camera3D& view) : r_(r), prev_(r.rcam_) { r.rcam_ = &view; }
+        ~ViewScope() { r_.rcam_ = prev_; }
+        ViewScope(const ViewScope&) = delete;
+        ViewScope& operator=(const ViewScope&) = delete;
+    private:
+        Renderer3D& r_;
+        const Camera3D* prev_;
+    };
+    const Camera3D& viewCamera() const { return *rcam_; }
+    // Health bars of the frame just rendered (SDL_Renderer, over the 3D picture; with the view camera).
     void drawOverlays(const game::World& w, const Options& o);
 
     // Picking with the camera of the last render(): view pixel -> world pixel on the terrain.
@@ -654,6 +687,10 @@ private:
     SDL_GPUTexture* msaaTex_ = nullptr;
     SDL_GPUTexture* depthTex_ = nullptr;
     SDL_Texture* sceneSdl_ = nullptr;
+    // drawView's slot 1 (a second view shown in the same frame): its own resolved colour, made on first use.
+    SDL_GPUTexture* sceneTex2_ = nullptr;
+    SDL_Texture* sceneSdl2_ = nullptr;
+    SDL_Texture* wrapScene(SDL_GPUTexture* t, int w, int h);  // the SDL_Renderer's view of a scene texture
     int tw_ = 0, th_ = 0;
     int rw_ = 0, rh_ = 0;        // the part of the targets this frame renders (renderScale)
 
@@ -675,8 +712,9 @@ private:
     // Modern effects of this frame (collect): destroyed buildings collapse in addBuilding.
     const render::Effects* fx_ = nullptr;
     // Classic effects: the sonic shot's lens (Image__SetLensImage 0x42ada0), drawn after the scene
-    // from the scene texture (screen centre, radius in view px); Modern: the beams' heat haze.
-    struct Lens { float sx, sy, r; };
+    // from the scene texture (its world point and its centre's offset / radius in world px: projected with the view's
+    // camera); Modern: the beams' heat haze.
+    struct Lens { Vec3 base; float dx, dy, half; };
     std::vector<Lens> lenses_;
     std::vector<SDL_Vertex> postV_;
     std::vector<int> postI_;
@@ -718,6 +756,35 @@ private:
     std::uint32_t lifeMaskTick_ = 0;
     std::vector<ModelHook::AnchorWorld> lifeAnchors_;
     std::vector<CinematicFx::LifeSource> lifeSrc_;
+    // The frame prepareFrame made for drawView (values render() kept in locals before the split).
+    struct FrameState {
+        bool prepared = false;                  // drawView may draw it
+        unsigned slotsDrawn = 0;                // drawView's scene slots used this frame (bit per slot)
+        Uint64 t0 = 0;                          // prepareFrame's start (lastCpuMs, D2K_GPU_TIMING's CPU build time)
+        int viewW = 0, viewH = 0;
+        SDL_GPUCommandBuffer* cmd = nullptr;    // the frame's command buffer (prepareFrame's uploads; drawView submits)
+        bool designed = false, aerial = false, cinematic = false;
+        bool clutterAbOff = false;              // D2K_CLUTTER_AB: this frame in the "off" block
+        SDL_GPUTexture* shroudTex = nullptr;    // the soft shroud mask (clearMask_: none)
+        int shroudMaskW = 0, shroudMaskH = 0;
+        std::uint32_t quads = 0;                // sprite quads uploaded (insts_)
+        float fogStart = 0, fogEnd = 0;
+        ModelFrame mf;                          // the models' / animals' frame (drawView adds the ambient occlusion)
+        bool drawModels = false, drawWild = false;
+        std::pair<std::uint32_t, std::uint32_t> terrainRange, surroundRange;  // (Terrain / Surround::drawRange)
+        bool surroundDraw = false;
+        Mat4 lightVP;                           // the sun shadow map's view (drawn in prepareFrame)
+        float shadowU[4] = {};                  // its terrain / sprite uniforms (x 1: on)
+        CinematicFx::Frame cf;                  // the cinematic particles' frame (prepared)
+        bool hazeReady = false;                 // the storm's pass wanted and its pipeline made
+        render::HazeLook look;                  // the storm's look: lightning, gusts and clear discs applied
+        SDL_GPUTexture* easedMask = nullptr;    // the sand smoke's time-eased shroud mask (ShroudHaze3D::easeMask)
+    };
+    FrameState frame_;
+    const Camera3D* rcam_ = &cam_;  // the view camera (ViewScope)
+    // Stereo: the eyes' parallax margin round the centre camera's view, in view px (each side; 0 = mono) - for the
+    // screen-space culls of prepareFrame (billboards, decals, tracks, lights, the shadow fit) - and in NDC x.
+    float cullMarginPx_ = 0, cullMarginNdc_ = 0;
 public:
     int lastCinematicParticles() const { return cine_ ? cine_->count() : 0; }
 private:

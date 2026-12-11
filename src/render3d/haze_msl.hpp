@@ -452,7 +452,8 @@ struct Haze3U {
     float4 tex;    // xy 1 / the depth texture's size, z darkness where nothing was drawn (the void), w the map edge fade on
     float4 edge;   // the world beyond the map (PointLightsU::edge; x 0 = off)
     float4 xtra;   // x the edge's dust thins with the surface's height over the storm's floor: its scale (px; 0 = off - v5 / 3D Classic;
-                   // > 0 also: the sand smoke's base - eased mask in slot 4, no veils beyond the band), y the edge ramp's widening
+                   // > 0 also: the sand smoke's base - eased mask in slot 4, no veils beyond the band), y the edge ramp's widening,
+                   // w the stereo eye's NDC x shift (Camera3D::ndcShiftX: its off-axis projection; 0 mono)
 };
 // The shroud at world point p (xz px) - twin of shroudAt in lights_msl.hpp (the lit shaders' rule): x = its darkness
 // (the storm's), y = the darkness the lit shaders gave the surface there (shroudLit: with this pass on they darken
@@ -494,7 +495,7 @@ static float2 hz3Shroud(float2 p, constant HazeU& u, constant Haze3U& v, texture
 }
 static float3 hz3Ray(float2 px, constant Haze3U& v) {
     const float2 ndc = float2(px.x / v.view.x * 2.0 - 1.0, 1.0 - px.y / v.view.y * 2.0);
-    return v.fwd.xyz + v.right.xyz * (ndc.x * v.fwd.w) + v.up.xyz * (ndc.y * v.right.w);
+    return v.fwd.xyz + v.right.xyz * ((ndc.x + v.xtra.w) * v.fwd.w) + v.up.xyz * (ndc.y * v.right.w);
 }
 // The surface the depth texel q (its px) shows: xy = hz3Shroud there, zw = its ground point (world xz; where nothing
 // was drawn: full darkness at the haze plane's point g).
@@ -636,6 +637,7 @@ struct Haze3VU {
     float4 prevFwd;    // xyz, w tan of half the horizontal field of view
     float4 prevRight;  // xyz, w tan of half the vertical field of view
     float4 prevUp;     // xyz, w the new frame's weight
+    float4 prevShift;  // x last frame's NDC x shift (the same eye's: Camera3D::ndcShiftX; 0 mono)
 };
 // The ground the dust lies on at p (world px): the terrain's height (slot 4 of the map pass, R16: (h + 64) / 512) - but the
 // camera's flat ground (planeY) where the shroud is full, so nothing hidden ever shapes the dust.
@@ -806,7 +808,7 @@ fragment float4 haze3dres_fs(Hz3In in [[stage_in]], constant HazeU& u [[buffer(0
     const float3 dp = P - vu.prevEye.xyz;
     const float zf = dot(dp, vu.prevFwd.xyz);
     if (zf <= 1.0) return c;
-    const float2 ndc = float2(dot(dp, vu.prevRight.xyz) / (zf * vu.prevFwd.w), dot(dp, vu.prevUp.xyz) / (zf * vu.prevRight.w));
+    const float2 ndc = float2(dot(dp, vu.prevRight.xyz) / (zf * vu.prevFwd.w) - vu.prevShift.x, dot(dp, vu.prevUp.xyz) / (zf * vu.prevRight.w));
     const float2 qp = float2((ndc.x + 1.0) * 0.5 * v.view.x, (1.0 - ndc.y) * 0.5 * v.view.y) * v.view.w;
     if (any(qp < float2(0.0)) || any(qp > v.view.xy * v.view.w)) return c;
     const float4 h = clamp(hist.sample(hs, qp * v.tex.xy, level(0.0)), mn, mx);
@@ -913,6 +915,7 @@ struct PuffVU {
     float4 flags;   // x the world beyond the map on, y the map edge fade on, z lifecycles per slot, w the alpha gain
     float4 size;    // x / y the smallest / largest radius (px), z / w the shortest / longest life (s)
     float4 disc[24];  // the own units' clear discs (HazeU's: render/storm_clear.hpp)
+    float4 shift;     // x the stereo eye's NDC x shift (Camera3D::ndcShiftX; 0 mono)
 };
 struct PfOut {
     float4 pos [[position]];
@@ -1024,7 +1027,7 @@ vertex PfOut haze3dpuff_vs(uint vid [[vertex_id]], uint iid [[instance_id]], con
     const float3 W = ctr + (ax * c.x + ay * c.y) * R;
     const float3 rel = W - u.eye.xyz;
     const float z = max(dot(rel, u.fwd.xyz), u.up.w);
-    o.pos = float4(dot(rel, u.right.xyz) / u.fwd.w, dot(rel, u.up.xyz) / u.right.w, 0.5 * z, z);
+    o.pos = float4(dot(rel, u.right.xyz) / u.fwd.w - u.shift.x * z, dot(rel, u.up.xyz) / u.right.w, 0.5 * z, z);
     o.sd = float4(spin, s2.w * 7.31, s1.y * 5.17, age * (1.0 - deep) * 0.5);  // (edge puffs erode into wisps as they age)
     o.dat = float4(zc, R, alpha, saturate((ctr.y - gy) / (u.view.w + u.size.y)));
     o.ax = ax;

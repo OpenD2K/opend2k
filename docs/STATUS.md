@@ -526,6 +526,15 @@ screen points (like a system cursor; not scaled by the window or the zoom). On t
   **Saturation** -50..+50, **Gamma** 0.80 - 1.40, **Reset picture** and a grey-step / colour test pattern; the
   last colour step of the frame, live; defaults = unchanged. Original: never applied (byte-identical).
   `--display B,C,G,S` (e.g. `--display 0,-25,110,0`). The SDR tone map's highlight shoulder is softer (knee 0.6).
+- **Stereo** (not original; off by default, not part of a preset, independent of the graphics mode; safe mode turns it
+  off): Options → Graphics → Display (every tab) and the pause menu's Graphics tab: **Stereo** Off / Side by side
+  (full / half / true aspect) / Top-bottom (full / half), then **Eye separation**, **Convergence** and **Swap eyes**
+  (the first two also on the "Adjust on the battlefield" bar, live). Two pictures in one output frame for a VR
+  headset's theatre view or a stereo player, a 3D TV or projector, or free viewing. The 3D view is rendered from two
+  eye cameras (parallel, off-axis); the UI, menus, movies and the 2D views are flat in both eyes. settings.ini `stereo`,
+  `stereoSeparation`, `stereoConvergence`, `stereoSwap`; `--stereo off|sbs-full|sbs-half|sbs-aspect|tb-full|tb-half`,
+  `--stereo-separation`, `--stereo-convergence`, `--stereo-swap on|off`, `--stereo-scale` (Scale, this run
+  only). docs/3d-mode.md "Stereo (side by side / top-bottom)".
 - **Adjust on the battlefield** (live adjust mode; not original; 0.0.4): the in-game options (Enhanced and 3D) have a
   button beside Back that hides the menu and shows the paused battlefield undimmed with a compact bar at the bottom:
   Brightness, Contrast, Gamma, Saturation (hidden on Direct3D 12, where the adjustment pass is unavailable), the

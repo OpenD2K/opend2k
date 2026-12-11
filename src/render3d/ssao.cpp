@@ -109,7 +109,7 @@ void Ssao::compute(SDL_GPUCommandBuffer* cmd, const Params& p) {
     const SsaoFU u{{p.tanX, p.tanY, p.zNear, p.zFar},
                    {1.0f / float(w_), 1.0f / float(h_), p.viewW, p.viewH},
                    {p.radius, p.strength, p.bias, p.reach},
-                   {p.creaseRadius, p.creaseStrength, p.creaseReach, 0.0f}};
+                   {p.creaseRadius, p.creaseStrength, p.creaseReach, p.ndcShiftX}};
     const SDL_GPUViewport vpt{0, 0, p.viewW, p.viewH, 0, 1};
     const SDL_Rect sc{0, 0, int(p.viewW + 0.5f), int(p.viewH + 0.5f)};
     for (int i = 0; i < 2; ++i) {

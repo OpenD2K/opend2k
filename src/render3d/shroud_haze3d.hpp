@@ -39,6 +39,8 @@ public:
     struct View {
         Vec3 eye, fwd, right, up;      // the camera
         float tanX = 1, tanY = 1;      // tan of half the horizontal / vertical field of view
+        float ndcShiftX = 0;           // a stereo eye's off-axis projection: its NDC x shift (Camera3D::ndcShiftX; 0 mono)
+        int slot = 0;                  // the view (Renderer3D::drawView's slot: 0 mono / the left eye, 1 the right eye)
         float zNear = 1, zFar = 1000;  // the projection's planes
         float viewW = 1, viewH = 1;    // the scene's viewport in its target (px)
         float depthTexW = 1, depthTexH = 1, depthScale = 0.5f;  // the depth texture's size, its px per scene px
@@ -115,7 +117,7 @@ public:
     int lastPuffCount() const { return puffCount_; }
 
 private:
-    bool ensureVolumeTargets(int mapTexW, int mapTexH, int volW, int volH);
+    bool ensureVolumeTargets(int mapTexW, int mapTexH, int volW, int volH, int slot);
     bool uploadVolumeInputs(SDL_GPUCommandBuffer* cmd, const View& v, float originX, float originZ, int mapTexW, int mapTexH, float k);
     SDL_GPUTexture* noise3d_ = nullptr;  // the smoke's tiling 3D noise (64^3 R8)
     SDL_GPUTexture* height_ = nullptr;   // the terrain's height over the dust map's area (R16: (h + 64) / 512)
@@ -129,14 +131,19 @@ private:
     SDL_GPUTextureFormat compFmt_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUTexture* dust_ = nullptr;  // the dust map (RGBA8, world space)
     SDL_GPUTexture* vol_ = nullptr;   // the march (RGBA16F, half resolution)
-    SDL_GPUTexture* hist_[2] = {};    // its temporal resolve, ping-pong (RGBA16F, half resolution)
+    // Its temporal resolve, one per view slot (View::slot): a stereo eye reprojects only its own history.
+    struct History {
+        SDL_GPUTexture* tex[2] = {};  // ping-pong (RGBA16F, half resolution)
+        int w[2] = {}, h[2] = {};
+        int cur = 0;
+        bool valid = false;           // tex[cur] holds last frame's result for the same view size
+        double prevEye[3] = {};       // last frame's camera (world; y absolute)
+        Vec3 prevFwd{}, prevRight{}, prevUp{};
+        float prevTanX = 1, prevTanY = 1, prevShift = 0;
+        unsigned frame = 0;           // the march's jitter
+    };
+    History hist_[2];
     SDL_GPUGraphicsPipeline* resPipe_ = nullptr;
-    int histCur_ = 0;
-    bool histValid_ = false;          // hist_[histCur_] holds last frame's result for the same view size
-    double prevEye_[3] = {};          // last frame's camera (world; y absolute)
-    Vec3 prevFwd_{}, prevRight_{}, prevUp_{};
-    float prevTanX_ = 1, prevTanY_ = 1;
-    unsigned frame_ = 0;
     int dustW_ = 0, dustH_ = 0, volW_ = 0, volH_ = 0;
     bool volFailed_ = false;
     // The sand smoke.

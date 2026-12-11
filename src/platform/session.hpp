@@ -709,9 +709,11 @@ private:
     bool pauseOptions_ = false; // pause menu shows the in-game options page
     int pauseOptionsTab_ = 0;       // the in-game options tab: 0 General, 1 Controls, 2 Game rules, 3 Graphics
     float pauseOptionsScroll_ = 0;  // its rows scroll when the window is too small
+    int pauseGraphicsRows_ = -1;  // the Graphics tab's rows as last drawn (its scroll range; -1: not drawn yet)
     bool liveAdjust_ = false;   // the options page is in its live adjust mode (drawLiveAdjust)
     struct LiveAdjustValues {
         int brightness = 0, contrast = 0, gamma = 100, saturation = 0;
+        int stereoSeparation = 50, stereoConvergence = 100;
         bool naturalGrade = false;
         Settings::EffectsIntensity effectsIntensity = Settings::EffectsIntensity::Clean;
     } liveAdjustStart_;         // the values when the mode opened (its Reset)

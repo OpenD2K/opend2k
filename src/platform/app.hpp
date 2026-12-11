@@ -35,6 +35,7 @@ class Session;
 class NetConnect;
 class TouchControls;
 class GraphicsPreviews;
+class StereoOutput;
 
 class App {
 public:
@@ -143,6 +144,17 @@ private:
     void resolveFrame();
     void presentFrame();
     bool canvasFrame_ = false;    // this frame is drawn into canvas_ (EDR, or SDR with display adjustments)
+    // Stereo side-by-side output (Settings::stereo, platform/stereo.hpp): the frame is drawn into its flat layer at the
+    // logical size and composed into both halves of the output (composeStereo: in resolveFrame, before the canvas).
+    std::unique_ptr<StereoOutput> stereo_;
+    float stereoWorldScale_ = 1.0f;  // --stereo-scale (World scale: this run only, not a setting)
+    bool stereoFrame_ = false, stereoComposed_ = false;
+    void beginStereo();
+    Settings::Stereo stereoLayoutWanted() const;
+    // Horizon OS stereo composition (platform/horizon_stereo.hpp): Stereo Off / On.
+    bool horizonWanted() const;
+    void syncHorizonStereo();
+    void composeStereo();
     bool frameResolved_ = false;  // canvas_ already drawn into the backbuffer (resolveFrame)
     render::DisplayAdjust displayAdjust() const;
     bool renderFull_ = false;  // window created with SDL_WINDOW_HIGH_PIXEL_DENSITY (Settings::fullPixelDensity)

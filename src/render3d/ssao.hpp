@@ -33,6 +33,7 @@ public:
 
     struct Params {
         float tanX = 1, tanY = 1;      // tan of half the horizontal / vertical field of view
+        float ndcShiftX = 0;           // a stereo eye's off-axis projection: its NDC x shift (Camera3D::ndcShiftX; 0 mono)
         float zNear = 1, zFar = 1000;  // the projection's planes
         float viewW = 1, viewH = 1;    // the half-resolution viewport used inside the targets (px)
         float radius = 14;             // world px: the taps' reach on the screen

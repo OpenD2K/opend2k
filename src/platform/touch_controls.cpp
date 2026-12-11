@@ -242,6 +242,10 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
     // Finger positions are normalised to the window: output pixels like everything else.
     int ww = 0, wh = 0;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
+    if (const SDL_Point& l = logicalFrameOverride(); l.x > 0 && l.y > 0) {  // SBS: the window onto one eye's frame (as the mouse)
+        ww = l.x;
+        wh = l.y;
+    }
     const float x = e.tfinger.x * float(ww), y = e.tfinger.y * float(wh);
     const Uint64 now = SDL_GetTicks();
     layoutButtons(s, ui);
@@ -374,7 +378,7 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
                 w.wheel.y = dir;
                 w.wheel.mouse_x = f->x0;
                 w.wheel.mouse_y = f->y0;
-                SDL_WarpMouseInWindow(nullptr, f->x0 / windowToPixels(ui.renderer()), f->y0 / windowToPixels(ui.renderer()));  // the wheel handler reads the mouse state (points)
+                SDL_WarpMouseInWindow(nullptr, f->x0 / windowToFrame(ui.renderer()).x, f->y0 / windowToFrame(ui.renderer()).y);  // the wheel handler reads the mouse state (points)
                 send(s, ui, w);
             }
             break;

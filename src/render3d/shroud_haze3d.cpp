@@ -35,6 +35,7 @@ struct Haze3VFU {
     float prevFwd[4];
     float prevRight[4];
     float prevUp[4];
+    float prevShift[4];
 };
 constexpr int kNoise3 = 64;  // the 3D noise's size (voxels a side)
 // A tiling 3D value noise, three octaves (periods 16 / 8 / 4 voxels), 0..1 (R8).
@@ -75,6 +76,7 @@ std::vector<Uint8> bakeNoise3() {
 struct PuffVU {
     float eye[4], fwd[4], right[4], up[4], view[4], grid[4], wind[4], region[4], flags[4], size[4];
     float disc[24][4];
+    float shift[4];
 };
 struct PuffFU {
     float sun[4], misc[4];
@@ -92,7 +94,7 @@ constexpr int kDustMaxTexels = 1024;
 ShroudHaze3D::~ShroudHaze3D() {
     for (SDL_GPUGraphicsPipeline* p : {pipe_, mapPipe_, volPipe_, compPipe_, resPipe_, puffPipe_, puffCompPipe_, smPipe_, zloPipe_})
         if (p) SDL_ReleaseGPUGraphicsPipeline(dev_, p);
-    for (SDL_GPUTexture* t : {dust_, vol_, noise3d_, height_, hist_[0], hist_[1], puffAccum_, puffReveal_, smooth_[0], smooth_[1], depthFull_, puffZlo_})
+    for (SDL_GPUTexture* t : {dust_, vol_, noise3d_, height_, hist_[0].tex[0], hist_[0].tex[1], hist_[1].tex[0], hist_[1].tex[1], puffAccum_, puffReveal_, smooth_[0], smooth_[1], depthFull_, puffZlo_})
         if (t) SDL_ReleaseGPUTexture(dev_, t);
     if (repeat3_) SDL_ReleaseGPUSampler(dev_, repeat3_);
     for (SDL_GPUSampler* s : {nearest_, linear_})
@@ -210,7 +212,7 @@ bool ShroudHaze3D::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, SDL_GP
                     {v.viewW, v.viewH, v.zFar, v.depthScale},
                     {1.0f / v.depthTexW, 1.0f / v.depthTexH, v.voidDark, v.edgeFade ? 1.0f : 0.0f},
                     {v.edge[0], v.edge[1], v.edge[2], v.edge[3]},
-                    {v.edgeHeightFall, v.edgeWiden, 0, 0}};
+                    {v.edgeHeightFall, v.edgeWiden, 0, v.ndcShiftX}};
     SDL_GPUColorTargetInfo cti{};
     cti.texture = scene;
     cti.load_op = SDL_GPU_LOADOP_LOAD;
@@ -313,7 +315,7 @@ bool ShroudHaze3D::readyVolume(SDL_GPUTextureFormat sceneFmt) {
     return true;
 }
 
-bool ShroudHaze3D::ensureVolumeTargets(int mapTexW, int mapTexH, int volW, int volH) {
+bool ShroudHaze3D::ensureVolumeTargets(int mapTexW, int mapTexH, int volW, int volH, int slot) {
     auto make = [this](SDL_GPUTexture*& t, int& tw, int& th, int w, int h, SDL_GPUTextureFormat fmt) {
         if (t && tw == w && th == h) return true;
         if (t) SDL_ReleaseGPUTexture(dev_, t);
@@ -331,12 +333,13 @@ bool ShroudHaze3D::ensureVolumeTargets(int mapTexW, int mapTexH, int volW, int v
         return t != nullptr;
     };
     const bool volResized = !vol_ || volW_ != volW || volH_ != volH;
-    int hw0 = volW_, hh0 = volH_, hw1 = volW_, hh1 = volH_;
     if (make(dust_, dustW_, dustH_, mapTexW, mapTexH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) &&
         make(vol_, volW_, volH_, volW, volH, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT)) {
-        if (volResized) histValid_ = false;
-        if (make(hist_[0], hw0, hh0, volW, volH, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) &&
-            make(hist_[1], hw1, hh1, volW, volH, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))
+        if (volResized)
+            for (History& hs : hist_) hs.valid = false;
+        History& hs = hist_[slot];
+        if (make(hs.tex[0], hs.w[0], hs.h[0], volW, volH, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) &&
+            make(hs.tex[1], hs.w[1], hs.h[1], volW, volH, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))
             return true;
     }
     SDL_Log("3D: volumetric sandstorm targets failed (%s) - the flat storm", SDL_GetError());
@@ -442,20 +445,22 @@ bool ShroudHaze3D::drawVolume(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, 
     const int uw = std::min(kDustMaxTexels, int(std::ceil(rw / k))), uh = std::min(kDustMaxTexels, int(std::ceil(rh / k)));
     const int mw = kDustMaxTexels, mh = kDustMaxTexels;
     const int vw = std::max(1, int(v.depthTexW)), vh = std::max(1, int(v.depthTexH));
-    if (!ensureVolumeTargets(mw, mh, vw, vh)) return false;
+    History& hs = hist_[v.slot == 1 ? 1 : 0];
+    if (!ensureVolumeTargets(mw, mh, vw, vh, v.slot == 1 ? 1 : 0)) return false;
     if (!uploadVolumeInputs(cmd, v, -kDustMargin, -kDustMargin, mw, mh, k)) {
         SDL_Log("3D: volumetric sandstorm inputs failed (%s) - the flat storm", SDL_GetError());
         volFailed_ = true;
         return false;
     }
     const int steps = std::clamp(v.steps, 1, 32);
-    ++frame_;
+    ++hs.frame;
     Haze3VFU vu{{-kDustMargin, -kDustMargin, float(mw) * k, float(mh) * k},
                       {v.marchLo, v.marchHi, v.planeY, float(steps)},
-                      {std::max(v.sunUp, 0.05f), 0.78f, 1.12f, v.jitter ? 1.0f + float(frame_ % 64u) : 0.0f},
+                      {std::max(v.sunUp, 0.05f), 0.78f, 1.12f, v.jitter ? 1.0f + float(hs.frame % 64u) : 0.0f},
                       {1.0f / float(steps), v.scaleH, v.plumeExtra, v.gain},
                       {v.sunDir.x, v.sunDir.y, v.sunDir.z, v.shadowProbe},
                       {1.0f / v.noisePeriod, v.rise, v.warp, v.drift},
+                      {},
                       {},
                       {},
                       {},
@@ -466,19 +471,20 @@ bool ShroudHaze3D::drawVolume(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, 
     // The temporal resolve's last camera, in this frame's coordinates (y relative to this frame's ground). A camera cut
     // (a jump, a sharp turn) or a new view size starts the history again.
     const double groundW = double(v.eye.y) - eyeRel;
-    const double jump = std::sqrt((v.eye.x - prevEye_[0]) * (v.eye.x - prevEye_[0]) + (v.eye.y - prevEye_[1]) * (v.eye.y - prevEye_[1]) +
-                                  (v.eye.z - prevEye_[2]) * (v.eye.z - prevEye_[2]));
-    const bool cut = jump > std::max(64.0, 0.5 * eyeRel) || dot(v.fwd, prevFwd_) < 0.97f;
-    const bool useHist = v.temporal && histValid_ && !cut;
-    vu.prevEye[0] = float(prevEye_[0]);
-    vu.prevEye[1] = float(prevEye_[1] - groundW);
-    vu.prevEye[2] = float(prevEye_[2]);
+    const double jump = std::sqrt((v.eye.x - hs.prevEye[0]) * (v.eye.x - hs.prevEye[0]) + (v.eye.y - hs.prevEye[1]) * (v.eye.y - hs.prevEye[1]) +
+                                  (v.eye.z - hs.prevEye[2]) * (v.eye.z - hs.prevEye[2]));
+    const bool cut = jump > std::max(64.0, 0.5 * eyeRel) || dot(v.fwd, hs.prevFwd) < 0.97f;
+    const bool useHist = v.temporal && hs.valid && !cut;
+    vu.prevEye[0] = float(hs.prevEye[0]);
+    vu.prevEye[1] = float(hs.prevEye[1] - groundW);
+    vu.prevEye[2] = float(hs.prevEye[2]);
     vu.prevEye[3] = useHist ? 1.0f : 0.0f;
-    vu.prevFwd[0] = prevFwd_.x, vu.prevFwd[1] = prevFwd_.y, vu.prevFwd[2] = prevFwd_.z, vu.prevFwd[3] = prevTanX_;
-    vu.prevRight[0] = prevRight_.x, vu.prevRight[1] = prevRight_.y, vu.prevRight[2] = prevRight_.z, vu.prevRight[3] = prevTanY_;
-    vu.prevUp[0] = prevUp_.x, vu.prevUp[1] = prevUp_.y, vu.prevUp[2] = prevUp_.z, vu.prevUp[3] = std::clamp(v.historyWeight, 0.02f, 1.0f);
-    prevEye_[0] = v.eye.x, prevEye_[1] = v.eye.y, prevEye_[2] = v.eye.z;
-    prevFwd_ = v.fwd, prevRight_ = v.right, prevUp_ = v.up, prevTanX_ = v.tanX, prevTanY_ = v.tanY;
+    vu.prevFwd[0] = hs.prevFwd.x, vu.prevFwd[1] = hs.prevFwd.y, vu.prevFwd[2] = hs.prevFwd.z, vu.prevFwd[3] = hs.prevTanX;
+    vu.prevRight[0] = hs.prevRight.x, vu.prevRight[1] = hs.prevRight.y, vu.prevRight[2] = hs.prevRight.z, vu.prevRight[3] = hs.prevTanY;
+    vu.prevShift[0] = hs.prevShift;
+    vu.prevUp[0] = hs.prevUp.x, vu.prevUp[1] = hs.prevUp.y, vu.prevUp[2] = hs.prevUp.z, vu.prevUp[3] = std::clamp(v.historyWeight, 0.02f, 1.0f);
+    hs.prevEye[0] = v.eye.x, hs.prevEye[1] = v.eye.y, hs.prevEye[2] = v.eye.z;
+    hs.prevFwd = v.fwd, hs.prevRight = v.right, hs.prevUp = v.up, hs.prevTanX = v.tanX, hs.prevTanY = v.tanY, hs.prevShift = v.ndcShiftX;
     Haze3FU u{{v.eye.x, float(eyeRel), v.eye.z, 0.0f},
               {v.fwd.x, v.fwd.y, v.fwd.z, v.tanX},
               {v.right.x, v.right.y, v.right.z, v.tanY},
@@ -486,7 +492,7 @@ bool ShroudHaze3D::drawVolume(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, 
               {v.viewW, v.viewH, v.zFar, v.depthScale},
               {1.0f / v.depthTexW, 1.0f / v.depthTexH, v.voidDark, v.edgeFade ? 1.0f : 0.0f},
               {v.edge[0], v.edge[1], v.edge[2], v.edge[3]},
-              {}};
+              {0, 0, 0, v.ndcShiftX}};
     auto pass = [&](SDL_GPUTexture* target, int load, float w, float h, SDL_GPUGraphicsPipeline* pipe, const Haze3FU& uu,
                     const SDL_GPUTextureSamplerBinding* sb, Uint32 nsb, int scW = 0, int scH = 0) {
         SDL_GPUColorTargetInfo cti{};
@@ -528,23 +534,23 @@ bool ShroudHaze3D::drawVolume(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, 
                                                    {noise3d_, repeat3_}};
     if (!pass(vol_, 0, v.viewW * v.depthScale, v.viewH * v.depthScale, volPipe_, u, sbVol, 6)) return false;
     // 2b the temporal resolve: the march + last frame's resolved result -> the other history texture.
-    const int prev = histCur_, next = 1 - histCur_;
+    const int prev = hs.cur, next = 1 - hs.cur;
     const SDL_GPUTextureSamplerBinding sbRes[6] = {{depth, nearest_},
                                                    {noise_->cloud(), noise_->sampler()},
                                                    {noise_->wisp(), noise_->sampler()},
                                                    {mask, linear_},
                                                    {vol_, nearest_},
-                                                   {hist_[prev], linear_}};
-    if (!pass(hist_[next], 0, v.viewW * v.depthScale, v.viewH * v.depthScale, resPipe_, u, sbRes, 6)) return false;
-    histCur_ = next;
-    histValid_ = true;
+                                                   {hs.tex[prev], linear_}};
+    if (!pass(hs.tex[next], 0, v.viewW * v.depthScale, v.viewH * v.depthScale, resPipe_, u, sbRes, 6)) return false;
+    hs.cur = next;
+    hs.valid = true;
     // 3 the composite over the scene.
     const SDL_GPUTextureSamplerBinding sbComp[6] = {{depth, nearest_},
                                                     {noise_->cloud(), noise_->sampler()},
                                                     {noise_->wisp(), noise_->sampler()},
                                                     {mask, linear_},
                                                     {dust_, linear_},
-                                                    {hist_[histCur_], nearest_}};
+                                                    {hs.tex[hs.cur], nearest_}};
     return pass(scene, 1, v.viewW, v.viewH, compPipe_, u, sbComp, 6);
 }
 
@@ -743,7 +749,7 @@ bool ShroudHaze3D::drawPuffs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, S
     static const float kNdc[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
     for (const float py : {-64.0f, v.puffTop + 1.6f * rMax}) {
         for (int c = 0; c < 4; ++c) {
-            const Vec3 r = v.fwd + v.right * (kNdc[c][0] * v.tanX) + v.up * (kNdc[c][1] * v.tanY);
+            const Vec3 r = v.fwd + v.right * ((kNdc[c][0] + v.ndcShiftX) * v.tanX) + v.up * (kNdc[c][1] * v.tanY);
             float t = r.y < -1e-4f ? (py - eyeRel) / r.y : v.zFar;
             t = std::clamp(t, 0.0f, v.zFar);
             const float px = v.eye.x + r.x * t, pz = v.eye.z + r.z * t;
@@ -770,7 +776,8 @@ bool ShroudHaze3D::drawPuffs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, S
                     {-kDustMargin, -kDustMargin, float(kDustMaxTexels) * k, float(kDustMaxTexels) * k},
                     {v.edge[0] > 0.5f ? 1.0f : 0.0f, v.edgeFade ? 1.0f : 0.0f, float(lives), v.puffAlpha},
                     {rMin, rMax, v.puffLifeMin, v.puffLifeMax},
-                    {}};
+                    {},
+                    {v.ndcShiftX, 0, 0, 0}};
     static_assert(sizeof(pv.disc) == sizeof(look.disc), "PuffVU::disc mirrors HazeLook::disc");
     std::memcpy(pv.disc, look.disc, sizeof pv.disc);
     const PuffFU pf{{v.sunDir.x, v.sunDir.y, v.sunDir.z, v.puffSoft}, {v.camDist, 16.0f, 0, 0}};
@@ -782,7 +789,7 @@ bool ShroudHaze3D::drawPuffs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* scene, S
                     {v.viewW, v.viewH, v.zFar, v.depthScale / f},
                     {f / v.depthScale * dpx / dW, f / v.depthScale * dpx / dH, v.voidDark, v.edgeFade ? 1.0f : 0.0f},
                     {v.edge[0], v.edge[1], v.edge[2], v.edge[3]},
-                    {}};
+                    {0, 0, 0, v.ndcShiftX}};
     // 1 the puffs into the OIT targets.
     SDL_GPUColorTargetInfo cti[2]{};
     cti[0].texture = puffAccum_;
