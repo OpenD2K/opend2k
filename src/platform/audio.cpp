@@ -7,12 +7,28 @@
 
 namespace d2k::platform {
 
+namespace {
+// Open the default playback device. SDL's converter handles 1 to 8 channels, but a backend can report a device with
+// more (PipeWire: a 12-channel audio interface as the default sink). Opening it with no spec takes that count, and the
+// first stream played then fails SDL_IsSupportedChannelCount in ConvertAudio: an assertion in a debug SDL, a SIGSEGV
+// in the mixing thread in a release one. Ask for stereo instead; the sound server mixes it to the device.
+SDL_AudioDeviceID openDefaultPlayback() {
+    SDL_AudioSpec spec{};
+    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr) && spec.channels > 8) {
+        SDL_Log("Audio: the default device has %d channels (SDL converts at most 8) - opening it as stereo", spec.channels);
+        spec.channels = 2;
+        return SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+    }
+    return SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+}
+}  // namespace
+
 Audio::Audio() {
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_Log("Audio init failed: %s", SDL_GetError());
         return;
     }
-    device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+    device_ = openDefaultPlayback();
     if (!device_) SDL_Log("Audio device failed: %s", SDL_GetError());
 }
 
@@ -152,7 +168,7 @@ void Audio::reopen(const char* why) {
     SDL_Log("Audio: %s - reopening the audio device", why);
     dropStreams();
     if (device_) SDL_CloseAudioDevice(device_);
-    device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+    device_ = openDefaultPlayback();
     if (!device_) {
         SDL_Log("Audio: reopen failed: %s (sound stays off until the next device event)", SDL_GetError());
         return;
