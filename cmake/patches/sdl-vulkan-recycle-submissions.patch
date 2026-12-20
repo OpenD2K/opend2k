@@ -1,0 +1,47 @@
+OpenD2K patch for SDL 3.4.20. zlib-licensed like SDL.
+
+VULKAN_CreateTexture submits an initialization command buffer with a fence for
+each texture. With a claimed window, VULKAN_Submit only recycles completed work
+on swapchain submissions. Mission startup can create thousands of sprite layer /
+level textures before presenting. NVIDIA Linux fences consume file descriptors;
+the unbounded fence pool high-water mark exhausts them, affecting PNG opens too.
+
+Scan completed submissions at least every 64 successful submits, under the
+existing submit lock. Reuse SDL's fence / command-buffer recycling, including its
+reference counts for caller-owned fences. Never wait for the GPU. Keep defrag,
+allocation trimming and pending destroys at their original cleanup points.
+This bounds recycling latency, not the number of genuinely in-flight commands.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -1153,6 +1153,7 @@
+ 
+     VulkanCommandBuffer **submittedCommandBuffers;
+     Uint32 submittedCommandBufferCount;
++    Uint32 submissionsSinceCleanup;
+     Uint32 submittedCommandBufferCapacity;
+ 
+     VulkanFencePool fencePool;
+@@ -10909,7 +10910,11 @@
+             (presentData->windowData->frameCounter + 1) % renderer->allowedFramesInFlight;
+     }
+ 
+-    if (performCleanups) {
++    // Texture initialization also submits work. Recycle completed submissions during
++    // long loading frames, without waiting for a present or stalling the GPU.
++    // Amortize the fence scan instead of scanning on every texture creation.
++    if (performCleanups || ++renderer->submissionsSinceCleanup >= 64) {
++        renderer->submissionsSinceCleanup = 0;
+         for (Sint32 i = renderer->submittedCommandBufferCount - 1; i >= 0; i -= 1) {
+             vulkanResult = renderer->vkGetFenceStatus(
+                 renderer->logicalDevice,
+@@ -10923,6 +10928,9 @@
+             }
+         }
+ 
++    }
++
++    if (performCleanups) {
+         if (renderer->checkEmptyAllocations) {
+             SDL_LockMutex(renderer->allocatorLock);
+ 

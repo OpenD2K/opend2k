@@ -27,6 +27,9 @@ FetchContent_Declare(SDL3
     PATCH_COMMAND ${CMAKE_COMMAND}
         -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-fse-disallowed.patch
         -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
+        COMMAND ${CMAKE_COMMAND}
+        -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-recycle-submissions.patch
+        -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
     UPDATE_DISCONNECTED ON)
 FetchContent_MakeAvailable(SDL3)
 if(NOT TARGET SDL3::SDL3)
