@@ -157,8 +157,8 @@ void Menu::startWifiReceive() {
     if (wifiPreview_) cfg.token = "k7m2p9qx4d";  // screenshots: the same code every time
     // The page in the player's language.
     wifi::PageText t;
-    static const char* const kLang[] = {"en", "fr", "de", "es", "ru", "uk", "zh-CN", "nl"};
-    t.lang = kLang[std::clamp(render::uiLanguage(), 0, 7)];
+    static const char* const kLang[] = {"en", "fr", "de", "es", "ru", "uk", "zh-CN", "nl", "ko-KR"};
+    t.lang = kLang[std::clamp(render::uiLanguage(), 0, int(std::size(kLang)) - 1)];
     t.title = tr("Send files to OpenD2K");
     t.intro = tvLike() ? tr("Choose files from your own copy of Dune 2000. They go straight to OpenD2K on your TV over your Wi-Fi.")
                        : tr("Choose files from your own copy of Dune 2000. They go straight to OpenD2K on your device over your Wi-Fi.");

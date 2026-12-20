@@ -1,17 +1,33 @@
 # Languages
 
 One setting picks the game language: **English / Français / Deutsch / Español / Русский / Русский (PS1) /
-Русский (перевод) / Українська / 简体中文 / Nederlands**. It switches text, fonts, the sidebar art, speech and cutscenes
+Русский (перевод) / Українська / 简体中文 / Nederlands / 한국어**. It switches text, fonts, the sidebar art, speech and cutscenes
 together. An
 optional *Advanced* mix takes each of Text / Voices / Cutscenes from any language. The player's game data supplies
-the original assets at runtime. OpenD2K adds Russian, Ukrainian, Dutch and Simplified Chinese text (the Chinese one with
-the Noto Sans SC font). Optional AI speech packs cover Russian, Ukrainian, Simplified Chinese and Dutch.
+the original assets at runtime. OpenD2K adds Russian, Ukrainian, Dutch, Simplified Chinese and Korean text.
+Optional AI speech packs cover Russian, Ukrainian, Simplified Chinese and Dutch.
 
 Code: `src/formats/language.*` (model, detection, file resolution, encodings; no SDL, tested by
 `formats_test`), `src/platform/language.*` (the active language and the loaders), speech from the PS1
 disc in `src/formats/ps1_sound.*` (docs/ps1-assets.md "Speech slots → PC sample names").
 
 > **0.0.6 (owner 2026-12-08, at zhouyq's request, GitHub #72):** the Chinese Emperor voices in `campaigns/emperor/voice/zh-CN/` are switched off (SoundBank no longer picks the zh-CN folder); with Chinese speech the Emperor campaign plays the English set. The files stay for later; zhouyq was asked whether he'd make the Mandarin Emperor lines locally.
+
+## Korean (한국어)
+
+첫 데이터 가져오기 화면에서 언어 버튼을 눌러 **한국어**로 전환하거나 **Options → Language**에서
+**한국어**를 선택하세요. 텍스트만 바꾸려면 `--text-language ko-KR`을 사용하세요.
+음성과 동영상은 기본적으로 영어로 재생되며 원본 이미지에 포함된 글자는 그대로 표시됩니다.
+
+Korean uses `assets/lang/ko-KR/text_ko-KR.tsv` over the installed Text.UIB. Keep the key, occurrence
+suffix, leading spaces, printf arguments and `¬` line breaks. The stock briefings use OpenD2K's mission
+summaries. `src/render/ui_text_ko_kr.inc` contains UI strings and option descriptions keyed by the English
+text. The Emperor campaign uses `*.ko-KR.ini` overlays; the editor's language button is **KO**.
+The Noto Sans KR subset covers the 11,172 modern Hangul syllables and jamo. Like the Chinese subset,
+it is verified on first use, and also renders Korean names and chat in other interface languages.
+See [the glossary](../assets/lang/ko-KR/glossary.tsv) for terminology and
+[make_ko_font_subset.py](../tools/make_ko_font_subset.py) for the source font, pinned tool version
+and rebuild command. After regenerating the font, update its byte count and SHA-256 in `src/render/ttf_font.cpp`.
 
 ## Simplified Chinese (简体中文)
 
@@ -43,8 +59,8 @@ Long briefings and unit descriptions are original Chinese summaries. The termino
 The Emperor's `*.zh-CN.ini` files override only mission text. The bundled Chinese font supplies glyphs in both
 the TrueType and original bitmap interfaces: `render::TtfFont` falls back to Noto Sans SC for a code point the Play
 font lacks, and the bitmap-font pages (`render/text.cpp`, `classic_sidebar.cpp`) hand a string with CJK (or, in
-Chinese, any text CP1252 cannot write) to the TrueType font at the bitmap font's height; every other language keeps
-the bitmap glyphs byte for byte. The font (10.6 MB, size and SHA-256 pinned in `ttf_font.cpp`) is loaded on the first
+Chinese or Korean, any text CP1252 cannot write) to the TrueType font at the bitmap font's height.
+The Chinese subset (size and SHA-256 pinned in `ttf_font.cpp`) is loaded on the first
 glyph that needs it, not at startup; `TtfFont::hasChineseFont` only checks that the file is there with its size.
 These files are included in every package: Windows / Linux / Flatpak (`cmake/Desktop.cmake`), the macOS app, iOS,
 tvOS (`assets/lang/zh-CN` in the bundle) and the Android APK (`assets/lang/zh-CN` as APK assets, read with
@@ -63,6 +79,7 @@ English label and description has a row and no row is stale (`render::coverageGa
 | Русский | OpenD2K's own text (`text_ru.tsv`, shipped with the game, below), or the translation folder's (+ the text fixes) per the Russian text option | `UI_RUS.R16` | OpenD2K's AI voice set `<pref>/Voices/ru-ai/GAMESFX/*.AUD` (optional download), else English | the translation folder's Russian dub, else English |
 | Nederlands | Bundled Dutch overlay on the player’s English `Text.UIB` | `UI_ENG.R16` | Optional `Voices/nl-ai/GAMESFX` with English fallback, plus Dutch Emperor speech | English |
 | 简体中文 | Bundled UTF-8 overlay and Noto Sans SC; the player's English `Text.UIB` supplies the base table | `UI_ENG.R16` | English | English |
+| 한국어 | Bundled UTF-8 overlay and Noto Sans KR over the player's English `Text.UIB` | `UI_ENG.R16` | English | English |
 
 **The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
 announcer and unit replies in `campaigns/emperor/voice/` (English) and `campaigns/emperor/voice/ru/` (Russian, same

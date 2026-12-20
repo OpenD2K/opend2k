@@ -83,6 +83,7 @@ def copyD2kAssets = tasks.register('copyD2kAssets', Sync) {
     // assets/lang/zh-CN = the Simplified Chinese text + Noto Sans SC, read straight from the APK with SDL_LoadFile
     // (platform/bundled_asset.hpp findBundledAsset).
     from(rootProject.file('../assets/lang/zh-CN')) { into 'assets/lang/zh-CN' }
+    from(rootProject.file('../assets/lang/ko-KR')) { into 'assets/lang/ko-KR' }
     from(rootProject.file('../assets/terrain')) {
         into 'terrain'
         exclude '.gitignore'

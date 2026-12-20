@@ -1867,6 +1867,8 @@
 {"Auto credits follow difficulty and enemy strength.", "Automatische credits volgen de moeilijkheid en de vijandelijke kracht."},
 {"AI %d", "AI %d"},
 {"Invalid start position", "Ongeldige startpositie"},
+{"Every computer player is on your team", "Alle computerspelers zitten in je team"},
+{"Mission %s cannot start: it is not in the campaigns/%s folder.", "Missie %s kan niet starten: de missie ontbreekt in de map campaigns/%s."},
 // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability")
 {"Unit silhouettes", "Silhouetten van eenheden"},
 {"Decoration props", "Decoratieobjecten"},

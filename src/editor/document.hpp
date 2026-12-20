@@ -7,6 +7,7 @@
 // meaning to us is an Opaque object written back unchanged, the .MIS is its whole byte image (formats::MisImage) and
 // the .ini its lines (formats::IniDoc).
 
+#include "editor/text_languages.hpp"
 #include "formats/ini_doc.hpp"
 #include "formats/mis_image.hpp"
 
@@ -81,10 +82,6 @@ struct Provenance {
     bool foreign() const { return kind != UserPackage && kind != New && kind != Generated; }
 };
 
-// The texts of one language: the base .ini (CP1252 / its own code page) or a <stem>.<lang>.ini overlay (UTF-8).
-constexpr int kTextLanguages = 8;  // base + fr, de, es, ru, uk, zh-CN, nl
-extern const std::array<const char*, kTextLanguages> kLanguageSuffix;  // "", "fr", "de", ...
-
 class Command;
 
 class MapDocument {
@@ -117,7 +114,7 @@ public:
     bool hasMissionFile() const { return !mis_.empty(); }
     bool hasIni() const { return hadIni_ || !ini_.empty(); }
 
-    // Texts (6.14): the base language from the .ini, others from the overlays. `lang` 0..7.
+    // Texts (6.14): the base language from the .ini, others from the overlays. `lang` indexes kLanguageSuffix.
     std::string name(int lang = 0) const;
     std::string author() const;
     std::string description(int lang = 0) const;

@@ -40,7 +40,7 @@ struct Field {  // ONE generic control: tool options, symmetry, layers, map sett
     ItemId id = 0;
     const char* label = "";  // the English key
     int value = 0, lo = 0, hi = 0;  // Toggle 0/1; Int lo..hi; Choice index into `choices`; Side 0..7; LocalizedText:
-                                    // the language shown (0..7)
+                                    // the language shown (index into kLanguageSuffix)
     std::vector<std::string> choices;  // English keys (Choice)
     std::string text;                  // Text / LocalizedText / Info (already data, not a key: names, numbers)
     bool enabled = true;
@@ -172,7 +172,7 @@ struct EditorAction {
                                 AiAssistant  // the "AI assistant" dialog (docs/editor-mcp.md; the platform draws it)
                                 } kind = None;
     ItemId id = 0;   // tool / palette item / field / button id; JumpTo: issue index
-    int value = 0;   // the field's new value; PaletteTab: the tab (3 = Mission); Language: 0..7
+    int value = 0;   // the field's new value; PaletteTab: the tab (3 = Mission); Language: index into kLanguageSuffix
     std::string text;
     float x = 0, y = 0;  // CentreOn: cells; Zoom: factor in x
 };

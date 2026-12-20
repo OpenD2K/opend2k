@@ -1145,6 +1145,10 @@ void testMissionScript() {
     set(EditorCore::kFieldEvMessage, 0, "Hold the ridge until help arrives.");
     core.apply({EditorAction::Language, 0, 2});
     set(EditorCore::kFieldEvMessage, 0, "Haltet den Kamm, bis Hilfe kommt.");
+    constexpr int korean = 8;
+    CHECK(std::string(kLanguageSuffix[korean]) == "ko-KR");
+    core.apply({EditorAction::Language, 0, korean});
+    set(EditorCore::kFieldEvMessage, 0, "지원군이 올 때까지 능선을 지켜라.");
     core.apply({EditorAction::Language, 0, 0});
     addEvent("Reinforcements (carryall)");
     core.apply({EditorAction::FieldChanged, EditorCore::kFieldEvAddCondition, 3});
@@ -1171,6 +1175,8 @@ void testMissionScript() {
     const formats::MissionIni mi = formats::parseMissionIni(formats::parseIni(core.document().ini().text()));
     CHECK(mi.text.count(1) && mi.text.at(1) == "Hold the ridge until help arrives.");
     CHECK(messageText(core.document().overlay(2), 1) == "Haltet den Kamm, bis Hilfe kommt.");
+    const auto reloaded = importClassic(exportClassic(core.document(), st), st);
+    CHECK(messageText(reloaded.overlay(korean), 1) == "지원군이 올 때까지 능선을 지켜라.");
     // Sentences.
     ScriptNames names;
     names.message = [&](std::uint32_t id) { return messageText(core.document().ini(), id); };

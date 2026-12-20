@@ -90,6 +90,8 @@ elseif(APPLE)
             BUILD_WITH_INSTALL_RPATH ON
             INSTALL_RPATH "@executable_path/../Frameworks")
         add_custom_command(TARGET opend2k_launcher_app POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/ko-KR"
+                "$<TARGET_BUNDLE_CONTENT_DIR:opend2k_launcher_app>/Resources/assets/lang/ko-KR"
             COMMAND ${CMAKE_COMMAND}
                 -DAPP=$<TARGET_BUNDLE_DIR:opend2k_launcher_app>
                 -DEXE=$<TARGET_FILE:opend2k_launcher_app>
@@ -101,4 +103,9 @@ elseif(APPLE)
 else()
     set_target_properties(opend2k-launcher PROPERTIES INSTALL_RPATH "$ORIGIN")
     install(TARGETS opend2k-launcher RUNTIME DESTINATION launcher COMPONENT launcher EXCLUDE_FROM_ALL)
+endif()
+
+if(NOT APPLE)
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/ko-KR" DESTINATION launcher/assets/lang
+            COMPONENT launcher EXCLUDE_FROM_ALL)
 endif()

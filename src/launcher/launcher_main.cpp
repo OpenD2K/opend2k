@@ -427,7 +427,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (lang.empty()) lang = gameLanguage(cfg.prefDir);
-    // Chinese needs the bundled Noto Sans SC next to the game; the launcher falls back to English without it.
+    // Fall back to English if the launcher cannot find the required Noto Sans subset.
+    if (formats::lang::fromCode(lang) == formats::lang::Id::Korean && !render::TtfFont::hasKoreanFont()) lang = "en";
     if (formats::lang::fromCode(lang) == formats::lang::Id::ChineseSimplified && !render::TtfFont::hasChineseFont()) lang = "en";
     render::setUiLanguage(lang);
     const bool shot = !screenshot.empty();

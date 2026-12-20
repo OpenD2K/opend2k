@@ -47,21 +47,21 @@
 
 namespace d2k::formats::lang {
 
-enum class Id { English, French, German, Spanish, RussianPs1, RussianPc, Russian, Ukrainian, ChineseSimplified, Dutch };
-constexpr int kCount = 10;
+enum class Id { English, French, German, Spanish, RussianPs1, RussianPc, Russian, Ukrainian, ChineseSimplified, Dutch, Korean };
+constexpr int kCount = 11;
 // The order of the language lists: the plain Русский (always offered) before the entries that need the player's files.
 constexpr std::array<Id, kCount> kAll = {Id::English, Id::French, Id::German, Id::Spanish, Id::Russian, Id::RussianPs1, Id::RussianPc,
-                                        Id::Ukrainian, Id::ChineseSimplified, Id::Dutch};
+                                        Id::Ukrainian, Id::ChineseSimplified, Id::Dutch, Id::Korean};
 
-const char* code(Id id);                       // settings value: "en", "fr", "de", "es", "ru-ps1", "ru-pc", "ru", "uk", "zh-CN", "nl"
+const char* code(Id id);                       // settings value: "en", "fr", "de", "es", "ru-ps1", "ru-pc", "ru", "uk", "zh-CN", "nl", "ko-KR"
 std::optional<Id> fromCode(const std::string& code);  // also "ua" = Ukrainian, "ru-ai" (before 0.0.6) = Russian
 const char* nativeName(Id id);                 // UTF-8: "Français", "Русский (PS1)", ...
 const char* englishName(Id id);                // ASCII: "French", "Russian (PS1)", ...
-int codepageOf(Id textLanguage);               // 1252 (also Dutch), 1251 (Russian, Ukrainian) or UTF-8 (Simplified Chinese)
+int codepageOf(Id textLanguage);               // 1252 (also Dutch), 1251 (Russian, Ukrainian) or UTF-8 (Simplified Chinese, Korean)
 // The Russian languages: their text is the translation's (Fargus, + the fixes overlay).
 bool isRussian(Id id);
 // The file-name suffix of OpenD2K's own localized texts (campaigns/<name>/E1V1.<suffix>.ini): "" for English, "fr", "de", "es",
-// "ru" (all the Russian languages), "uk", "zh-CN", "nl". docs/campaign-localization.md.
+// "ru" (all the Russian languages), "uk", "zh-CN", "nl", "ko-KR". docs/campaign-localization.md.
 const char* campaignSuffix(Id id);
 // The name as bytes for a font of `codepage`: the native name when it can be written in it,
 // else the English one ("Русский (PS1)" in CP1251; "Russian (PS1)" for a Latin font).
@@ -191,6 +191,7 @@ struct Sources {
     std::string ukOwnText;         // OpenD2K's own Ukrainian text (text_uk.tsv, "" = none)
     std::string ukVoicesDir;       // the Ukrainian AI voice set's GAMESFX folder (<pref>/Voices/uk-ai; "" = none)
     std::string zhVoicesDir;       // the Simplified Chinese AI voice set's GAMESFX folder (<pref>/Voices/zh-ai; "" = none)
+    std::string koOwnText;         // Korean UTF-8 overlay, available with the bundled Hangul font
     std::string zhOwnText;         // OpenD2K's bundled Simplified Chinese text (text_zh-CN.tsv, "" = none or no font)
     std::string nlOwnText;         // OpenD2K's own Dutch text (text_nl.tsv, "" = none)
     std::string nlVoicesDir;       // the Dutch AI voice set's GAMESFX folder (<pref>/Voices/nl-ai; "" = none)
@@ -230,7 +231,7 @@ struct Resolved {
     std::string textUib;     // "" = the base Text.UIB only
     std::string textOverlayUib;  // applied over textUib by key before the merge ("" = none): the
                                  // Russian text fixes (docs/russian-translation-review.md)
-    std::string ownTextTsv;  // OpenD2K's own text (text_ru.tsv / text_uk.tsv / text_zh-CN.tsv / text_nl.tsv) instead of textUib ("" = none)
+    std::string ownTextTsv;  // OpenD2K's bundled text_<language>.tsv overlay ("" = none)
     RuText ruText = RuText::Fixes;  // the Russian text actually used (when sel.text is Russian)
     bool bitmapCyrillic = false;    // the bitmap fonts have Cyrillic glyphs (the Fargus fonts)
     std::string fontFnt, fontColFnt, fontBin;  // "" = the data folder's FONT.FNT / FONTCOL.FNT / bin/FONT.BIN

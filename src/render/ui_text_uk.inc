@@ -1862,6 +1862,8 @@
 {"Auto credits follow difficulty and enemy strength.", "Автосума залежить від складності та сили ворога."},
 {"AI %d", "ШІ %d"},
 {"Invalid start position", "Хибна стартова позиція"},
+{"Every computer player is on your team", "Усі комп’ютерні гравці у вашій команді"},
+{"Mission %s cannot start: it is not in the campaigns/%s folder.", "Неможливо розпочати місію %s: її немає в папці campaigns/%s."},
 // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability")
 {"Unit silhouettes", "Силуети юнітів"},
 {"Decoration props", "Декоративні об'єкти"},

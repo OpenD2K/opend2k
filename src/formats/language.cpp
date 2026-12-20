@@ -38,6 +38,7 @@ constexpr Info kInfo[kCount] = {
     {Id::Ukrainian, "uk", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0", "Ukrainian", "Ukr", 'e'},
     {Id::ChineseSimplified, "zh-CN", "简体中文", "Simplified Chinese", "", 'e'},
     {Id::Dutch, "nl", "Nederlands", "Dutch", "", 'e'},
+    {Id::Korean, "ko-KR", "한국어", "Korean", "", 'e'},
 };
 const Info& info(Id id) { return kInfo[static_cast<int>(id)]; }
 
@@ -230,7 +231,8 @@ const char* englishName(Id id) { return info(id).english; }
 std::optional<Id> fromCode(const std::string& c) {
     // Aliases: "ua" (the country code) = Ukrainian; "ru-ai" (the Russian AI-voices entry before 0.0.6) = Russian.
     std::string l = lowerStr(c);
-    if (l == "ua") l = "uk";
+    if (l == "ko") l = "ko-kr";
+    else if (l == "ua") l = "uk";
     else if (l == "ru-ai") l = "ru";
     for (const Info& i : kInfo)
         if (l == lowerStr(i.code)) return i.id;  // ("zh-CN", "zh-cn")
@@ -244,6 +246,7 @@ const char* campaignSuffix(Id id) {
         case Id::French: return "fr";
         case Id::German: return "de";
         case Id::Spanish: return "es";
+        case Id::Korean:
         case Id::ChineseSimplified: return code(id);
         case Id::English: return "";
         case Id::Ukrainian: return "uk";
@@ -253,7 +256,7 @@ const char* campaignSuffix(Id id) {
 }
 
 int codepageOf(Id id) {
-    if (id == Id::ChineseSimplified) return kUtf8;
+    if (id == Id::ChineseSimplified || id == Id::Korean) return kUtf8;
     return isRussian(id) || id == Id::Ukrainian ? 1251 : 1252;
 }
 
@@ -618,6 +621,10 @@ Availability availability(Id id, const Sources& s) {
         // their folder and the download.)
         if (!a.text) a.needs = "no Russian text (assets/lang/ru/text_ru.tsv)";
         break;
+    case Id::Korean:
+        a.text = !s.koOwnText.empty();
+        if (!a.text) a.needs = "no Korean text or font (assets/lang/ko-KR)";
+        break;
     case Id::Dutch:
         // The bundled Dutch text enables the Emperor's Dutch speech. Stock lines use the optional AI pack.
         a.text = !s.nlOwnText.empty();
@@ -686,6 +693,8 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         // English fonts and sidebar art; Graphics: Original draws the Ukrainian letters with OpenD2K's own Cyrillic
         // bitmap glyphs (formats/cyrillic_font.hpp).
         r.ownTextTsv = s.ukOwnText;
+    } else if (text == Id::Korean) {
+        r.ownTextTsv = s.koOwnText;
     } else if (text == Id::Dutch) {
         // CP1252 with the English fonts and sidebar art: the game's English FONT.BIN maps the Latin-1 accents (ë é ï ...)
         // to glyphs (the French / German / Spanish fonts are the same files), so Graphics: Original draws Dutch as is.
@@ -730,7 +739,7 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         if (r.voicesDir.empty() && voices != Id::English && voices == s.stockLanguage) r.voicesDir = subDir(s.dataDir, "GAMESFX");
     }
     // Cutscenes.
-    const Id movies = sel.movies == Id::ChineseSimplified ? Id::English : sel.movies;
+    const Id movies = (sel.movies == Id::ChineseSimplified || sel.movies == Id::Korean) ? Id::English : sel.movies;
     r.sel.movies = movies;
     r.movieLetter = info(movies).movie;
     if ((movies == Id::RussianPc || movies == Id::Russian) && !s.translation.moviesDir.empty())

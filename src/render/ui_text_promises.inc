@@ -23,6 +23,8 @@
 {"Auto credits follow difficulty and enemy strength.", "Les crédits auto dépendent de la difficulté et de la force ennemie.", "Automatisches Guthaben folgt dem Schwierigkeitsgrad und der Gegnerstärke.", "Los créditos automáticos dependen de la dificultad y la fuerza enemiga.", "Автосумма зависит от сложности и силы врага."},
 {"AI %d", "IA %d", "KI %d", "IA %d", "ИИ %d"},
 {"Invalid start position", "Position de départ non valide", "Ungültige Startposition", "Posición inicial no válida", "Неверная стартовая позиция"},
+{"Every computer player is on your team", "Tous les adversaires IA sont dans votre équipe", "Alle Computerspieler sind in deinem Team", "Todos los jugadores de la IA están en tu equipo", "Все компьютерные игроки в вашей команде"},
+{"Mission %s cannot start: it is not in the campaigns/%s folder.", "Impossible de lancer la mission %s : elle est absente du dossier campaigns/%s.", "Mission %s kann nicht starten: Sie fehlt im Ordner campaigns/%s.", "No se puede iniciar la misión %s: no está en la carpeta campaigns/%s.", "Не удалось запустить миссию %s: её нет в папке campaigns/%s."},
 {"Setup guide", "Guide de configuration", "Einrichtungsassistent", "Guía de configuración", "Настройка игры"},
 {"New in this version", "Nouveautés de cette version", "Neu in dieser Version", "Novedades de esta versión", "Что нового в этой версии"},
 {"Graphics preset", "Préréglage graphique", "Grafikprofil", "Perfil gráfico", "Стиль графики"},

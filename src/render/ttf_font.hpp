@@ -40,8 +40,9 @@ public:
     // UTF-8 (or, when not valid UTF-8, the active code page) to code points.
     static std::vector<std::uint32_t> decode(std::string_view s);
     static bool hasCjk(std::string_view s);
-    // The bundled Noto Sans SC is installed (found with the expected size; it is loaded and verified on first use).
+    // Bundled Noto Sans subsets: check size here and verify the digest on first use.
     static bool hasChineseFont();
+    static bool hasKoreanFont();
     static bool needsBitmapFallback(const std::string& text);
     static std::unique_ptr<TtfFont> makeRegular(SDL_Renderer* r);
 

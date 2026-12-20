@@ -1,0 +1,916 @@
+# Korean UTF-8 overlay for Text.UIB. Keep leading spaces, format arguments and ¬ line breaks.
+H6V1IxianWeapons	경고: 익스 수송기 포착.
+PlayerRetired	 님이 게임에서 나갔습니다.
+SecondsRemaining	초 남음
+AirStrikeReady	공습 준비 완료.
+UnableToAlly	동맹을 맺을 수 없습니다.
+DownloadingGameResults	서버로 경기 결과를 전송하는 중
+NeutralBecomeHostile0	아트레이데스 세력이 적으로 돌아섰습니다!
+NeutralBecomeHostile1	하코넨 세력이 적으로 돌아섰습니다!
+NeutralBecomeHostile2	오르도스 세력이 적으로 돌아섰습니다!
+NeutralBecomeHostile3	황제 세력이 적으로 돌아섰습니다!
+NeutralBecomeHostile4	프레멘 세력이 적으로 돌아섰습니다!
+NeutralBecomeHostile5	밀수업자 세력이 적으로 돌아섰습니다!
+NeutralBecomeHostile6	용병 세력이 적으로 돌아섰습니다!
+LostServerConnection	Westwood Online 서버와의 연결이 끊겼습니다.
+B_Saboteur	 오르도스 궁전의 특수 요원입니다. 적 건물에 잠입해 건물과 함께 자폭합니다. 제자리에서 은신할 수 있습니다.
+PasswordInUse	연결 실패: 이미 사용 중인 별명입니다.
+AttemptingFirewallConnect	플레이어 연결 중...
+B_RepairPad	 중차량 공장을 업그레이드하면 건설할 수 있습니다. 차량의 손상 정도에 따라 수리비를 받습니다.
+B_Deviator	 익스 연구소가 있으면 중차량 공장에서 생산합니다. 적 차량을 잠시 아군으로 만드는 미사일을 발사합니다. 보병에게는 거의 효과가 없습니다.
+ConnectingToWWChat	Westwood Online 연결 중
+CantBanYourself	자신을 차단할 수 없습니다.
+CantKickYourself	자신을 추방할 수 없습니다.
+TitlePracticeScore	연습 경기 결과
+NSFremen	프레멘
+OverwritePhone	이 전화번호를 덮어쓸까요?
+CantSquelchBots	채널 봇을 차단할 수 없습니다.
+CantSquelchYourself	자신의 메시지를 차단할 수 없습니다.
+CallerID	모뎀 발신자 표시
+ConnectingPlayers	플레이어 %d명 연결 중
+FoundPlayers	플레이어 %d명 발견
+ConnectError	네트워크 오류
+FailedToConnect	플레이어 간 연결에 실패했습니다. 게임을 종료합니다.
+InChannel	채널에 입장했습니다...
+map_2PLAY1	하바니야 능선 (소형, 2인)
+map_2PLAY2	투오노 분지 (소형, 2인)
+map_2PLAY3	친 암반 (소형, 2인)
+map_2PLAY4	갈라쿨론 (소형, 2인)
+map_2PLAY5	보물 동굴 (소형, 2인)
+map_2PLAY6	아이다호산 (소형, 2인)
+map_2PLAY7	파스티 고원 (소형, 2인)
+map_2PLAY8	부서진 땅 (소형, 2인)
+map_2PLAY9	OH 협곡 (소형, 2인)
+map_2PLAY10	천문대산 (소형, 2인)
+map_3PLAY1	서부 하야 능선 (소형, 2–3인)
+map_4PLAY1	작은 모래 바다 (중형, 2–4인)
+map_4PLAY2	친보 (중형, 2–4인)
+map_4PLAY3	타브르 시에치 (중형, 2–4인)
+map_4PLAY4	타크 시에치 (중형, 2–4인)
+map_4PLAY5	붉은 협곡 (중형, 2–4인)
+map_4PLAY6	하가 분지 (중형, 2–4인)
+map_4PLAY7	하르그 고개 (중형, 2–4인)
+map_6PLAY1	아라킨 (대형, 4–6인)
+map_6PLAY2	카르타그 (대형, 4–5인)
+map_8PLAY1	장례 평원 (특대, 6인)
+map_8PLAY6	새의 동굴 (특대, 6인)
+map_8PLAY2	대평원 (특대, 6인)
+map_8PLAY3	하바니야 모래 바다 (특대, 6인)
+map_8PLAY4	방벽 산맥 (특대, 6인)
+map_8PLAY5	제국 분지 (특대, 6인)
+MPCountdown	%d초 후 시작
+HaveToEnterNumber	먼저 전화번호를 입력하세요.
+HM8Text2	오르도스에 공격을 집중하라. 궁전을 점령하거나 파괴하면 동맹인 아트레이데스를 동요시킬 수 있다. 인근 용병의 중차량 공장을 점령하면 그들을 회유할 수 있다. 그때는 용병에게 우주항을 남겨 두어라.¬¬목표: 오르도스를 섬멸하라.
+ReachedUnitLimit	유닛 또는 건물 수가 한도에 도달했습니다.
+ConfirmAbort	임무를 중단할까요?
+ConfirmRestart	임무를 다시 시작할까요?
+AM1Text2	제국 분지에 정제소를 세우고 하베스터로 스파이스를 채취하라. 방어 병력을 남겨 두고 저장 공간이 부족하면 저장고를 추가하라. 주요 건물에는 가급적 기초를 깔아라.¬¬목표: 2500 솔라리 상당의 스파이스를 채취하라.
+SelectNextTerritory	공격할 지역을 선택하세요.
+CDRequired	이 설치본은 LAN 게임만 지원합니다. CD를 넣고 게임을 다시 시작하세요.
+B_Carryall	 첨단 공장에서 생산하는 비무장 수송기입니다. 채취지와 정제소 사이에서 하베스터를 나르며 일부 지상군도 수송할 수 있습니다.
+H9V2SmugglersFound	근처에 밀수업자의 스파이스 정제소가 있습니다.
+FremenReady	프레멘 전사 준비 완료
+SaboteurReady	파괴 공작원 준비 완료
+TitleWWChatLobby	WESTWOOD ONLINE 대기실
+TitleWWChatSession	WESTWOOD ONLINE 게임
+NoISPFound	Westwood Online에 연결할 수 없습니다. 네트워크를 확인하세요.
+ServerConnectionLost	Westwood Online과의 연결이 끊겼습니다. 네트워크를 확인하세요.
+ServerConnectionFailed	Westwood Online 연결 실패. 네트워크를 확인하세요.
+B_Trike	경차량 공장에서 생산하는 고속 정찰 차량입니다. 기관총으로 보병을 제압합니다. 장갑이 얇으므로 중화기를 만나면 계속 움직이십시오.
+OutOfSync	연결 실패: 게임 동기화 오류
+DirectPlayError	네트워크 오류입니다. 다시 시도하세요.
+HM5Text2	신속히 고개를 넘어 제국 함선을 감시할 수 있는 하바니야 전초기지를 지켜라. 방어가 안정되면 오르도스 진지를 공격하라.¬¬목표: 전초기지를 지키고 오르도스 병력을 섬멸하라.
+IG_HM8Text2	¬오르도스에 공격을 집중하라. 궁전을 점령하거나 파괴하면 동맹인 아트레이데스를 동요시킬 수 있다. 인근 용병의 중차량 공장을 점령하면 그들을 회유할 수 있다. 그때는 용병에게 우주항을 남겨 두어라.¬¬목표: 오르도스를 섬멸하라.
+NotRanked	순위 없음
+Ranked	순위 있음
+GamesWon	승리
+GamesLost	패배
+Points	점수
+CannotSquelch	채널에 입장한 후 플레이어를 차단할 수 있습니다.
+CannotReAccept	지금은 확인할 수 없습니다.
+CannotKickUser	직접 만든 채널에서만 플레이어를 추방할 수 있습니다.
+CannotBanUser	직접 만든 채널에서만 플레이어를 차단할 수 있습니다.
+CannotLeaveChannel	참여 중인 채널이 없습니다.
+CannotCreateChannel	사용자 채널에서 채팅 채널을 만드세요.
+Dune2000Lobbies	듄 2000 대기실
+WantToLeaveOnline	Westwood Online을 종료할까요?
+ConfirmBrowseHelp	브라우저에서 Westwood Online 도움말을 열까요?
+ConfirmBrowseGame	브라우저에서 Westwood Game Universe를 열까요?
+ConfirmBrowseLadd	브라우저에서 듄 2000 순위를 볼까요?
+MicOffState	마이크 꺼짐
+MicOnState	마이크 켜짐
+LangOffState	언어 필터 꺼짐
+LangOnState	언어 필터 켜짐
+ShowOnState	모든 게임 표시
+ShowOffState	대기실 게임만 표시
+tooltip_WOLkick	게임 채널에서 플레이어를 추방합니다.
+FindOnState	검색 허용
+FindOffState	검색 차단
+PageOnState	호출 허용
+PageOffState	호출 차단
+tooltip_game	채팅 또는 게임 채널 만들기
+SS_HighScore	최고 점수
+SS_Name	이름
+SS_Rating	등급
+SS_House	가문
+SS_Mission	임무
+SS_Score	점수
+PracticeLoad	불러오기
+InPageOnState	호출 수신 허용
+InPageOffState	호출 수신 차단
+HCHandicap	방장이 내 핸디캡을 변경했습니다.
+BuildingEngineered	아군 건물을 빼앗겼습니다!
+ConfirmQuitCampaign	캠페인 지도에서 나갈까요?
+CantFindHostGame	방장의 게임을 찾지 못했습니다. 메인 메뉴로 돌아갑니다.
+CantFindPlayers	다른 플레이어에게 연결할 수 없습니다. 대기실로 돌아갑니다.
+LostGameLink	게임 연결이 끊겼습니다. 대기실로 돌아갑니다.
+YouBannedUser	채널에서 %s 님을 차단했습니다
+TournamentGame	토너먼트
+FriendlyGame	친선 경기
+NoChannelSelected	참가할 채널을 선택하세요.
+CantChangeHandicap	토너먼트에서는 핸디캡을 변경할 수 없습니다.
+CantChangeAI	토너먼트에는 컴퓨터 플레이어를 추가할 수 없습니다.
+KickMessage	추방할 플레이어를 선택하세요.
+BanMessage	차단할 플레이어를 선택하세요.
+PlayerDefeated	 님이 패배했습니다.
+LostConnectionWith	 님과의 연결이 끊겼습니다.
+WillLoseConnection	상대와의 연결이 끊깁니다. 계속할까요?
+HaveToBeInLobby	먼저 듄 2000 대기실에 들어가세요.
+LostHostInWOL	방장과의 연결이 끊겨 게임 채널에서 나왔습니다.
+ModelOutOfSync	게임 동기화 오류
+AnotherGameLobby	다른 게임 대기실에 있는 플레이어입니다.
+UserInLobby	듄 2000 대기실에 있는 플레이어입니다.
+CantFindAllPlayers	일부 플레이어와 연결할 수 없습니다. 연결된 플레이어만으로 진행합니다.
+LostSomePlayers	일부 플레이어와 연결이 끊겼습니다.
+CratesOn	보급 상자 켜짐
+CratesOff	보급 상자 꺼짐
+WormsOff	모래벌레 없음
+WormsLow	모래벌레 적음
+WormsMedium	모래벌레 보통
+WormsHigh	모래벌레 많음
+UserNotChannel	어떤 채널에도 없는 플레이어입니다.
+UserInChannel	이미 채널에 입장한 플레이어입니다.
+NullModem	직렬 포트 직접 연결
+Network	LAN
+LostOnePlayer	플레이어 한 명과 연결이 끊겼습니다.
+CantFindCD	CD가 올바르지 않습니다. 메인 메뉴로 돌아갑니다.
+CantFindRegister	온라인 등록 프로그램을 찾지 못했습니다.
+ExitOnline	..\\Westwood Online 종료
+CantFindBrowser	브라우저를 찾지 못해 링크를 열 수 없습니다.
+NoUsersFound	등록된 사용자 이름이 없습니다. Westwood 계정을 만들까요?
+Register	등록
+ComPort	통신 포트
+CannotBrowseLadder	게임 설정 중에는 순위를 볼 수 없습니다.
+CannotBrowseHelp	게임 설정 중에는 Westwood Online 도움말을 볼 수 없습니다.
+NoHostInGame	채널에 방장이 없습니다. 대기실로 돌아갑니다.
+DisconnectInGame	Westwood Online 채팅 서버와의 연결이 끊겼습니다.
+WrongChannelPassword	게임 비밀번호가 틀렸습니다.
+ChannelNotExist	채널이 더 이상 존재하지 않습니다.
+BannedFromChannel	이 채널에서 차단되었습니다.
+ToAll	전체:
+Game	게임
+IntTimeout	플레이어 간 연결을 복구하고 있습니다. 마우스가 잠시 응답하지 않을 수 있습니다.¬잠시 기다려 주세요.
+NoOneToPage	게임 중 호출을 받아야 답장할 수 있습니다.
+QueryRemoveUserName	선택한 사용자 이름을 삭제할까요?
+PlayerCalled	다른 플레이어가 호출했습니다...
+CantFindInternet	계정 등록에는 인터넷 연결이 필요합니다.
+WaitingForHostReply	방장 응답 대기 중
+EmptySlot	빈 자리
+Dune2000Lobby	듄 2000 대기실
+UserWasKicked	%s 님이 %s 채널에서 추방되었습니다. 처리자: %s
+YouWereKicked	%s 채널에서 추방되었습니다. 처리자: %s
+StoreLogin	로그인 정보 저장
+TitleSerialProblem	직렬 연결 실패
+TitleModemProblem	모뎀 연결 실패
+ProblemWithModem	전화 연결 실패. 장치 전원과 전화번호를 확인하고 방장이 전화를 기다리는지 확인하세요.
+ProblemWithSerial	직렬 연결 실패. 케이블과 포트 설정을 확인하고 상대가 게임을 만들었는지 확인하세요.
+ServerBannedYou#1	채팅 서버에서 차단되었습니다.
+NoNameEntered#1	게임에 참가하거나 방을 만들려면 이름을 입력하세요.
+NoGameSelected	참가할 게임을 선택하세요.
+Spice	스파이스
+Harvested	채취량
+WantToBeAtreides	아트레이데스 가문을 선택할까요?
+WantToBeHarkonnen	하코넨 가문을 선택할까요?
+WantToBeOrdos	오르도스 가문을 선택할까요?
+JoinChannelFailed	채널에 입장하지 못했습니다. 채널이 닫혔거나 차단되었을 수 있습니다.
+ServerBannedYou#2	서버 차단 만료:
+YouBeenBanned	이 채널에서 차단되었습니다.
+YouBeenUnBanned	차단이 해제되었습니다.
+NoNameEntered#2	이름을 입력하지 않은 플레이어가 있습니다.
+ChangeName	이름을 변경해야 하는 플레이어가 있습니다.
+WaitForCall	다른 플레이어를 기다리는 중...
+MPTimeout	연결이 끊겼습니다...
+MPRetry	%d초 후 재시도
+Continue2	계속...
+A5V1HostageReleased	인질을 구출했습니다!
+A3V1UpgradeMessage	보병 막사와 경차량 공장을 업그레이드하면 상위 유닛을 생산할 수 있습니다.
+H5V1EnemyApproaching	적 수송기가 병력을 투하하고 있습니다!
+H7V1HiTechRebuilt	첨단 공장이 재건되었습니다. 제국 지원군이 다시 올 수 있습니다!
+AttemptingSerialConnect	직렬 연결 중입니다. 취소할 수 있습니다.
+AttemptingModemDial	전화 연결 중입니다. 취소할 수 있습니다.
+WaitingForResponse	응답 대기 중입니다. 연결을 끊으면 Westwood Online을 종료합니다.
+PlayerEliminated	 님이 탈락했습니다.
+PlayerLeft	 님이 게임에서 나갔습니다.
+NeutralUnit	중립 유닛
+NeutralStructure	중립 건물
+NoChangeOptions	방장만 설정을 변경할 수 있습니다.
+CannotStartGame	플레이어가 참가해 설정을 확인할 때까지 기다리세요.
+SquelchMessage	차단할 플레이어를 선택하세요.
+LanguageFilterOff	언어 필터 꺼짐
+LanguageFilterOn	언어 필터 켜짐
+HaveToEnterSaveDesc	저장할 게임의 이름을 입력하세요.
+YouJoinedChannel	%s 채널에 입장했습니다
+UpgradeNeeded	업데이트가 필요합니다. 다운로드할까요?
+TitleDelete	저장된 임무 삭제
+ReplaceCD	듄 2000 CD가 필요합니다.
+InsertCD	듄 2000 CD를 찾지 못했습니다. 드라이브를 확인하세요.
+AT_High_Tech_Factory	아트레이데스 첨단 공장
+Continue	계속
+Outpost	전초기지
+B_HiTechFactory	수송기를 생산합니다. 업그레이드하면 오니솝터 공습을 지원합니다. 전초기지가 필요합니다.
+B_StarPort	외부에서 차량을 구매합니다. 주문한 유닛은 호위함이 우주항으로 수송합니다. 전초기지와 중차량 공장이 필요합니다.
+B_Refinery	하베스터가 운반한 스파이스를 자금으로 바꿉니다. 풍력 발전소가 필요합니다. 저장 공간이 부족하면 저장고를 추가하십시오.
+B_Silo	스파이스를 1500만큼 추가로 저장합니다. 정제소가 필요합니다.
+HM6Text2	평원에 기지를 세우고 익스 무기가 도착하기 전에 오르도스의 수송로를 끊어라. 수송기는 이미 출발했다.¬¬목표: 오르도스 우주항을 점령하거나 파괴하라.
+IG_HM5Text2	¬신속히 고개를 넘어 제국 함선을 감시할 수 있는 하바니야 전초기지를 지켜라. 방어가 안정되면 오르도스 진지를 공격하라.¬¬목표: 전초기지를 지키고 오르도스 병력을 섬멸하라.
+IG_HM6Text2	¬평원에 기지를 세우고 익스 무기가 도착하기 전에 오르도스의 수송로를 끊어라. 수송기는 이미 출발했다.¬¬목표: 오르도스 우주항을 점령하거나 파괴하라.
+H7V1HiTechDestroyed	첨단 공장을 파괴했습니다. 당분간 제국군은 아트레이데스를 지원하지 못합니다!
+B_LightInfantry	막사에서 훈련하는 경보병입니다. 보병전에 강하지만 궤도 차량에 깔리지 않도록 주의해야 합니다.
+B_Quad	경차량 공장을 업그레이드하면 생산할 수 있습니다. 트라이크보다 장갑이 두껍고 화력이 강해 적 경차량을 상대하기 좋습니다.
+B_ConstructionYard	이동 건설 차량을 배치하면 기지 건설의 중심인 건설소가 됩니다. 새 지역에 두 번째 건설소를 세우면 건설 속도가 빨라집니다.
+B_Concrete	건설소에서 만드는 콘크리트 기초입니다. 건물 아래에 깔면 지면 침식으로 인한 손상이 줄어듭니다.
+B_Barracks	경보병을 훈련합니다. 풍력 발전소가 필요하며 업그레이드하면 로켓 보병과 공병을 훈련할 수 있습니다.
+B_Wall	입구를 막거나 주요 건물을 보호하는 콘크리트 성벽입니다. 풍력 발전소가 필요합니다.
+B_Outpost	전력이 충분하면 레이더로 주변을 감시할 수 있습니다. 보병 막사가 필요합니다.
+B_LightFactory	경차량을 생산합니다. 정제소가 필요하며 업그레이드하면 더 다양한 차량을 생산할 수 있습니다.
+B_GunTurret	차량 요격에 적합한 중거리 고정 포탑입니다. 보병 막사가 필요합니다.
+B_HeavyFactory	하베스터와 전투 전차 등 중차량을 생산합니다. 정제소가 필요합니다.
+B_Fremen	 아트레이데스 궁전에서 프레멘 전사를 불러 사막 전투에 투입할 수 있습니다.
+B_Raider	 경차량 공장에서 생산하는 오르도스의 정찰 돌격 차량입니다. 일반 트라이크보다 화력과 기동성, 방어력이 뛰어납니다.
+B_CombatTank	 중차량 공장에서 생산하는 주력 전차입니다. 기갑부대를 상대하기 좋습니다.
+B_Ornithopter	 첨단 공장을 업그레이드하면 오니솝터 공습을 요청할 수 있습니다. 장갑은 얇지만 비행 속도가 빠릅니다.
+B_DeathHand	 하코넨 궁전의 장거리 중화기입니다. 탄두가 목표 상공에서 흩어져 넓은 범위를 타격합니다.
+B_Palace	 가문 고유의 특수 부대나 무기를 사용할 수 있습니다. 익스 연구소가 필요합니다.
+B_MissileTank	 공중 목표와 중장갑 지상 유닛을 공격하는 장거리 미사일 차량입니다. 업그레이드한 중차량 공장과 익스 연구소가 필요합니다.
+B_SonicTank	 음파로 보병과 경차량에 큰 피해를 줍니다. 중차량 공장과 익스 연구소가 필요합니다.
+B_Devastator	 하코넨의 초중전차입니다. 느리지만 중장갑 목표를 포격하는 데 탁월합니다. 중차량 공장과 익스 연구소가 필요합니다.
+B_Harvester	스파이스를 채취하고 운반하는 비무장 차량입니다. 정제소 건설 시 한 대가 지급되며 중차량 공장에서 추가로 생산할 수 있습니다.
+B_WindTrap	 기지에 전력을 공급하고 공기 중의 수분을 회수합니다. 건설소가 있으면 건설할 수 있습니다.
+B_Ix	 특수 유닛과 시설에 필요한 첨단 기술을 제공합니다. 전초기지와 업그레이드한 중차량 공장이 필요합니다.
+B_SiegeTank	 보병과 경차량을 원거리에서 포격합니다. 중차량 공장을 업그레이드하면 생산할 수 있습니다.
+B_RocketTurret	 항공기와 중장갑 차량을 로켓으로 요격합니다. 전초기지와 업그레이드한 건설소가 필요합니다.
+B_Trooper	대전차 로켓으로 무장한 보병입니다. 차량 매복 공격에 적합합니다. 업그레이드한 막사에서 훈련합니다.
+B_MCV	 적합한 지형에 배치하면 건설소가 되는 비무장 차량입니다. 중차량 공장과 수리 시설이 필요합니다.
+B_Engineer	 업그레이드한 막사에서 훈련합니다. 공병을 적 건물 안으로 보내면 건물을 점령할 수 있습니다.
+B_OrnithopterTitle	오니솝터
+AM2Text2	제국 분지에서 병력을 늘려라. 하코넨은 여전히 공중으로 증원군을 보낼 수 있다. 전초기지의 레이더로 적의 접근을 감시하고 하베스터가 솟아오른 스파이스 언덕을 피하게 하라.¬¬목표: 하코넨 병력을 모두 섬멸하라.
+AM3Text2	스파이스 생산 시설을 지키고 오르도스의 대규모 경무장 부대에 대비하라. 경차량 공장을 업그레이드하면 적 차량에 맞설 쿼드를 생산할 수 있다.¬¬목표: 5000 솔라리 상당의 스파이스를 채취하라.
+AM4Text2	하코넨이 프레멘 거점 남쪽에 집결하고 있다. 중장비 부대를 이끌고 봉쇄선을 돌파해 적이 공격하기 전에 거점을 확보하라.¬¬목표: 프레멘 거점을 지키고 하코넨 병력을 섬멸하라.
+AM5Text2	프레멘 인질들이 타브르 시에치 북서쪽 막사에 갇혀 있다. 지형을 정찰한 뒤 공병을 호위해 막사를 온전히 점령하라. 근처 밀수업자 우주항을 점령하면 화물을 가로챌 수도 있다. 용병의 개입을 경계하라.¬¬목표: 타브르 시에치의 막사를 점령하라.
+AM6Text2	오르도스는 장례 평원의 밀수 기지를 통해 병력을 보충하고 있다. 방어선이 완성되기 전에 우주항을 우선 공격해 수송로를 끊어라.¬¬목표: 오르도스 병력을 섬멸하라.
+AM7Text2	하코넨이 전선에서 철수하고 있다. 방어선을 재정비하기 전에 공격하라. 기지에서 첨단 무기를 생산해 공격을 지원할 수 있다.¬¬목표: 하코넨을 섬멸하라.
+AM8Text2	제국군이 잠시 물러났다. 이 틈에 오르도스 거점을 점령하라. 궁전을 지으면 프레멘 전사들의 지원을 받을 수 있다.¬¬목표: 모든 적을 섬멸하라.
+AM9Text2	두 곳에 흩어진 아트레이데스 부대가 우리의 마지막 전력이다. 두 부대를 합류시켜 하코넨과 제국 연합군에 반격하라.¬¬목표: 모든 적을 격파하라.
+HM1Text2	제국 분지에서 먼저 스파이스 채취를 시작하고 채취지를 노리는 아트레이데스를 격퇴하라. 저장고를 늘리고 콘크리트 기초로 건물을 보호하라.¬¬목표: 2500 솔라리 상당의 스파이스를 채취하라.
+HM2Text2	제국 분지의 채취 기지를 강화하라. 전초기지 레이더로 아트레이데스 부대를 찾아 공격하라.¬¬목표: 아트레이데스 병력을 섬멸하라.
+HM3Text2	타브르 시에치에 있는 아트레이데스 기지를 공격하라. 경차량 공장을 업그레이드하면 쿼드를 생산해 공격을 지원할 수 있다.¬¬목표: 아트레이데스 병력을 섬멸하라.
+HM4Text2	전차를 이끌고 산악 지대로 진입해 프레멘 거점을 찾아 파괴하라. 다른 세력이 참전하면 함께 격파하라.¬¬목표: 모든 적을 섬멸하라.
+HM7Text2	아트레이데스 첨단 공장이 제국군의 공중 수송을 지원하고 있다. 강하 부대로 방어가 허술한 동쪽 건설소를 점령한 뒤 공장을 공격해 증원을 차단하라.¬¬목표: 모든 적을 섬멸하라.
+HM9Text2	사다우카 군단이 집결하기 전에 제국 기지를 파괴해 증원을 차단하고 아트레이데스 진지를 소탕하라.¬¬목표: 모든 적을 섬멸하라.
+OM1Text2	제국 분지에서 스파이스를 채취하고 하코넨의 방해를 물리쳐라. 기초를 깔아 건물 손상을 막고 저장고를 충분히 확보하라.¬¬목표: 2500 솔라리 상당의 스파이스를 채취하라.
+OM2Text2	전초기지 감지기로 제국 분지에 남은 하코넨 부대를 찾아라. 먼저 거점을 함락한 뒤 잔당을 소탕하라.¬¬목표: 적 건물을 파괴하고 적군을 섬멸하라.
+OM3Text2	하코넨의 습격으로 스파이스 생산이 위협받고 있다. 신형 쿼드로 주도권을 되찾아라.¬¬목표: 하코넨 병력을 섬멸하라.
+OM4Text2	공병을 보내 타브르 시에치에 있는 밀수업자의 전초기지를 점령하라. 하코넨이 지원하러 올 수 있으니 미리 전차를 배치해 차단하라.¬¬목표: 타브르 시에치의 전초기지를 점령하라.
+OM5Text2	아트레이데스 우주항을 점령해 이동 건설 차량을 들여오고 스파이스 기지를 세워라. 최소 병력으로 채취로를 지키면서 익스에 진 빚을 갚을 자금을 모아라.¬¬목표: 15000 솔라리 상당의 스파이스를 채취해 저장하라.
+OM6Text2	익스의 화물이 도착할 때까지 우주항 방어를 최우선으로 삼아라. 새 장비를 받으면 반격에 나서라.¬¬목표: 우주항을 지키고 적을 섬멸하라.
+OM7Text2	용병들이 아트레이데스와 제국 연합군에 맞서 우리를 돕는다. 용병 기지를 지키고 진격을 엄호하라. 피해가 너무 크면 용병들이 철수할 것이다.¬¬목표: 아트레이데스와 제국 연합군을 격파하라.
+OM8Text2	아트레이데스와 하코넨이 제국의 지원을 받아 동쪽 능선을 지키고 있다. 용병들도 공격에 합류하지만 피해가 크면 이탈할 수 있다. 아트레이데스의 증원 움직임을 주시하라.¬¬목표: 모든 적을 섬멸하라.
+OM9Text2	세 적군 모두 큰 타격을 입었다. 남은 거점과 병력을 소탕하면 이번 전쟁은 우리의 승리다.¬¬목표: 모든 적을 섬멸하라.
+IG_AM1Text2	¬제국 분지에 정제소를 세우고 하베스터로 스파이스를 채취하라. 방어 병력을 남겨 두고 저장 공간이 부족하면 저장고를 추가하라. 주요 건물에는 가급적 기초를 깔아라.¬¬목표: 2500 솔라리 상당의 스파이스를 채취하라.
+IG_AM2Text2	¬제국 분지에서 병력을 늘려라. 하코넨은 여전히 공중으로 증원군을 보낼 수 있다. 전초기지의 레이더로 적의 접근을 감시하고 하베스터가 솟아오른 스파이스 언덕을 피하게 하라.¬¬목표: 하코넨 병력을 모두 섬멸하라.
+IG_AM3Text2	¬스파이스 생산 시설을 지키고 오르도스의 대규모 경무장 부대에 대비하라. 경차량 공장을 업그레이드하면 적 차량에 맞설 쿼드를 생산할 수 있다.¬¬목표: 5000 솔라리 상당의 스파이스를 채취하라.
+IG_AM4Text2	¬하코넨이 프레멘 거점 남쪽에 집결하고 있다. 중장비 부대를 이끌고 봉쇄선을 돌파해 적이 공격하기 전에 거점을 확보하라.¬¬목표: 프레멘 거점을 지키고 하코넨 병력을 섬멸하라.
+IG_AM5Text2	¬프레멘 인질들이 타브르 시에치 북서쪽 막사에 갇혀 있다. 지형을 정찰한 뒤 공병을 호위해 막사를 온전히 점령하라. 근처 밀수업자 우주항을 점령하면 화물을 가로챌 수도 있다. 용병의 개입을 경계하라.¬¬목표: 타브르 시에치의 막사를 점령하라.
+IG_AM6Text2	¬오르도스는 장례 평원의 밀수 기지를 통해 병력을 보충하고 있다. 방어선이 완성되기 전에 우주항을 우선 공격해 수송로를 끊어라.¬¬목표: 오르도스 병력을 섬멸하라.
+IG_AM7Text2	¬하코넨이 전선에서 철수하고 있다. 방어선을 재정비하기 전에 공격하라. 기지에서 첨단 무기를 생산해 공격을 지원할 수 있다.¬¬목표: 하코넨을 섬멸하라.
+IG_AM8Text2	¬제국군이 잠시 물러났다. 이 틈에 오르도스 거점을 점령하라. 궁전을 지으면 프레멘 전사들의 지원을 받을 수 있다.¬¬목표: 모든 적을 섬멸하라.
+IG_AM9Text2	¬두 곳에 흩어진 아트레이데스 부대가 우리의 마지막 전력이다. 두 부대를 합류시켜 하코넨과 제국 연합군에 반격하라.¬¬목표: 모든 적을 격파하라.
+IG_HM1Text2	¬제국 분지에서 먼저 스파이스 채취를 시작하고 채취지를 노리는 아트레이데스를 격퇴하라. 저장고를 늘리고 콘크리트 기초로 건물을 보호하라.¬¬목표: 2500 솔라리 상당의 스파이스를 채취하라.
+IG_HM2Text2	¬제국 분지의 채취 기지를 강화하라. 전초기지 레이더로 아트레이데스 부대를 찾아 공격하라.¬¬목표: 아트레이데스 병력을 섬멸하라.
+IG_HM3Text2	¬타브르 시에치에 있는 아트레이데스 기지를 공격하라. 경차량 공장을 업그레이드하면 쿼드를 생산해 공격을 지원할 수 있다.¬¬목표: 아트레이데스 병력을 섬멸하라.
+IG_HM4Text2	¬전차를 이끌고 산악 지대로 진입해 프레멘 거점을 찾아 파괴하라. 다른 세력이 참전하면 함께 격파하라.¬¬목표: 모든 적을 섬멸하라.
+IG_HM7Text2	¬아트레이데스 첨단 공장이 제국군의 공중 수송을 지원하고 있다. 강하 부대로 방어가 허술한 동쪽 건설소를 점령한 뒤 공장을 공격해 증원을 차단하라.¬¬목표: 모든 적을 섬멸하라.
+IG_HM9Text2	¬사다우카 군단이 집결하기 전에 제국 기지를 파괴해 증원을 차단하고 아트레이데스 진지를 소탕하라.¬¬목표: 모든 적을 섬멸하라.
+IG_OM1Text2	¬제국 분지에서 스파이스를 채취하고 하코넨의 방해를 물리쳐라. 기초를 깔아 건물 손상을 막고 저장고를 충분히 확보하라.¬¬목표: 2500 솔라리 상당의 스파이스를 채취하라.
+IG_OM2Text2	¬전초기지 감지기로 제국 분지에 남은 하코넨 부대를 찾아라. 먼저 거점을 함락한 뒤 잔당을 소탕하라.¬¬목표: 적 건물을 파괴하고 적군을 섬멸하라.
+IG_OM3Text2	¬하코넨의 습격으로 스파이스 생산이 위협받고 있다. 신형 쿼드로 주도권을 되찾아라.¬¬목표: 하코넨 병력을 섬멸하라.
+IG_OM4Text2	¬공병을 보내 타브르 시에치에 있는 밀수업자의 전초기지를 점령하라. 하코넨이 지원하러 올 수 있으니 미리 전차를 배치해 차단하라.¬¬목표: 타브르 시에치의 전초기지를 점령하라.
+IG_OM5Text2	¬아트레이데스 우주항을 점령해 이동 건설 차량을 들여오고 스파이스 기지를 세워라. 최소 병력으로 채취로를 지키면서 익스에 진 빚을 갚을 자금을 모아라.¬¬목표: 15000 솔라리 상당의 스파이스를 채취해 저장하라.
+IG_OM6Text2	¬익스의 화물이 도착할 때까지 우주항 방어를 최우선으로 삼아라. 새 장비를 받으면 반격에 나서라.¬¬목표: 우주항을 지키고 적을 섬멸하라.
+IG_OM7Text2	¬용병들이 아트레이데스와 제국 연합군에 맞서 우리를 돕는다. 용병 기지를 지키고 진격을 엄호하라. 피해가 너무 크면 용병들이 철수할 것이다.¬¬목표: 아트레이데스와 제국 연합군을 격파하라.
+IG_OM8Text2	¬아트레이데스와 하코넨이 제국의 지원을 받아 동쪽 능선을 지키고 있다. 용병들도 공격에 합류하지만 피해가 크면 이탈할 수 있다. 아트레이데스의 증원 움직임을 주시하라.¬¬목표: 모든 적을 섬멸하라.
+IG_OM9Text2	¬세 적군 모두 큰 타격을 입었다. 남은 거점과 병력을 소탕하면 이번 전쟁은 우리의 승리다.¬¬목표: 모든 적을 섬멸하라.
+O5V1Intro	아트레이데스 우주항을 점령해 이동 건설 차량을 받으십시오.
+ReplayIntro	도입 영상 다시 보기
+MainMenu	메인 메뉴
+LoadMission	임무 불러오기
+LoadGameFile	임무 불러오기
+SaveGameFile	임무 저장
+DeleteGameFile	임무 삭제
+GameTypes	Westwood 게임
+Shouted	〈외침〉
+NameIsUsed	이미 사용 중인 이름입니다.
+GameIsFull	게임 정원이 찼습니다.
+UserLeftChannel	%s 님이 채널에서 나갔습니다
+UserJoinedChannel	%s 님이 채널에 입장했습니다
+PlayerLeftGame	%s 님이 게임에서 나갔습니다
+PlayerJoinedGame	%s 님이 게임에 참가했습니다
+YouLeftChannel	%s 채널에서 나갔습니다
+CreatedChannel	%s 채널을 만들었습니다
+Ally	동맹 체결:
+BreakAlly	선전 포고:
+NoName	이름 없음
+SuperChannels	전체 채널
+BackALevel	..\\채널 나가기
+OfficialChatChannels	공식 채팅 채널
+UserChatChannels	사용자 채팅 채널
+H7V1Intro	아트레이데스 첨단 공장을 파괴해 제국군의 증원을 차단하십시오.
+H8V1MercAllied	용병대장을 생포했습니다. 용병들이 하코넨을 위해 싸우기로 했습니다.
+H8V1ATPullOut	아트레이데스 사령관: 하코넨에 맞설 여력이 없다. 중립을 지키겠다.
+Retry	다시 시도
+Scenery1	지형
+Scenery2	지형
+Scenery3	지형
+Scenery4	지형
+Scenery5	지형
+Scenery6	지형
+Scenery7	지형
+Scenery8	지형
+Scenery9	지형
+Scenery10	지형
+Scenery11	지형
+Scenery12	지형
+Scenery13	지형
+Scenery14	지형
+Scenery15	지형
+Scenery16	지형
+Scenery17	지형
+Scenery18	지형
+Scenery19	지형
+Scenery20	지형
+Scenery21	지형
+Scenery22	지형
+Scenery23	지형
+Scenery24	지형
+Sietch	시에치
+Conc2	콘크리트 기초
+DownloadFinished	다운로드 완료
+UpgradeAvailable	업데이트가 있습니다. 다운로드할까요?
+DownloadTitle	패치 다운로드 중
+Downloadingfile	파일 다운로드 중
+Of	/
+Bytes	바이트
+TimeLeft	남은 시간
+DuneLadder	순위표
+tooltip_ladder	듄 2000 순위표 보기
+tooltip_ban	채널에서 플레이어 차단
+tooltip_language	언어 필터 전환
+tooltip_help	Westwood Online 도움말 열기
+tooltip_listInfo	인원수와 채널 지연 시간 표시 전환
+UI_Name	이름
+UI_Score	점수
+UI_Computer	컴퓨터
+UI_PhoneNumber	전화번호
+UI_UserName	사용자 이름
+music_arakatak	아라키스 습격
+music_atregain	아트레이데스의 우위
+music_entordos	오르도스 등장
+music_fightpwr	권력 다툼
+music_fremen	프레멘
+music_hark_bat	하코넨 전투
+music_landsand	모래의 땅
+music_risehark	기계 부대
+music_robotix	하코넨의 부상
+music_spicesct	스파이스를 찾아서
+music_undercon	건설 중
+music_waitgame	때를 기다리며
+music_soldappr	다가오는 병사들
+music_plotting	음모
+music_ambush	매복
+tooltip_back	이전 단계로 돌아갑니다.
+tooltip_home	기본 채널로 돌아갑니다.
+tooltip_action	행동 메시지를 보냅니다.
+tooltip_disconnect	Westwood Online에서 나갑니다.
+tooltip_new	채팅 채널을 만듭니다.
+tooltip_join	채팅 또는 게임 채널에 참가합니다.
+tooltip_refresh	현재 채널 목록을 새로 고칩니다.
+tooltip_squelch	플레이어 메시지 차단을 전환합니다.
+tooltip_find	플레이어를 찾거나 호출합니다.
+tooltip_leave	현재 채널에서 나갑니다.
+tooltip_kick	채널에서 플레이어를 추방합니다.
+tooltip_startGame	인터넷 게임을 시작합니다.
+tooltip_acceptGame	방장에게 현재 게임 설정을 수락했다고 알립니다.
+tooltip_chat_options	Westwood Online 설정
+AllowFind	검색
+AllowPage	호출
+ActionMessage	행동
+OverwriteGame	이 저장 파일을 덮어쓸까요?
+UnitScore	유닛 파괴
+BuildingScore	건물 파괴
+SpiceScore	스파이스 채취
+YourScore	내 점수
+EnemyScore	적 점수
+Total	합계
+Yours	아군
+Enemies	적군
+Music	음악
+SerialSettings	직렬 포트 설정
+ModemSettings	모뎀 설정
+NoSavedGames	저장된 게임이 없습니다.
+StartGame	시작
+AcceptGame	수락
+TitleMultiScore	멀티플레이 결과
+PlayerNames	플레이어 이름
+Casualties	사상자
+Inflicted	입힌 피해
+Received	받은 피해
+Buildings	건물
+Lost	손실
+Destroyed	파괴
+Rank	등급
+TotalScore	총점
+EnterDifficulty	난이도 선택
+Easy	쉬움
+Normal	보통
+Hard	어려움
+OK	확인
+NoFreeSpace	경고: 디스크 공간이 부족하여 저장할 수 없습니다.
+ConnectionTimeout	연결 시간이 초과되었습니다.
+InvalidPassword	연결 실패: 사용자 이름 또는 비밀번호가 틀렸습니다.
+WelcomeMsg	Westwood 채팅 테스트 서버에 오신 것을 환영합니다.
+Private	비공개
+Channels	채널
+FindError	검색 실패
+PageError	호출 실패
+UserNotFound	사용자를 찾지 못했습니다.
+UserFindHide	검색을 허용하지 않는 사용자입니다.
+UserPageHide	방해 금지 상태입니다.
+PageSuccess	호출 성공
+Paged	호출함
+EnterUser	사용자 이름 입력
+EnterMessage	메시지 입력
+FindUser	사용자 검색
+PageUser	사용자 호출
+FindPageUserTitle	사용자 검색 또는 호출
+Guard	경계
+Retreat	후퇴
+Power	전력
+MapToggle	지도 전환
+SellBuilding	건물 판매
+Repair	수리
+Surrender	항복
+ReplayMission	임무 다시 시작
+Rank1	모래벼룩
+Rank2	모래뱀
+Rank3	사막몽구스
+Rank4	사막 전사
+Rank5	사구 보병
+Rank6	분대장
+Rank7	전초기지 사령관
+Rank8	기지 사령관
+Rank9	군벌
+Rank10	대군벌
+Rank11	아라키스의 지배자
+Rank12	황제
+TopicName	채팅 주제 입력
+Create	만들기
+PublicOrPrivateGame	공개 여부 선택
+PublicGame	공개 게임
+PrivateGame	비공개 게임
+EnterPassword	게임 비밀번호 입력
+JoinPrivateGame	비공개 게임 참가
+HostingGame	게임 만들기
+NoMapSelected	지도를 선택하지 않았습니다.
+DuneGameChannels	듄 2000 채널
+Send	보내기
+More	더 보기
+Back	뒤로
+NewUnits	새 유닛
+TitleGameOptions	게임 설정
+GameOptions	게임 설정
+8Bit	8비트 그래픽
+16Bit	16비트 그래픽
+SerialModem	직렬 포트 / 모뎀
+Practice	연습
+TitleConnectionType	연결 방식
+Settings	설정
+Options	설정
+Briefing	임무 설명
+Abort	중단
+Restart	다시 시작
+M1Intro1	건물을 배치하기 전에 콘크리트 기초를 깔아 주십시오.
+M1Intro2	풍력 발전소를 건설해 기지에 전력을 공급하십시오.
+M1Intro3	정제소를 건설해 스파이스를 채취하십시오.
+M1Intro4	스파이스 저장고를 건설해 저장 용량을 늘리십시오.
+HKDestroyed	하코넨이 전멸했습니다!
+ORDestroyed	오르도스가 전멸했습니다!
+ATDestroyed	아트레이데스가 전멸했습니다!
+SMDestroyed	밀수업자가 전멸했습니다!
+MEDestroyed	용병이 전멸했습니다!
+FRDestroyed	프레멘이 전멸했습니다!
+EMDestroyed	제국군이 전멸했습니다!
+A4V1FremenAttacked	프레멘 지도자: 하코넨 부대가 다가오고 있다!
+A4V1RevealFremen	남동쪽에서 프레멘 기지를 발견했습니다.
+A5V1Warning	밀수업자 두목: 우리 우주항에 접근하지 마라.
+A5V1Beserk	밀수업자 두목: 반격하겠다!
+A5V1Hostile	밀수업자 두목: 경고를 무시했군. 전쟁을 각오해라.
+A5V1Initial	밀수업자 우주항을 점령해 화물을 압수하십시오.
+A5V1NoConfiscate	밀수 화물이 이미 도착했습니다. 압수할 기회를 놓쳤습니다.
+A5V1Confiscate	도착한 밀수 화물을 압수했습니다.
+A5V1Revenge	적대적인 용병 지원군이 감지되었습니다.
+A5V1CaptureBarracks	하코넨 보병 막사를 점령해 인질을 구출하십시오.
+A7V1Warning	경고: 하코넨의 위장 후퇴입니다!
+H4V1FremenSpotted	경고: 북쪽과 남서쪽에서 프레멘 병력이 집결하고 있습니다.
+H5V1ProtectOutpost	적의 공격으로부터 전초기지를 지키십시오.
+H5V1ImperialTroops	경고: 제국 함선이 방어선을 돌파하고 있습니다!
+O4V1Attack	경고: 대규모 병력이 접근 중입니다!
+O6V1Reinforce	수송선이 차례로 도착 중입니다. 대규모 지원군이 곧 도착합니다!
+O6V1AttackWarning	적 지원군이 도착했습니다.
+O7V1Warning	용병대장: 우리 피해가 너무 크다!
+O7V1Neutral	용병대장: 병력 손실이 너무 크다. 우린 철수하겠다.
+TitleWWChat	WESTWOOD ONLINE
+ServerList	서버 목록
+ChannelList	채널
+UserList	사용자
+JoinServer	서버 참가
+Disconnect	연결 끊기
+Leave	나가기
+TitleWWGameLobby	WESTWOOD 게임 대기실
+TopicChannelList	주제 채널 목록
+GameChannelList	게임 채널 목록
+CurrentTopic	현재 주제:
+LeaveChat	채팅 나가기
+JoinGameChannel	게임 참가
+HostGameChannel	게임 만들기
+TitleEnterPassword	사용자 이름과 비밀번호 입력
+Identity	사용자 이름
+Password	비밀번호
+Connect	연결
+ScorePreview	점수 미리 보기
+Hold	보류
+Ready	준비 완료
+Previous	이전
+Next	다음
+AtreidesTestMission	아트레이데스 시험 임무
+HarkonnenTestMission	하코넨 시험 임무
+OrdosTestMission	오르도스 시험 임무
+StartNewGame	새 게임
+StartCampaignGame	새 게임 시작
+SetColourDepth8	8비트 색상으로 전환
+SetColourDepth16	16비트 색상으로 전환
+MultiplayerGame	멀티플레이
+Credits	제작진
+Exit	게임 종료
+Cancel	취소
+LoadingInfo	안내: 게임 테스트 버전입니다.
+Copyright	© 1997–1998 Westwood Studios. 모든 권리 보유.
+Load	불러오기
+Save	저장
+TitleLoad	임무 불러오기
+TitleSave	임무 저장
+TitleSelectHouse	가문 선택
+Atreides	아트레이데스
+Ordos	오르도스
+Harkonnen	하코넨
+TitleSerialType	직렬 포트 유형 선택
+TitleGameType	게임 유형 선택
+DialModem#1	전화 걸기
+AnswerModem	전화 받기
+TitleJoinModem	모뎀 게임 참가
+TitleHostModem	모뎀 게임 만들기
+TitleSerialGame	직렬 연결 게임
+HostWaiting	상대 플레이어 대기 중
+SelectComPort	COM 포트 선택
+EnterPhoneNumber	전화번호 입력
+DialModem#2	지금 전화 걸기
+SetupComPort	COM 포트 설정
+SerialGame	직렬 연결 게임
+ModemGame	모뎀 게임
+Skirmish	교전
+Internet	인터넷
+TitleMultiplayerGame	멀티플레이 방식 선택
+HeadToHead	대전
+CoOp	협동
+TitleLanguageType	언어 선택
+English	영어
+French	프랑스어
+German	독일어
+TeamPlay	팀 플레이
+TitleOptions	설정
+LoadGame	임무 불러오기
+SaveGame	임무 저장
+DeleteGame	임무 삭제
+GameControls	게임 조작
+AbortMission	임무 중단
+AreYouSure	정말 진행하시겠습니까?
+ConfirmYes	예
+ConfirmNo	아니요
+ResumeMission	임무 계속
+RestateMission	임무 설명
+Quit	종료
+Repeat	반복
+Proceed	계속
+TitleSkirmish	교전
+YourName	내 이름
+YourSide	내 진영
+YourColour	내 색상
+MapAndName	지도: %s
+Maps	지도
+Map	지도
+UnitCount	시작 유닛 수
+TechLevel	기술 수준
+AIPlayers	컴퓨터 플레이어
+Crates	보급 상자
+Worms	모래벌레
+Accept	수락
+TitleTeamPlay	팀 플레이
+Players	플레이어
+Team	팀
+Side	진영
+Reject	거절
+NameAndSide	%s 님의 진영: %s
+Games	게임
+PlayersInGame	참가자
+Choose	선택
+Type	유형
+Join	참가
+Host	방장
+New	새로 만들기
+TitleHeadToHead	대전
+TitleCoOp	협동
+Delete	삭제
+Key1	Esc: 메뉴를 열거나 닫습니다. 단축키 확인, 불러오기, 저장, 재시작, 임무 중단이 가능합니다.
+Key2	F1: 프레임 속도 표시
+Key3	F2: 전장의 안개 전환
+Key4	F3: 타일 정보와 격자 표시
+Key5	F4: 전장의 안개 갱신 속도 전환
+Key6	F6: 선택한 유닛의 사거리 표시 (게임이 느려질 수 있음)
+Key7	S: 선택한 유닛의 은신 전환
+Help	도움말 및 단축키
+TitleHelp	도움말 및 단축키
+ReturnToMainMenu	게임 메뉴로 돌아가는 중
+SetGridOff	격자 끄기
+SetGridOn	격자 켜기
+AutoRotateOff	회전 끄기
+AutoRotateOn	회전 켜기
+SoundSettings	사운드 설정
+GameSettings	게임 설정
+Done	완료
+TitleGameSettings	게임 설정
+GameSpeed	게임 속도
+ScrollSpeed	스크롤 속도
+TitleSoundSettings	음악 선택
+MusicVolume	음악 음량
+SFXVolume	효과음 음량
+PlayTrack	재생
+StopTrack	정지
+RepeatTrack	반복
+Maximum	최대
+Minimum	최소
+Fastest	가장 빠름
+Slowest	가장 느림
+Play	게임 시작
+WinMessage	임무 성공
+LoseMessage	임무 실패
+NotYetDesigned	아직 완성되지 않은 임무입니다.
+TitleAtreides	아트레이데스
+AM1Text1	임무 1
+AM2Text1	임무 2
+AM3Text1	임무 3
+AM4Text1	임무 4
+AM5Text1	임무 5
+AM6Text1	임무 6
+AM7Text1	임무 7
+AM8Text1	임무 8
+AM9Text1	임무 9
+TitleHarkonnen	하코넨
+HM1Text1	임무 1
+HM2Text1	임무 2
+HM3Text1	임무 3
+HM4Text1	임무 4
+HM5Text1	임무 5
+HM6Text1	임무 6
+HM7Text1	임무 7
+HM8Text1	임무 8
+HM9Text1	임무 9
+TitleOrdos	오르도스
+OM1Text1	임무 1
+OM2Text1	임무 2
+OM3Text1	임무 3
+OM4Text1	임무 4
+OM5Text1	임무 5
+OM6Text1	임무 6
+OM7Text1	임무 7
+OM8Text1	임무 8
+OM9Text1	임무 9
+MissionTestMessage1	지도에서 지역을 선택하면 일반 임무를,
+MissionTestMessage2	게임 시작을 누르면 시험 임무를 시작합니다.
+SetRepeatTrackOn	반복 재생 켜기
+SetRepeatTrackOff	반복 재생 끄기
+SelectGameToPlay	임무 선택
+MCV	이동 건설 차량
+Light_Inf	경보병
+Trooper	로켓 보병
+Fremen	프레멘 전사
+Sardaukar	사다우카
+Engineer	공병
+Harvester	하베스터
+Trike	트라이크
+Quad	쿼드
+Combat_Tank	전투 전차
+Missile_Tank	미사일 전차
+Siege_Tank	공성 전차
+Carryall	수송기
+Ornithopter	공습
+Sonic_Tank	음파 전차
+Death_Hand	죽음의 손 미사일
+Devastator	데바스테이터
+Saboteur	파괴 공작원
+Thumper	진동 유인병
+Raider	기습 차량
+Deviator	디비에이터
+Sandworm	모래벌레
+Frigate	호위함
+Unrevealed	미탐사 지역
+EnemyUnit	적 유닛
+EnemyStructure	적 건물
+Construction_Yard	건설소
+Small_Gun_Turret	미사용
+Wall	성벽
+Refinery	정제소
+Medium_Gun_Turret	기관포탑
+WOR	미사용
+Large_Gun_Turret	로켓 포탑
+High_Tech_Factory	첨단 공장
+Star_Port	우주항
+Light_Factory	경차량 공장
+Silo	스파이스 저장고
+Heavy_Factory	중차량 공장
+Repair_Pad	수리 시설
+Research_Centre	익스 연구소
+Atreides_Palace	아트레이데스 궁전
+Harkonnen_Palace	하코넨 궁전
+Ordos_Palace	오르도스 궁전
+Imperial_Palace	황궁
+SP_Outpost	개조 전초기지
+WrongNetworkVersion	방장과 게임 버전이 달라 참가할 수 없습니다.
+OfferingADraw	무승부를 제안했습니다. D 키로 철회합니다.
+OfferedADraw	상대가 무승부를 제안했습니다. D 키로 수락합니다.
+DrawAccepted	양측이 무승부에 동의했습니다.
+tooltip_unitCountBar	시작 유닛 수 설정
+tooltip_techLevelBar	기술 수준 설정
+tooltip_creditBar	시작 자금 설정
+tooltip_aiBar	컴퓨터 플레이어 수 설정
+tooltip_crateCheck	보급 상자 설정
+tooltip_wormsCheck	모래벌레 출현 빈도 설정
+tooltip_atreidesCheck	아트레이데스 가문 선택
+tooltip_harkonnenCheck	하코넨 가문 선택
+tooltip_ordosCheck	오르도스 가문 선택
+tooltip_colourRedCheck	색상 선택
+tooltip_colourGreenCheck	색상 선택
+tooltip_colourBlueCheck	색상 선택
+tooltip_colourGreyCheck	색상 선택
+tooltip_colourPurpleCheck	색상 선택
+tooltip_colourBlackCheck	색상 선택
+tooltip_mapList	지도 선택
+tooltip_new_game	게임 만들기
+tooltip_join_game	게임 참가
+tooltip_cancel	이전 화면으로
+tooltip_start	게임 시작
+tooltip_accept	방장 설정 수락
+tooltip_reject	플레이어 추방
+tooltip_loadMission	저장한 연습 게임 불러오기
+tooltip_nameEdit	이름 입력
+tooltip_easyCheck	쉬움
+tooltip_normalCheck	보통
+tooltip_hardCheck	어려움
+DownloadingGameResultsX	게임 데이터가 일치하지 않습니다. 서버로 결과를 보내는 중입니다.
+PrivateTournament	비공개 토너먼트
+PrivateFriendly	비공개 친선 경기
+PublicTournament	공개 토너먼트
+PublicFriendly	공개 친선 경기
+NeedResponseFromBot	채널의 멘타트 봇이 환영 메시지를 보낸 뒤 게임을 만드세요.
+HostTankRush	초반 기습을 피하려면 시작 유닛을 최대로 설정하거나 큰 지도를 선택하세요.
+ClientTankRush	초반 기습을 피하려면 방장에게 시작 유닛을 최대로 설정하거나 큰 지도를 선택해 달라고 하세요.
+FailedCreateGame	게임 채널을 만들지 못했습니다. Westwood Online에 다시 연결한 뒤 시도하세요.
+UserAccepted	플레이어가 설정을 수락했습니다.
+UserIsHost	방장입니다.
+EasyHandicapLevel	쉬움 핸디캡
+HardHandicapLevel	어려움 핸디캡
+NormalHandicapLevel	보통 핸디캡
+FailedToCreateGame	게임 채널을 만들지 못했습니다. 다시 시도하세요.
+MP_Sardaukar	사다우카
+Stealth_Raider	은폐 기습 차량
+Grenadier	척탄병
+map_2PLAY11	자카루투 (소형, 2인)
+map_2PLAY12	폰다크 (소형, 2인)
+map_2PLAY13	슐록 시에치 (소형, 2인)
+map_2PLAY14	이룰란산 (소형, 2인)
+map_4PLAY8	할렉 능선 (중형, 2–4인)
+map_4PLAY9	남작의 뜰 (중형, 2–4인)
+map_6PLAY5	레토 모래 바다 (중형, 2–4인)
+map_6PLAY3	무앗딥의 동굴 (대형, 4–6인)
+map_6PLAY4	투피르 곶 (대형, 4–6인)
+map_4PLAY10	테나야 (특대, 6인)
+CreditEntry#6	듄 2000 공동 개발:
+CreditEntry#7	Westwood Studios 및
+CreditEntry#12	총괄 프로듀서
+CreditEntry#18	프로듀서
+CreditEntry#25	보조 프로듀서
+CreditEntry#32	개발 총괄
+CreditEntry#39	기술 감독
+CreditEntry#45	프로그래밍
+CreditEntry#53	추가 프로그래밍
+CreditEntry#63	미술
+CreditEntry#79	지도 디자인
+CreditEntry#85	음향 감독
+CreditEntry#91	오리지널 음악
+CreditEntry#97	음향 효과
+CreditEntry#103	게임 성우
+CreditEntry#119	테스트 총괄
+CreditEntry#126	품질 보증
+CreditEntry#153	출연진
+CreditEntry#157	아트레이데스 멘타트 노리 모네오
+CreditEntry#163	베네 게세리트의 엘라라 부인
+CreditEntry#169	오르도스 멘타트 에드릭 오
+CreditEntry#175	하코넨 멘타트 하이트 드 브리스
+CreditEntry#181	프레멘 카리
+CreditEntry#187	파디샤 황제 프레데릭 4세
+CreditEntry#193	제국 장군
+CreditEntry#199	오르도스 첩자
+CreditEntry#205	하코넨 의무병
+CreditEntry#211	하코넨 남작
+CreditEntry#217	오르도스 파괴 공작원
+CreditEntry#223	프레멘 부대
+CreditEntry#231	영상 제작
+CreditEntry#235	영상 프로듀서
+CreditEntry#241	영상 감독
+CreditEntry#247	각본
+CreditEntry#253	영상 제작 지원
+CreditEntry#261	영상 합성
+CreditEntry#265	모션 캡처 편집
+CreditEntry#271	특별 영상 제공: 유니버설 픽처스
+CreditEntry#275	패키지 및 설명서 디자인
+CreditEntry#282	특별히 감사드리는 분들
+CreditEntry#296	Elliot Lederman 및 유니버설 픽처스
+CreditEntry#298	도입 및 승리 영상 제작: Blur Studios
+CreditEntry#306	로고 디자인: Creative Dynamics
+CreditEntry#308	영상 제작에 도움을 주신 분들:
+CreditEntry#325	마지막으로,
+CreditEntry#326	특별한 감사를 전합니다.
+CreditEntry#327	듄 II: 아라키스 전투 원작 제작진
+CreditEntry#328	그리고 Asps of the Desert 회원 여러분
+CreditEntry#331	저작권 고지
+CreditEntry#333	© 1998 Westwood Studios
+CreditEntry#335	모든 권리 보유.
+CreditEntry#346	샤이 훌루드!
+StartSelectedGame	임무 선택
+DebugHouse	가문 변경
+SmugglerDebug	밀수업자
+DebugMenu	디버그
+RiseOfMercBrief	용병들에게 아라키스로 갈 기회가 찾아왔다. 각 가문이 현지 자원을 두고 다투는 동안 부대를 이끌고 거점을 마련해 점차 영토를 넓혀라.
+TitleSelectMission	임무 선택
+TitleMerc	용병
+m1v1menub	임무 1
+m2v1menub	임무 2
+m3v1menub	출시 예정
+m1v1brief	먼저 오르도스를 도와 하코넨과 제국군을 공격하라. 기존 기지에서 특공대를 훈련하고 외부 지원군을 받아라. 우리의 의도를 알아차리면 오르도스가 등을 돌릴 수도 있다.¬¬목표: 모든 적을 섬멸하라.
+Survival	생존 모드
+Difficulty	난이도 선택
+TitleMercenary	용병
+SurvivalMap1	지도 1
+SurvivalWaveMsg	다음 공세가 시작되었습니다!
+SurvivalStartMsg	첫 공격까지 30분 남았습니다. 방어를 준비하십시오.
+SmugglerStrikeTeam	밀수업자 타격대가 접근 중입니다!
+SurvivalBrief	패배한 뒤 남은 병력을 이끌고 가문의 본부로 후퇴했다. 적의 공격은 끊이지 않을 것이다. 전선을 지키고 병사들과 끝까지 버텨라.
+StealthField	은폐장이 감지되었습니다!
+music_MekanikzTweek	기계 조정
+music_HouseCorrino	코리노 가문
+music_BennGess2	새로운 시작
+music_Misuse	무력 남용
+OrdosMerc	오르도스가 우리 의도를 눈치챘습니다. 전투를 준비하십시오.
+m2v1brief	오르도스를 공격한 후 각 가문이 우리 본부를 포위하기 시작했다. 중차량 공장이 정보를 수집하니 적의 움직임을 파악하려면 반드시 지켜야 한다.¬¬목표: 기지를 방어하라.
+m2v1camp	남서쪽에서 적 주둔지를 발견했습니다.
+m2v1factory	중차량 공장을 잃었습니다! 적의 기습에 대비하십시오.
+m2v1ordos	오르도스가 병력을 재정비하고 우리 국경으로 접근 중입니다.
+m2v1hark	하코넨 부대가 북쪽에서 접근 중입니다.
+m2v1emperor	황제가 공격을 준비하고 있습니다.
+m2v1deathhand	방사선 수치 급상승. 죽음의 손 미사일이 발사되었을 수 있습니다.
+m2v1atredies	아트레이데스 지도자: 이제 아트레이데스 가문의 힘을 보여 주겠다.
+m2v1devastator	적 데바스테이터 전차가 접근 중입니다.
+m2v1_41min	대규모 적군이 곧 들이닥칩니다.
+ChatChannels	채팅 채널
+GameChannels	게임 채널
+Wind_Trap	풍력 발전소
+Concrete	콘크리트 기초
+Barracks	보병 막사

@@ -246,7 +246,7 @@ void EditorCore::scriptModel(EditorModel& m) const {
         if (t == ShowMessage) {
             const int lang = std::clamp(textLanguage, 0, kTextLanguages - 1);
             std::string text = lang > 0 ? messageText(doc_.overlay(lang), e.messageId()) : messageText(doc_.ini(), e.messageId());
-            Field mf = field(kFieldEvMessage, "Message", Field::LocalizedText, lang, 0, 7, {}, text,
+            Field mf = field(kFieldEvMessage, "Message", Field::LocalizedText, lang, 0, kTextLanguages - 1, {}, text,
                              "Written to the mission's .ini [Text] (other languages: the <stem>.<lang>.ini files).");
             f.push_back(std::move(mf));
             f.push_back(field(kFieldEvMessageId, "Message number", Field::Int, int(std::min<std::uint32_t>(e.messageId(), 9999)), 0, 9999, {}, {},
