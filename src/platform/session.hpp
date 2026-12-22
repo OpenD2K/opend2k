@@ -17,6 +17,7 @@
 #include "platform/key_bindings_page.hpp"
 #include "platform/keybindings.hpp"
 #include "platform/settings.hpp"
+#include "platform/spacemouse_camera.hpp"
 #include "platform/touch_logic.hpp"
 #include "render/control_groups.hpp"
 #include "render/cursor.hpp"
@@ -279,6 +280,13 @@ public:
     // position, so picking follows the drawn size; the units must be at their drawn positions.
     void snapToDrawnInfantry(float& wx, float& wy) const;
     int groupNumbersMode() const;        // Settings::groupNumbers as drawn (0 off in Graphics: Original)
+
+    // Independent analogue camera input, without changing pointer / gamepad ownership.
+    bool acceptsSpaceMouse() const {
+        return settings_.spaceMouse && !paused_ && !chatOpen_ && !cheatsOpen_ &&
+               !phoneDrawer_ && !minimapDrag_ && ping_.source == PingSource::None && endState() == game::GameEnd::None;
+    }
+    void spaceMouseInput(bool active, SpaceMouseAxes axes) { spaceMouse_.input(active, axes); }
 
     // Gamepad (platform/gamepad.hpp, docs/gamepad.md). The layer sends synthetic mouse events (output pixels) through
     // handleEvent plus these calls. While gamepad input is on, the left click follows the Original scheme (select /
@@ -673,6 +681,7 @@ private:
     float shownTiltAt(float zoom) const;
     float zoomLimitMin() const;
     float minZoom() const;
+    void setCentredZoom(float zoom);
     void enforceZoomLimit();
     // Classic view: the original-graphics battlefield, built on first use and kept while the
     // session lives (instant afterwards): the original tile atlas, a 1x sprite cache (no art pack)
@@ -900,6 +909,7 @@ private:
     render::SmoothDrive drive_;  // Smooth driving (Settings::smoothDriving): drawn vehicle paths / facings
     // Smooth camera (Settings::smoothCamera; render/camera_smooth.hpp): inertia, eased zoom, glides.
     render::CameraSmoother camSmooth_;
+    SpaceMouseCamera spaceMouse_;
     bool smoothCam() const { return settings_.smoothCamera; }
     bool touchPanning_ = false;
     render::ControlGroups groups_;  // Ctrl+N / N (multiplayer: this player's own, outside the World)

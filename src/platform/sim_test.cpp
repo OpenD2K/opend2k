@@ -2904,6 +2904,20 @@ int runMpSelfTest(const GameData& g) {
             shown.write(hint);
             layoutOk &= Settings::read(hint).fieldOrdersHintShown;
         }
+        // SpaceMouse speed is clamped when reading hand-edited INI values.
+        {
+            layoutOk &= layout.spaceMouse && layout.spaceMouseSpeed == 100 && !layout.spaceMouseInvertZoom;
+            std::istringstream input("spaceMouse=off\nspaceMouseSpeed=165\nspaceMouseInvertZoom=on\n");
+            auto prefs = Settings::read(input);
+            prefs.applyPreset(Settings::GraphicsPreset::Enhanced);
+            std::stringstream saved;
+            prefs.write(saved);
+            const auto back = Settings::read(saved);
+            layoutOk &= !back.spaceMouse && back.spaceMouseSpeed == 165 && back.spaceMouseInvertZoom;
+            std::istringstream low("spaceMouseSpeed=-10\n"), high("spaceMouseSpeed=9999\n");
+            layoutOk &= Settings::read(low).spaceMouseSpeed == Settings::kMinSpaceMouseSpeed &&
+                        Settings::read(high).spaceMouseSpeed == Settings::kMaxSpaceMouseSpeed;
+        }
         // A missing preference follows the battlefield like older versions.
         // Explicit front ends survive a preset change and a settings round trip.
         using Style = Settings::MenuStyle;

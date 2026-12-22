@@ -1339,12 +1339,16 @@ float Session::minZoom() const {
 // changed, a window resize), around the view's centre.
 void Session::enforceZoomLimit() {
     const float zmin = zoomLimitMin();
-    if (!(zmin > 0) || cam_.zoom >= zmin) return;
+    if (zmin > 0 && cam_.zoom < zmin) setCentredZoom(zmin);
+}
+
+void Session::setCentredZoom(float zoom) {
+    if (zoom == cam_.zoom) return;
     const float w = float(view3d() ? drawW_ : viewW_), h = float(viewH_);  // (3D: the camera looks at the drawn area's centre)
     const float cx = cam_.x + w / (2 * cam_.zoom), cy = cam_.y + h / (2 * cam_.zoom);
-    cam_.zoom = zmin;
-    cam_.x = cx - w / (2 * zmin);
-    cam_.y = cy - h / (2 * zmin);
+    cam_.zoom = zoom;
+    cam_.x = cx - w / (2 * zoom);
+    cam_.y = cy - h / (2 * zoom);
 }
 
 void Session::previewCamera(float x, float y, float zoom, float tiltDeg, float yawDeg) {
@@ -5479,10 +5483,15 @@ void Session::update() {
     // display scale must not slow the scroll down; Enhanced keeps screen pixels at any zoom.
     const float rate = settings_.scrollPixelsPerSecond() / (classicUi() ? 1.0f : cam_.zoom / ppp_);  // world px / s
     const float speed = rate * float(dt);
+    auto space = spaceMouse_.step(dt, settings_.spaceMouseSpeed, settings_.spaceMouseInvertZoom, smoothCam());
+    if (!view3d()) space.yaw = space.tilt = 0;
+    if (classicUi()) space.zoomFactor = 1;
     // Fullscreen edge scrolling against the display edges (platform/pointer.hpp): also works
-    // with the pointer in the notch / menu-bar band above the content area.
+    // with the pointer in the notch / menu-bar band above the content area. A parked
+    // pointer at an edge should not fight the SpaceMouse while it moves the view.
     ScreenEdges se;
-    const bool edges = !gamepadInput_ && ping_.source == PingSource::None && screenEdges(SDL_GetRenderWindow(r_), se, settings_.fullscreen);  // (gamepad: its own)
+    const bool edges = !gamepadInput_ && !space.moving() && ping_.source == PingSource::None &&
+                       screenEdges(SDL_GetRenderWindow(r_), se, settings_.fullscreen);
     applyDemoInput(dt);  // D2K_DEMO_INPUT (recordings): wheel / held arrows / drags
     // The scroll keys (keybindings.cpp: the arrows, or W A S D with that preset); not while typing a chat line.
     int nScrollKeys = 0;
@@ -5493,6 +5502,14 @@ void Session::update() {
     const bool ku = scrollKey(KeyAction::ScrollUp) || (demoKeys_ & 4), kd = scrollKey(KeyAction::ScrollDown) || (demoKeys_ & 8);
     const bool el = edges && se.left, er = edges && se.right, eu = edges && se.up, ed = edges && se.down;
     const float wantX = ((kr || er) ? 1.0f : 0.0f) - ((kl || el) ? 1.0f : 0.0f), wantY = ((kd || ed) ? 1.0f : 0.0f) - ((ku || eu) ? 1.0f : 0.0f);
+    if (space.moving()) {
+        camSmooth_.cancelGlide();
+        if (space.right != 0 || space.down != 0) panView(space.right * rate, space.down * rate, true);
+        if (space.zoomFactor != 1) {
+            camSmooth_.cancelZoom();
+            setCentredZoom(std::clamp(cam_.zoom * space.zoomFactor, minZoom(), render::maxZoom(use3d()) * ppp_));
+        }
+    }
     if (smoothCam()) {
         applyCameraSmoothing(dt, wantX * rate, wantY * rate);
     } else {
@@ -5522,8 +5539,8 @@ void Session::update() {
         auto held = [&](KeyAction a) { return !typing && actionHeld(a, keys, nKeys, kc); };
         const float turn = (held(KeyAction::TurnRight) ? 1.6f : 0.0f) - (held(KeyAction::TurnLeft) ? 1.6f : 0.0f);
         const float tilt = (held(KeyAction::TiltDown) ? 0.8f : 0.0f) - (held(KeyAction::TiltUp) ? 0.8f : 0.0f);
-        camYaw_ += smoothCam() ? camSmooth_.turn(turn, fdt) : turn * fdt;
-        camTilt_ = clampManualTilt(camTilt_ + (smoothCam() ? camSmooth_.tilt(tilt, fdt) : tilt * fdt));
+        camYaw_ += space.yaw + (smoothCam() ? camSmooth_.turn(turn, fdt) : turn * fdt);
+        camTilt_ = clampManualTilt(camTilt_ + space.tilt + (smoothCam() ? camSmooth_.tilt(tilt, fdt) : tilt * fdt));
         r3d_->constrainPose(camYaw_, camTilt_);  // sprites: north up, modest tilt (docs/3d-mode.md)
     }
     enforceZoomLimit();  // Zoom-out limit (Settings::zoomLimit): before the edge clamp below

@@ -46,6 +46,7 @@
 #include "platform/sound_bank.hpp"
 #include "platform/touch_controls.hpp"
 #include "platform/gamepad.hpp"
+#include "platform/spacemouse.hpp"
 #include "platform/ui.hpp"
 #include "render/cursor.hpp"
 #include "render/frame_probe.hpp"
@@ -2500,6 +2501,7 @@ int App::run() {
     const double quitAfter = std::getenv("D2K_QUIT_AFTER") ? std::atof(std::getenv("D2K_QUIT_AFTER")) : 0.0;
     const Uint64 runStart = SDL_GetTicksNS();
     Uint64 logLast = runStart;
+    SpaceMouse spaceMouse;
     if (persist_) watchdog::start();  // (opend2k.log notes a frame that never finishes: platform/watchdog.hpp)
     while (running) {
         const Uint64 cpuStart = SDL_GetTicksNS();
@@ -2637,6 +2639,13 @@ int App::run() {
                 if (padWasActive_ && SDL_CursorVisible()) SDL_HideCursor();
             }
         }
+        // Consume one velocity sample after pumping events, including zero on focus
+        // loss / menus. Raw input stays disabled in hidden and scripted runs.
+        const bool spaceActive = persist_ && session_ && !movies_->active() && session_->acceptsSpaceMouse() &&
+                                 SDL_GetKeyboardFocus() == window_ &&
+                                 !(SDL_GetWindowFlags(window_) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+        const auto spaceAxes = spaceMouse.sample(spaceActive);
+        if (session_) session_->spaceMouseInput(spaceActive, spaceAxes);
         // D2K_TEST_FULLSCREEN=F[,F...] (tests): toggles fullscreen in loop iteration F (resizeFlush smoke tests).
         if (static const char* fs = std::getenv("D2K_TEST_FULLSCREEN"); fs && *fs) {
             static int loopNo = 0, testWinW = 0, testWinH = 0;  // (the windowed size before the toggle into fullscreen)

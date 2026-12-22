@@ -160,6 +160,12 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
         if (eq == std::string::npos || line[0] == '#') continue;
         const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
         // (Own checks, not in the long chain below: MSVC stops at 128 nested blocks.)
+        if (k == "spaceMouse") { s.spaceMouse = v != "0" && v != "off"; continue; }
+        if (k == "spaceMouseInvertZoom") { s.spaceMouseInvertZoom = v == "1" || v == "on"; continue; }
+        if (k == "spaceMouseSpeed") {
+            s.spaceMouseSpeed = std::clamp(toI(v, 100), kMinSpaceMouseSpeed, kMaxSpaceMouseSpeed);
+            continue;
+        }
         if (k == "mpLobbyVersus") { s.mpLobbyVersus = v; continue; }
         if (k == "mpLobbyCoop") { s.mpLobbyCoop = v; continue; }
         if (k == "mpLobbyMission") { s.mpLobbyMission = v; continue; }
@@ -835,6 +841,9 @@ void Settings::write(std::ostream& out) const {
         << "showLastEnemies=" << (showLastEnemies ? 1 : 0) << "\n"
         << "showPartnerAwareness=" << (showPartnerAwareness ? 1 : 0) << "\n"
         << "mouseConfine=" << (mouseConfine ? 1 : 0) << "\n"
+        << "spaceMouse=" << (spaceMouse ? 1 : 0) << "\n"
+        << "spaceMouseSpeed=" << spaceMouseSpeed << "\n"
+        << "spaceMouseInvertZoom=" << (spaceMouseInvertZoom ? 1 : 0) << "\n"
         << "wormsEatThumpers=" << (wormsEatThumpers ? 1 : 0) << "\n"
         << "freeHarvester=" << (freeHarvester ? 1 : 0) << "\n"
         << "noBuildingDecay=" << (noBuildingDecay ? 1 : 0) << "\n"
