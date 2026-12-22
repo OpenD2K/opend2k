@@ -14813,6 +14813,40 @@ void testScrollClassifier() {
 void testPanSlide() {
     using namespace d2k::render;
     const float kPi = 3.14159265f;
+    {  // A 64 x 64 mission on a 32:9 desktop. At 2x only one axis fits.
+        PanRange x, y;
+        for (float zoom : {0.3f, 0.7f, 1.f, 1.7f, 2.f, 2.5f, 3.f, 6.f}) {
+            for (float angle : {0.f, kPi / 4, kPi / 2, -kPi / 3}) {
+                const float hw = 2560 / zoom, hh = 720 / zoom;
+                const float c = std::cos(angle), s = std::sin(angle);
+                stormPanRanges(2048, 2048, hw, hh, c, s, 160, x, y);
+                CHECK(x.lo < 0 && x.hi > 2048 && y.lo < 0 && y.hi > 2048);
+                // At the four limits, even the near-side corner must stay in
+                // view under perspective (especially at 45 degrees and 0.3x).
+                d2k::render3d::Camera3D camera;
+                camera.setViewport(5120, 1440);
+                for (float cx : {x.lo, x.hi}) for (float cy : {y.lo, y.hi}) {
+                    for (float tilt : {0.f, kPi / 12, 0.52f, d2k::render3d::Camera3D::kMaxTilt}) {
+                        camera.update({cx, cy, zoom, angle, tilt}, 0, 0, true);
+                        float sx = 0, sy = 0;
+                        CHECK(camera.project({cx < 0 ? 0.f : 2048.f, 0, cy < 0 ? 0.f : 2048.f}, sx, sy));
+                        CHECK(sx > 0 && sx < 5120 && sy > 0 && sy < 1440);
+                    }
+                }
+            }
+        }
+        stormPanRanges(2048, 2048, 1280, 360, 1, 0, 160, x, y);
+        CHECK(x.lo == -160 && x.hi == 2208 && y.lo == -160 && y.hi == 2208);
+        float dx, dy;
+        slidePan(-64, 0, 32, 96, x, y, true, dx, dy);
+        CHECK(dx == -64 && dy == 0);
+        slidePan(-20, 20, -160, 96, x, y, true, dx, dy);
+        CHECK(dx == 0 && dy > 28);
+        stormPanRanges(2048, 2048, 5120, 1440, 1, 0, 160, x, y);
+        CHECK(x.lo == -3072 && x.hi == 5120 && y.lo == -160);
+        stormPanRanges(2048, 2048, 1280, 360, 1, 0, 0, x, y);
+        CHECK(x.lo == 0 && x.hi == 2048 && y.lo == 0 && y.hi == 2048);
+    }
     const PanRange R{100, 900};
     const float speed = 10.0f;
     // Bottom edge (y at its max), "right" turned by the yaw: the move along the edge keeps the asked speed at

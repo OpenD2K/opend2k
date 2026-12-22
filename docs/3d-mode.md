@@ -1144,9 +1144,8 @@ on a modern screen a small map looked like a tabletop standing in a black void. 
 larger desert: a decorative, non-playable landscape around the map, a subtle boundary, and a little camera travel
 past the edges. Setting **World beyond the map** (Options -> Graphics -> 3D, and in the in-game options next to
 Aerial haze in 3D; settings.ini `mapSurroundings` on|off, on by default, not part of a preset; `--map-surroundings
-on|off`; env `D2K_SURROUND_OFF=1`). Off - and in Original, Enhanced and the plain 3D - everything is as before (black
-void, the 8 px edge fade, the old camera clamp): one-frame screenshots of those are byte-identical to the build
-before it. Nothing in src/game changed.
+on|off`; env `D2K_SURROUND_OFF=1`). Turning the surround off removes the extra scenery and the five-cell
+margin. The shroud setting still determines how the camera handles map edges (see **Camera** below).
 
 **Geometry** (`render3d/surround.*`, class `Surround`; built once per terrain build, ~40-50 ms, by
 `Renderer3D::render` right after the terrain):
@@ -1231,10 +1230,11 @@ on sand, rubble and boulders at the foot of its rock, flat stones on rock tops (
 list and chunks, never hidden by a cell, the shroud of the edge through the shader, greyed like the ground). The
 faithful terrain's boulder meshes, models, effects and track marks stay inside the map.
 
-**Camera** (3D only, only while the setting is on - `Session::surroundWanted`): the scroll clamp lets the view go
-`Session::kSurroundScroll` = 5 cells past each map edge (the yaw-turned half extents as before, so every edge
-stays reachable at any yaw), so a base on the edge is no longer jammed against the screen border or under the
-sidebar. 2D (Original, Enhanced) and 3D without the surround keep the old clamp exactly.
+**Camera** (3D, Sandstorm shroud). The camera can centre on any tile, even when the map fits across the
+screen on just one axis. With the surround on, the centre can travel up to five cells into the storm
+(`Session::kSurroundScroll`), less at close zoom in a small window. Zooming out opens up extra room to
+pan a small map. Turning or zooming keeps a target on the map in reach. Black shroud keeps the previous
+view-based limits. The Original and Enhanced 2D cameras are unchanged.
 
 **Input** - unchanged game logic: `Session::screenToWorld` / `Renderer3D::pick` do not know the ring (a ray past
 the map still ends on the y = 0 plane as before, and no object lives out there), so a click outside the map gives
@@ -2809,9 +2809,9 @@ scroll clamping and centring on the base work unchanged. Yaw and tilt are sessio
 (`Session::viewFootprint3D`: the visible battlefield's edges through `Camera3D::groundPoint`, on the
 flat plane through the look-at point, rays past the horizon stopped at the far plane, clipped to the
 map), a trapezoid turned with the yaw; a minimap click puts the clicked point under the visible
-centre (`Session::centreViewOn`, yaw / tilt kept). The scroll clamp turns the view's half extents
-with the yaw, so every map edge stays reachable at any yaw (yaw 0 = the 2D clamp; with Reimagined's World beyond the map on, 5 cells past each edge -
-"World beyond the map"). `Camera3D` eases towards that pose (~60–90 ms time constants; snapped on
+centre (`Session::centreViewOn`, yaw / tilt kept). With Sandstorm, panning and zooming share the same
+limits on the camera target (see **World beyond the map**). Black shroud limits the view using
+the half extents rotated with the camera. `Camera3D` eases towards that pose (~60–90 ms time constants; snapped on
 the first frame, loads, restarts and graphics switches). Distance = the 2D zoom's visible height at
 a 30° FOV, so zoom levels match the 2D mode at the look-at point.
 

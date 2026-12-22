@@ -1734,8 +1734,6 @@ void Session::logModelCoverage() const {
     if (campaign) SDL_Log("3D coverage: %d types drawn with the campaign's own sprites (render/mod_art.hpp)", campaign);
 }
 
-// World beyond the map (Graphics: 3D, Reimagined; docs/3d-mode.md): is it shown - the 3D camera may then
-// scroll kSurroundScroll past the map's edges.
 // Enhanced 2D with the Sandstorm shroud: the camera may scroll past the map's edges (clampCamera); Black shroud and
 // Graphics: Original keep the original clamp.
 bool Session::cameraBeyond() const {
@@ -1834,42 +1832,28 @@ void Session::panView(float dx, float dy, bool keepSpeed) {
     cam_.y += dy;
 }
 
-// The map's four corners projected to the screen: their bounding box (view pixels); false when one is not visible
-// to the projection (or the view is not ready).
-bool Session::mapScreenBox3d(float& minx, float& maxx, float& miny, float& maxy) const {
-    if (!view3d() || !view3d()->ready() || !data_) return false;
-    const float mw = data_->scenario.width * 32.0f, mh = data_->scenario.height * 32.0f;
-    minx = miny = 1e9f;
-    maxx = maxy = -1e9f;
-    for (int i = 0; i < 4; ++i) {
-        float sx = 0, sy = 0;
-        if (!view3d()->worldToScreen((i & 1) ? mw : 0.0f, (i & 2) ? mh : 0.0f, 0, sx, sy)) return false;
-        minx = std::min(minx, sx), maxx = std::max(maxx, sx), miny = std::min(miny, sy), maxy = std::max(maxy, sy);
-    }
-    return true;
-}
-
-// The 3D view centre's allowed range per world axis (see update()): the view's half extent turned with the yaw
-// stays inside the map (+ the surround margin); a map smaller than the view is centred (lo == hi).
+// The same world-space limits apply to direct panning, minimap jumps and zoom.
 void Session::camera3dCentreRange(render::PanRange& rx, render::PanRange& ry) const {
     const float c = std::cos(camYaw_), sn = std::sin(camYaw_), hw = viewW_ / (2 * cam_.zoom), hh = viewH_ / (2 * cam_.zoom);
-    const float ex = hw * c * c + hh * sn * sn, ey = hh * c * c + hw * sn * sn;
     const float mapW = data_->scenario.width * 32.0f, mapH = data_->scenario.height * 32.0f;
     float m = surroundWanted() ? kSurroundScroll : 0.0f;
-    if (const char* e = std::getenv("D2K_CAM_MARGIN")) m = std::atof(e) * 32.0f;  // (check: scroll further past the edge, for clips)
-    // Zoomed out so that the whole map is on screen (judged by the projected corners, perspective included): with the
-    // Sandstorm look the map may be moved anywhere on screen, all of it staying in view (update() holds it there, in
-    // screen space, so the move along a screen edge keeps its speed). The Black look keeps it centred.
-    const bool freeFar = settings_.sandstormShroud() && !std::getenv("D2K_SANDSTORM_OFF");
-    float bx0 = 0, bx1 = 0, by0 = 0, by1 = 0;
-    const bool fits = freeFar && mapScreenBox3d(bx0, bx1, by0, by1) && bx1 - bx0 <= viewW_ && by1 - by0 <= viewH_;
-    auto axis = [&](float map, float e) {
-        if (fits) return render::PanRange{-1e7f, 1e7f};
+    if (const char* e = std::getenv("D2K_CAM_MARGIN")) m = std::atof(e) * 32.0f;
+    if (settings_.sandstormShroud() && !std::getenv("D2K_SANDSTORM_OFF")) {
+        // The 3D camera looks at the centre of the drawn area, which can extend
+        // under the sidebar. Callers use the centre of the unobstructed view.
+        const float drawnHalfW = drawW_ / (2 * cam_.zoom);
+        render::stormPanRanges(mapW, mapH, drawnHalfW, hh, c, sn, m, rx, ry);
+        rx.lo -= drawnHalfW - hw;
+        rx.hi -= drawnHalfW - hw;
+        return;
+    }
+    // With black shroud, keep the old viewport-based limits.
+    auto axis = [m](float map, float e) {
         if (e * 2 < map + 2 * m) return render::PanRange{e - m, map - e + m};
         return render::PanRange{map / 2, map / 2};
     };
-    rx = axis(mapW, ex);
-    ry = axis(mapH, ey);
+    rx = axis(mapW, hw * c * c + hh * sn * sn);
+    ry = axis(mapH, hh * c * c + hw * sn * sn);
 }
 
 bool Session::unitInScreenBox(const game::Unit& u, float x0, float y0, float x1, float y1) const {
@@ -5527,34 +5511,14 @@ void Session::update() {
         r3d_->constrainPose(camYaw_, camTilt_);  // sprites: north up, modest tilt (docs/3d-mode.md)
     }
     enforceZoomLimit();  // Zoom-out limit (Settings::zoomLimit): before the edge clamp below
+    render::PanRange rx, ry;
     if (view3d()) {
-        // 3D: keep the view centre inside the map by the view's half extent turned with the yaw
-        // (the screen width lies along world x at yaw 0, along world y at 90), so every edge stays
-        // reachable (minimap clicks land) whichever way the camera faces. Yaw 0 on a map larger
-        // than the view is the 2D clamp; a smaller map is centred.
-        const float hw = viewW_ / (2 * cam_.zoom), hh = viewH_ / (2 * cam_.zoom);
-        const float offX = hw, offY = hh;
-        render::PanRange rx, ry;
         camera3dCentreRange(rx, ry);
-        const float lx = std::clamp(cam_.x + offX, rx.lo, rx.hi), ly = std::clamp(cam_.y + offY, ry.lo, ry.hi);
-        // Smooth camera: the momentum is in screen space and panView already slides along the edge, so it is
-        // not stopped here (it used to be, which killed the slide along the edge too).
-        cam_.x = lx - offX;
-        cam_.y = ly - offY;
-        // A map that fits on screen stays fully on screen (the projected corners decide; perspective).
-        if (settings_.sandstormShroud() && view3d()->ready()) {
-            float minx, maxx, miny, maxy;
-            if (mapScreenBox3d(minx, maxx, miny, maxy) && maxx - minx <= viewW_ && maxy - miny <= viewH_) {
-                const float dsx = minx < 0 ? -minx : maxx > viewW_ ? viewW_ - maxx : 0.0f;
-                const float dsy = miny < 0 ? -miny : maxy > viewH_ ? viewH_ - maxy : 0.0f;
-                float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-                if ((dsx != 0 || dsy != 0) && view3d()->screenToGround(viewW_ * 0.5f, viewH_ * 0.5f, x0, y0) &&
-                    view3d()->screenToGround(viewW_ * 0.5f - dsx, viewH_ * 0.5f - dsy, x1, y1)) {
-                    cam_.x += x1 - x0;
-                    cam_.y += y1 - y0;
-                }
-            }
-        }
+        const float hw = viewW_ / (2 * cam_.zoom), hh = viewH_ / (2 * cam_.zoom);
+        // Clamp the requested centre once. Re-projecting the previous frame here
+        // would pull a new target back when zooming or turning near the map edge.
+        cam_.x = std::clamp(cam_.x + hw, rx.lo, rx.hi) - hw;
+        cam_.y = std::clamp(cam_.y + hh, ry.lo, ry.hi) - hh;
     } else {
         const float bx = cam_.x, by = cam_.y;
         clampCamera(cam_, g.scenario, viewW_, viewH_, cameraBeyond());
@@ -5566,11 +5530,24 @@ void Session::update() {
     {
         scrollDy_ = (ed || kd) ? 1 : (eu || ku) ? -1 : 0;
         scrollDx_ = (er || kr) ? 1 : (el || kl) ? -1 : 0;
-        float minX, maxX, minY, maxY;
-        cameraRange(g.scenario.width * 32.0f, viewW_ / cam_.zoom, cameraBeyond(), minX, maxX);
-        cameraRange(g.scenario.height * 32.0f, viewH_ / cam_.zoom, cameraBeyond(), minY, maxY);
-        scrollBlockedX_ = scrollDx_ > 0 ? cam_.x >= maxX : cam_.x <= minX;
-        scrollBlockedY_ = scrollDy_ > 0 ? cam_.y >= maxY : cam_.y <= minY;
+        if (view3d()) {
+            // The scroll arrows follow screen axes, just like panView().
+            const float yaw = view3d()->camera().pose().yaw, c = std::cos(yaw), s = std::sin(yaw);
+            const float cx = cam_.x + viewW_ / (2 * cam_.zoom), cy = cam_.y + viewH_ / (2 * cam_.zoom);
+            auto blocked = [&](float dx, float dy) {
+                float x, y;
+                render::slidePan(dx, dy, cx, cy, rx, ry, false, x, y);
+                return std::abs(x) < 0.001f && std::abs(y) < 0.001f;
+            };
+            scrollBlockedX_ = scrollDx_ && blocked(c * scrollDx_, s * scrollDx_);
+            scrollBlockedY_ = scrollDy_ && blocked(-s * scrollDy_, c * scrollDy_);
+        } else {
+            float minX, maxX, minY, maxY;
+            cameraRange(g.scenario.width * 32.0f, viewW_ / cam_.zoom, cameraBeyond(), minX, maxX);
+            cameraRange(g.scenario.height * 32.0f, viewH_ / cam_.zoom, cameraBeyond(), minY, maxY);
+            scrollBlockedX_ = scrollDx_ > 0 ? cam_.x >= maxX : cam_.x <= minX;
+            scrollBlockedY_ = scrollDy_ > 0 ? cam_.y >= maxY : cam_.y <= minY;
+        }
     }
 
     // Tactical pause (not original): the camera above keeps moving, the simulation holds - no tick,
