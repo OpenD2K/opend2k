@@ -87,6 +87,7 @@ public:
     float heightAt(float wx, float wy) const;
     // Rock coverage 0..1 at a world pixel.
     float rockAt(float wx, float wy) const;
+    const std::vector<std::uint8_t>& crossings() const { return crossings_; }
     const std::vector<Stone>& stones() const { return stones_; }
     // Per cell (cells wide x cells high): 1 = a cell no vehicle can use (the drive-on bit is
     // clear: CanUnitUseSquare's terrain test for every wheeled / tracked unit) that is not
@@ -122,6 +123,7 @@ private:
     std::vector<std::uint32_t> texels_;
     std::vector<std::uint8_t> caster_;  // Params::topDown: the mesh's height (0..255), width() x height()
     std::vector<std::uint8_t> cliffCells_;
+    std::vector<std::uint8_t> crossings_;  // render/crossings.hpp, empty on maps without crossings
     std::vector<Stone> stones_;
     float sand_[3] = {}, rock_[3] = {};
     float level_[kLevels][3] = {};

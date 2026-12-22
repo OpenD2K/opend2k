@@ -3043,6 +3043,11 @@ click and Modern right click) sends synthetic SDL mouse events through `Session:
 building (its 3D model included) and checks the order is queued and the cursor is Enter; finally real docking is run. Exit code 0 =
 pass. A unit drawn in front of a cell takes the click (as in the original), so it is not counted as a failure.
 
+Run with `D2K_INPUT_CHECK=mcv` to check only deployment on H5V1.MAP. The test tries both control schemes,
+sites with and without room, the edges and centre of the MCV, a quick second click and a small pointer slip.
+It also checks that selection, a drag and clicks with Shift or Ctrl never issue a deploy order. In 3D only
+points where the cursor actually picks the vehicle count towards this check.
+
 ## Stereo (side by side / top-bottom)
 
 Requested by PKgamer425 (GitHub #31, discussion #26), rodion-dolin (discussion #26: plays on a Quest 3) and JinXter
@@ -3172,6 +3177,12 @@ adjustment canvas, else 8-bit) as the frame's screen target. With Off, or if a l
   adjustments / the EDR decode to the composed frame; an EDR screenshot composes before it reads the canvas.
 
 ### Input
+
+**The mouse in fullscreen with a half format** (`sbs`, `tb`; `stereoMouseWhole`, GitHub #107) maps the whole window
+onto the logical frame. A VR theatre stretches each half over its whole screen and can draw a pointer of its own at the
+system pointer's place in the whole frame, which the game cannot hide; with this mapping the game's cursor is at that
+place too, and the pointer is held in the window, not in one eye's picture. Everything else, touch always included, is
+eye-relative:
 
 **Eye-relative** (`platform/pointer.hpp` `eventToFrame`, `windowPointToFrame`): a position maps from the eye picture it
 lies in - the left / right half for the side-by-side formats (true aspect: the letterboxed picture in that half), the

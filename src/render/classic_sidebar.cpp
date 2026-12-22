@@ -1,5 +1,6 @@
 #include "render/classic_sidebar.hpp"
 #include "render/large_radar.hpp"
+#include "render/house_mark.hpp"
 
 #include "render/sidebar.hpp"
 
@@ -398,11 +399,20 @@ void ClassicSidebar::drawRadar(const game::World& w, int side, float camX, float
     const bool on = radarOn(w, side);
     if (!on && navigateWithoutRadar) radarFade_ = 1;  // (a switch back to Original fades the logo in again)
     if (!on && !navigateWithoutRadar) {
-        int house = w.sides()[side].house;
-        if (house < 0 || house > 2) house = 0;
-        const Tex& logo = uiFrame(kFrameRadarLogo + house);
-        if (logo.t) {
-            const int a = std::min(radarFade_, 64);
+        const int house = w.sides()[side].house;
+        const int a = std::min(radarFade_, 64);
+        if (house == game::kSkirmishEmperor && (w.skirmish || side == w.coopPartner())) {
+            // The three PC graphics have no fourth house. Use the lobby
+            // insignia only in games that allow picking the Emperor.
+            drawHouseMark(r_, house, rx + kRadarSize * .5f, ry + kRadarSize * .5f, kRadarSize * .77f, true);
+            // Fade through the radar glass once, after compositing all the
+            // overlapping triangles. Leave the scanlines faintly visible.
+            if (const Tex& glass = uiFrame(kFrameRadarBack); glass.t) {
+                SDL_SetTextureAlphaMod(glass.t, Uint8(255 - a * 194 / 64));
+                blit(glass, rx, ry);
+                SDL_SetTextureAlphaMod(glass.t, 255);
+            }
+        } else if (const Tex& logo = uiFrame(kFrameRadarLogo + (house >= 0 && house <= 2 ? house : 0)); logo.t) {
             SDL_SetTextureAlphaMod(logo.t, Uint8(a * 255 / 64));
             blit(logo, rx, ry);
             SDL_SetTextureAlphaMod(logo.t, 255);

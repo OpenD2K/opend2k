@@ -110,6 +110,10 @@ void Layer::build(std::string_view tileset, int w, int h, const TileFn& tileAt,
     mask_.assign(std::size_t(std::max(0, w * h)), 0);
     std::map<std::string, bool> known;
     auto has = [&](const char* id) {
+        // Keep the map generator's paint groups and existing maps intact. The rubble
+        // belongs to the cliff face and the low outpost spans both sand and rock.
+        // Replacing either with a level pad cuts an obvious square in the terrain.
+        if (std::string_view(id) == "wreck_in_rubble" || std::string_view(id) == "ruin_outpost") return false;
         auto [it, fresh] = known.emplace(id, true);
         if (fresh && hasModel) it->second = hasModel(id);
         return it->second;

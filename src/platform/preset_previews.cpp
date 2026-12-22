@@ -13,6 +13,7 @@
 #include "render/hdr.hpp"
 #include "render/ttf_font.hpp"
 #include "render/ui_text.hpp"
+#include "render3d/gpu.hpp"
 #include "render3d/models.hpp"
 #include "render3d/terrain_v2.hpp"
 
@@ -400,8 +401,7 @@ GraphicsPreviews::Picture GraphicsPreviews::preset(int preset, const Settings& c
     }
     Picture p = picture(s, PreviewShot::Overview, prefetch);
     if (p.unavailable && !liveAllowed(s)) {
-        // A "lite" device renders no previews itself: the shipped picture of the preset as a standard
-        // device has it (the same look but the lite profile's terrain / quality) rather than none.
+        // No live rendering. First try an exact cache hit for the standard profile.
         Settings standard = current;
         standard.deviceProfile = "standard";
         Settings s2;
@@ -409,7 +409,14 @@ GraphicsPreviews::Picture GraphicsPreviews::preset(int preset, const Settings& c
             noLive_ = true;
             const Picture p2 = picture(s2, PreviewShot::Overview, prefetch);
             noLive_ = false;
-            if (p2.tex) return p2;
+            if (p2.tex || p2.pending) return p2;
+            if (!prefetch) {
+                // A pack update changes its fingerprint. Preset cards can still use a
+                // representative shipped image. Custom comparisons stay exact. The
+                // shipped Classic terrain close-up shows the original tiles.
+                const bool classic = s2.threeD() && s2.terrain3d == Settings::Terrain3D::Tiles;
+                standIn(p, s2, classic ? PreviewShot::Terrain : PreviewShot::Overview);
+            }
         }
     }
     return p;
@@ -420,7 +427,21 @@ GraphicsPreviews::Picture GraphicsPreviews::preset(int preset, const Settings& c
 // 2.4 GB Android TV the welcome page's Enhanced picture (no shipped picture for the lite profile's
 // settings) ran the TV out of memory (kernel OOM, the system UI restarted). Shipped / cached pictures only.
 bool GraphicsPreviews::liveAllowed(const Settings& s) const {
+    // A standard-profile Adreno 619 also stalled in 3D and lost its Vulkan
+    // device in the Enhanced preview (#73). No hidden games on Android.
+    if (render3d::gpuAndroidLimits()) return false;
     return sync_ || (!noLive_ && s.deviceProfile != "lite");
+}
+
+// Android can reuse a shipped Custom comparison after a pack update only
+// when the scene, pack names and every setting still match. Keep "@missing".
+static std::string withoutPackVersions(std::string key) {
+    for (std::size_t pos = 0; (pos = key.find('@', pos)) != std::string::npos;) {
+        const auto end = key.find_first_not_of("0123456789abcdef", ++pos);
+        const auto n = (end == std::string::npos ? key.size() : end) - pos;
+        if (n == 16 && (end == std::string::npos || key[end] == '|')) key.erase(pos, n);
+    }
+    return key;
 }
 
 GraphicsPreviews::Picture GraphicsPreviews::picture(const Settings& s, PreviewShot shot, bool prefetch) {
@@ -435,7 +456,7 @@ GraphicsPreviews::Picture GraphicsPreviews::picture(const Settings& s, PreviewSh
     if (it == entries_.end()) {
         // A shipped picture? (Its key needs the Env - pack fingerprints, the map's hash - read on a
         // worker thread when the data folder is set: a moment of "pending" at most.)
-        std::string shippedFile;
+        std::string shippedFile, similar;
         if (shippedOn_ && !shipped_.empty()) {
             const std::string sk = shippedKeyOf(s, shot);
             if (sk.empty()) {
@@ -444,6 +465,12 @@ GraphicsPreviews::Picture GraphicsPreviews::picture(const Settings& s, PreviewSh
                 return p;
             }
             if (auto f = shipped_.find(sk); f != shipped_.end()) shippedFile = f->second;
+            else if (render3d::gpuAndroidLimits()) {
+                const auto want = withoutPackVersions(sk);
+                for (const auto& [candidate, file] : shipped_) {
+                    if (withoutPackVersions(candidate) == want) { similar = file; break; }
+                }
+            }
         }
         trimMemory();
         it = entries_.emplace(key, Entry{}).first;
@@ -454,6 +481,7 @@ GraphicsPreviews::Picture GraphicsPreviews::picture(const Settings& s, PreviewSh
             std::error_code ec;
             if (fs::exists(f, ec)) startLoad(e, f, false);
         }
+        if (e.shipped.empty()) e.shipped = similar;  // the exact disk cache takes priority
     }
     Entry& e = it->second;
     if (!e.tex && !e.load && !e.shipped.empty()) {
@@ -544,7 +572,7 @@ bool GraphicsPreviews::takeLoad(Entry& e) {
         if (e.tex) SDL_SetTextureScaleMode(e.tex, SDL_SCALEMODE_LINEAR);
     }
     if (!e.tex) {
-        SDL_Log("Graphics previews: %s: unreadable (rendering it instead)", file.c_str());
+        SDL_Log("Graphics previews: %s: unreadable", file.c_str());
         if (shipped) e.shipped.clear();
     }
     return true;
@@ -570,7 +598,11 @@ void GraphicsPreviews::standIn(Picture& p, const Settings& s, PreviewShot shot) 
     if (found->second.empty()) return;
     Entry& e = standIns_[found->second];
     if (!e.tex && !e.load && !e.failed) startLoad(e, found->second, false);
-    if (e.load && !takeLoad(e)) return;
+    if (e.load && !takeLoad(e)) {
+        p.unavailable = false;
+        p.pending = true;
+        return;
+    }
     if (!e.tex) {
         e.failed = true;
         return;
@@ -578,6 +610,7 @@ void GraphicsPreviews::standIn(Picture& p, const Settings& s, PreviewShot shot) 
     p.tex = e.tex;
     p.w = e.w;
     p.h = e.h;
+    p.unavailable = false;
 }
 
 std::string closestShippedKey(const std::string& key, const std::unordered_map<std::string, std::string>& shipped) {

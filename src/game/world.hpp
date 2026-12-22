@@ -2139,7 +2139,7 @@ private:
     bool moveUnitModern(Unit& u);
     bool modernStaticPass(int x, int y, const Unit& u) const;
     int modernUnitCellCost(int x, int y, const Unit& u) const;  // not original: A* cost of a unit's cell
-    bool modernAttackApproach(const Unit& u, int ex, int ey, int& ax, int& ay) const;  // not original: group attack fan
+    bool modernAttackApproach(const Unit& u, int ex, int ey, int& ax, int& ay, bool direct = false) const;  // not original: group attack fan
     bool modernGuardCanReach(const Unit& u, int epx, int epy) const;  // not original: guard chase stays in its leash
     bool modernLineClear(const Unit& u, std::int32_t ax, std::int32_t ay, std::int32_t bx, std::int32_t by) const;
     bool modernPlan(Unit& u);

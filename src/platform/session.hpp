@@ -533,6 +533,15 @@ private:
     void controlGroup(int grp, bool assign, bool add = false);  // add: Shift (Modern) - keep the selection
     void syncUiArt();
     void layout();
+    // The Esc menu's pages on a phone (GitHub #109): the whole safe area at touch sizes, instead of the desktop box whose
+    // sizes follow the window's pixels. d = output pixels per dp times the UI scale; sets the label size (16 dp).
+    struct PhoneMenu {
+        float d = 1;
+        SDL_FRect box{};
+    };
+    PhoneMenu phoneMenu(Ui& ui) const;
+    // Its panel with the title and a grid of n buttons (the first across, the others in two columns); returns their rects.
+    std::vector<SDL_FRect> phoneMenuButtons(Ui& ui, const std::string& title, const std::string& sub, int n) const;
     void drawPauseMenu(Ui& ui);
     void drawPauseOptions(Ui& ui);
     // Live adjust mode ("Adjust on the battlefield", 0.0.4; not original): the in-game options hide, the paused
@@ -965,6 +974,11 @@ private:
     bool repairDrag_ = false;  // the wrench owned this left press, even if its mode is cancelled mid-drag
     float rightPressX_ = 0, rightPressY_ = 0;  // where the right button went down (click vs drag tolerance)
     float leftX_ = 0, leftY_ = 0, mouseX_ = -10000, mouseY_ = -10000;  // map coordinates (below mapTop_)
+    struct McvPress {
+        int side = -1, index = -1;
+        std::uint32_t born = 0;
+        float x = 0, y = 0;
+    } mcvPress_;
     float leftWX_ = 0, leftWY_ = 0;  // the selection box start on the ground (world px; refreshBoxAnchor)
     bool paused_ = false;
     bool testRestart_ = false;     // D2K_TEST_RESTART (renderFrame)

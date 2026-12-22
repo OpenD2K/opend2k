@@ -293,7 +293,7 @@ SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphic
 }
 
 SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what) {
-    if (!dev) return nullptr;
+    if (!dev || gpuDeviceLost()) return nullptr;
     gLastCall.store(what, std::memory_order_relaxed);
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
     if (!cmd) gpuNoteFailure(what);
@@ -371,6 +371,19 @@ void gpuNoteFailure(const char* what) {
 
 int gpuFailures() { return gFailures.load(); }
 bool gpuDeviceLost() { return gDeviceLost.load(); }
+
+bool gpuAndroidLimits() {
+#ifdef __ANDROID__
+    return true;
+#else
+    static const bool test = [] {
+        const char* e = std::getenv("D2K_TEST_ANDROID_GPU");
+        return e && std::strcmp(e, "1") == 0;
+    }();
+    return test;
+#endif
+}
+
 std::string gpuFailureText() {
     std::lock_guard lock(gFailMutex);
     return gFailText;

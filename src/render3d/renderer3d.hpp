@@ -17,6 +17,7 @@
 
 #include "formats/bintables.hpp"
 #include "formats/templates.hpp"
+#include "render/barracks_exit.hpp"
 #include "render/control_groups.hpp"
 #include "render/crater_decals.hpp"
 #include "render/flyer_fade.hpp"
@@ -163,6 +164,8 @@ public:
     virtual bool fixedYaw() const { return false; }
     virtual bool originalFallback() const { return false; }
     virtual bool hasUnitModel(int unitType) const = 0;
+    // Keep the ground ring and HUD over the same walk as the rig.
+    virtual render::BarracksOffset barracksOffset(const game::World&, const game::Unit&) const { return {}; }
     virtual bool hasBuildingModel(int buildingType) const = 0;
     // 0 = the type's own model; 1 = a house override drawn for this building instead (an Emperor-owned barracks:
     // EMPEROR_BARRACKS, docs/3d-models.md "Emperor barracks") - per-type caches (life anchors) key on it too.
@@ -452,7 +455,13 @@ public:
     // The World is replaced (Restart mission): drop every pointer to the old one (pick() read the last frame's
     // world for the shroud test - freed memory after a restart, a crash on Windows) and build the terrain anew
     // (the new World may even get the old one's address).
-    void forgetWorld() { world_ = nullptr; frameWorld_ = nullptr; breaches_ = {}; }
+    void forgetWorld() {
+        world_ = nullptr;
+        frameWorld_ = nullptr;
+        breaches_ = {};
+        if (cine_) cine_->reset();
+        wrecks_.reset();
+    }
     // World beyond the map: is it drawn (last render())? Does the view pixel show land outside the map - then
     // its point there (world px; for the red cross: picking and orders never use it).
     bool surroundActive() const { return surroundOn_; }

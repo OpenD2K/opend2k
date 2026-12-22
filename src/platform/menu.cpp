@@ -655,17 +655,43 @@ SDL_FRect Menu::safeArea() const {
     return {a.x * k.x, a.y * k.y, a.w * k.x, a.h * k.y};
 }
 
-float Menu::dp() const { return gForcedPhoneDp > 0 ? gForcedPhoneDp : pixelsPerPoint(r_); }
+bool Menu::phoneText() const { return phoneUi() && settings_.enhancedMenus(); }
+
+float Menu::rawDp() const { return gForcedPhoneDp > 0 ? gForcedPhoneDp : pixelsPerPoint(r_); }
+
+float Menu::dp() const {
+    const float d = rawDp();
+    // (the setup pages fill the screen at the plain density already)
+    if (!phoneText() || page_ == MenuPage::DataDir || page_ == MenuPage::Welcome || page_ == MenuPage::Setup || page_ == MenuPage::WifiReceive ||
+        page_ == MenuPage::WifiSend)
+        return d;
+    int w = 0, h = 0;
+    d2k::platform::currentRenderOutputSize(r_, &w, &h);
+    return d * Settings::phoneMenuScale(settings_.uiScale, float(w) / d, float(h) / d);
+}
 
 void Menu::backdrop(const render::Texture& t, float dim) {
     int w = 0, h = 0;
     d2k::platform::currentRenderOutputSize(r_, &w, &h);
+    st_ = {};
     st_.s = std::min(w / 640.0f, h / 400.0f);
     st_.x = std::round((w - 640 * st_.s) / 2);
     st_.y = std::round((h - 400 * st_.s) / 2);
+    const SDL_FRect stage = st_.r(0, 0, 640, 400);  // the picture
     ts_ = Ui::bodyScaleFor(w, h);
     ui_.textScale = Ui::labelScaleFor(w, h);
-    if (phoneUi()) {  // labels ~16 sp, body ~14 sp (12.5 px of text per scale step)
+    if (phoneText()) {
+        // The page takes the whole width of the screen (inside the notch), so the larger text has room. Labels 16 dp,
+        // body 13 dp, times the UI scale; a label still has to fit the stage's 20-22 unit buttons.
+        const SDL_FRect safe = safeArea();
+        st_.s = std::min(safe.w / 640, safe.h / 400);
+        st_.wide = std::clamp(safe.w / (640 * st_.s), 1.0f, 1.75f);
+        st_.x = std::round(safe.x + (safe.w - 640 * st_.s * st_.wide) / 2);
+        st_.y = std::round(safe.y + (safe.h - 400 * st_.s) / 2);
+        const auto step = [](float v) { return std::ceil(v * 4 - 0.01f) / 4; };
+        ui_.textScale = std::max({ui_.textScale, step(16 * rawDp() / 12.5f), std::min(step(16 * dp() / 12.5f), 1.45f * st_.s)});
+        ts_ = std::max(ts_, step(13 * dp() / 12.5f));
+    } else if (phoneUi()) {  // labels ~16 sp, body ~14 sp (12.5 px of text per scale step)
         ui_.textScale = std::max(ui_.textScale, std::round(16 * dp() / 12.5f * 2) / 2);
         ts_ = std::max(ts_, std::round(13 * dp() / 12.5f * 2) / 2);
     }
@@ -678,7 +704,6 @@ void Menu::backdrop(const render::Texture& t, float dim) {
         const float cs = std::max(w / 640.0f, h / 400.0f) * 1.08f;
         const SDL_FRect cover{(w - 640 * cs) / 2, (h - 400 * cs) / 2, 640 * cs, 400 * cs};
         ui_.image(t.get(), cover, 0.28f);
-        const SDL_FRect stage = st_.r(0, 0, 640, 400);
         ui_.image(t.get(), stage);
         // Soft edges where the stage meets the letterbox.
     } else {
@@ -689,7 +714,8 @@ void Menu::backdrop(const render::Texture& t, float dim) {
 
 void Menu::title(const std::string& text, float x, float y) {
     const SDL_FRect p = st_.r(x, y, 0, 0);
-    const float s = std::round(ui_.textScale * 1.5f);
+    // (a phone's larger labels: still above the panel, which starts at 60 on the pages with the title at the top)
+    const float s = phoneText() ? std::min(ui_.textScale * 1.5f, (y <= 16 ? 1.6f : 1.45f) * st_.s) : std::round(ui_.textScale * 1.5f);
     ui_.text(text, p.x, p.y, theme::kTitle, s);
     const float w = ui_.textWidth(text, s);
     ui_.gradient({p.x, p.y + ui_.textHeight(s) + 4 * ts_, w + 40 * ts_, 2 * ts_}, theme::kAccent, Colour{240, 184, 80, 0});
@@ -837,7 +863,8 @@ MenuResult Menu::pageMain() {
     if (phoneUi()) {  // a 2 x 4 grid of large buttons under the title picture's logo
         int w = 0, h = 0;
         d2k::platform::currentRenderOutputSize(r_, &w, &h);
-        const float d = dp(), bh = std::round(52 * d), gap = std::round(10 * d);
+        // (all five rows below the logo: 52 dp each, less on a low screen)
+        const float d = dp(), gap = std::round(8 * d), bh = std::round(std::min(52 * d, (h * 0.70f - 6 * gap) / 5));
         const float bw = std::round(std::min(w * 0.3f, 300 * d));
         const float gw = 2 * bw + gap, gh = 5 * bh + 4 * gap;
         const float x0 = std::round((w - gw) / 2), y0 = std::round(std::max(h * 0.30f, h - gh - 24 * d));
@@ -1107,6 +1134,7 @@ MenuResult Menu::pageMovies() {
 
 MenuResult Menu::pageCampaign() {
     MenuResult res;
+    campaign_->labelScale = phoneText() ? 16 * dp() / 12.5f : 0;
     const CampaignAction a = campaign_->frame();
     switch (a.kind) {
     case CampaignAction::None: break;
@@ -1240,7 +1268,7 @@ MenuResult Menu::pageMissionsEmperor() {
         y = info.y + 58 * st_.s;
         const std::string sub = m.author.empty() ? missionMapLabel(m) : trs2("%s  -  by %s", missionMapLabel(m), m.author);
         ui_.text(ui_.ellipsize(sub, info.w - 28 * st_.s, ts_), x, y, theme::kDim, ts_);
-        y = info.y + 74 * st_.s;
+        y = phoneText() ? std::max(info.y + 74 * st_.s, y + ui_.textHeight(ts_) + 6 * st_.s) : info.y + 74 * st_.s;
         const SDL_FRect textR{x, y, info.w - 28 * st_.s, info.y + info.h - y - 10 * st_.s};
         const std::string txt = communityBriefingText(m, true);
         ui_.wrapped(txt, textR, theme::kText, ui_.fitScale(txt, textR, {ui_.textScale, ts_}));
@@ -1273,7 +1301,7 @@ MenuResult Menu::pageMissions(bool custom) {
     if (!custom) missionTabs();
     if (custom)
         ui_.text(tr("Gruntmods/community missions (extended event system: docs/extended-events.md)"),
-                 st_.r(24, 44, 0, 0).x, st_.r(24, 44, 0, 0).y, theme::kDim, ts_);
+                 st_.r(24, 44, 0, 0).x, st_.r(24, 44, 0, 0).y, theme::kDim, phoneText() ? std::min(ts_, .95f * st_.s) : ts_);
 
     std::vector<ListRow> rows;
     rows.reserve(list.size());
@@ -1298,11 +1326,14 @@ MenuResult Menu::pageMissions(bool custom) {
             const float lw = 52 * st_.s, lhh = 55 * st_.s;
             ui_.image(logo_[lh].get(), {info.x + info.w - lw - 12 * st_.s, y, lw, lhh});
         }
-        ui_.text(ui_.ellipsize(authored ? m.name : originalMissionLabel(m), info.w - 90 * st_.s, 2 * ts_), x, y, theme::kTitle, 2 * ts_);
-        y += ui_.textHeight(2 * ts_) + 6 * ts_;
+        const std::string name = authored ? m.name : originalMissionLabel(m);
+        float ns = 2 * ts_;
+        if (phoneText()) ns = std::max(ts_, std::min({ns, 1.6f * st_.s, ns * (info.w - 90 * st_.s) / std::max(1.f, ui_.textWidth(name, ns))}));
+        ui_.text(ui_.ellipsize(name, info.w - 90 * st_.s, ns), x, y, theme::kTitle, ns);
+        y += ui_.textHeight(ns) + 6 * ts_;
         const std::string sub = m.author.empty() ? m.map : trs2("%s  -  by %s", m.map, m.author);
         ui_.text(ui_.ellipsize(sub, info.w - 28 * st_.s, ts_), x, y, theme::kDim, ts_);
-        y = info.y + 74 * st_.s;
+        y = phoneText() ? std::max(info.y + 74 * st_.s, y + ui_.textHeight(ts_) + 6 * st_.s) : info.y + 74 * st_.s;
         const SDL_FRect textR{x, y, info.w - 28 * st_.s, info.y + info.h - y - 10 * st_.s};
         const std::string txt = m.briefing.empty() ? std::string(tr("(No briefing text.)")) : m.briefing;
         ui_.wrapped(txt, textR, theme::kText, ui_.fitScale(txt, textR, {ui_.textScale, ts_}));
@@ -1385,9 +1416,11 @@ MenuResult Menu::pageBriefing() {
     const std::string mapLabel = missionMapLabel(*m);  // (our own missions: the original map they run on)
     const std::string sub = m->author.empty() ? mapLabel : trs2("%s  -  by %s", mapLabel, m->author);
     ui_.text(ui_.ellipsize(sub, box.x + box.w - tx - pad, ts_), tx, box.y + pad + ui_.textHeight(ts_) + ui_.textHeight(hs) + 10 * ts_, theme::kDim, ts_);
-    const float top = box.y + pad + 70 * st_.s;
+    float top = box.y + pad + 70 * st_.s;
+    if (phoneText()) top = std::max(top, box.y + pad + 2 * ui_.textHeight(ts_) + ui_.textHeight(hs) + 10 * ts_ + 12 * st_.s);
     ui_.fill({box.x + pad, top - 8 * st_.s, box.w - 2 * pad, 1}, Colour{theme::kEdge.r, theme::kEdge.g, theme::kEdge.b, 180});
-    const SDL_FRect textR{box.x + pad, top, box.w - 2 * pad, box.y + box.h - top - pad};
+    SDL_FRect textR{box.x + pad, top, box.w - 2 * pad, box.y + box.h - top - pad};
+    if (phoneText()) textR.h -= std::round(ui_.textHeight(ts_) * 0.6f);  // (clear of the "scroll for more" line)
     // Scroll with the wheel / Up / Down (the text is usually short enough to fit).
     const std::string txt = briefingFromCustom_ ? communityBriefingText(*m, true)
                             : m->briefing.empty() ? std::string(tr("(No briefing text.)")) : m->briefing;
@@ -1922,7 +1955,7 @@ MenuResult Menu::pageOptions() {
     if (phone) {
         int w = 0, h = 0;
         d2k::platform::currentRenderOutputSize(r_, &w, &h);
-        const float d = dp(), m = std::round(10 * d);
+        const float d = phoneText() ? rawDp() : dp(), m = std::round(10 * d);  // (touch sizes do not follow the UI scale)
         sx = (w - 2 * m) / 440.0f;
         sy = 48 * d / 21.0f;
         ox = m - 100 * sx;
@@ -1951,7 +1984,7 @@ MenuResult Menu::pageOptions() {
         return R(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), tabH);
     };
     if (phone) {  // from under the title to above Back; touch-size tabs
-        const float th = std::round(40 * dp());
+        const float th = std::round(40 * rawDp());
         tabRect = [&, th](int i) {
             const float vw = box.w - 14 * sx, tw = (vw - 3 * 4 * dp()) / 4.0f;
             return SDL_FRect{box.x + 4 * sx + i * (tw + 4 * dp()), box.y + 3 * sy, tw, th};
@@ -2163,7 +2196,7 @@ MenuResult Menu::pageGraphics() {
         if (previews_) pic = previews_->preset(graphicsTab_, settings_);
         else pic.unavailable = true;
         static const char* const kBadge[] = {"1998", "2D", "3D", "3D"};
-        const bool needsPack = tab3d && pic.unavailable && previews_ && hasData();
+        const bool needsPack = tab3d && !can3d && pic.unavailable && previews_ && hasData();
         drawPreviewCard(ui_, pv, pic, kBadge[graphicsTab_],
                         needsPack ? tr("Needs the 3D art pack (a model pack)") : nullptr, bodyTs);
         // The look in one line, then its main values.
@@ -2603,7 +2636,7 @@ MenuResult Menu::pageDataDir() {
     float bw = 280 * s, bh = 18 * s + 8;
     if (phoneUi()) {  // >= 48 dp buttons
         bh = std::max(bh, std::round(48 * dp()));
-        bw = std::min(float(w) * 0.6f, std::max(bw, std::round(320 * dp())));
+        bw = std::min(float(w) * (phoneText() ? 0.47f : 0.6f), std::max(bw, std::round(320 * dp())));
     }
 
     if (import_ || previewImport_) {

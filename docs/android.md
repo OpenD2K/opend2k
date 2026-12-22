@@ -73,10 +73,36 @@ never finished that bake (watchdog 4 / 8 / 16 / 32 s, 576-642 MB of Mali GPU mem
 OOM killer took the app and the system UI; on phones a submission that long trips the driver's GPU job timeout:
 `VK_ERROR_DEVICE_LOST` (issue #73). Since then:
 - the full bake is one chunk per command buffer, each waited for (same draws, same picture);
-- on Android the bake has no 4x MSAA (the multisampled targets are real allocations) and 64 MB of detail tiles;
+- on Android the bake has no 4x MSAA (the multisampled targets are real allocations).
 - "lite" devices (under 3.5 GB of RAM, `deviceTier`) get the upscaled 2D terrain in the Enhanced / 3D presets
   (`Settings::presetTerrain2d`; a saved preset moves with it) and never build the Graphics previews' preview game
   (shipped / cached pictures only; a preset card falls back to the standard device's shipped picture).
+
+### Graphics previews and terrain in 0.0.8
+
+A standard-profile phone can also lose its Vulkan device during the Enhanced preview (GitHub #73).
+Android now uses the installed preview pictures or a previous local capture. A missing image never
+starts a second game in the menu. A preset can show a representative picture. A Custom comparison
+may reuse the same named pack after an update if its scene and settings still match.
+
+The Enhanced terrain bake keeps its 16 by 16 cell grid. On Android each colour and shadow pass fits in
+512 by 512 pixels. The first view and subsequent zoom changes add at most one detail tile per frame.
+The detail cache starts at 32 MiB at 64 to 128 texels per cell. A larger view can raise the limit to
+fit the visible tiles, up to 64 MiB. For example, 3200 by 1440 at 107 pixels per cell needs 45 MiB
+at the worst scroll alignment. Prefetched tiles always yield to visible ones. The shared Designed material
+textures are filtered to 512 by 512 on Android. Lite devices continue to use upscaled tiles by default.
+
+A failed submission or wait never marks a new chunk complete. With an intact device, the initial
+bake can fall back to tiles. Restarting the mission retries the upload. A temporary failure during a
+lighting change keeps the previous ground visible while the renderer retries one section at a time.
+A lost device invalidates all of its textures. The game reports the
+loss and closes. On Android the next start uses Enhanced with upscaled tiles if 3D or the baked
+terrain was on. The player can change the terrain or select a graphics preset again.
+
+The desktop test switch `D2K_TEST_ANDROID_GPU=1` exercises the limits without an Android device.
+Run `ctest -R android_ --output-on-failure` with game data, terrain materials and a GPU renderer.
+The loss test injects a failed submission in a screenshot run, which never writes player settings.
+
 GPU memory on Mali is not in `dumpsys meminfo` ("Graphics 0"): the kernel's `mali ... OOM notifier: tsk SDLThread ...
 N kB` lines in logcat show it.
 

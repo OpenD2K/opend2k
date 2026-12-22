@@ -260,7 +260,7 @@ struct Options {
                                  //   / select an upgradable building (screenshots)
     std::string menuPage;        // --menu-page NAME (main, campaign, missions[-a|-h|-o], briefing,
                                  //   custom, skirmish, options, datadir, datadir-progress, load, pause, pause-options, pause-adjust,
-                                 //   pause-save, pause-load)
+                                 //   pause-save, pause-load, loading)
     // Save games: --load N starts straight into save slot N (then --ticks M more ticks);
     // --save N writes the game started with --map (after --ticks) to slot N; --saves-dir DIR
     // uses DIR instead of <pref path>/saves (tests and screenshots).

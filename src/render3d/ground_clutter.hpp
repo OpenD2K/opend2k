@@ -102,7 +102,7 @@ private:
     explicit GroundClutter(SDL_GPUDevice* dev) : dev_(dev) {}
     bool load(const std::string& dir);
     bool init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples, int aniso);
-    void place(const game::World& w, const Terrain& t);
+    void place(const game::World& w, const Terrain& t, const DesignedTerrain& designed);
     void addSpicePieces();  // the clumps' meshes (types_) and texture layer, after the pack
     void placeSpice(const game::World& w, const Terrain& t, int chunk);  // one chunk's clumps
 

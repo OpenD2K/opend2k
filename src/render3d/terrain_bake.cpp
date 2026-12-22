@@ -27,12 +27,6 @@ constexpr double kTexelBudget = 48.0 * 1024 * 1024;
 constexpr float kEyeHeight = 4000.0f;  // orthographic camera height above the ground (world px)
 // Detail tiles: memory budget (MB) and texels baked per frame while zoomed in.
 constexpr int kDetailBudgetMB = 160;
-constexpr int kDetailBudgetMBLowPower = 64;  // Android (the GPU shares 2-12 GB of RAM with everything else)
-#if defined(__ANDROID__)
-constexpr bool kLowPowerGpuPlatform = true;
-#else
-constexpr bool kLowPowerGpuPlatform = false;
-#endif
 constexpr std::uint64_t kDetailTexelsPerFrame = 1u << 20;
 // A resident tile no view has used for this many frames is freed (~15-30 s).
 constexpr std::uint64_t kTileIdleFrames = 1800;
@@ -93,15 +87,22 @@ TerrainBaker::~TerrainBaker() {
 }
 
 bool TerrainBaker::init() {
+    // A single 2048-square bake can lose the Android device (#73). Limit the
+    // shadow pass, colour pass and zoomed-in tiles independently, including the
+    // very first view. Use the same cell boundaries and mesh on every device.
+    mobile_ = gpuAndroidLimits();
+    shadowSize_ = mobile_ ? 512 : 2048;
+    detailLevels_ = mobile_ ? 3 : kDetailLevels;  // up to 128 texels/cell (a 512 px tile)
     timing_ = SDL_getenv("D2K_BAKE_TIMING") != nullptr;
     // Detail tiles: a memory budget (the visible tiles at the sharpest level take 30 - 70 MB on a
     // 2560 x 1600 view, the rest is a cache for scrolling back) and a progressive bake budget per
     // frame (a 4 x 4-cell tile at 256 texels per cell is 1 M texels).
     detailOff_ = SDL_getenv("D2K_BAKE_DETAIL") && std::atoi(SDL_getenv("D2K_BAKE_DETAIL")) == 0;
     bakeTest_ = SDL_getenv("D2K_BAKE_TEST") != nullptr;
-    detailBudget_ = std::size_t(kLowPowerGpuPlatform ? kDetailBudgetMBLowPower : kDetailBudgetMB) << 20;
+    autoDetailBudget_ = mobile_ && !SDL_getenv("D2K_BAKE_DETAIL_MB");
+    detailBudget_ = mobile_ ? kMobileDetailBytes : std::size_t(kDetailBudgetMB) << 20;
     if (const char* e = SDL_getenv("D2K_BAKE_DETAIL_MB")) detailBudget_ = std::size_t(std::clamp(std::atoi(e), 8, 2048)) << 20;
-    detailTexelsPerFrame_ = kDetailTexelsPerFrame;
+    detailTexelsPerFrame_ = mobile_ ? 512u * 512u : kDetailTexelsPerFrame;
     if (const char* e = SDL_getenv("D2K_BAKE_DETAIL_FRAME"))
         detailTexelsPerFrame_ = std::uint64_t(std::clamp(std::atoll(e), 1LL << 16, 1LL << 26));
     rampTexels_ = std::max<std::uint64_t>(detailTexelsPerFrame_ / 8, 1);
@@ -120,7 +121,7 @@ bool TerrainBaker::init() {
     // 4x MSAA: clean rock silhouettes from above. Not on Android: the multisampled colour + depth
     // targets are real allocations there (~130 MB for a 2048 px chunk, on 2-4 GB phones / TVs where
     // the GPU shares the RAM) and the 4x fill rate is what phone GPUs lack most.
-    if (!kLowPowerGpuPlatform && SDL_GPUTextureSupportsSampleCount(dev_, colorFormat_, SDL_GPU_SAMPLECOUNT_4) &&
+    if (!mobile_ && SDL_GPUTextureSupportsSampleCount(dev_, colorFormat_, SDL_GPU_SAMPLECOUNT_4) &&
         SDL_GPUTextureSupportsSampleCount(dev_, depthFormat_, SDL_GPU_SAMPLECOUNT_4))
         samples_ = SDL_GPU_SAMPLECOUNT_4;
     designed_ = DesignedTerrain::create(dev_, colorFormat_, depthFormat_, samples_);
@@ -135,7 +136,7 @@ bool TerrainBaker::init() {
     si.enable_compare = true;
     si.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
     shadowSampler_ = SDL_CreateGPUSampler(dev_, &si);
-    shadow_ = makeTarget(dev_, shadowFormat_, kShadowSize, kShadowSize,
+    shadow_ = makeTarget(dev_, shadowFormat_, shadowSize_, shadowSize_,
                          SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
     clearMask_ = makeTarget(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 1, SDL_GPU_TEXTUREUSAGE_SAMPLER);
 
@@ -250,9 +251,16 @@ bool TerrainBaker::allocateChunks() {
     const double cells = double(chunksX_) * chunksY_ * kChunkCells * kChunkCells;
     ppc_ = std::clamp(int(std::sqrt(kTexelBudget / std::max(1.0, cells)) / 16) * 16, 32, 128);
     if (const char* e = SDL_getenv("D2K_BAKE_PPC")) ppc_ = std::clamp(std::atoi(e), 8, 128);
+    if (mobile_) {
+        // About 84 MB for the whole map including both smaller copies. Large
+        // maps trade base resolution for coverage. Detail is local to the view.
+        constexpr int maxTexels = 16 * 1024 * 1024;
+        const int cap = std::clamp(int(std::sqrt(maxTexels / cells) / 8) * 8, 8, 32);
+        ppc_ = std::min(ppc_, cap);
+    }
     chunkPx_ = kChunkCells * ppc_;
     // The render targets take a chunk or a detail tile (a part of either lands in scratch_ first).
-    targetPx_ = detailOff_ ? chunkPx_ : std::max(chunkPx_, kTileCells * kDetailPpc[kDetailLevels - 1]);
+    targetPx_ = detailOff_ ? chunkPx_ : std::max(chunkPx_, kTileCells * kDetailPpc[detailLevels_ - 1]);
     if (samples_ != SDL_GPU_SAMPLECOUNT_1) {
         msaa_ = makeTarget(dev_, colorFormat_, targetPx_, targetPx_, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, samples_);
         if (!msaa_) return false;
@@ -307,10 +315,26 @@ Mat4 TerrainBaker::fitLight(float x0, float z0, float x1, float z1, float& depth
     return orthoRH(lx0 - pad, lx1 + pad, ly0 - pad, ly1 + pad, std::max(1.0f, zn - 1), zf + 1) * view;
 }
 
-// Every chunk, a few per command buffer, each waited for before the next: one submission of the
-// whole map (each chunk renders its own 2048^2 sun shadow map and the chunk at 4x MSAA) took ~0.15 s
-// on desktop GPUs but many seconds on phone / TV GPUs (Mali-G52), longer than the driver's GPU job
-// timeout: VK_ERROR_DEVICE_LOST (issue #73) or a hung device. Same draws, same result.
+bool TerrainBaker::finishBake(bool submitted) {
+    designed_->finishUpload(submitted);
+    if (submitted) {
+        maskUploaded_ = true;
+        meshDirty_ = false;
+    }
+    return submitted;
+}
+
+bool TerrainBaker::submitAndWait(SDL_GPUCommandBuffer* cmd) {
+    SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
+    if (!fence) return finishBake(false);
+    const bool done = SDL_WaitForGPUFences(dev_, true, &fence, 1);
+    if (!done) gpuNoteFailure("Terrain bake wait");
+    SDL_ReleaseGPUFence(dev_, fence);
+    return finishBake(done);
+}
+
+// Wait for each chunk before submitting the next. A single whole-map submission
+// can exceed the driver's job timeout even with the smaller Android targets.
 bool TerrainBaker::bakeAllChunks() {
     for (std::size_t first = 0; first < chunks_.size(); first += kChunksPerSubmit) {
         std::vector<Job> jobs;
@@ -320,11 +344,7 @@ bool TerrainBaker::bakeAllChunks() {
         }
         SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake");
         if (!cmd) return false;
-        bake(cmd, jobs);
-        SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
-        if (!fence) return false;
-        SDL_WaitForGPUFences(dev_, true, &fence, 1);
-        SDL_ReleaseGPUFence(dev_, fence);
+        if (!bake(cmd, jobs) || !submitAndWait(cmd)) return false;
         for (const Job& j : jobs) j.s->dx1 = j.s->dx0;  // clean
         ++overviewRevision_;
     }
@@ -360,7 +380,10 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
             return false;
         }
         const double cpuMs = double(SDL_GetTicksNS() - t0) / 1e6;
-        if (!bakeAllChunks()) return false;
+        if (!bakeAllChunks()) {
+            releaseChunks();
+            return false;
+        }
         buildMs_ = double(SDL_GetTicksNS() - t0) / 1e6;
         SDL_Log("Terrain: Designed%s (2D) %dx%d cells, %d chunks of %d px (%d px per cell, %dx MSAA): build %.0f ms "
                 "(CPU %.0f, GPU bake %.0f)",
@@ -373,10 +396,11 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
             const int ns = samples_ == SDL_GPU_SAMPLECOUNT_4 ? 4 : 1;
             // MSAA colour + its depth (both multisampled), the scratch target, the shadow map (D32).
             const double targetMb =
-                (double(targetPx_) * targetPx_ * 4.0 * ((ns > 1 ? ns : 0) + ns + 1) + double(kShadowSize) * kShadowSize * 4.0) * mb;
+                (double(targetPx_) * targetPx_ * 4.0 * ((ns > 1 ? ns : 0) + ns + 1) + double(shadowSize_) * shadowSize_ * 4.0) * mb;
             SDL_Log("Terrain: Designed (2D) GPU memory: chunks %.0f MB, render targets %.0f MB, detail tiles up to %zu MB "
-                    "(levels 64..256 px per cell, 4 x 4-cell tiles, %llu texels per frame)",
-                    chunkMb, targetMb, detailBudget_ >> 20, (unsigned long long)detailTexelsPerFrame_);
+                    "(levels 64..%d px per cell, %d px shadow, 4 x 4-cell tiles, %llu texels per frame)",
+                    chunkMb, targetMb, detailBudget_ >> 20, kDetailPpc[detailLevels_ - 1], shadowSize_,
+                    (unsigned long long)detailTexelsPerFrame_);
         }
         ready_ = true;
         // The first view's detail tiles at once (the build pauses anyway); D2K_BAKE_DETAIL_SYNC=0:
@@ -397,7 +421,18 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
     // the build: one pause), drop the detail tiles (re-baked for the view on this frame's draw).
     if (relight_) {
         applyLight();
-        bakeAllChunks();
+        if (!bakeAllChunks()) {
+            // Some chunks may already have the new light. A failed submission
+            // leaves their textures valid, so retry through the usual bounded
+            // dirty queue. Avoid a full synchronous rebuild on every frame.
+            releaseTiles();
+            if (gpuDeviceLost()) {
+                ready_ = false;
+                return false;
+            }
+            for (Chunk& c : chunks_) c.mark(c.cx0, c.cy0, c.cx0 + c.cw, c.cy0 + c.ch);
+            return true;
+        }
         releaseTiles();
         syncDetail_ = true;
         SDL_Log("Terrain: re-baked under a new light in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
@@ -420,7 +455,7 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
             if (!tiles_.empty())
                 for (int ty = std::max(0, (y - kReach) / kTileCells); ty <= (y + kReach) / kTileCells; ++ty)
                     for (int tx = std::max(0, (x - kReach) / kTileCells); tx <= (x + kReach) / kTileCells; ++tx)
-                        for (int l = 0; l < kDetailLevels; ++l) {
+                        for (int l = 0; l < detailLevels_; ++l) {
                             auto it = tiles_.find(tileKey(l, tx, ty));
                             if (it != tiles_.end()) it->second.mark(x - kReach, y - kReach, x + kReach + 1, y + kReach + 1);
                         }
@@ -448,18 +483,13 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
         }
         SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake");
         if (!cmd) return ready_;
-        bake(cmd, todo);
         // D2K_BAKE_TIMING=N (> 1): the same re-bake N times in a row, timed as one (a single small
         // job is too short to time against the GPU's clock ramp after idling).
         const int reps = timing_ ? std::max(1, std::atoi(SDL_getenv("D2K_BAKE_TIMING"))) : 1;
-        for (int k = 1; k < reps; ++k) bake(cmd, todo);
+        for (int k = 0; k < reps; ++k)
+            if (!bake(cmd, todo)) return ready_;
         const double recordMs = double(SDL_GetTicksNS() - tg) / 1e6;
-        if (timing_) {
-            SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
-            if (!fence) return ready_;
-            SDL_WaitForGPUFences(dev_, true, &fence, 1);
-            SDL_ReleaseGPUFence(dev_, fence);
-        } else if (!gpuSubmit(cmd, "Terrain bake")) return ready_;
+        if (timing_ ? !submitAndWait(cmd) : !finishBake(gpuSubmit(cmd, "Terrain bake"))) return ready_;
         // A single harvest can span four chunks submitted on different
         // frames. Publish each of them once its new pixels are queued.
         for (const Job& job : todo) job.s->dx1 = job.s->dx0;
@@ -474,8 +504,12 @@ bool TerrainBaker::update(const game::World& w, const render::TileAtlas* atlas) 
     return ready_;
 }
 
-void TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs) {
-    designed_->prepare(cmd);
+bool TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs) {
+    auto cancel = [&] {
+        SDL_CancelGPUCommandBuffer(cmd);
+        return finishBake(false);
+    };
+    if (!designed_->prepare(cmd)) return cancel();
     // The rocks that can show in (or cast a shadow into) each job's region: one subset per job,
     // all in one instance buffer. Margin: a rock's own reach + its shadow (at 40 degrees about
     // 1.2 x its height above the ground, < 64 px).
@@ -507,13 +541,19 @@ void TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs)
     for (auto& r : rs) r.vb = rockSets_;
 
     {
+        bool ok = true;
         std::vector<SDL_GPUTransferBuffer*> temps;
         SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
         auto upload = [&](const void* data, Uint32 size, SDL_GPUBuffer* dstBuf, SDL_GPUTexture* dstTex) {
             SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
             SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev_, &tbi);
-            if (!tb) return;
-            std::memcpy(SDL_MapGPUTransferBuffer(dev_, tb, false), data, size);
+            void* p = tb ? SDL_MapGPUTransferBuffer(dev_, tb, false) : nullptr;
+            if (!p) {
+                if (tb) SDL_ReleaseGPUTransferBuffer(dev_, tb);
+                ok = false;
+                return;
+            }
+            std::memcpy(p, data, size);
             SDL_UnmapGPUTransferBuffer(dev_, tb);
             if (dstBuf) {
                 SDL_GPUTransferBufferLocation src{tb, 0};
@@ -531,10 +571,8 @@ void TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs)
         if (!maskUploaded_) {
             const std::uint32_t clear = 0;
             upload(&clear, 4, nullptr, clearMask_);
-            maskUploaded_ = true;
         }
         if (meshDirty_) {
-            meshDirty_ = false;
             const auto& tv = terrain_.vertices();
             const auto& ti = terrain_.indices();
             const Uint32 vbytes = Uint32(tv.size() * sizeof(TerrainVertex)), ibytes = Uint32(ti.size() * 4);
@@ -557,8 +595,9 @@ void TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs)
             upload(sets.data(), Uint32(sets.size() * sizeof(DesignedTerrain::RockInst)), rockSets_, nullptr);
         SDL_EndGPUCopyPass(cp);
         for (auto* tb : temps) SDL_ReleaseGPUTransferBuffer(dev_, tb);
+        if (!ok) return cancel();
     }
-    if (!vb_ || !ib_ || indexCount_ == 0) return;
+    if (!vb_ || !ib_ || indexCount_ == 0) return cancel();
 
     // The terrain mesh rows a region needs (the index buffer is row-major: one row of quads after
     // the other), with the shadow margin.
@@ -656,11 +695,11 @@ void TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs)
         f.lightVP = lightVP;
         f.shadowMap = shadow_;
         f.shadowSampler = shadowSampler_;
-        // Texel size for the PCF taps: wider than the real texel (soft, not razor edges).
+        // Keep the same world-space filter radius at either shadow resolution.
         // (Faithful: softer still - the original's shadows on the sand have no hard edge; the
         // wider taps need more depth bias, or level ground under the low sun shades itself.)
         const bool soft = designed_->faithfulActive();
-        const float shadowSoft[4] = {1, (soft ? 4.0f : 2.0f) * softScale / float(kShadowSize), f.darkest,
+        const float shadowSoft[4] = {1, (soft ? 4.0f : 2.0f) * softScale / 2048.0f, f.darkest,
                                      (soft ? 3.5f : 1.0f) / range};
         std::memcpy(f.shadow, shadowSoft, sizeof shadowSoft);
         // Straight into the texture when it is as big as the render targets (a whole chunk);
@@ -719,14 +758,17 @@ void TerrainBaker::bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs)
             SDL_BlitGPUTexture(cmd, &bi);
         }
     }
+    return true;
 }
 
-void TerrainBaker::evictTiles(std::size_t budget) {
+void TerrainBaker::evictTiles(std::size_t budget, bool visibleRequest) {
     // Least recently used first; never a tile the current frame uses.
     while (detailBytes_ > budget) {
         auto lru = tiles_.end();
         for (auto it = tiles_.begin(); it != tiles_.end(); ++it)
-            if (it->second.lastUsed < frame_ && (lru == tiles_.end() || it->second.lastUsed < lru->second.lastUsed)) lru = it;
+            if (it->second.use.evictable(frame_, visibleRequest) &&
+                (lru == tiles_.end() || it->second.use.lastUsed < lru->second.use.lastUsed))
+                lru = it;
         if (lru == tiles_.end()) break;
         detailBytes_ -= std::size_t(lru->second.px()) * lru->second.px() * 4;
         ++tilesEvicted_;
@@ -743,10 +785,12 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
     const float need = 32.0f * cam.zoom;
     int want = -1;
     if (need > float(ppc_) * 1.1f) {
-        for (int l = 0; l < kDetailLevels && want < 0; ++l)
+        for (int l = 0; l < detailLevels_ && want < 0; ++l)
             if (kDetailPpc[l] > ppc_ && float(kDetailPpc[l]) >= need * 0.92f) want = l;
-        if (want < 0 && kDetailPpc[kDetailLevels - 1] > ppc_) want = kDetailLevels - 1;
+        if (want < 0 && kDetailPpc[detailLevels_ - 1] > ppc_) want = detailLevels_ - 1;
     }
+    if (autoDetailBudget_)
+        detailBudget_ = want >= 0 ? mobileDetailBudget(viewW, viewH, need, kDetailPpc[want], kTileCells) : kMobileDetailBytes;
     if (want != wantLevel_) {
         wantLevel_ = want;
         wantSince_ = frame_;
@@ -759,7 +803,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
     const int tx1 = std::clamp(int(std::floor((wx1 - 0.01f) / tilePx)), 0, tilesX - 1);
     const int ty1 = std::clamp(int(std::floor((wy1 - 0.01f) / tilePx)), 0, tilesY - 1);
 
-    const bool sync = syncDetail_;
+    const bool sync = syncDetail_ && !mobile_;
     syncDetail_ = false;
     // The GPU still busy with the last frame's bake (its fence not signalled): no new tiles this
     // frame (they would queue up behind it and the frame would miss its refresh).
@@ -788,7 +832,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
         for (auto it = tiles_.begin(); it != tiles_.end();) {
             Tile& t = it->second;
             if (t.dirty()) {
-                if (t.lastUsed + 2 < frame_) {
+                if (t.use.lastUsed + 2 < frame_) {
                     detailBytes_ -= std::size_t(t.px()) * t.px() * 4;
                     ++tilesEvicted_;
                     releaseSurface(t);
@@ -796,7 +840,10 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
                     continue;
                 }
                 const std::uint64_t n = std::uint64_t(t.dx1 - t.dx0) * std::uint64_t(t.dy1 - t.dy0) * std::uint64_t(t.ppc) * t.ppc;
-                if (texels == 0 || texels + n <= limit) {
+                if (texels == 0 || (!mobile_ && texels + n <= limit)) {
+                    // A change can queue an old tile before a zoom or pan fills the cache.
+                    // Keep the address held by Job valid until this frame's submit.
+                    t.use.pin(frame_);
                     jobs.push_back({&t, t.dx0, t.dy0, t.dx1, t.dy1});
                     texels += n;
                     t.dx1 = t.dx0;
@@ -812,6 +859,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
     if (want >= 0 && budget > 0 && (sync || frame_ - wantSince_ >= kSettleFrames)) {
         struct Cand {
             int tx, ty;
+            bool visible;
             float d;
         };
         std::vector<Cand> cand;
@@ -822,19 +870,20 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
                 if (sync && !vis) continue;
                 auto it = tiles_.find(tileKey(want, tx, ty));
                 if (it != tiles_.end()) {
-                    it->second.lastUsed = frame_;
+                    if (vis) it->second.use.pin(frame_);
+                    else it->second.use.prefetch(frame_);
                     continue;
                 }
                 const float d = std::hypot(float(tx) - mx, float(ty) - my) + (vis ? 0.0f : 1000.0f);
-                cand.push_back({tx, ty, d});
+                cand.push_back({tx, ty, vis, d});
             }
         std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
         const int ppc = kDetailPpc[want];
         const std::size_t bytes = std::size_t(kTileCells * ppc) * std::size_t(kTileCells * ppc) * 4;
         for (const Cand& cd : cand) {
             const std::uint64_t n = std::uint64_t(kTileCells * kTileCells) * std::uint64_t(ppc) * std::uint64_t(ppc);
-            if (texels > 0 && texels + n > budget) break;
-            evictTiles(detailBudget_ > bytes ? detailBudget_ - bytes : 0);
+            if (texels > 0 && (mobile_ || texels + n > budget)) break;
+            evictTiles(detailBudget_ > bytes ? detailBudget_ - bytes : 0, cd.visible);
             if (detailBytes_ + bytes > detailBudget_) break;  // the view alone fills the budget
             const std::uint64_t key = tileKey(want, cd.tx, cd.ty);
             Tile& t = tiles_[key];
@@ -845,7 +894,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
             t.cells = kTileCells;
             t.ppc = ppc;
             t.levels = 1;
-            t.lastUsed = frame_;
+            t.use.pin(frame_);
             if (!makeSurfaceTextures(t)) {
                 releaseSurface(t);
                 tiles_.erase(key);
@@ -862,21 +911,26 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
         }
     }
     auto run = [&](const char* what) {
-        if (jobs.empty()) return;
+        if (jobs.empty() || detailOff_) return;
         Uint64 t0 = SDL_GetTicksNS();
         if (timing_) {
             SDL_WaitForGPUIdle(dev_);
             t0 = SDL_GetTicksNS();
         }
         SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "Terrain bake");
-        if (!cmd) return;
-        bake(cmd, jobs);
+        if (!cmd) {
+            detailOff_ = true;
+            return;
+        }
+        if (!bake(cmd, jobs)) {
+            detailOff_ = true;
+            return;
+        }
         const double recordMs = double(SDL_GetTicksNS() - t0) / 1e6;
         if (timing_) {
-            SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "Terrain bake");
-            if (fence) {
-                SDL_WaitForGPUFences(dev_, true, &fence, 1);
-                SDL_ReleaseGPUFence(dev_, fence);
+            if (!submitAndWait(cmd)) {
+                detailOff_ = true;
+                return;
             }
             SDL_Log("Terrain: Designed (2D) detail %s: %d job(s), %.2f M texels at %d px per cell in %.2f ms (CPU "
                     "recording %.2f ms); resident %zu tiles, %.1f MB",
@@ -885,6 +939,10 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
         } else {
             if (bakeFence_) SDL_ReleaseGPUFence(dev_, bakeFence_);
             bakeFence_ = gpuSubmitWithFence(cmd, "Terrain bake");
+            if (!finishBake(bakeFence_ != nullptr)) {
+                detailOff_ = true;
+                return;
+            }
         }
         lastBakeFrame_ = frame_;
         rampTexels_ = std::min(rampTexels_ * 2, detailTexelsPerFrame_);
@@ -894,7 +952,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
     };
     if (render::FrameProbe::get().on && !jobs.empty()) render::FrameProbe::get().add("detailMTexels", texels);  // (M texels as "ms")
     run(sync ? "first view" : "tiles");
-    if (sync && bakeTest_) {  // self-check: partial re-bakes of the tiles must match their full bake
+    if (!detailOff_ && sync && bakeTest_) {  // self-check: partial re-bakes of the tiles must match their full bake
         for (int y = 2; y + 3 < mapH_; y += 7)
             for (int x = 3; x + 3 < mapW_; x += 6)
                 for (auto& [k, t] : tiles_) t.mark(x, y, x + 3, y + 3);
@@ -904,7 +962,7 @@ void TerrainBaker::updateDetail(const render::Camera& cam, int viewW, int viewH)
     }
     // Free what no view has used for a while, and keep under the budget.
     for (auto it = tiles_.begin(); it != tiles_.end();) {
-        if (it->second.lastUsed + kTileIdleFrames < frame_) {
+        if (it->second.use.lastUsed + kTileIdleFrames < frame_) {
             detailBytes_ -= std::size_t(it->second.px()) * it->second.px() * 4;
             ++tilesEvicted_;
             releaseSurface(it->second);
@@ -967,6 +1025,12 @@ bool TerrainBaker::drawTerrain(SDL_Renderer* r, const render::Camera& viewCam, i
     // Zoomed in: the detail tiles over the chunks - the wanted level, else (while it bakes) the
     // resident level nearest to it that is still sharper than the chunks.
     updateDetail(cam, viewW, viewH);
+    if (detailOff_) {
+        // Allocation or submission failed. Nothing else can use these textures,
+        // and updateDetail will be disabled on all following frames.
+        if (!tiles_.empty()) releaseTiles();
+        return true;
+    }
     if (wantLevel_ < 0 || tiles_.empty()) return true;
     const float tilePx = 32.0f * kTileCells;
     const int tilesX = (mapW_ + kTileCells - 1) / kTileCells, tilesY = (mapH_ + kTileCells - 1) / kTileCells;
@@ -977,14 +1041,14 @@ bool TerrainBaker::drawTerrain(SDL_Renderer* r, const render::Camera& viewCam, i
     for (int ty = ty0; ty <= ty1; ++ty)
         for (int tx = tx0; tx <= tx1; ++tx) {
             Tile* best = nullptr;
-            for (int k = 0; k < 2 * kDetailLevels && !best; ++k) {
+            for (int k = 0; k < 2 * detailLevels_ && !best; ++k) {
                 const int l = wantLevel_ + ((k & 1) ? -(k + 1) / 2 : k / 2);  // want, want - 1, want + 1, ...
-                if (l < 0 || l >= kDetailLevels || kDetailPpc[l] <= ppc_) continue;
+                if (l < 0 || l >= detailLevels_ || kDetailPpc[l] <= ppc_) continue;
                 auto it = tiles_.find(tileKey(l, tx, ty));
                 if (it != tiles_.end() && it->second.baked) best = &it->second;
             }
             if (!best) continue;
-            best->lastUsed = frame_;
+            best->use.pin(frame_);
             const float left = edge(best->cx0, originX), right = edge(best->cx0 + best->cw, originX);
             const float top = edge(best->cy0, originY), bottom = edge(best->cy0 + best->ch, originY);
             const SDL_FRect src{0, 0, float(best->cw * best->ppc), float(best->ch * best->ppc)};

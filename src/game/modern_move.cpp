@@ -245,13 +245,18 @@ bool World::modernWantsStop(const Unit& u) const {
 // order of the side's unit list - so they arrive side by side, as the original's units do (their FindPath
 // routes round the units ahead). A single attacker, or one close to the target, heads for the target
 // itself. Pure function of the current state (no saved slot). False: keep the target cell.
-bool World::modernAttackApproach(const Unit& u, int ex, int ey, int& ax, int& ay) const {
+// direct: the vehicle already headed for the target itself last tick. It then keeps doing so for the rest of
+// this attack (the fan is only for the approach from afar): a vehicle whose real route first leads away (round
+// a cliff) crossed R + 2 every few ticks and flipped between the target and its fan slot, circling on the spot
+// and never firing (owner report 2026-12-19, save 0, A9V1b: a Harkonnen trike circling over 4 tiles, a combat
+// tank turning back and forth; a wider margin only made the circle bigger, the detour went 10 tiles out).
+bool World::modernAttackApproach(const Unit& u, int ex, int ey, int& ax, int& ay, bool direct) const {
     const auto& t = unitTemplate(u);
     if (t.primaryWeapon < 0) return false;
     const auto baseRange = rules_.templates->bin.weapons[t.primaryWeapon].range;
     const int range = static_cast<int>(veterancy::reach(baseRange, veteranBonuses(u).range));  // px
     const int R = std::max(2, range / 32);
-    if (chebyshev(u.blockFromX, u.blockFromY, ex, ey) <= R + 2) return false;
+    if (direct || chebyshev(u.blockFromX, u.blockFromY, ex, ey) <= R + 2) return false;
     const Side& side = sides_[u.side];
     auto attacker = [&](const Unit& o) {
         return o.state == u.state && o.enemySide == u.enemySide && o.enemyIndex == u.enemyIndex && isModernVehicle(o);
@@ -872,16 +877,20 @@ bool World::moveUnitModern(Unit& u) {
     }
     // The attack states chase: the target follows the enemy every tick (AttackUnit / AttackBuilding
     // set it only from rest - posSteps 0 - which a modern vehicle on the move is not).
+    // (direct: last tick it already headed for the enemy itself, not a fan slot; see modernAttackApproach)
     if (u.state == UnitState::AttackingUnit && u.enemySide >= 0 && u.enemySide < kMaxSides) {
         if (const Unit* e = unit(u.enemySide, u.enemyIndex); e && e->state != UnitState::Dead && inBounds(e->blockToX, e->blockToY)) {
+            const bool direct = chebyshev(u.targetX, u.targetY, e->blockToX, e->blockToY) <= 1;
             u.targetX = e->blockToX;
             u.targetY = e->blockToY;
-            modernAttackApproach(u, e->blockToX, e->blockToY, u.targetX, u.targetY);  // a group fans out
+            modernAttackApproach(u, e->blockToX, e->blockToY, u.targetX, u.targetY, direct);  // a group fans out
         }
     } else if (u.state == UnitState::AttackingBuilding && u.enemySide >= 0 && u.enemySide < kMaxSides) {
         if (const Building* b = building(u.enemySide, u.enemyIndex); b && b->state != 17) {
+            const int px = u.targetX, py = u.targetY;
             closestBuildingTile(u.blockFromX, u.blockFromY, *b, u.targetX, u.targetY);
-            modernAttackApproach(u, u.targetX, u.targetY, u.targetX, u.targetY);
+            const bool direct = chebyshev(px, py, u.targetX, u.targetY) <= 1;
+            modernAttackApproach(u, u.targetX, u.targetY, u.targetX, u.targetY, direct);
         }
     }
     u.flags &= ~kTurningInPlace;

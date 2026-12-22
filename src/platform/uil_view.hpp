@@ -80,6 +80,9 @@ struct UilOverrides {
     std::set<std::string> disabled;           // buttons drawn dimmed, not clickable
     std::set<std::string> utf8Edits;           // edit fields persisted as UTF-8
     bool inert = false;                       // drawn as is, no input (a page under a dialog)
+    // Phones (GitHub #109), a picture-book page: its text this much larger (1 = as the original). A text box may grow
+    // down to textBottom (page units) or the widget below it, then it scrolls; labels grow as far as they fit.
+    float textZoom = 1, textBottom = 310;
 };
 
 // Values of the interactive widgets of one page, owned by the page's controller. The view
@@ -152,6 +155,13 @@ private:
     Uint64 lastClick_ = 0;
     std::string lastClickList_;
     int lastClickRow_ = -1;
+    struct TextScroll {
+        std::string text;
+        float offset = 0;
+    };
+    std::map<std::string, TextScroll> textScroll_;  // UilOverrides::textZoom: by text box; a new text starts at its top
+    void drawZoomedText(Ui& ui, const formats::UilPage& page, const formats::UilWidget& w, const UiStage& st, const UilOverrides& ov,
+                        const std::string& s, render::Colour c);
     float touchRows_ = 0;  // touch scrolling: rows travelled but not yet applied
     UilEvents events_;
 };

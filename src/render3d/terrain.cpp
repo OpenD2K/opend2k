@@ -2,6 +2,7 @@
 
 #include "game/world.hpp"
 #include <SDL3/SDL_log.h>
+#include "render/crossings.hpp"
 #include "render3d/terrain_guide.hpp"
 
 #include <algorithm>
@@ -966,6 +967,7 @@ void Terrain::computeHeights(int gx0, int gy0, int gx1, int gy1) {
             }
             hNat_[std::size_t(gy) * gw_ + gx] = h;
         }
+    if (guide_) render::crossings::fit(guide_->crossings(), cw_, ch_, sub_, hNat_, hBase_);
     applyFoundations(gx0, gy0, gx1, gy1);
 }
 

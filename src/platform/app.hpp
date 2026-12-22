@@ -59,6 +59,7 @@ private:
     bool startGame(const GameStart& start);
     bool loadSavedGame(int slot, std::string& error);  // platform/saves.hpp slot -> new session
     void drawLoading(const std::string& what);
+    void drawLoadingPicture(const std::string& what);  // (without the frame around it: --menu-page loading)
     bool saveScreenshot(const std::string& path);
     // The Graphics page's previews, rendered offscreen from the data (platform/preset_previews.hpp).
     std::unique_ptr<GraphicsPreviews> previews_;
@@ -112,7 +113,8 @@ private:
     void drawGameNotice();
     void drawMusicToast();
     // GPU device lost (render3d::gpuDeviceLost, issue #3): nothing draws any more - a message box, Graphics: 3D
-    // switched to Enhanced for the next start when it was on, and the app closes. True when it did (stop the loop).
+    // switched to Enhanced for the next start when it was on (Android also
+    // avoids the terrain bake). True when the loop should stop.
     bool handleLostGpu();
     std::vector<float> perfFrameMs_, perfCpuMs_;  // ring buffers (last 120 frames)
     std::size_t perfAt_ = 0;

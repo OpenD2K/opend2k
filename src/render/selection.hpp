@@ -16,6 +16,20 @@
 
 namespace d2k::render {
 
+// The PC selection brackets and health background (0x4e3e48, re/notes/rendering.md).
+inline constexpr int kSelectionBoxHeight[6] = {19, 24, 32, 64, 96, 32};
+inline constexpr float kSoldierFoot = 4;
+constexpr int unitBarLift(int boxHeight, bool infantry) {
+    return ((boxHeight * 5) >> 3) + (infantry ? 8 : 0);
+}
+
+// Enhanced uses the same anchors. Input x/y and output are screen pixels. The
+// brackets grow with the unit, while the bar stays legible at small zooms.
+struct UnitOverlay {
+    float cx, half, top, bottom, barY;
+};
+UnitOverlay unitOverlay(float x, float y, int size, bool infantry, float infantryScale, float zoom, float uiScale);
+
 // A kind of unit the player never selects or commands (carryall, frigate, ornithopter, Death Hand, sandworm, bird).
 bool unitNeverSelectable(const game::World& w, const game::Unit& u);
 // The unit may be selected now: alive, not dead / carried / flying / gone (unit_flags::kExcluded), and not a kind

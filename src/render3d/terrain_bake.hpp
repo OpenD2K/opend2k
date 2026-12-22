@@ -26,6 +26,7 @@
 #include "render3d/lights.hpp"
 #include "render3d/math3d.hpp"
 #include "render3d/terrain.hpp"
+#include "render3d/terrain_cache.hpp"
 #include "render3d/terrain_v2.hpp"
 
 #include <SDL3/SDL.h>
@@ -129,7 +130,7 @@ private:
     };
     using Chunk = Surface;
     struct Tile : Surface {
-        std::uint64_t lastUsed = 0;  // frame
+        DetailUse use;
         bool baked = false;
     };
     static std::uint64_t tileKey(int level, int tx, int ty) {
@@ -144,10 +145,12 @@ private:
     // Records the jobs into `cmd`: uploads, then per job the sun shadow map and the terrain into
     // the surface (a whole chunk straight into its texture; a part or a tile through scratch_ and
     // a copy).
-    void bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs);
+    bool bake(SDL_GPUCommandBuffer* cmd, const std::vector<Job>& jobs);
+    bool finishBake(bool submitted);
     // The full bake (a new map, a new light): every chunk, kChunksPerSubmit per command buffer, each
     // waited for (no single GPU submission long enough to trip a phone driver's job timeout).
     bool bakeAllChunks();
+    bool submitAndWait(SDL_GPUCommandBuffer* cmd);
     static constexpr std::size_t kChunksPerSubmit = 1;
     // depthRange: the light's depth range; extent: the light frustum's width x height (world px).
     Mat4 fitLight(float x0, float z0, float x1, float z1, float& depthRange, float* extent = nullptr) const;
@@ -156,7 +159,7 @@ private:
     // Detail tiles for the view: picks the level, bakes the missing / changed visible tiles (a
     // texel budget per frame; everything at once on the first frame after a build), evicts.
     void updateDetail(const render::Camera& cam, int viewW, int viewH);
-    void evictTiles(std::size_t budget);
+    void evictTiles(std::size_t budget, bool visibleRequest = false);
 
     SDL_Renderer* r_;
     SDL_GPUDevice* dev_;
@@ -190,6 +193,7 @@ private:
     // Detail tiles (zoomed in).
     std::unordered_map<std::uint64_t, Tile> tiles_;
     std::size_t detailBytes_ = 0;
+    bool autoDetailBudget_ = false;
     std::size_t detailBudget_ = 0;       // bytes (D2K_BAKE_DETAIL_MB)
     std::uint64_t detailTexelsPerFrame_ = 0;  // progressive bake budget (D2K_BAKE_DETAIL_FRAME)
     std::uint64_t frame_ = 0;
@@ -211,7 +215,9 @@ private:
     SDL_GPUTextureFormat depthFormat_ = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     SDL_GPUTextureFormat shadowFormat_ = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
-    static constexpr int kShadowSize = 2048;
+    bool mobile_ = false;
+    int shadowSize_ = 2048;
+    int detailLevels_ = kDetailLevels;
     SDL_GPUTexture* msaa_ = nullptr;     // chunk-sized colour target (MSAA), resolved into the chunk
     SDL_GPUTexture* scratch_ = nullptr;  // chunk-sized: a partial re-bake lands here, then is copied
     SDL_GPUTexture* depth_ = nullptr;

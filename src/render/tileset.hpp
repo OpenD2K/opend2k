@@ -36,6 +36,7 @@ public:
 
     SDL_Texture* texture() const { return texture_; }
     int tileCount() const { return count_; }
+    const std::string& tileset() const { return tileset_; }
     bool hq() const { return scale_ > 1; }
     int scale() const { return scale_; }
     int packTiles() const { return packTiles_; }
@@ -53,6 +54,7 @@ public:
     formats::Rgba pixel(int tile, int x, int y) const;
 
 private:
+    std::string tileset_;
     std::vector<formats::Rgba> pixels_;  // count_ x 32 x 32
     SDL_Texture* texture_ = nullptr;
     SDL_Texture* half_ = nullptr;  // 2x box downsample (scale >= 4)

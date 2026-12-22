@@ -1,5 +1,6 @@
 // The same house insignia, colour chips and flag picker in both skirmish lobbies.
 #include "platform/menu_starts.hpp"
+#include "render/house_mark.hpp"
 #include "game/start_kit.hpp"
 #include "platform/map_labels.hpp"
 #include "render/ui_text.hpp"
@@ -24,14 +25,6 @@ StartingUnits::StartingUnits(int current) {
     for (int n : amounts) labels.push_back(std::to_string(n));
 }
 
-namespace {
-struct BadgeTriangle {
-    int colour;
-    int x0, y0, x1, y1, x2, y2;
-};
-#include "platform/house_marks.inc"
-}  // namespace
-
 Colour swatch(int colour) {
     constexpr Colour palette[] = {{56, 96, 214, 255},   {206, 44, 40, 255}, {48, 160, 64, 255},  {150, 70, 182, 255},
                                   {150, 150, 150, 255}, {140, 96, 52, 255}, {226, 184, 46, 255}, {230, 230, 230, 255}};
@@ -47,7 +40,6 @@ void centred(Ui& ui, const SDL_FRect& box, const std::string& label, float scale
 
 void badge(Ui& ui, const SDL_FRect& box, int house) {
     if (house < 0 || house >= 4) return;
-    constexpr std::span<const BadgeTriangle> badges[]{eagle, bull, serpent, lion};
     constexpr Colour paint[]{{28, 71, 125, 255}, {134, 39, 34, 255}, {26, 96, 59, 255}, {91, 49, 122, 255}};
     const float h = std::min(box.w, box.h);
     const float x = box.x + box.w * .5f, y = box.y + box.h * .5f;
@@ -55,17 +47,7 @@ void badge(Ui& ui, const SDL_FRect& box, int house) {
     const SDL_FRect b{x - h / 2, y - h / 2, h, h};
     ui.gradient(b, {Uint8(c.r + 16), Uint8(c.g + 16), Uint8(c.b + 16), 255}, {Uint8(c.r / 2), Uint8(c.g / 2), Uint8(c.b / 2), 255});
     ui.outline(b, {228, 190, 126, 150}, std::max(1.f, h * .025f));
-    const SDL_FColor tones[]{{1, .96f, .83f, 1}, {1, .74f, .35f, 1}, {.12f, .09f, .07f, 1}};
-    const float k = h * .84f / 240;
-    std::vector<SDL_Vertex> v;
-    v.reserve(3 * badges[house].size());
-    for (const auto& t : badges[house]) {
-        auto vertex = [&](int px, int py) { v.push_back({{x + px * k, y + py * k}, tones[t.colour], {}}); };
-        vertex(t.x0, t.y0);
-        vertex(t.x1, t.y1);
-        vertex(t.x2, t.y2);
-    }
-    SDL_RenderGeometry(ui.renderer(), nullptr, v.data(), int(v.size()), nullptr, 0);
+    render::drawHouseMark(ui.renderer(), house, x, y, h * .84f);
 }
 
 int nextBudget(int credits) {

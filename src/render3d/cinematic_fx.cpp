@@ -222,6 +222,10 @@ bool CinematicFx::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, S
 }
 
 void CinematicFx::reset() {
+    lastTick_ = 0;
+    stall_ = dt_ = 0;
+    lifeClock_ = 0;
+    pins_.clear();
     welds_.clear();
     previousTiles_.clear();
     workLights_.clear();
@@ -1646,11 +1650,8 @@ void CinematicFx::placementRing(const game::World& w, const Terrain& terr, float
 void CinematicFx::update(const render::Effects& fx, const game::World& w, const Terrain& terr, float frameDt,
                          const Hidden& hidden, const render::EffectAnchors& anchors) {
     ++frame_;
-    if (w.gameTicks() < lastTick_) {  // a new world (restart, load): look at its buildings afresh
-        seenBuildings_.clear();
-        buildingsPrimed_ = false;
-        tracks_.clear();
-    }
+    // A rewind in the same world also discards scorch marks and pending bursts.
+    if (w.gameTicks() < lastTick_) reset();
     // Effect time follows the game: frames without a new game tick for a while = paused.
     float dt = std::clamp(frameDt, 0.0f, 0.1f);
     if (w.gameTicks() == lastTick_) {

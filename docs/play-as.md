@@ -178,6 +178,10 @@ skirmish draws one of the three great houses for every computer player and offer
   original house boxes (a fourth would change the original page): a remembered Emperor choice shows as "Emperor" with no
   box ticked until one of the three is picked there. `--map 2PLAY1.MAP --skirmish --skirmish-house 3` starts a skirmish as
   the Emperor from the command line.
+  The Emperor uses the lion badge from the player table on the skirmish results page and on the inactive
+  radar in skirmish and for a co-op partner with an Imperial base. For a visual check use
+  `--skirmish-house 3 --menu-page skirmish-team --menu-screenshot players.bmp`, then repeat with
+  `lobby` and with `skirmish-score --menu-style original`. The latter adds a fourth sample row.
 - **What the Emperor builds** (the game's own Templates.bin, as the co-op "Own base" partner, docs/multiplayer.md section
   11): the Emperor's MCV deploys into the construction yard whose owner mask lists the Emperor with the Harkonnen (0x0a), so
   the base is the Harkonnen tree (Harkonnen buildings and units list house bit 3) with the **Imperial heavy factory** in

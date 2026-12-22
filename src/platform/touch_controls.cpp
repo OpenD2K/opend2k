@@ -298,6 +298,7 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
         if constexpr (kAndroid) SDL_GetWindowSizeInPixels(win, &pw, &ph);  // (Android: window coordinates are pixels)
         x = e.tfinger.x * float(pw);
         y = e.tfinger.y * float(ph);
+        stereoTouchLast() = true;
         windowPointToFrame(win, x, y);
     }
     const Uint64 now = SDL_GetTicks();

@@ -15,7 +15,7 @@ namespace d2k::render {
 
 TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool hq, const ArtPack* pack,
                      const std::string& tileset, const std::vector<int>* remap)
-    : count_(static_cast<int>(tiles.frames.size())), scale_(hq ? 4 : 1) {
+    : tileset_(tileset), count_(static_cast<int>(tiles.frames.size())), scale_(hq ? 4 : 1) {
     const bool usePack = pack && !tileset.empty() && pack->tileCount(tileset) > 0;
     if (usePack) scale_ = std::clamp(pack->scale(), 1, 8);
     const int rows = (count_ + kColumns - 1) / kColumns;

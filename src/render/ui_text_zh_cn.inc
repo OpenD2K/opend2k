@@ -111,6 +111,7 @@
 {"Harkonnen", "哈克南"},
 {"Ordos", "奥多斯"},
 {"The graphics driver stopped responding (GPU device lost: %s), so OpenD2K has to close.", "图形驱动程序已停止响应（GPU 设备丢失：%s），OpenD2K 即将关闭。"},
+{"The next start will use Enhanced graphics with upscaled tiles.", "下次启动时将使用增强画质和放大的地形图块。"},
 {"Graphics was set to Enhanced for the next start. Graphics: 3D can be turned on again in Options > Graphics.", "下次启动将使用增强画质。可在「选项 → 图形」中重新启用 3D。"},
 {"Please report it with opend2k.log (Options > Open data folder).", "请在反馈时附上 opend2k.log（「选项 → 打开数据文件夹」）。"},
 {"%s stopped: %s", "%s 已停止：%s"},

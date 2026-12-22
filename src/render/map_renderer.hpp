@@ -39,6 +39,7 @@ class OrderFeedback;
 class Hdr;
 struct SceneLight;
 struct InfantrySheet;
+struct UnitOverlay;
 struct MachinerySheet;
 struct ModelSheet;
 
@@ -121,14 +122,14 @@ public:
     int groupOf(const game::Unit& u) const { return groups ? groups->groupOf(u) : u.groupId; }
     // Infantry size (Settings::infantryScale, ROADMAP 0.0.4; Enhanced only, 1 in the Original mode): infantry
     // sprites drawn this much bigger about the soldier's feet (kInfantryFootY under the unit position); the
-    // selection box, health bar and group badge follow (infantryBox). Render only.
+    // click target (infantryBox), bar and badges (overlayFor) follow. Render only.
     float infantryScale = 1.0f;
     const InfantrySheet* infantrySheet = nullptr;
     const MachinerySheet* machinerySheet = nullptr;
     // The soldier's ground contact below the unit position (world px): the pivot the infantry scale grows about,
     // so the feet stay where they were and the figure grows upwards.
     static constexpr float kInfantryFootY = 4.0f;
-    // The selection box round a soldier at (ax, ay) (world px) drawn at scale s: its centre and half size.
+    // The click target round a soldier at (ax, ay) (world px) drawn at scale s: its centre and half size.
     static void infantryBox(float ax, float ay, float s, float& cx, float& cy, float& half) {
         cx = ax;
         cy = ay + kInfantryFootY * (1 - s);
@@ -237,16 +238,16 @@ private:
     SDL_Texture* puffTex_ = nullptr;
     void drawUnit(const game::World& w, const game::Unit& u, const Camera& cam);
     void drawModelTile(const ModelSheet& sheet, int tile, int cells, float x, float y, const Camera& cam,
-                       float scale, float opacity, bool translucent, float light);
+                       float scale, float opacity, bool translucent, float light, float lintel = 0);
     bool drawMachinery(int side, int index, const Camera& cam);
     // Modern effects + "Vehicle wrecks": the charred hulks of destroyed vehicles (Effects::vehicleHulks), under the
     // live objects (docs/enhanced-graphics.md "Vehicle wrecks").
     void drawHulks(const game::World& w, const Camera& cam);
     void drawDevastators(const Camera& cam, bool air);
     struct CharMod { float shade = 1, ember = 0, alpha = 1; } char_;  // Blend::Char's look
-    void drawSelection(const game::World& w, const game::Unit& u, const Camera& cam);
+    void drawSelection(const game::Unit& u, const Camera& cam);
     void drawHealthBars(const game::World& w, const Camera& cam);
-    float unitBarGap(const game::World& w, const game::Unit& u, float zoom, float z) const;
+    UnitOverlay overlayFor(const game::Unit& u, float zoom, float ox, float oy, float z) const;
     void drawPipRow(float x, float y, float w, float h, int filled, int n, float z);
     void drawBar(float x, float y, float w, float h, float frac);
     void drawClassicUnitSelection(const game::World& w, const game::Unit& u, const Camera& cam);

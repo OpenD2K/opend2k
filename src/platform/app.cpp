@@ -150,6 +150,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
         Settings defaults;
         defaults.dataDir = settings_.dataDir;
         settings_ = defaults;
+        if (!opt_.menuScreenshot.empty() && opt_.skirmishHouse >= 0) settings_.skirmishHouse = opt_.skirmishHouse;
     }
     // iPad: lighter defaults once for A10 / A12-class devices (docs/ios.md "Performance").
     if (kDevicePlatform && persist_ && settings_.deviceProfile.empty()) {
@@ -1203,6 +1204,7 @@ bool App::initVideo() {
         logicalFrameOverride() = StereoOutput::frameSize(static_cast<StereoOutput::Layout>(stereoLayoutWanted()), w, h);
         stereoLayoutOverride() = static_cast<StereoOutput::Layout>(stereoLayoutWanted());
     }
+    SDL_Log("OpenD2K v%s", D2K_VERSION);
     logRendererInfo(renderer_);
     {
         int ww = 0, wh = 0, ow = 0, oh = 0;
@@ -1214,6 +1216,7 @@ bool App::initVideo() {
     ui_ = std::make_unique<Ui>(renderer_);
     menu_ = std::make_unique<Menu>(window_, renderer_, *ui_, settings_);
     menu_->userMapsFolder(userMapsDir(opt_.userMapsDir, persist_));
+    forcedPixelsPerPoint() = opt_.phoneMenus;
     if (opt_.phoneMenus > 0) Menu::forcePhoneUi(opt_.phoneMenus, opt_.safeInsets.value_or(std::array<float, 4>{}));
     menu_->setPersistent(persist_);
     movies_ = std::make_unique<Movies>(renderer_, settings_);
@@ -1425,6 +1428,7 @@ void App::beginStereo() {
         return;
     }
     stereoFrame_ = true;
+    stereoWholeWindow() = !kDevicePlatform && window_mode::isFullscreen(window_) && stereoMouseWholeWindow(layout, true);
     setStereoFrame(stereo_.get());
     logicalFrameOverride() = SDL_Point{stereo_->width(), stereo_->height()};
     stereoLayoutOverride() = layout;
@@ -1665,15 +1669,20 @@ bool App::loadData(const std::string& dir) {
 
 void App::drawLoading(const std::string& what) {
     beginFrame();
+    drawLoadingPicture(what);
+    presentFrame();
+}
+
+void App::drawLoadingPicture(const std::string& what) {
     int w = 0, h = 0;
     d2k::platform::currentRenderOutputSize(renderer_, &w, &h);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
     ui_->gradient({0, 0, float(w), float(h)}, Colour{26, 18, 10, 255}, Colour{0, 0, 0, 255});
-    const float s = h >= 1100 ? 2.f : 1.f;
+    // A phone (GitHub #109): 13 dp for the name, twice that for the title; the pixel rule below knows no density.
+    const float s = menu_ && menu_->phoneText() ? std::max(1.f, 13 * menu_->dp() / 12.5f) : h >= 1100 ? 2.f : 1.f;
     ui_->text(render::tr("Loading"), w / 2.0f, h / 2.0f - ui_->textHeight(2 * s), theme::kTitle, 2 * s, Align::Centre);
-    ui_->text(what, w / 2.0f, h / 2.0f + 6 * s, theme::kDim, s, Align::Centre);
-    presentFrame();
+    ui_->text(menu_ && menu_->phoneText() ? ui_->ellipsize(what, w * 0.9f, s) : what, w / 2.0f, h / 2.0f + 6 * s, theme::kDim, s, Align::Centre);
 }
 
 bool App::startGame(const GameStart& startIn) {
@@ -2015,17 +2024,27 @@ bool App::handleLostGpu() {
     if (!render3d::gpuDeviceLost()) return false;
     const std::string why = render3d::gpuFailureText();
     const bool was3d = settings_.graphics == Settings::Graphics::ThreeD;
+    // A lost Vulkan device invalidates every texture. On Android avoid both the
+    // failed bake and a second attempt at it when the app creates a fresh device.
+    const bool tiles = render3d::gpuAndroidLimits() && (was3d || (settings_.enhanced() && settings_.terrain2dBaked()));
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "GPU device lost (%s)%s - closing", why.c_str(),
-                 was3d ? ", Graphics set to Enhanced for the next start" : "");
-    if (was3d) {
+                 tiles ? ", next start: Enhanced with upscaled tiles"
+                       : was3d ? ", Graphics set to Enhanced for the next start" : "");
+    if (tiles) {
+        settings_.graphics = Settings::Graphics::Enhanced;
+        settings_.terrain2d = Settings::Terrain2D::Upscaled;
+        settings_.graphicsPreset = Settings::GraphicsPreset::Custom;
+    } else if (was3d) {
         settings_.applyPreset(Settings::GraphicsPreset::Enhanced);
-        persistSettings();
     }
+    if (tiles || was3d) persistSettings();
     // One-frame / test runs: the log line only.
     if (opt_.smoke || !opt_.menuScreenshot.empty() || !opt_.screenshot.empty() || !opt_.recordDir.empty()) return true;
     std::string msg = render::trf("The graphics driver stopped responding (GPU device lost: %s), so OpenD2K has to close.",
                                   why.c_str());
-    if (was3d)
+    if (tiles)
+        msg += std::string("\n\n") + render::tr("The next start will use Enhanced graphics with upscaled tiles.");
+    else if (was3d)
         msg += std::string("\n\n") + render::tr("Graphics was set to Enhanced for the next start. Graphics: 3D can be "
                                                   "turned on again in Options > Graphics.");
     msg += std::string("\n\n") + (kDevicePlatform ? render::tr("Please report it with the log (Options > Game data folder > Copy log).")
@@ -2072,7 +2091,7 @@ void App::updateMouseConfine() {
         int ww = 0, wh = 0;
         SDL_GetWindowSize(window_, &ww, &wh);
         r = SDL_Rect{0, 0, ww, wh};
-        if (stereoPointer()) {  // the eye picture the pointer is in (platform/pointer.hpp)
+        if (stereoPointer() && !stereoMouseWhole()) {  // the eye picture the pointer is in (platform/pointer.hpp)
             float mx = 0, my = 0;
             SDL_GetMouseState(&mx, &my);
             const SDL_FRect e = stereoEyeWindowRect(window_, stereoEyeAt(window_, mx, my));
@@ -2122,6 +2141,9 @@ void App::drawCursor() {
         cursor_->draw(id, padX, padY, scale, hq);
         return;
     }
+    // Stereo: the game draws every pointer itself, so the system's stays hidden on every path below, also the ones that
+    // draw nothing this frame (no mouse focus, a touch).
+    if (stereoFrame_ && cursor_ && SDL_CursorVisible()) SDL_HideCursor();
     if (!cursor_ || !realMouse_) return;  // iPad: only for a connected mouse / trackpad
     // Desktop, mouse over the window: the system cursor shows the game's cursor (it keeps moving
     // when a frame is late); one-frame runs (--cursor-at, screenshots) and the iPad draw it.
@@ -2437,7 +2459,7 @@ int App::run() {
             session_.reset();
             if (opt_.menuPage.rfind("editor", 0) == 0) {
                 // (the editor is opened below)
-            } else if (!menu_->openByName(opt_.menuPage)) {
+            } else if (opt_.menuPage != "loading" && !menu_->openByName(opt_.menuPage)) {
                 SDL_Log("Unknown menu page '%s'", opt_.menuPage.c_str());
                 return 1;
             }
@@ -2755,7 +2777,9 @@ int App::run() {
             netConnectFrame();
         } else {
             if (previews_) previews_->work();  // offscreen, between the menu frames
-            const MenuResult res = menu_->frame();
+            const bool loadingShot = !opt_.menuScreenshot.empty() && opt_.menuPage == "loading";
+            const MenuResult res = loadingShot ? MenuResult{} : menu_->frame();
+            if (loadingShot) drawLoadingPicture(render::tr("Mission briefing"));
             if (res.kind == MenuResult::Quit) running = false;
             if (res.kind == MenuResult::NetStart) {  // a lobby's game starts: netConnectFrame loads it next frame
                 netConnect_ = menu_->takeNet();
@@ -2822,7 +2846,7 @@ int App::run() {
         updateMouseConfine();
         if (!movies_->active()) drawCursor();
         else if (cursor_ && SDL_CursorVisible()) SDL_HideCursor();  // (the system cursor: none over a movie)
-        drawPerfOverlay();
+        if (!render3d::gpuDeviceLost()) drawPerfOverlay();
         if (handleLostGpu()) {
             running = false;
             rc = 1;

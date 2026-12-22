@@ -1,8 +1,24 @@
 #include "render/selection.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace d2k::render {
+
+UnitOverlay unitOverlay(float x, float y, int size, bool infantry, float infantryScale, float zoom, float uiScale) {
+    const int height = kSelectionBoxHeight[std::clamp(size, 0, 5)];
+    const float foot = infantry ? kSoldierFoot : 0;
+    const float scale = zoom * (infantry ? infantryScale : 1);
+    const float lift = unitBarLift(height, infantry) + foot;
+    const float origin = y + foot * zoom;
+    const float bottom = std::round(origin - (lift - 4 - height) * scale);
+    const float top = std::min(bottom - 8, std::round(origin - (lift - 4) * scale));
+    // Allow room for the thicker bar when a figure is small. Put the
+    // top bracket just clear of its border without moving the feet.
+    const float bar = std::min(std::round(origin - lift * scale), top - std::round(4 * uiScale));
+    const float half = std::round((infantry ? 9.f : 14.f) * scale);
+    return {x, std::max(5.f, half), top + 1, bottom, bar};
+}
 
 bool unitNeverSelectable(const game::World& w, const game::Unit& u) {
     if (u.type < 0) return true;

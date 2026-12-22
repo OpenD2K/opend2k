@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -21,12 +22,22 @@ struct InfantrySheet : ModelSheet {
     // inside it and blend the last step into the displayed path at matching speed.
     struct Door {
         float remaining;
+        float lintel;  // map Y at the bottom of the visible lintel (0 for an uncut tile)
         float inset() const { return 16.f * remaining * remaining; }
         float light() const { return 1.f - .72f * remaining * remaining * (3.f - 2.f * remaining); }
     };
+    static Door arch(std::string_view name, float y, float centre) {
+        // Measured on the Enhanced images relative to the 2x3 footprint.
+        // The eagle's working arch sits further forward than the other two.
+        const bool eagle = name == "ATREIDES BARRACKS", ram = name == "HARKONNEN BARRACKS";
+        if (!eagle && !ram && name != "ORDOS BARRACKS") return {};
+        const float distance = y - (centre - 2);
+        return {(eagle ? .75f : 1.f) * std::clamp(1.f - distance / 16.f, 0.f, 1.f),
+                centre - (eagle ? 3.8f : ram ? 11.f : 12.f)};
+    }
     static Door leaving(std::uint32_t ticks, float phase) {
         const float age = float(ticks) + std::clamp(phase, 0.f, 1.f);
-        return {std::max(0.f, 1.f - age / 16.f)};
+        return {std::max(0.f, 1.f - age / 16.f), 0};
     }
     // The effect renderer expects a map position and a separate height.
     // Apply the sheet projection before subtracting the height on screen.

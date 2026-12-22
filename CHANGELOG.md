@@ -5,6 +5,73 @@ any release may change settings or save games (old saves keep loading where poss
 
 ## Unreleased (0.0.8)
 
+### Fixed
+- **Larger menu text on phones** (Noctis4822, GitHub #109). The Esc menu, its Options, the save and load pages, the
+  loading screen and the campaign briefing were laid out for a computer screen and hard to read on a phone. They now use
+  the whole screen with larger text and buttons, and long briefings scroll. The other menus use the full width of a wide
+  phone. **UI scale** (Options > Graphics) now also enlarges the menus on phones: 200 to 300 % make the text bigger as
+  far as the screen has room. Quit on the main menu is no longer cut off at the bottom edge.
+- **Two cursors in Stereo** (PKgamer425, GitHub #107). In fullscreen with Side by side (half) or Top-bottom (half) the
+  mouse now moves over the whole screen as one picture, so the game's cursor is where a VR theatre such as SteamVR's
+  draws the Windows pointer. It also no longer jumps between the two pictures. The game keeps the Windows pointer
+  hidden while Stereo is on.
+- **Low graphics memory** (the owner). If Enhanced switches to a lower level of ground
+  detail, it now frees the graphics memory used by the sharper tiles.
+- **Scrolling over changing spice** (the owner). Fixed a possible crash when scrolling or
+  zooming while harvesters change the ground in Enhanced.
+- **Enhanced terrain after a restart** (the owner). If the graphics driver interrupted the first
+  frame, restarting the mission could leave the ground black or discoloured. Restart now restores
+  the ground textures.
+- **Android graphics stalls and Vulkan errors** (mmagaszd-byte, GitHub #73, and Tempgame, Discord).
+  Opening Graphics now uses saved preview pictures. Enhanced terrain draws in smaller batches and uses
+  less graphics memory. If the graphics driver still stops during a terrain bake or in 3D, the next
+  start uses Enhanced with upscaled tiles. You can change this in Options > Graphics.
+- **Windows launcher size** (the owner). The launcher follows the display scaling you set in Windows,
+  including when you move it between screens. In narrow windows the buttons fit on two rows.
+- **Vehicles attacking together no longer circle on the spot** (the owner, Atreides mission 9b; Unit movement: Modern,
+  the default in Enhanced and 3D): when a cliff made the real route to the target lead away first, a vehicle
+  switched between the target and its place in the group's fan every few seconds and never got to fire (a Harkonnen
+  trike circling over four tiles, a combat tank turning back and forth). Once it heads for the target it now keeps
+  going. Everybody in a network game needs the same version.
+- **Bridges, cliff ramps and ice cliffs keep their own look in Enhanced and 3D** (TheVekToR, Discord #bug-reports;
+  Decoration props, on by default): on maps with the standard desert tileset (for example Atreides mission 9 and
+  Ordos mission 9) the painted bridge over the canyon was mistaken for a ruin and covered with three ruined building
+  frames, and the wooden ramp that infantry climbs up a cliff became a gate between two pillars on a flat sand square.
+  On the ice tileset a piece of an ice cliff became sand with ice crystals. All of these now show the map's own
+  tiles in the tile-based views.
+- **Bridges and stairs are visible on the modern terrain** (TheVekToR, Discord #bug-reports, and the owner).
+  The default Enhanced terrain and 3D Reimagined now show wooden steps, stone bridges and metal grating,
+  including broken spans. Units take the same paths as before. On the battle tileset, rubble and a low
+  ruin keep the ground beneath them instead of cutting a flat square into the cliff.
+- **New soldiers walk through the barracks entrance** (Qbert, Discord). In 3D the Harkonnen and Ordos troops
+  follow their angled gates, then turn onto the apron. The Atreides use the front arch. In Enhanced 2D the
+  soldier comes out from under the lintel. The game still sends each unit to the same spot.
+- **Restart mission clears blast marks** (GreenIsNikola, YouTube). The new battlefield is clear of the previous
+  fight's scorches, smoke and wrecks, including impacts on concrete.
+- **Deploying an MCV after selecting it** (CTLN7, Discord). A quick second click on the MCV now deploys it
+  even if it registers as a double-click. A small slip across the edge while releasing the button also works.
+  A blocked site still gives the usual warning.
+- **Health bars in Enhanced 2D** (CTLN7, Discord). The bars follow each unit's size and the roof of a building.
+  Infantry bars stay at the same height when you turn on veterancy. Group numbers and rank marks move with the bar.
+
+### Changed
+- **Light infantry carry a minigun** (darthskarr8975, YouTube). The new art shows a six-barrel gun,
+  a side drum and a shorter muzzle flash in Enhanced 2D and 3D. With smooth motion, the barrels spin up
+  during a burst and coast to a stop. The rate of fire, damage and Original graphics stay the same.
+- **The Emperor's insignia** (DaveKing12345, [#87](https://github.com/OpenD2K/opend2k/issues/87)).
+  The skirmish and multiplayer lion now appears on the skirmish score screen and on the inactive radar
+  when you play as the Emperor with the classic sidebar.
+- **A frigate on the Imperial Palace** (darthskarr8975, YouTube, and DaveKing12345,
+  [#87](https://github.com/OpenD2K/opend2k/issues/87)). The Emperor now has a ship docked above the
+  stepped galleries, with a boarding stair, two flags and three engines. The new palace and its build
+  picture appear with the updated art packs. The Sardaukar drop works as before.
+
+### Verified
+- **Firing on the move** ([#90](https://github.com/OpenD2K/opend2k/issues/90), disorderforever-cmd,
+  Slon, Mihail and ДжекКовальский). The Combat Tanks we tested in the PC and PlayStation games
+  stopped to fire. Original remains the default. Select **On** in Game rules to let a turreted tank
+  fire while pursuing a target.
+
 ## 0.0.7 - 2026-12-19
 
 ### Added

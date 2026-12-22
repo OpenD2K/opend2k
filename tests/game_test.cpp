@@ -26,6 +26,7 @@
 #include "formats/zip_reader.hpp"
 #include "platform/pack_update.hpp"
 #include "launcher/launcher_core.hpp"
+#include "launcher/launcher_layout.hpp"
 #include "game/geometry.hpp"
 #include "render/camera_smooth.hpp"
 #include "render/terrain_composite.hpp"
@@ -45,12 +46,14 @@
 #include "render3d/house_unit_model.hpp"
 #include "render3d/flyer_motion.hpp"
 #include "render/infantry_sheet.hpp"
+#include "render/barracks_exit.hpp"
 #include "render3d/infantry_motion.hpp"
 #include "render3d/model_anim.hpp"
 #include "render3d/model_visibility.hpp"
 #include "render/smooth_drive.hpp"
 #include "render/haze_look.hpp"
 #include "render/storm_clear.hpp"
+#include "render/crossings.hpp"
 #include "render/decor_props.hpp"
 #include "render/storm_gusts.hpp"
 #include "render/storm_motion.hpp"
@@ -9066,6 +9069,71 @@ void testConcreteNotNeededRule() {
 #endif
 }
 
+// #90. A shot during a move order can be a stationary shot. Check displacement as well
+// as the order and weapon timer, including a wait for a blocked route and both attack types.
+void testTankFireAndMovement() {
+    CombatFixture f;
+    auto& data = f.templates->bin;
+    data.units[kTank].primaryWeaponUseBarrel = 1;
+    data.units[kDummy].hitPoints = 10000;
+    data.buildings[kTurret].primaryWeapon = -1;
+    for (const bool building : {false, true}) {
+        auto w = f.world(28, 24);
+        CHECK(!w->fireOnTheMove());
+        const int tank = w->addUnit(0, kTank, 4, 10, 4, 10);
+        if (building) {
+            const int target = w->addBuilding(1, kTurret, 12, 8, false, true, true);
+            w->orderAttackBuilding(0, tank, 1, target);
+        } else {
+            const int target = w->addUnit(1, kDummy, 12, 8, 12, 8);
+            w->orderAttackUnit(0, tank, 1, target);
+        }
+        const Unit& u = w->sides()[0].units[tank];
+        int shots = 0, moved = 0;
+        for (int n = 0; n < 300 && shots < 2; ++n) {
+            const auto x = u.posX, y = u.posY;
+            const int reload = u.reloadDelay, steps = u.posSteps;
+            w->tick();
+            const bool driving = x != u.posX || y != u.posY;
+            if (driving) ++moved;
+            if (u.reloadDelay > reload) {
+                ++shots;
+                CHECK(moved > 0 && !driving && steps == 0);
+            }
+        }
+        CHECK(shots == 2);
+    }
+    for (const bool waiting : {false, true}) {
+        auto w = f.world(28, 24);
+        const int start = waiting ? 10 : 4;
+        const int tank = w->addUnit(0, kTank, start, 10, start, 10);
+        w->addUnit(1, kDummy, 12, 8, 12, 8);
+        Unit& u = w->sides()[0].units[tank];
+        if (waiting) {
+            // Start midway through the retry delay. A fresh Move would cancel that wait.
+            u.state = UnitState::Moving;
+            u.targetX = 14;
+            u.targetY = 10;
+            u.routeRetryDelay = 180;
+        } else {
+            w->orderMove(0, tank, 14, 10);
+        }
+        int shots = 0;
+        for (int n = 0; n < 300 && shots < 1; ++n) {
+            const auto x = u.posX, y = u.posY;
+            const int reload = u.reloadDelay;
+            w->tick();
+            if (u.reloadDelay > reload) {
+                ++shots;
+                CHECK(u.posX == x && u.posY == y && u.posSteps == 0);
+                if (waiting) CHECK(u.state == UnitState::Moving && u.routeRetryDelay && u.blockFromX == start);
+                else CHECK(u.blockFromX == 14 && u.blockFromY == 10);
+            }
+        }
+        CHECK(shots == 1);
+    }
+}
+
 // "Firing on the move: On" (World::fireOnTheMove): a turreted tank chasing a slower target fires between tile centres
 // too; Original only from a centre (AttackUnit 0x496b00, posSteps == 0). Deterministic and saved.
 void testFireOnTheMoveRule() {
@@ -9086,19 +9154,22 @@ void testFireOnTheMoveRule() {
     std::uint64_t hashOn = 0;
     for (bool on : {false, true}) {
         auto [w, t] = make(on);
-        int shots = 0, movingShots = 0;
+        int shots = 0, movingShots = 0, changedPosition = 0;
         for (int k = 0; k < 900; ++k) {
             const Unit& u = w->sides()[0].units[t];
             const int stepsBefore = u.posSteps, reloadBefore = u.reloadDelay;
+            const auto x = u.posX, y = u.posY;
             w->tick();
             if (u.reloadDelay > reloadBefore) {
                 ++shots;
                 if (stepsBefore != 0) ++movingShots;
+                if (u.posX != x || u.posY != y) ++changedPosition;
             }
         }
         std::printf("firing on the move %s: %d shots, %d between tile centres\n", on ? "On" : "Original", shots, movingShots);
         CHECK(shots > 0);
         CHECK(on ? movingShots > 0 : movingShots == 0);
+        CHECK(on ? changedPosition > 0 : changedPosition == 0);
         if (on) hashOn = worldStateHash(*w);
     }
     {
@@ -15186,6 +15257,35 @@ void testCargoHang() {
 // Test the mapping independently of GPU availability, including the crowded fallback.
 void testInfantrySheet() {
     using render::InfantrySheet;
+    // The projected walk stays on the apron even when other infantry occupy
+    // the first two positions in the exit square. The path joins the real walk
+    // before hand-over, at the same velocity, regardless of tick rate.
+    using render::barracksExit;
+    for (auto house : {"ATREIDES BARRACKS", "HARKONNEN BARRACKS", "ORDOS BARRACKS"}) {
+        const auto start = barracksExit(house, 0, 0);
+        CHECK(start.south < 0);
+        for (float lateral : {0.f, 9.f, 16.f}) {
+            float peak = -20, lastX = start.east, lastY = start.south;
+            for (int i = 1; i <= 32 * 16; ++i) {
+                const float along = float(i) / 16, across = lateral * along / 32;
+                const auto off = barracksExit(house, across, along);
+                const float x = across + off.east, y = along + off.south;
+                CHECK(y > lastY && y - lastY < .14f);
+                CHECK(std::abs(x - lastX) < .14f);
+                if (y < 6.f) CHECK(std::abs(x) < 3.2f);
+                if (along >= 28) CHECK(off.east == 0 && off.south == 0);
+                if (!lateral) peak = std::max(peak, x);
+                lastX = x, lastY = y;
+            }
+            if (!lateral) {
+                if (house[0] == 'O') CHECK(peak > 3 && peak < 5);
+                if (house[0] == 'H') CHECK(peak > 2 && peak < 3);
+                if (house[0] == 'A') CHECK(peak == 0);
+            }
+        }
+    }
+    const auto custom = barracksExit("OTHER BARRACKS", 4, 2);
+    CHECK(custom.east == 0 && custom.south == 0);
     InfantrySheet sheet;
     CHECK(sheet.slot(1, 5).tile == -1);
     CHECK(!sheet.supports(1, 0));
@@ -15198,7 +15298,7 @@ void testInfantrySheet() {
     // partly occluded soldier and sprites resized about the feet.
     for (float scale : {.5f, 1.f, 1.5f}) {
         CHECK(sheet.layout(2, scale, 1024));
-        const InfantrySheet::Door door{.5f};
+        const InfantrySheet::Door door{.5f, 0};
         const auto tip = sheet.project(7, 13, -2, scale, 4, door);
         sheet.assign(1, 5, 1, 1, door, tip);
         const auto slot = sheet.slot(1, 5);
@@ -15257,6 +15357,13 @@ void testInfantrySheet() {
     // A trained soldier starts behind the entrance, then reaches the real position
     // without a jump. Pausing, changing the display rate and reusing a slot must
     // not restart the effect or shade an unrelated unit.
+    auto eagle = [](float y) { return InfantrySheet::arch("ATREIDES BARRACKS", y, 48); };
+    CHECK(eagle(45).inset() == 9 && eagle(54).inset() == 2.25f);
+    CHECK(eagle(62).inset() == 0 && eagle(78).light() == 1);
+    CHECK(eagle(46).lintel == eagle(76).lintel && eagle(46).lintel > 44);
+    CHECK(InfantrySheet::arch("HARKONNEN BARRACKS", 46, 48).inset() == 16);
+    CHECK(InfantrySheet::arch("ORDOS BARRACKS", 46, 48).lintel == 36);
+    CHECK(InfantrySheet::arch("OTHER", 46, 48).lintel == 0);
     const auto atDoor = InfantrySheet::leaving(0, 0);
     CHECK(atDoor.inset() >= 14 && atDoor.inset() <= 16);
     CHECK(atDoor.light() > 0 && atDoor.light() < .5f);
@@ -16261,6 +16368,45 @@ void testInfantryMotion() {
                 CHECK(length(anchor - Vec3{tip.x, tip.y, tip.z}) < .002f);
             }
             CHECK(drift < .02f);
+            // The six barrels follow the carried receiver through a shot
+            // and coast after it. Their axle stays on the effect point.
+            const int rotor = node("rotor", carry, 0, 0);
+            CHECK(rig.load(model));
+            for (int action : {2, 6}) {
+                InfantryMotion spin;
+                InfantryMotion::Input s;
+                s.frameDt = 1.f / 60;
+                float last = 0, worst = 0, error = 0;
+                for (int i = 0; i < 150; ++i) {
+                    const bool pause = i == 34;
+                    if (!pause) s.time += s.frameDt;
+                    s.action = i < 55 ? action : 0;
+                    s.actionFrame = s.action ? float(i % 45) / 9 : -1;
+                    s.bracing = i < 7;
+                    spin.step(s, rig.legLength());
+                    std::vector<float> p;
+                    if (s.action) posePalette(sk, sk.find("stand.SE"), 0, p);
+                    else rig.pose(spin, flat, p);
+                    const int base = rig.transition(spin, 0, p);
+                    Mat4 a, b;
+                    std::copy_n(&p[16 * (base + carry)], 16, a.m);
+                    std::copy_n(&p[16 * (base + rotor)], 16, b.m);
+                    const auto centre = b * Vec4{2, 15, -5, 1};
+                    CHECK(rig.effectPoint(spin, s.key, anchor));
+                    error = std::max(error, length(anchor - Vec3{centre.x, centre.y, centre.z}));
+                    const float x = b.m[0]*a.m[0] + b.m[1]*a.m[1] + b.m[2]*a.m[2];
+                    const float y = b.m[0]*a.m[4] + b.m[1]*a.m[5] + b.m[2]*a.m[6];
+                    const float angle = std::atan2(y, x);
+                    const float turn = std::abs(std::remainder(angle - last, 2 * kPi));
+                    if (pause || s.bracing || i >= 145) CHECK(turn < .001f);
+                    if (i == 58) CHECK(turn > .01f);
+                    worst = std::max(worst, turn);
+                    last = angle;
+                }
+                CHECK(worst > .1f && worst < .4f);
+                CHECK(error < .002f);
+            }
+            sk.nodes.pop_back();
             sk.nodes[carry].t[1] = 0;
         }
         // A free hand follows the swing a little later than the sleeve. The
@@ -16408,7 +16554,28 @@ void testStereoLayouts() {
     CHECK(Settings::stereoSeparationFromWorldScale(100, 400) == 25 && Settings::stereoSeparationFromWorldScale(100, 25) == 400);
     CHECK(Settings::stereoSeparationFromWorldScale(100, 10) == 400 && Settings::stereoSeparationFromWorldScale(0, 50) == 0);
     CHECK(Settings::kMaxStereoSeparation == 400);
+    // The mouse over the whole window (GitHub #107): the half formats in fullscreen only.
+    for (L l : {L::Off, L::FullSbs, L::HalfSbs, L::SbsAspect, L::FullTb, L::HalfTb}) {
+        CHECK(stereoMouseWholeWindow(l, true) == (l == L::HalfSbs || l == L::HalfTb));
+        CHECK(!stereoMouseWholeWindow(l, false));
+    }
     CHECK(int(S::HalfTb) == int(L::HalfTb) && int(S::SbsAspect) == int(L::SbsAspect));
+}
+
+// UI scale in a phone's menus (Settings::phoneMenuScale, GitHub #109): 1 up to the touch default, then growing to what the
+// screen has room for (never past a 620 x 300 dp layout, never past 1.5).
+void testPhoneMenuScale() {
+    using S = d2k::platform::Settings;
+    const float w = 2560 / 2.625f, h = 1096 / 2.625f;  // Xperia 1 IV
+    for (const char* v : {"auto", "100", "150", "175", "garbage"}) CHECK(S::phoneMenuScale(v, w, h) == 1.0f);
+    float last = 1;
+    for (const char* v : {"200", "250", "300"}) {
+        const float k = S::phoneMenuScale(v, w, h);
+        CHECK(k > last && w / k >= S::kPhoneMenuMinW && h / k >= S::kPhoneMenuMinH - 0.01f);
+        last = k;
+    }
+    CHECK(last > 1.35f && S::phoneMenuScale("300", 640, 360) < 1.05f);
+    CHECK(S::phoneMenuScale("300", 560, 280) == 1.0f && S::phoneMenuScale("300", 2000, 900) == 1.5f);
 }
 
 // The stereo depth controls (Settings Eye separation / Convergence -> Camera3D::stereoEye(side, separation, convergenceK);
@@ -18214,6 +18381,22 @@ void testUiQolOptions() {
     clearSel();
     CHECK(render::selectUnitsOfTypeNear(*w, 0, kTank, tx, ty, 1) == 1 && s.units[t1].selected);
     clearSel();
+    // CTLN7: at unit scale the 2D bars sit where the PC game's background starts.
+    // The box height varies with the template, including vehicles of different sizes.
+    using render::unitOverlay;
+    const auto foot = unitOverlay(100, 100, 0, true, 1, 1, 1);
+    CHECK(foot.cx == 100 && foot.barY == 81 && foot.bottom == 104);
+    CHECK(unitOverlay(100, 100, 1, false, 1, 1, 1).barY == 85);
+    CHECK(unitOverlay(100, 100, 2, false, 1, 1, 1).barY == 80);
+    CHECK(unitOverlay(100, 100, 5, false, 1, 1, 1).barY == 80);
+    CHECK(unitOverlay(100, 100, 0, true, 1.5f, 2, 1.5f).barY == 39);
+    for (float scale : {0.5f, 0.8f, 1.f, 1.25f, 1.5f})
+        for (float zoom : {0.5f, 1.f, 2.f, 5.f}) {
+            const float z = zoom <= 1 ? 1 : zoom <= 2 ? 1.5f : 2;
+            const auto o = unitOverlay(100, 100, 0, true, scale, zoom, z);
+            CHECK(o.bottom == 100 + 4 * zoom);  // the box follows the feet
+            CHECK(o.barY + 4 * z <= o.top && o.top < o.bottom && o.half > 0);
+        }
     // Health bars: 0 Selected, 1 damaged buildings, 2 damaged all, 3 always, 4 Selected + hover.
     using render::healthBarShown;
     for (bool unit : {true, false}) {
@@ -22658,7 +22841,75 @@ void testStormMotion() {
 // Decoration props (render/decor_props.hpp, docs/decoration-props.md): the table, detection per tileset (a whole
 // block, a partly painted one, one cut by the map edge), the clean ground remap, the prop mask and the editor's
 // tile writes. Render only: nothing here touches a World.
+// The same tile numbers stand for different things in the two desert tilesets.
+void testTerrainCrossings() {
+    namespace cr = render::crossings;
+    auto scan = [](const char* set, int w, int h, std::vector<int> tiles) {
+        auto layer = cr::detect(set, w, h, tiles);
+        return layer.empty() ? std::vector<std::uint8_t>(tiles.size()) : layer;
+    };
+    const std::vector<int> stairs = {340,341,342,360,361,362,380,381,382};
+    const auto a = scan("bloxbgbs.R16",3,3,stairs);
+    CHECK(a[0] == 1 && a[4] == 5 && a[8] == 9);
+    CHECK(scan("BLOXBAT",3,3,stairs)[4] == 0);
+    CHECK(scan("BLOXBGBS",1,1,{361})[0] == 0);
+    auto partial = stairs;
+    partial[7] = 550;
+    CHECK(scan("BLOXBGBS",3,3,partial)[4] == 0);
+    const auto b = scan("BLOXBGBS",6,3,{349,350,351,352,353,354,369,370,371,372,373,374,389,390,391,392,393,394});
+    CHECK(b[0] == 10 && b[7] == 17 && b[17] == 27);
+    // Wide road, two rows, the top row only touches the north rail.
+    const auto c = scan("BLOXXMAS.R8",4,4,{340,341,342,343,360,362,361,363,360,361,362,363,380,381,382,383});
+    CHECK(c[5] == cr::kMetal && c[9] == cr::kMetal);
+    CHECK(c[1] == cr::kMetal+1 && c[13] == cr::kMetal+2);
+    // Damaged piers face one another on 4PLAY9. No material across the gap.
+    const auto d = scan("BLOXXMAS",3,7,{350,351,352,370,371,372,390,391,392,48,50,70,347,348,349,367,368,369,387,388,389});
+    CHECK(d[7] == cr::kVertical+16 && d[13] == cr::kVertical+12);
+    CHECK(!d[9] && !d[10] && !d[11]);
+    CHECK(!scan("BLOXXMAS",1,1,{362})[0]);
+    CHECK(cr::detect("BLOXXMAS",0,3,{}).empty());
+    // An unusually narrow crossing can be placed even at the edge of a map.
+    CHECK(scan("BLOXXMAS",2,1,{360,363})[1] != 0);
+    CHECK(scan("BLOXXMAS",2,1,{361,345})[0] == 0);
+    // A cliff 48 px high. The vertex grid has the same height down a whole
+    // tread, including vertices the surrounding cliff used to pull upward.
+    std::vector<float> z(25 * 25, 100.0f), base;
+    z[12] = 48.0f;
+    z[24 * 25 + 12] = 0.0f;
+    cr::fit(a, 3, 3, 8, z, base);
+    CHECK(z[12 * 25 + 7] == z[12 * 25 + 17] && z[12 * 25 + 17] == 24);
+    CHECK(z[12] == 48 && z[24 * 25 + 12] == 0 && z[12 * 25] == 100);
+    // Keep the road level between the two banks on an eroded terrain. The
+    // base used by a later spice refresh must keep the same corrections.
+    z.assign(33 * 33, 2.0f);
+    z[16 * 33] = z[16 * 33 + 32] = 54.0f;
+    base = z;
+    cr::fit(c, 4, 4, 8, z, base);
+    CHECK(z[16 * 33 + 12] == 54 && z[11 * 33 + 21] == 54 && base == z);
+    CHECK(z[0] == 2 && z[32 * 33 + 32] == 2);
+
+    // On 6PLAY4 the east lane finishes a cell deeper into the same bank.
+    const auto offset = scan("BLOXXMAS", 4, 4, {350,351,351,352, 370,371,371,372,
+                                               367,368,368,369, 556,387,388,389});
+    z.assign(33 * 33, 2.0f);
+    std::fill_n(z.begin(), 33, 54.0f);
+    std::fill(z.begin() + 24 * 33, z.end(), 54.0f);
+    base.clear();
+    cr::fit(offset, 4, 4, 8, z, base);
+    CHECK(z[12 * 33 + 12] == 54 && z[12 * 33 + 20] == 54);
+    // Keep these paint groups for the editor and generator, without flattening the slope in play.
+    render::decor::Layer props;
+    const int tiles[] = {709,710,711,712,716,717,729,730,731,732,736,737};
+    props.build("BLOXBAT", 6, 2, [&](int x, int y) { return tiles[y * 6 + x]; },
+                [](const std::string&) { return true; });
+    CHECK(props.all().size() == 2);
+    CHECK(props.empty());
+    const auto remap = props.tileRemap(800);
+    CHECK(remap[709] < 0 && remap[716] < 0);
+}
+
 void testDecorProps() {
+    testTerrainCrossings();
     namespace dc = render::decor;
     const auto& ms = dc::members();
     CHECK(ms.size() >= 30);
@@ -22724,6 +22975,69 @@ void testDecorProps() {
         CHECK(again[i].member == found[i].member && again[i].x == found[i].x && again[i].y == found[i].y && again[i].cells == found[i].cells);
     // Another tileset reads the same numbers as nothing (or as its own props), never as BLOXBASE's.
     for (const auto& in : dc::detect("BLOXBGBS", mw, mh, at)) CHECK(std::string(in.def().tileset) == "BLOXBGBS");
+    // BLOXBGBS 349-354 / 369-374 / 389-394 are a painted bridge (units cross a canyon on it: A9V2, O9V2), not a
+    // ruin: no prop there, and the layer keeps its tiles (it once drew ruin frames over it; TheVekToR, Discord).
+    {
+        const int bw = 8, bh = 5;
+        std::vector<int> bridge(std::size_t(bw * bh), 552);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 6; ++c) bridge[std::size_t((r + 1) * bw + c + 1)] = 349 + 20 * r + c;
+        const dc::TileFn bat = [&](int x, int y) { return bridge[std::size_t(y * bw + x)]; };
+        CHECK(dc::detect("BLOXBGBS", bw, bh, bat).empty());
+        dc::Layer B;
+        B.build("BLOXBGBS", bw, bh, bat, [](const std::string&) { return true; });
+        const auto br = B.tileRemap(800);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 6; ++c) CHECK(br[std::size_t(349 + 20 * r + c)] == -1);
+        for (int y = 0; y < bh; ++y)
+            for (int x = 0; x < bw; ++x) CHECK(!B.propCell(x, y));
+    }
+    // BLOXBGBS 340-342 / 360-362 / 380-382 are a wooden ramp cut into a cliff edge (infantry climbs it: A9V2, O9V2):
+    // no prop there either (it once drew a gate on a sand square over it; TheVekToR, Discord #bug-reports).
+    {
+        const int bw = 5, bh = 5;
+        std::vector<int> ramp(std::size_t(bw * bh), 552);
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) ramp[std::size_t((r + 1) * bw + c + 1)] = 340 + 20 * r + c;
+        const dc::TileFn rat = [&](int x, int y) { return ramp[std::size_t(y * bw + x)]; };
+        CHECK(dc::detect("BLOXBGBS", bw, bh, rat).empty());
+    }
+    // The rule behind both: a prop is a lump on the ground, so no member may hide a passage. With the player's
+    // TILEATR tables: no member holds a full row (or column) of passable cells (drive or walk) at least two cells
+    // long with blocked cells on both sides of it inside the footprint - a bridge, a ramp, a pass through a cliff.
+    {
+        const std::string data = D2K_GAME_DATA_DIR;
+        const std::pair<const char*, const char*> atrOf[] = {{"BLOXBGBS", "TILEATR3"}, {"BLOXBASE", "TILEATR2"},
+            {"BLOXBAT", "TILEATR6"}, {"BLOXICE", "TILEATR5"}, {"BLOXTREE", "TILEATR1"}, {"BLOXWAST", "TILEATR4"}};
+        int checked = 0;
+        for (const auto& [ts, atrName] : atrOf) {
+            const auto path = formats::findFileNoCase(data + "/bin", std::string(atrName) + ".BIN");
+            if (path.empty()) continue;
+            const auto atr = formats::loadTileAtr(path);
+            constexpr std::uint32_t kPass = game::cell_flags::kDriveOn | game::cell_flags::kWalkOn;
+            for (const int mi : dc::membersOf(ts)) {
+                const auto& m = ms[std::size_t(mi)];
+                const auto tile = [&](int x, int y) { return int(m.tiles[y * m.w + x]); };
+                const auto pass = [&](int x, int y) { return tile(x, y) >= 0 && (atr.flagsFor(std::uint16_t(tile(x, y))) & kPass); };
+                const auto blocked = [&](int x, int y) { return tile(x, y) >= 0 && !(atr.flagsFor(std::uint16_t(tile(x, y))) & kPass); };
+                bool passage = false;
+                for (int y = 1; y + 1 < m.h && m.w >= 2; ++y) {
+                    bool all = true, above = false, below = false;
+                    for (int x = 0; x < m.w; ++x) all = all && pass(x, y), above = above || blocked(x, y - 1), below = below || blocked(x, y + 1);
+                    passage = passage || (all && above && below);
+                }
+                for (int x = 1; x + 1 < m.w && m.h >= 2; ++x) {
+                    bool all = true, left = false, right = false;
+                    for (int y = 0; y < m.h; ++y) all = all && pass(x, y), left = left || blocked(x - 1, y), right = right || blocked(x + 1, y);
+                    passage = passage || (all && left && right);
+                }
+                if (passage) std::printf("decor member %d (%s, %s) hides a passage\n", mi, m.prop, m.tileset);
+                CHECK(!passage);
+                ++checked;
+            }
+        }
+        if (checked == 0) std::printf("(game data not found: skipping the decoration passage rule)\n");
+    }
 
     // The layer: only props with a model are drawn, remapped and masked; the others keep their tiles.
     dc::Layer L;
@@ -23663,6 +23977,26 @@ void testPackUpdate() {
 void testLauncherCore() {
     namespace l = d2k::launcher;
     using namespace d2k::formats;
+    // At 150% Windows uses physical client coordinates. A 2x Mac still delivers mouse
+    // events in points. The centre of the primary button must hit the same location.
+    {
+        const auto initial = l::windowSize(2560, 1600, 1.5f);
+        CHECK(initial.w == 1140 && initial.h == 810 && initial.minW == 840 && initial.minH == 630);
+        const auto win = l::layout(1140, 810, 1140, 810, 1.5f);
+        const auto mac = l::layout(1520, 1080, 760, 540, 2.f);
+        CHECK(win.width == mac.width && win.height == mac.height && win.scale == 1.5f && mac.scale == 2);
+        CHECK(990 * win.mouseScaleX == 660 && 741 * win.mouseScaleY == 494);
+        CHECK(mac.mouseScaleX == 1 && mac.mouseScaleY == 1 && !mac.twoRows());
+        const auto small = l::windowSize(1024, 688, 2.f);
+        CHECK(small.w < 1024 && small.h < 688 && small.minW <= small.w && small.minH <= small.h);
+        const auto fit = l::layout(small.w, small.h, small.w, small.h, 2.f);
+        CHECK(fit.width >= 559.99f && fit.height >= 419.99f && fit.scale < 2);
+        CHECK(l::layout(560, 420, 560, 420, 1).twoRows());
+        CHECK(!l::layout(678, 420, 678, 420, 1).twoRows());
+        const auto moved = l::windowSize(3840, 2100, 2.f, 900, 600);
+        CHECK(moved.w == 1800 && moved.h == 1200);
+        CHECK(l::windowSize(0, 0, 0).w == 760 && l::layout(1520, 1080, 760, 540, 0).scale == 2);
+    }
     // state.ini: unsafe versions dropped, previous == current cleared, round trip.
     l::InstallState s = l::parseState("; x\ncurrent=0.0.7\nprevious=0.0.6\nother=1\n");
     CHECK(s.current == "0.0.7" && s.previous == "0.0.6");
@@ -24485,7 +24819,7 @@ int main() {
     }
     testDescribeZone();
     if (std::getenv("D2K_TEST_PACKUPDATE_ONLY")) { testPackUpdate(); testLauncherCore(); std::printf("%s\n", failures ? "FAILED" : "packupdate ok"); return failures ? 1 : 0; }
-    if (std::getenv("D2K_TEST_SLON_ONLY")) { testNoBuildingDecayRule(); testConcreteNotNeededRule(); testFireOnTheMoveRule(); std::printf("%s\n", failures ? "FAILED" : "slon rules ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_SLON_ONLY")) { testNoBuildingDecayRule(); testConcreteNotNeededRule(); testTankFireAndMovement(); testFireOnTheMoveRule(); std::printf("%s\n", failures ? "FAILED" : "slon rules ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_SHIFTQUEUE_ONLY")) { testShiftQueueOrder(); testShiftQueueSaveRoundTrip(); testShiftQueueLockstep(); std::printf("%s\n", failures ? "FAILED" : "shiftqueue ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_ATTACKMOVE_ONLY")) { testAttackMove(); testAttackMoveAnswersLongerRangedAttacker(); std::printf("%s\n", failures ? "FAILED" : "attackmove ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_HARVSOLD_ONLY")) { testHarvesterAfterRefinerySold(); std::printf("%s\n", failures ? "FAILED" : "harvsold ok"); return failures ? 1 : 0; }
@@ -24855,6 +25189,7 @@ int main() {
     testHarvesterSelfRepair();
     testNoBuildingDecayRule();
     testConcreteNotNeededRule();
+    testTankFireAndMovement();
     testFireOnTheMoveRule();
     testBuildSpeedRule();  // the 0.0.7 rules (D2K_TEST_RULES007_ONLY)
     testNoMpOnlyUnitsRule();
@@ -24905,6 +25240,7 @@ int main() {
     testStereoCamera();
     testStereoDepthControls();
     testStereoLayouts();
+    testPhoneMenuScale();
     testWorkLampHold();
     testShroudField();
     testHazeNoise();

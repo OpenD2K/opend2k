@@ -1128,6 +1128,7 @@
 
 // Labels added in 0.0.5 and others not yet translated (options tabs, data folder pages, file dialogs, network messages)
 {"The graphics driver stopped responding (GPU device lost: %s), so OpenD2K has to close.", "Het grafische stuurprogramma reageert niet meer (GPU-apparaat verloren: %s), dus OpenD2K moet sluiten."},
+{"The next start will use Enhanced graphics with upscaled tiles.", "Bij de volgende start gebruikt het spel verbeterde graphics met opgeschaalde terreintegels."},
 {"Graphics was set to Enhanced for the next start. Graphics: 3D can be turned on again in Options > Graphics.", "Graphics staat op Verbeterd voor de volgende start. Graphics: 3D kan weer aan in Opties > Graphics."},
 {"Please report it with opend2k.log (Options > Open data folder).", "Meld het met opend2k.log (Opties > Gegevensmap openen)."},
 {"%s stopped: %s", "%s gestopt: %s"},

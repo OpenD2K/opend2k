@@ -153,16 +153,19 @@ private:
     Uint64 noticeSince_ = 0;
     struct Stage {
         float x = 0, y = 0, s = 1;
-        SDL_FRect r(float x0, float y0, float w, float h) const { return {x + x0 * s, y + y0 * s, w * s, h * s}; }
+        float wide = 1;  // phoneText(): x and widths stretched to the screen's width
+        SDL_FRect r(float x0, float y0, float w, float h) const { return {x + x0 * s * wide, y + y0 * s, w * s * wide, h * s}; }
     };
     void backdrop(const render::Texture& t, float dim = 0);
     // Phones (Android: short side < 600 dp; iPhone / an iOS window under 600 pt): the 640x400 stage puts ~1 dp in a
     // stage unit there, too small to touch and read; text then scales by the density and the main
     // pages (main, skirmish, options, data folder) use their own layouts with >= 48 dp targets.
     bool phoneUi() const;
-    float dp() const;  // output pixels per dp (Android: the screen density)
+    float rawDp() const;  // output pixels per dp (Android: the screen density)
     SDL_FRect safeArea() const;  // the window's safe area (out of the notch / home bar) in output pixels
 public:
+    bool phoneText() const;  // phoneUi() with the Enhanced menus: the larger text and the wide stage (GitHub #109)
+    float dp() const;        // rawDp() times the UI scale (Settings::phoneMenuScale; Enhanced menus only)
     // Screenshot / test runs on a desktop (--phone-menus D): phoneUi() on, D output pixels per dp.
     static void forcePhoneUi(float dpPixels, const std::array<float, 4>& safeInsetsPt);
 

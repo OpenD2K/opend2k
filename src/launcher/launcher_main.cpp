@@ -10,6 +10,7 @@
 // downloads are written by the launcher (no "downloaded from the internet" mark), so they start without asking.
 
 #include "launcher/launcher_core.hpp"
+#include "launcher/launcher_layout.hpp"
 #include "launcher/launcher_update.hpp"
 
 #include "formats/language.hpp"
@@ -95,18 +96,39 @@ struct Rect {
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
 };
 
+launcher::WindowSize fitWindow(SDL_DisplayID display, float width = 760, float height = 540) {
+    SDL_Rect usable{};
+    if (display) SDL_GetDisplayUsableBounds(display, &usable);
+    return launcher::windowSize(usable.w, usable.h, display ? SDL_GetDisplayContentScale(display) : 1.f, width, height);
+}
+
 class LauncherUi {
 public:
     LauncherUi(SDL_Window* w, SDL_Renderer* r, Updater& up) : win_(w), r_(r), up_(up), font_(render::TtfFont::makeRegular(r)) {}
 
     // One frame; false = quit.
     bool frame(const Updater::Status& s) {
-        int pw = 0, ph = 0;
+        if (refit_) {
+            refit_ = false;
+            const auto size = fitWindow(SDL_GetDisplayForWindow(win_), W_, H_);
+            SDL_SetWindowMinimumSize(win_, size.minW, size.minH);
+            // Keep the user's logical size on a new monitor. The desktop manages maximized windows.
+            if (!(SDL_GetWindowFlags(win_) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)))
+                SDL_SetWindowSize(win_, size.w, size.h);
+        }
+        int pw = 0, ph = 0, ww = 0, wh = 0;
         SDL_GetCurrentRenderOutputSize(r_, &pw, &ph);
-        k_ = SDL_GetWindowPixelDensity(win_);
-        if (k_ <= 0) k_ = 1;
-        W_ = float(pw) / k_;
-        H_ = float(ph) / k_;
+        SDL_GetWindowSize(win_, &ww, &wh);
+        if (pw <= 0 || ph <= 0 || ww <= 0 || wh <= 0) return !quit_;
+        const auto layout = launcher::layout(pw, ph, ww, wh, SDL_GetWindowDisplayScale(win_));
+        if (k_ != layout.scale) wrappedKey_.clear();
+        k_ = layout.scale;
+        W_ = layout.width;
+        H_ = layout.height;
+        // A motion event can follow a press in the same frame.
+        mx_ = (clicked_ ? pressX_ : mouseX_) * layout.mouseScaleX;
+        my_ = (clicked_ ? pressY_ : mouseY_) * layout.mouseScaleY;
+        const float extraRow = layout.twoRows() ? 52.f : 0.f;
         SDL_SetRenderDrawColor(r_, kBg.r, kBg.g, kBg.b, 255);
         SDL_RenderClear(r_);
         clickedThisFrame_ = clicked_;
@@ -128,17 +150,17 @@ public:
             if (s.action == launcher::Action::None && !s.installed.empty()) latest += "  -  " + std::string(tr("Up to date"));
             lc = s.action == launcher::Action::None ? kOk : kAccent;
         }
-        text(latest, 24, 88, 18, lc);
+        clipText(latest, 24, 88, 18, lc, W_ - 48);
 
         // What's new.
         text(tr("What's new"), 24, 124, 16, kDim);
-        const Rect box{24, 148, W_ - 48, std::max(60.f, H_ - 148 - 140)};
+        const Rect box{24, 148, W_ - 48, std::max(60.f, H_ - extraRow - 148 - 140)};
         fill(box, kPanel);
         outline(box, kLine);
         notes(s, box);
 
         // Status + progress.
-        const float sy = H_ - 126;
+        const float sy = H_ - extraRow - 126;
         std::string st;
         Colour sc = kText;
         float frac = -1;
@@ -180,9 +202,9 @@ public:
         // Buttons.
         const float by = H_ - 66, bh = 42;
         float x = 24;
-        if (button({x, by, 150, bh}, tr("Release page"), !s.release.page.empty(), false)) SDL_OpenURL(s.release.page.c_str());
+        if (button({x, by - extraRow, 150, bh}, tr("Release page"), !s.release.page.empty(), false)) SDL_OpenURL(s.release.page.c_str());
         x += 160;
-        if (button({x, by, 150, bh}, tr("Check again"), !busy, false)) up_.check();
+        if (button({x, by - extraRow, 150, bh}, tr("Check again"), !busy, false)) up_.check();
         float rx = W_ - 24;
         const bool canPlay = !busy && !up_.currentDir().empty();
         rx -= 150;
@@ -202,12 +224,14 @@ public:
 
     void event(const SDL_Event& e) {
         if (e.type == SDL_EVENT_QUIT) quit_ = true;
+        else if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)
+            refit_ = true;
         else if (e.type == SDL_EVENT_MOUSE_MOTION) {
-            mx_ = e.motion.x;
-            my_ = e.motion.y;
+            mouseX_ = e.motion.x;
+            mouseY_ = e.motion.y;
         } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
-            mx_ = e.button.x;
-            my_ = e.button.y;
+            mouseX_ = pressX_ = e.button.x;
+            mouseY_ = pressY_ = e.button.y;
             clicked_ = true;
         } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
             scroll_ = std::max(0.f, scroll_ - e.wheel.y * 40);
@@ -228,8 +252,9 @@ private:
     void clipText(std::string s, float x, float y, float px, Colour c, float maxW) {
         if (width(s, px) > maxW) {
             while (!s.empty() && width(s + "...", px) > maxW) {
-                s.pop_back();
-                while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
+                std::size_t end = s.size() - 1;
+                while (end && (static_cast<unsigned char>(s[end]) & 0xC0) == 0x80) --end;
+                s.resize(end);
             }
             s += "...";
         }
@@ -249,8 +274,10 @@ private:
         const bool hover = enabled && rc.contains(mx_, my_);
         fill(rc, !enabled ? kDisabled : primary ? (hover ? Colour{235, 175, 80, 255} : kAccent) : (hover ? kButtonHover : kButton));
         const Colour tc = !enabled ? kDim : primary ? kAccentText : kText;
-        const float px = 18, w = width(label, px);
-        text(label, rc.x + (rc.w - w) / 2, rc.y + (rc.h - px) / 2 - 1, px, tc);
+        float px = 18;
+        while (px > 13 && width(label, px) > rc.w - 14) --px;
+        const float w = std::min(rc.w - 14, width(label, px));
+        clipText(label, rc.x + (rc.w - w) / 2, rc.y + (rc.h - px) / 2 - 1, px, tc, rc.w - 14);
         return hover && clickedThisFrame_;
     }
     void notes(const Updater::Status& s, const Rect& box) {
@@ -292,7 +319,9 @@ private:
     SDL_Renderer* r_;
     Updater& up_;
     std::unique_ptr<render::TtfFont> font_;
-    float k_ = 1, W_ = 0, H_ = 0, mx_ = -1, my_ = -1, scroll_ = 0;
+    float k_ = 1, W_ = 760, H_ = 540, mx_ = -1, my_ = -1, scroll_ = 0;
+    float mouseX_ = -1, mouseY_ = -1, pressX_ = -1, pressY_ = -1;
+    bool refit_ = false;
     bool clicked_ = false, clickedThisFrame_ = false, quit_ = false, starting_ = false;
     std::uint64_t startedAt_ = 0;
     std::string launchError_, wrappedKey_;
@@ -431,13 +460,14 @@ int main(int argc, char** argv) {
     if (formats::lang::fromCode(lang) == formats::lang::Id::ChineseSimplified && !render::TtfFont::hasChineseFont()) lang = "en";
     render::setUiLanguage(lang);
     const bool shot = !screenshot.empty();
-    SDL_Window* win = SDL_CreateWindow("OpenD2K Launcher", 760, 540,
+    const auto size = fitWindow(SDL_GetPrimaryDisplay());
+    SDL_Window* win = SDL_CreateWindow("OpenD2K Launcher", size.w, size.h,
                                        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (shot ? SDL_WINDOW_HIDDEN : 0));
     if (!win) {
         std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_SetWindowMinimumSize(win, 560, 420);
+    SDL_SetWindowMinimumSize(win, size.minW, size.minH);
     SDL_Renderer* r = SDL_CreateRenderer(win, nullptr);
     if (!r) {
         std::fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError());

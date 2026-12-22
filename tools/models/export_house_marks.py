@@ -60,7 +60,7 @@ def emit():
         xs, ys = zip(*(p for _, _, path in f.layers for p in path))
         k = 240 / max(max(xs) - min(xs), max(ys) - min(ys))
         cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-        yield "constexpr BadgeTriangle " + fn.__name__ + "[] = {"
+        yield "inline constexpr BadgeTriangle " + fn.__name__ + "[] = {"
         for _, name, path in sorted(f.layers, key=lambda a: a[0]):
             colour = ("ivory", "straw", "indigo").index(name)
             points = [(round((x - cx) * k), round((y - cy) * k)) for x, y in path]
@@ -70,5 +70,5 @@ def emit():
 
 
 if __name__ == "__main__":
-    target = Path(__file__).resolve().parents[2] / "src/platform/house_marks.inc"
+    target = Path(__file__).resolve().parents[2] / "src/render/house_marks.inc"
     target.write_text("\n".join(emit()) + "\n", encoding="utf-8")

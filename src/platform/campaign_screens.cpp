@@ -657,6 +657,9 @@ CampaignAction CampaignScreens::frame() {
     if (page >= playPages_.data() && page < playPages_.data() + playPages_.size())  // "Play as" (not original)
         ov.text["yourHouse"] = formats::lang::toCodepage(render::trf("Play as: %s", render::tr(houseName(shownHouse(house_)))),
                                                          formats::lang::activeCodepage());
+    // A phone's picture-book briefing (GitHub #109): the page font at 1 stage pixel per pixel is ~13 dp there.
+    if (labelScale > 0 && !page->widgets.empty() && page->widgets.front().name == "pictbook")
+        ov.textZoom = std::max(1.0f, labelScale / st_.s);
     const std::string hit = view_.draw(res_, ui_, *page, st_, ov);
     const formats::UilWidget* pressed = hit.empty() ? nullptr : page->find(hit);
     // Keyboard: Enter = the button marked EnterActions (else Yes); Esc = Cancel / No / back.

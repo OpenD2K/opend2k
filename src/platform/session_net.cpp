@@ -474,12 +474,17 @@ void Session::drawNetPauseMenu(Ui& ui) {
     const float top = 104 * s;
     const float h = top + rows * bh + (rows - 1) * gap + 24 * s;
     const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
-    ui.panel(box);
-    const float ts = ui.textScale + 1;
-    ui.text(tr("MENU"), box.x + w / 2, box.y + 16 * s, theme::kTitle, ts, Align::Centre);
     const std::string sub = ns.paused() ? trf("Paused by %s", uiUtf8(ns.playerName(ns.pausedBy())).c_str()) : std::string(tr("The game goes on for everybody"));
-    ui.text(ui.ellipsize(sub, w - 30 * s, s), box.x + w / 2, box.y + 20 * s + ui.textHeight(ts) + 6 * s, theme::kDim, s, Align::Centre);
-    auto row = [&](int i) { return SDL_FRect{box.x + 24 * s, box.y + top + i * (bh + gap), w - 48 * s, bh}; };
+    std::vector<SDL_FRect> phoneRows;
+    if (phone_) {
+        phoneRows = phoneMenuButtons(ui, tr("MENU"), sub, rows);
+    } else {
+        ui.panel(box);
+        const float ts = ui.textScale + 1;
+        ui.text(tr("MENU"), box.x + w / 2, box.y + 16 * s, theme::kTitle, ts, Align::Centre);
+        ui.text(ui.ellipsize(sub, w - 30 * s, s), box.x + w / 2, box.y + 20 * s + ui.textHeight(ts) + 6 * s, theme::kDim, s, Align::Centre);
+    }
+    auto row = [&](int i) { return phone_ ? phoneRows[std::size_t(i)] : SDL_FRect{box.x + 24 * s, box.y + top + i * (bh + gap), w - 48 * s, bh}; };
     const bool running = ns.state() == net::NetSession::State::Running;
     const bool playing = running && myEndState() == game::GameEnd::None;
     if (ui.takeBack()) { setPaused(false); return; }

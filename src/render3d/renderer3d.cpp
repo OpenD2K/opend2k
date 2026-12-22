@@ -1530,8 +1530,13 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
             const bool halo = o.infantryHalo && inf && u.alive && u.state != game::UnitState::Dead && !(u.flags & 0x1200140) &&
                               (!(u.flags & 0x4) || own);
             if (!u.alive || (!u.selected && !halo) || (u.flags & 0x200000)) continue;
-            const float gx = float(u.posX) / 65536.0f, gy = float(u.posY) / 65536.0f;
+            float gx = float(u.posX) / 65536.0f, gy = float(u.posY) / 65536.0f;
             if (pointHidden(gx, gy)) continue;
+            if (inf && u.state == game::UnitState::LeavingBuilding && models_ && models_->active() && models_->hasUnitModel(u.type)) {
+                const auto offset = models_->barracksOffset(w, u);
+                gx += offset.east;
+                gy += offset.south;
+            }
             if (halo) {  // (a little inside the selection ring; two rings: a soft band)
                 for (const float k : {7.5f, 9.0f}) {
                     const float r = k * infScale_;
@@ -2761,6 +2766,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     const Uint64 t0 = SDL_GetTicksNS();
     if (frame_.cmd) {  // (a prepared frame never drawn: its uploads are dropped)
         SDL_CancelGPUCommandBuffer(frame_.cmd);
+        if (designed_) designed_->finishUpload(false);
         frame_.cmd = nullptr;
     }
     frame_.prepared = false;
@@ -3190,7 +3196,10 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
         for (int c = 0; c < 4; ++c) cullVP.at(0, c) /= 1.0f + cullMarginNdc_;
     if (designed) {
         designed_->cullRocks(cullVP, shadowPass ? &lightFit : nullptr);
-        designed_->prepare(cmd);
+        if (!designed_->prepare(cmd)) {
+            SDL_CancelGPUCommandBuffer(cmd);
+            return false;
+        }
     }
     // (D2K_CLUTTER_AB: see gClutterAB)
     const bool abOff = gClutterAB && ((gClutterABFrame++ / 30) & 1);
@@ -4222,10 +4231,11 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
         const char* e = std::getenv("D2K_GPU_TIMING");
         return e && e[0] == '1';
     }();
+    bool submitted = false;
     if (gpuTiming) {
         const Uint64 s0 = SDL_GetTicksNS();
         if (SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "3D frame")) {
-            SDL_WaitForGPUFences(dev_, true, &fence, 1);
+            submitted = SDL_WaitForGPUFences(dev_, true, &fence, 1);
             SDL_ReleaseGPUFence(dev_, fence);
         }
         static double sum = 0, worst = 0;
@@ -4270,13 +4280,14 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
         if (gpuSync3dFence()) {  // (gpuSync3d=fence: the composite below reads the 3D image only after the GPU finished it)
             if (SDL_GPUFence* fence = gpuSubmitWithFence(cmd, "3D frame (fenced)")) {
                 gpuBreadcrumb("SDL_WaitForGPUFences (3D frame)");
-                SDL_WaitForGPUFences(dev_, true, &fence, 1);
+                submitted = SDL_WaitForGPUFences(dev_, true, &fence, 1);
                 SDL_ReleaseGPUFence(dev_, fence);
             }
         } else {
-            gpuSubmit(cmd, "3D frame");
+            submitted = gpuSubmit(cmd, "3D frame");
         }
     }
+    if (designed_) designed_->finishUpload(submitted);
 
     render::FrameProbe::Scope postScope("3dPost");
     const SDL_FRect dst{0, 0, float(viewW), float(viewH)};
@@ -4755,7 +4766,12 @@ void Renderer3D::drawOverlays(const game::World& w, const Options& o) {
             if (pointHidden(float(game::fixToPixel(u.posX)), float(game::fixToPixel(u.posY)))) continue;
             const auto& t = t_.bin.units[u.type];
             if (t.hitPoints == 0) continue;
-            const float gx = float(u.posX) / 65536.0f, gy = float(u.posY) / 65536.0f;
+            float gx = float(u.posX) / 65536.0f, gy = float(u.posY) / 65536.0f;
+            if (t.isInfantry && u.state == game::UnitState::LeavingBuilding && models_ && models_->active() && models_->hasUnitModel(u.type)) {
+                const auto offset = models_->barracksOffset(w, u);
+                gx += offset.east;
+                gy += offset.south;
+            }
             const float h = t.isInfantry ? 9.0f * infScale_ : 14.0f;  // (infantry size: the bar grows with the figure)
             const Vec3 base{gx, terrain_.height(gx, gy) + float(game::fixToPixel(u.posZ) & 0xff) + flyerLift(terrain_, u), gy};
             float sx = 0, sy = 0;

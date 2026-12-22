@@ -1,6 +1,7 @@
 #include "render3d/terrain_guide.hpp"
 
 #include "game/world.hpp"
+#include "render/crossings.hpp"
 #include "render/tileset.hpp"
 #include "render3d/terrain.hpp"
 
@@ -231,6 +232,7 @@ void TerrainGuide::clear() {
     texels_.clear();
     caster_.clear();
     cliffCells_.clear();
+    crossings_.clear();
     stones_.clear();
     gw_ = gh_ = cw_ = ch_ = 0;
 }
@@ -270,6 +272,7 @@ bool TerrainGuide::build(const game::World& w, const render::TileAtlas* atlas, c
                 if (!built) ++rockUse[std::size_t(tile)];
             }
         }
+    if (prm.topDown || prm.reimagined) crossings_ = render::crossings::detect(atlas->tileset(), cw_, ch_, tileOf);
     Model m{};
     {
         static thread_local float rgb[PP][3], lum[PP], sd[PP];
@@ -790,6 +793,7 @@ bool TerrainGuide::build(const game::World& w, const render::TileAtlas* atlas, c
             for (int cx = 0; cx < cw_; ++cx) {
                 const std::size_t sci = std::size_t(cy) * cw_ + cx;
                 if (!cliffCells_[sci]) continue;
+                if (!crossings_.empty() && crossings_[sci]) continue;
                 if (prm.propMask && sci < prm.propMask->size() && (*prm.propMask)[sci]) continue;  // a decoration prop stands here
                 // (A tall cell is a cliff: no boulders. Outcrops and infantry-only rock lie level.)
                 const bool inf = walkOnly[sci] != 0;

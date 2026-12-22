@@ -214,6 +214,7 @@ MenuResult Menu::pageMpResult() {
     }
     const game::MpStart& m = *R.start.mp;
     title(!R.ended ? tr("You left the game") : R.won ? tr("Victory") : tr("Defeat"), 30, 18);
+    if (phoneText()) ts_ = std::min(ts_, .9f * st_.s);  // (the rules' rows are 13 units)
     const float s = ui_.textScale;
     // The players (one row per player; co-op partners share their side's numbers).
     const SDL_FRect pp = st_.r(20, 52, 390, 300);
@@ -1050,6 +1051,10 @@ MenuResult Menu::pageMultiplayer() {
             }
         }
     }
+    if (mpTab_ == 3 && phoneText()) {  // a dense page: 10-16 unit rows
+        ts_ = std::min(ts_, .85f * st_.s);
+        ui_.textScale = std::min(ui_.textScale, 1.05f * st_.s);
+    }
     if (mpTab_ == 3) return pageMultiplayerInternet();  // menu_internet.cpp
     const float s = ui_.textScale;
     if (mpTab_ == 2) {
@@ -1663,13 +1668,14 @@ MenuResult Menu::pageLobby() {
     const int me = net_->myRow();
     const bool campaign = set.mode == net::LobbyMode::CoopCampaign, coop = set.mode == net::LobbyMode::CoopSkirmish;
     // Keep the compact lobby inside the safe area. The map opens into a full touch picker.
-    if (phoneUi()) {
+    if (phoneUi() && !phoneText()) {  // (Enhanced menus: backdrop's wide stage is inside it already)
         const auto bounds = safeArea();
         st_.s = std::min(bounds.w / 640.f, bounds.h / 400.f);
         st_.x = bounds.x + (bounds.w - 640 * st_.s) * .5f;
         st_.y = bounds.y + (bounds.h - 400 * st_.s) * .5f;
     }
-    const float rs = std::min(st_.s * .67f, std::max(ts_, std::round((ts_ + ui_.textScale) * 0.5f * 2) / 2));
+    // (the wide stage of a phone has room for the largest text its 16 unit rows take)
+    const float rs = phoneText() ? std::min(st_.s * .95f, ts_) : std::min(st_.s * .67f, std::max(ts_, std::round((ts_ + ui_.textScale) * 0.5f * 2) / 2));
     struct ScaleBack {
         Ui& ui;
         float v;
@@ -1765,7 +1771,7 @@ MenuResult Menu::pageLobby() {
         return res;
     }
     if (phoneUi()) {
-        ui_.textScale = st_.s * .8f;
+        ui_.textScale = phoneText() ? st_.s : st_.s * .8f;
         ts_ = rs;
     }
     title(std::string(tr("Lobby")) + "  -  " + where, 30, 18);
@@ -2764,6 +2770,7 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
     net::LobbyPlayer me;
     me.name = "Desert Fox";
     me.color = 0;
+    if (!missionPage) me.house = settings_.skirmishHouse;
     std::string err;
     const std::uint64_t rules = mpRulesHash(dataDir_);
     auto hostConn = NetConnect::host(set, me, 47190, rules, err);

@@ -99,6 +99,7 @@ public:
     std::vector<MenuSound> takeSounds() { std::vector<MenuSound> s; s.swap(sounds_); return s; }
     void setSpeechBusy(bool b) { speechBusy_ = b; }
     bool persistHighScores = true;  // false in one-frame runs
+    float labelScale = 0;           // phones: the menus' label size (Ui text scale) for the briefing; 0 = the page's own size
 
     // Original map name ("A3V1.MAP") -> house 0..2 and mission number; false otherwise.
     static bool parseCampaignMap(const std::string& map, int& house, int& mission);

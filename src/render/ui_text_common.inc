@@ -26,6 +26,7 @@
 {"Ordos", "Ordos", "Ordos", "Ordos", "Ордосы"},
 
 {"The graphics driver stopped responding (GPU device lost: %s), so OpenD2K has to close.", nullptr, nullptr, nullptr, "Видеодрайвер перестал отвечать (потеряно графическое устройство: %s). OpenD2K будет закрыт."},
+{"The next start will use Enhanced graphics with upscaled tiles.", "Au prochain démarrage, le jeu utilisera les graphismes améliorés avec des tuiles agrandies.", "Beim nächsten Start verwendet das Spiel verbesserte Grafik mit hochskalierten Geländefeldern.", "Al iniciar de nuevo, el juego usará gráficos mejorados con teselas ampliadas.", "При следующем запуске игра включит улучшенную графику с увеличенными тайлами местности."},
 {"Graphics was set to Enhanced for the next start. Graphics: 3D can be turned on again in Options > Graphics.", nullptr, nullptr, nullptr, "При следующем запуске включится улучшенная графика. Режим 3D можно снова выбрать в меню «Настройки > Графика»."},
 {"Please report it with opend2k.log (Options > Open data folder).", nullptr, nullptr, nullptr, "Сообщите об ошибке и приложите opend2k.log («Настройки > Открыть папку данных»)."},
 {"Please report it with the log (Options > Game data folder > Copy log).", "Signalez-le avec le journal (Options > Dossier des données du jeu > Copier le journal).", "Bitte melden Sie es mit dem Protokoll (Optionen > Spieldaten-Ordner > Protokoll kopieren).", "Infórmalo con el registro (Opciones > Carpeta de datos del juego > Copiar registro).", "Сообщите об ошибке и приложите лог («Настройки > Папка данных игры > Скопировать лог»)."},

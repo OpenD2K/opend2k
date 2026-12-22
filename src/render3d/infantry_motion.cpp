@@ -153,6 +153,8 @@ void InfantryMotion::step(const Input& in, float leg) {
     if (reset) {
         valid_ = true;
         previous_.clear();
+        rotorTime_ = in.time;
+        rotorPhase_ = rotorSpeed_ = 0;
         remaining_ = plantTransition_ = 0;
         blend_ = 1;
         const std::uint32_t h = (in.key ^ (in.key >> 16)) * 2654435761u;
@@ -454,6 +456,7 @@ bool InfantryRig::load(const formats::Model3D& model) {
     head_ = find("head", chest_);
     carry_ = find("rifle", root);
     light_ = find("flash", carry_);
+    rotor_ = find("rotor", carry_);
     if (root < 0 || pelvis_ < 0 || chest_ < 0 || head_ < 0 || carry_ < 0) return false;
     std::vector<float> rest;
     restWorld(sk, rest);
@@ -1372,6 +1375,25 @@ int InfantryRig::transition(InfantryMotion& motion, int base, std::vector<float>
     // A changed head transform needs matching children. Only a private pose
     // is writable here, the finished action palette may be shared by a squad.
     if (t < 1 || acting) expression(motion, matrix(0));
+    if (rotor_ >= 0 && hasTip_ && (paired || t < 1)) {
+        // The carried load just moved with the planted hands. Use its
+        // final frame and spin around the measured muzzle in bind space.
+        // Integrate an exponential spin-up / coast in game time so pause,
+        // stereo draws and the second pass for shadows do not advance it.
+        const float dt = float(motion.last_.time - motion.rotorTime_);
+        motion.rotorTime_ = motion.last_.time;
+        const bool fire = (action == 2 || action == 6) && !motion.last_.bracing;
+        if (dt > 0 && (fire || motion.rotorSpeed_ > 0)) {
+            const float target = fire ? 1.f / .60f : 0;
+            const float tau = fire ? .062f : .158f;
+            const float change = (target - motion.rotorSpeed_) * (1 - std::exp(-dt / tau));
+            motion.rotorPhase_ = cycle(motion.rotorPhase_ + target * dt - tau * change);
+            motion.rotorSpeed_ += change;
+            if (motion.rotorSpeed_ < .0001f) motion.rotorSpeed_ = 0;
+        }
+        const Mat4 turn = joint(tip_, tip_, 0, 0, -2 * kPi * motion.rotorPhase_);
+        mat4Mul(matrix(carry_), turn.m, matrix(rotor_));
+    }
     return base;
 }
 

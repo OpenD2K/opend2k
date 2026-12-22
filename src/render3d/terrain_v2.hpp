@@ -144,7 +144,9 @@ public:
     // Mean colour (0..255, 3 floats per tile) of every tile of an atlas: build()'s tileRgb.
     static std::vector<float> tileMeans(const render::TileAtlas* atlas);
     // Uploads (its own copy pass) and mip generation, before the render pass.
-    void prepare(SDL_GPUCommandBuffer* cmd);
+    // Until finishUpload(true), retain all sources for a retry, including the first material upload.
+    bool prepare(SDL_GPUCommandBuffer* cmd);
+    void finishUpload(bool submitted);
 
     struct Frame {
         TerrainPatch patch;
@@ -226,6 +228,9 @@ public:
     void cullRocks(const Mat4& viewProj, const Mat4* lightVP);
     const RockSet* viewRocks() const { return culled_ ? &viewSet_ : nullptr; }
     const RockSet* shadowRocks() const { return culledShadow_ ? &shadowSet_ : nullptr; }
+    bool crossingAt(int x, int y) const {
+        return !guide_.crossings().empty() && guide_.crossings()[std::size_t(y) * cw_ + x] != 0;
+    }
     int rockCount() const { return int(inst_.size()); }
     const std::vector<RockInst>& rocks() const { return inst_; }  // sorted by type (layer)
     // The map's colour (0..255, the colour lock's target) of a Material (render3d/ground_clutter.* takes its palette).
@@ -248,7 +253,6 @@ private:
 
     SDL_GPUDevice* dev_;
     // CPU data waiting for the first upload.
-    static constexpr int kTex = 1024;
     std::vector<std::uint32_t> albedoCpu_[kLayers], normalCpu_[kLayers], rockTexCpu_[kRockTypes];
     std::vector<float> rockVerts_;  // pos3 nrm3 uv2 per vertex, triangle lists of all types
     std::uint32_t rockFirst_[kRockTypes] = {}, rockCount_[kRockTypes] = {};
@@ -289,7 +293,7 @@ private:
     TerrainGuide guide_;
     const std::vector<std::uint8_t>* propMask_ = nullptr;
     float faithU_[13][4] = {};                  // the map's part of the F3U block of terrain3_fs
-    bool guideDirty_ = false;
+    bool guideDirty_ = false, uploadRecorded_ = false;
 
     // GPU.
     SDL_GPUGraphicsPipeline* terrainPipe_ = nullptr;

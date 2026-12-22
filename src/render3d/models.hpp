@@ -115,6 +115,7 @@ public:
         wantBld_ = std::move(w.buildings);
     }
     bool hasUnitModel(int unitType) const override;
+    render::BarracksOffset barracksOffset(const game::World& w, const game::Unit& u) const override;
     bool hasBuildingModel(int buildingType) const override;
     int buildingModelVariant(const game::Building& b) const override { return usesEmperorBarracks(b) ? 1 : 0; }
     bool hasCrateModel() const override { return crateModel_ >= 0 && std::size_t(crateModel_) < gpu_.size(); }

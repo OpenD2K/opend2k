@@ -1269,7 +1269,7 @@ cbuffer Terrain3FU : register(b2, space3) {
     float4 t3Guide;        // x cliff height (world px), y guide texels per world px, z 1 = baked from above, w tone relief (px)
     float4 t3Level[5];     // rgb colour of the broken rock's tone level i; a = its upper tone edge (level 4: contour raggedness)
     float4 t3CragTex;      // x 1 / the crag texture's mean luminance, y contrast (gamma), z normal strength, w world px per repeat
-    float4 t3RoughTex;     // x 1 / the rough texture's mean luminance, y contrast (gamma), z, w unused
+    float4 t3RoughTex;     // x 1 / the rough texture's mean luminance, y contrast, z crossings present
     float4 t3Shade;        // a face's tone: x against its top, y + the part by the side it looks to (towards the sun
                            // lighter); z the pale rim's strength, w the share of the original's fine light and dark
     float4 t3Face;         // x gullies (strength), y ledge line, z darker foot (tone units), w contact shadow on the sand
@@ -1838,6 +1838,99 @@ float4 sandDrift(float3 wpos, float3 gn, float3 eye, float mask, float px) {
     return float4(rib, veil, 0.0, 0.0);
 }
 
+// Render/crossings.hpp cell codes. Along and across are world pixels, so boards,
+// grate bars and kerbs meet across cells and hold still under camera movement.
+float roadLine(float d, float halfWidth, float aa) {
+    return 1.0 - smoothstep(halfWidth - aa, halfWidth + aa, abs(d));
+}
+float roadPhase(float x, float period) {
+    return (frac(x / period + 0.5) - 0.5) * period;
+}
+float4 crossingSurface(float2 p, int tag, float px) {
+    const float aa = clamp(0.53 * px, 0.15, 2.8);
+    const float fine = 1.0 - smoothstep(0.70, 2.45, px);
+    const float2 cell = frac(p / 32.0) * 32.0;
+    const bool stairs = tag < 10, metal = tag >= 32, vertical = stairs || tag >= 64;
+    const int side = tag % 4;
+    const int endCode = (tag % 32) / 4;
+    const float u = vertical ? p.y : p.x, v = vertical ? p.x : p.y;
+    const float grain = vnoise(float2(u * 1.9, v * 0.62)) - 0.5;
+    const float dust = vnoise(p * 0.095 + 7.0) + 0.33 * vnoise(p * 0.33) - 0.65;
+    float alpha = 1.0;
+    float3 col;
+    if (!metal) {
+        const int idx = stairs ? tag - 1 : tag - 10;
+        const float x = float(idx % (stairs ? 3 : 6)) * 32.0 + cell.x;
+        const float y = float(idx / (stairs ? 3 : 6)) * 32.0 + cell.y;
+        const float across = abs((stairs ? x : y) - 48.0);
+        const float along = stairs ? y : x;
+        const float lip = min(along, (stairs ? 96.0 : 192.0) - along);
+        const float width = stairs ? 24.7 : 20.0;
+        const float edge = width - across;
+        const float outer = min(lip - (stairs ? 5.0 : 15.0), edge);
+        alpha = smoothstep(-1.5 - aa, 1.15 + aa, outer + dust * 2.1);
+        const float seam = roadPhase(along, stairs ? 4.0 : 16.0);
+        const float plank = vnoise(float2(floor(along / (stairs ? 4.0 : 16.0)) * 2.7, v * 0.037)) - 0.5;
+        if (stairs) {
+            // Sun-bleached treads between dark stringers. The centre strap
+            // and the rails run the full flight, including the landings.
+            col = float3(0.542, 0.329, 0.161) * (1.0 + 0.53 * plank + 0.53 * grain * fine);
+            col *= 1.0 - 0.69 * roadLine(seam, 0.48, aa) + 0.42 * roadLine(seam + 0.87, 0.3, aa);
+            col *= 1.0 - 0.48 * roadLine(across, 1.1, aa);
+            col += float3(0.31, 0.23, 0.17) * roadLine(across, 0.37, aa);
+        } else {
+            // Sandstone slabs, fine central joint and two worn wheel tracks.
+            const float joint = min(abs(seam), across);
+            col = float3(0.655, 0.465, 0.298) * (1.0 + 0.21 * plank + 0.42 * grain * fine);
+            col *= 1.0 - 0.31 * roadLine(joint, 0.39, aa) - 0.16 * roadLine(across - 9.0, 2.2, aa);
+            col *= 1.0 + 0.18 * roadLine(seam + 0.86, 0.42, aa);
+        }
+        const float rail = roadLine(edge - 1.8, 2.75, aa);
+        const float post = roadLine(roadPhase(along - 8.0, 16.0), 1.26, aa);
+        col *= 1.0 - 0.47 * roadLine(edge - 4.5, 1.85, aa);
+        col = lerp(col, float3(0.31, 0.216, 0.143) * (0.76 + 0.45 * post + 0.25 * grain), rail);
+        col += float3(0.49, 0.36, 0.24) * (roadLine(edge - 2.2, 0.63, aa) + post * rail * 0.32);
+        col = lerp(col, float3(0.60, 0.40, 0.245), 0.76 * (1.0 - smoothstep(0.0, stairs ? 18.0 : 39.0, lip + dust * 22.0)));
+    } else {
+        const float d = side == 1 ? 32.0 - (vertical ? cell.x : cell.y) : (vertical ? cell.x : cell.y);
+        const float lengthPx = vertical ? cell.y : cell.x;
+        const float toEnd = (endCode == 1 || endCode == 3) ? lengthPx : 32.0 - lengthPx;
+        const float fray = endCode >= 3 ? 5.0 + 16.0 * vnoise(float2(floor(v / 3.5), 3.0)) : 0.0;
+        if (side == 0) {
+            // Open grating with a broad sill on each side and a transverse tie.
+            const float rib = roadPhase(u, 4.0);
+            const float tie = roadPhase(u, 16.0);
+            const float beam = abs(roadPhase(v, 16.0)) - 6.05;
+            const float iron = roadLine(beam, 0.93, aa);
+            col = float3(0.338, 0.302, 0.252) * (0.91 + 0.45 * grain * fine);
+            col *= 1.0 - 0.58 * roadLine(rib, 0.85, aa) + 0.51 * roadLine(rib + 1.26, 0.35, aa);
+            col *= 1.0 - 0.50 * roadLine(tie, 1.2, aa);
+            col = lerp(col, float3(0.485, 0.373, 0.255), iron);
+            col += float3(0.41, 0.32, 0.22) * iron * roadLine(tie - 2.5, 0.65, aa);
+        } else {
+            const float braces = roadLine(roadPhase(u + (side == 1 ? d : -d), 16.0), 1.7, aa);
+            const float post = roadLine(roadPhase(u, 16.0), 1.55, aa);
+            alpha = 1.0 - smoothstep(5.4 - aa, 7.2 + aa, d - 7.7 * max(braces, post));
+            col = float3(0.245, 0.184, 0.126) * (1.0 + 0.30 * grain + 0.49 * braces + 0.54 * post);
+            col += float3(0.41, 0.34, 0.26) * roadLine(d - 2.0, 0.88, aa);
+            col += float3(0.32, 0.24, 0.15) * post * roadLine(d - 3.1, 2.0, aa);
+        }
+        if (endCode >= 3) {
+            alpha *= smoothstep(-aa, aa, toEnd - fray);
+            col *= 0.53 + 0.47 * smoothstep(0.0, 11.0, toEnd - fray);
+        } else if (endCode > 0) {
+            col = lerp(col, float3(0.57, 0.40, 0.25), 0.81 * (1.0 - smoothstep(0.0, 17.0, toEnd + dust * 18.0)));
+        }
+    }
+    // Wind streaks and small piles of sand soften the joints and the landings.
+    const float worn = vnoise(float2(u * 0.032, v * 0.57));
+    const float grit = vnoise(p * 1.09);
+    const float veil = smoothstep(0.08, 0.74, dust + 0.26 * (worn - 0.5) + 0.14 * grit);
+    col *= 0.88 + 0.32 * worn + 0.26 * dust + (grit - 0.5) * 0.34 * fine;
+    col = lerp(col, float3(0.69, 0.474, 0.258) * (0.82 + 0.28 * grit), 0.66 * veil);
+    return float4(col, alpha);
+}
+
 float4 terrain3_fs(TVOut i) : SV_Target0 {
     const float2 p = i.wpos.xz;
     const float2 mapSize = t2Fog2.yz;
@@ -2133,6 +2226,21 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
         const float cliffGeo = (1.0 - smoothstep(0.42, 0.78, gn.y)) * (1.0 - cw) * t3Reim[3].z;
         reimCliff(i.wpos, gn, pxWorld, cliffGeo, t3Reim[3].w > 0.5, albedo, n, ao, dpx, dpy);
         reliefW = lerp(reliefW, 1.0, cliffGeo);
+    }
+
+    // A linear sample only gates the lookup. Fetch the exact code at the cell centre.
+    if (t3RoughTex.z > 0.5 && !ring && near.a > 0.0 && near.a < 1.0) {
+        const float2 centerUV = (floor(p / 32.0) + 0.5) * (32.0 / mapSize);
+        const int tag = int(T2Spice.SampleLevel(T2SpiceSamp, centerUV, 0.0).a * 255.0 + 0.5);
+        if (tag > 0 && tag < 96) {
+            const float4 road = crossingSurface(p, tag, pxWorld);
+            const float coat = road.a * (1.0 - cw) * (1.0 - spice);
+            albedo = lerp(albedo, road.rgb, coat);
+            n = normalize(lerp(n, bake ? float3(0.0, 1.0, 0.0) : gn, coat));
+            reliefW = lerp(reliefW, 0.0, coat);
+            ao = lerp(ao, 1.0, coat);
+            gloss = lerp(gloss, 0.0, coat);
+        }
     }
 
     // Light: level ground under detailSun + the sun shadow map; broken rock under sunDir (baked

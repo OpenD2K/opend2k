@@ -20,8 +20,8 @@
 // transparent): compose() then shows each eye's layer with the UI layer over it (premultiplied alpha - SDL's BLEND onto
 // a transparent target leaves premultiplied colour, so the UI looks as if drawn straight over the world).
 //
-// The pointer: the whole window maps onto ONE eye's logical frame, continuously, per axis (pointer.hpp windowToFrame -
-// Full SBS x / 2, Full TB y / 2, the others as mono): the mouse events, SDL_GetMouseState readers, warps and the safe
+// The pointer: a position maps from the eye picture it lies in onto the logical frame; the mouse in fullscreen with a
+// half format maps the whole window instead (pointer.hpp stereoMouseWhole, GitHub #107): the mouse events, SDL_GetMouseState readers, warps and the safe
 // area all go through it. The game draws its cursor into the flat / UI layer, so it shows in both eyes at screen depth;
 // the system cursor hides (App::drawCursor).
 

@@ -143,8 +143,13 @@ float valueNoise(float x, float y, int salt) {
     return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
 }
 
-// Decodes an image file to `channels` 8-bit channels at kTex x kTex (nearest resample if the
-// file has another size). Empty on failure.
+// The whole set (albedo, normals and rocks) is uploaded with the first terrain
+// job. Use the same dimensions for prefetch, CPU buffers and GPU textures.
+int materialPixels() {
+    return gpuAndroidLimits() ? 512 : 1024;
+}
+
+// Decodes an image file to a square with the requested number of channels.
 std::vector<std::uint8_t> loadImage(const fs::path& p, int channels, int size) {
     int w = 0, h = 0, n = 0;
 #if defined(__ANDROID__)
@@ -160,11 +165,25 @@ std::vector<std::uint8_t> loadImage(const fs::path& p, int channels, int size) {
 #endif
     if (!px) return {};
     std::vector<std::uint8_t> out(std::size_t(size) * size * channels);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x) {
-            const int sx = x * w / size, sy = y * h / size;
-            std::memcpy(&out[(std::size_t(y) * size + x) * channels], &px[(std::size_t(sy) * w + sx) * channels], std::size_t(channels));
-        }
+    if (w == size && h == size) {
+        std::memcpy(out.data(), px, out.size());
+    } else if (w == size * 2 && h == size * 2) {
+        // Average the four source texels for the smaller Android material.
+        const std::size_t row = std::size_t(w) * channels;
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x) {
+                const auto* src = px + 2 * (y * row + x * channels);
+                auto* dst = out.data() + (std::size_t(y) * size + x) * channels;
+                for (int c = 0; c < channels; ++c)
+                    dst[c] = std::uint8_t((src[c] + src[c + channels] + src[row + c] + src[row + c + channels] + 2) / 4);
+            }
+    } else {
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x) {
+                const int sx = x * w / size, sy = y * h / size;
+                std::memcpy(&out[(std::size_t(y) * size + x) * channels], &px[(std::size_t(sy) * w + sx) * channels], std::size_t(channels));
+            }
+    }
     stbi_image_free(px);
     return out;
 }
@@ -305,11 +324,12 @@ std::map<std::string, std::vector<std::uint8_t>> gPrefetched;  // DesignedTerrai
 }  // namespace
 
 void DesignedTerrain::prefetchAssets() {
+    const int texSize = materialPixels();
     const std::string dir = assetsDir();
     if (dir.empty()) return;
     const Uint64 t0 = SDL_GetTicksNS();
     std::map<std::string, std::vector<std::uint8_t>> decoded;
-    decodeImages(assetImages(dir), kTex, decoded);
+    decodeImages(assetImages(dir), texSize, decoded);
     std::lock_guard lock(gPrefetchMutex);
     gPrefetched = std::move(decoded);
     SDL_Log("3D terrain: Designed - textures decoded ahead in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
@@ -321,6 +341,7 @@ void DesignedTerrain::dropPrefetchedAssets() {
 }
 
 bool DesignedTerrain::loadAssets() {
+    const int texSize = materialPixels();
     const std::string dir = assetsDir();
     if (dir.empty()) {
         SDL_Log("3D terrain: Designed needs assets/terrain (run tools/fetch_terrain_assets.py) - using the original tiles");
@@ -345,11 +366,11 @@ bool DesignedTerrain::loadAssets() {
                 it = want.erase(it);
             }
         }
-        decodeImages(want, kTex, decoded);
+        decodeImages(want, texSize, decoded);
     }
     auto image = [&](const fs::path& f, int ch) {
         auto it = decoded.find(imageKey(f, ch));
-        return it != decoded.end() ? std::move(it->second) : loadImage(f, ch, kTex);
+        return it != decoded.end() ? std::move(it->second) : loadImage(f, ch, texSize);
     };
     for (int m = 0; m < kLayers; ++m) {
         const fs::path d = fs::path(dir) / "materials" / kMaterialDirs[m];
@@ -369,7 +390,7 @@ bool DesignedTerrain::loadAssets() {
             return false;
         }
         if (m == kCragLayer) cragLoaded_ = true;
-        const std::size_t n = std::size_t(kTex) * kTex;
+        const std::size_t n = std::size_t(texSize) * texSize;
         if (hgt.empty()) hgt.assign(n, 128);
         if (ao.empty()) ao.assign(n, 255);
         albedoCpu_[m].resize(n);
@@ -412,7 +433,7 @@ bool DesignedTerrain::loadAssets() {
         rockLongZ_[r] = ext[1][1] - ext[1][0] > ext[0][1] - ext[0][0];
         rockCount_[r] = std::uint32_t(rockVerts_.size() / 8) - rockFirst_[r];
         rockHeight_[r] = std::max(top, 4.0f);
-        rockTexCpu_[r].resize(std::size_t(kTex) * kTex);
+        rockTexCpu_[r].resize(std::size_t(texSize) * texSize);
         double sum[3] = {};
         for (std::size_t i = 0; i < rockTexCpu_[r].size(); ++i) {
             std::uint32_t c;
@@ -429,6 +450,7 @@ bool DesignedTerrain::loadAssets() {
 }
 
 bool DesignedTerrain::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat depth, SDL_GPUSampleCount samples) {
+    const int texSize = materialPixels();
     colorFormat_ = color;
     depthFormat_ = depth;
     samples_ = samples;
@@ -497,10 +519,10 @@ bool DesignedTerrain::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat dept
     si.enable_anisotropy = gpuAnisotropy() && aniso_ > 1;
     si.max_anisotropy = float(aniso_);
     matSampler_ = SDL_CreateGPUSampler(dev_, &si);
-    const int levels = mipLevels(kTex);
-    albedoArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, kTex, kTex, kLayers, levels);
-    normalArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, kTex, kTex, kLayers, levels);
-    rockArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, kTex, kTex, kRockTypes, levels);
+    const int levels = mipLevels(texSize);
+    albedoArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, texSize, texSize, kLayers, levels);
+    normalArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, texSize, texSize, kLayers, levels);
+    rockArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, texSize, texSize, kRockTypes, levels);
     if (!rockVerts_.empty()) {
         SDL_GPUBufferCreateInfo bi{};
         bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
@@ -829,7 +851,11 @@ void DesignedTerrain::buildSpiceTex() {
     const std::vector<std::uint8_t> nearSpice = dilateCells(any, cw_, ch_, 3);
     for (std::size_t i = 0; i < n; ++i) {
         spiceTexCpu_[i * 4 + 2] = nearSpice[i] ? 255 : 0;
-        spiceTexCpu_[i * 4 + 3] = reliefNear_.size() == n ? (reliefNear_[i] ? 255 : 0) : 255;
+        // Spare values between the two relief flags carry the crossing material.
+        // A nonzero code also enables relief. terrain3_fs reads the code unfiltered.
+        const auto& crossings = guide_.crossings();
+        const auto tag = crossings.size() == n ? crossings[i] : 0;
+        spiceTexCpu_[i * 4 + 3] = std::uint8_t(tag ? tag : reliefNear_.size() != n || reliefNear_[i] ? 255 : 0);
     }
 }
 
@@ -1037,7 +1063,7 @@ void DesignedTerrain::faithfulLook(const std::vector<float>& tileRgb) {
         return 255.0f / std::max(4.0f, 0.299f * tm[0] + 0.587f * tm[1] + 0.114f * tm[2]);
     };
     set(kFCragTex, invMeanL(kCragLayer), cragLoaded_ ? 1.3f : 1.1f, 1.0f, cragLoaded_ ? 44.0f : kMaterialScale[kCliff]);
-    set(kFRoughTex, invMeanL(kRough), 1.2f, 0.0f, 0.0f);
+    set(kFRoughTex, invMeanL(kRough), 1.2f, guide_.crossings().empty() ? 0.0f : 1.0f, 0.0f);
     // A face's shading. Baked from above it is the whole relief (measured on the original tiles:
     // a face is 0.6 - 0.76 as light as a top, lightest looking west / south-west; a little darker
     // here, for a cliff that reads at a glance); in 3D the real light does the sides, the faces
@@ -1415,23 +1441,33 @@ void DesignedTerrain::uploadCulled(SDL_GPUCommandBuffer* cmd) {
     SDL_EndGPUCopyPass(cp);
 }
 
-void DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
+bool DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
+    if (uploadRecorded_) return true;  // multiple timing passes in one command buffer
+    const int texSize = materialPixels();
     uploadCulled(cmd);
-    if (staticUploaded_ && !splatDirty_ && !spiceDirty_ && !instDirty_ && !guideDirty_) return;
+    if (staticUploaded_ && !splatDirty_ && !spiceDirty_ && !instDirty_ && !guideDirty_) return true;
+    bool ok = true;
     std::vector<SDL_GPUTransferBuffer*> temps;
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
     auto staging = [&](const void* data, Uint32 size) -> SDL_GPUTransferBuffer* {
         SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
         SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev_, &tbi);
-        if (!tb) return nullptr;
-        void* p = SDL_MapGPUTransferBuffer(dev_, tb, false);
+        void* p = tb ? SDL_MapGPUTransferBuffer(dev_, tb, false) : nullptr;
+        if (!p) {
+            if (tb) SDL_ReleaseGPUTransferBuffer(dev_, tb);
+            ok = false;
+            return nullptr;
+        }
         std::memcpy(p, data, size);
         SDL_UnmapGPUTransferBuffer(dev_, tb);
         temps.push_back(tb);
         return tb;
     };
     auto uploadTex = [&](SDL_GPUTexture* dst, const void* data, Uint32 bytes, int w, int h, int layer) {
-        if (!dst) return;
+        if (!dst) {
+            ok = false;
+            return;
+        }
         SDL_GPUTransferBuffer* tb = staging(data, bytes);
         if (!tb) return;
         SDL_GPUTextureTransferInfo src{tb, 0, Uint32(w), Uint32(h)};
@@ -1444,7 +1480,11 @@ void DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
         SDL_UploadToGPUTexture(cp, &src, &reg, false);
     };
     auto uploadBuf = [&](SDL_GPUBuffer* dst, const void* data, Uint32 bytes) {
-        if (!dst || bytes == 0) return;
+        if (bytes == 0) return;
+        if (!dst) {
+            ok = false;
+            return;
+        }
         SDL_GPUTransferBuffer* tb = staging(data, bytes);
         if (!tb) return;
         SDL_GPUTransferBufferLocation src{tb, 0};
@@ -1453,13 +1493,13 @@ void DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
     };
     const bool firstUpload = !staticUploaded_;
     if (firstUpload) {
-        const Uint32 bytes = Uint32(kTex) * kTex * 4;
+        const Uint32 bytes = Uint32(texSize) * texSize * 4;
         for (int m = 0; m < kLayers; ++m) {
-            uploadTex(albedoArr_, albedoCpu_[m].data(), bytes, kTex, kTex, m);
-            uploadTex(normalArr_, normalCpu_[m].data(), bytes, kTex, kTex, m);
+            uploadTex(albedoArr_, albedoCpu_[m].data(), bytes, texSize, texSize, m);
+            uploadTex(normalArr_, normalCpu_[m].data(), bytes, texSize, texSize, m);
         }
         for (int r = 0; r < kRockTypes; ++r)
-            if (!rockTexCpu_[r].empty()) uploadTex(rockArr_, rockTexCpu_[r].data(), bytes, kTex, kTex, r);
+            if (!rockTexCpu_[r].empty()) uploadTex(rockArr_, rockTexCpu_[r].data(), bytes, texSize, texSize, r);
         uploadBuf(rockVB_, rockVerts_.data(), Uint32(rockVerts_.size() * 4));
     }
     if (splatDirty_) {
@@ -1486,16 +1526,26 @@ void DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
     }
     SDL_EndGPUCopyPass(cp);
     for (auto* tb : temps) SDL_ReleaseGPUTransferBuffer(dev_, tb);
-    if (firstUpload) {
+    if (!ok) return false;
+    if (firstUpload)
         for (SDL_GPUTexture* t : {albedoArr_, normalArr_, rockArr_})
             if (t) SDL_GenerateMipmapsForGPUTexture(cmd, t);
+    if (guideUpload) SDL_GenerateMipmapsForGPUTexture(cmd, guideTex_);
+    uploadRecorded_ = true;
+    return true;
+}
+
+void DesignedTerrain::finishUpload(bool submitted) {
+    if (!uploadRecorded_) return;
+    uploadRecorded_ = false;
+    if (!submitted) return;  // recording a copy doesn't put its data on the GPU
+    if (!staticUploaded_) {
         for (auto& v : albedoCpu_) std::vector<std::uint32_t>().swap(v);
         for (auto& v : normalCpu_) std::vector<std::uint32_t>().swap(v);
         for (auto& v : rockTexCpu_) std::vector<std::uint32_t>().swap(v);
         staticUploaded_ = true;
     }
-    if (guideUpload) {
-        SDL_GenerateMipmapsForGPUTexture(cmd, guideTex_);
+    if (guideDirty_ && guideTex_ && guide_.valid()) {
         guide_.releaseTexels();  // on the GPU now (16 MB for a 64 x 64 map)
     }
     splatDirty_ = spiceDirty_ = instDirty_ = guideDirty_ = false;
@@ -1519,7 +1569,7 @@ int DesignedTerrain::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, SD
         static PointLightsU none{};
         SDL_PushGPUFragmentUniformData(cmd, 1, f.lights ? f.lights : &none, sizeof(PointLightsU));
     }
-    if (!staticUploaded_ || !splatATex_ || !splatBTex_ || !spiceTex_) return 0;
+    if ((!staticUploaded_ && !uploadRecorded_) || !splatATex_ || !splatBTex_ || !spiceTex_) return 0;
     int calls = 0;
     TerrainVU vu;
     std::memcpy(vu.viewProj, f.viewProj.m, sizeof vu.viewProj);
@@ -1662,7 +1712,7 @@ int DesignedTerrain::drawShadow(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* c
     SDL_GPUBuffer* ivb = rocks ? rocks->vb : instVB_;
     const std::uint32_t* ifirst = rocks ? rocks->first : instFirst_;
     const std::uint32_t* icount = rocks ? rocks->count : instCount_;
-    if (inst_.empty() || !ivb || !rockVB_ || !staticUploaded_) return 0;
+    if (inst_.empty() || !ivb || !rockVB_ || (!staticUploaded_ && !uploadRecorded_)) return 0;
     if (!rockDepthPipe_ && !rockDepthFailed_) {
         SDL_GPUShader* vs = createShader(dev_, ShaderId::RockVs, 0, 1);
         SDL_GPUShader* fs = createShader(dev_, ShaderId::DepthFs, 0, 0);

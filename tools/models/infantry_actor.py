@@ -65,6 +65,9 @@ class FieldRig:
         self.paired = key in PAIRED
         self.bones = list(base.bones)
         self.parent = dict(base.parent)
+        if key == "LIGHT_INF":
+            self.bones.append("rotor")
+            self.parent["rotor"] = "rifle"
         self.sockets = {}
         for suffix, s in SIDES:
             self.bones.append("wrist" + suffix)
@@ -73,6 +76,8 @@ class FieldRig:
                 self.sockets[s] = socket(key, s)
 
     def hands(self, m):
+        if self.key == "LIGHT_INF":
+            m["rotor"] = m["rifle"]
         for suffix, side in SIDES:
             m["wrist" + suffix] = m["forearm" + suffix] @ wrist_bind(side)
         return m
@@ -236,6 +241,12 @@ class FieldRig:
                 pos = (pos[0], pos[1], pos[2] + .36)
             at = chest @ K.translate(pos) @ K.euler(rot)
         m["flash"] = at @ np.linalg.inv(m["rifle"]) @ m["flash"]
+        if self.key == "LIGHT_INF":
+            from infantry_props import ROTARY_TIP
+            # One full turn in a firing loop, also on the prone strip.
+            pivot = np.array(ROTARY_TIP)
+            m["rotor"] = at @ K.translate(pivot) @ K.rot_y(90*n if active else 0) @ K.translate(-pivot)
+            m["flash"][:3, 3] = (at @ np.append(pivot, 1))[:3]
         m["rifle"] = at
         for suffix, s in SIDES:
             wrist = at @ self.sockets[s]

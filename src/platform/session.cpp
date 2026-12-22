@@ -425,6 +425,7 @@ void Session::createWorld() {
     rules.concreteNotNeeded = g.start.decayRule < 0 ? settings_.noBuildingDecay : g.start.noBuildingDecay();
     // A restart replaces the World: the renderers that remember the last one (by address) forget it first - the
     // 3D picking read the freed World's cells right after "Restart mission" (a crash to the desktop on Windows).
+    mcvPress_ = {};
     if (r3d_) r3d_->forgetWorld();
     if (baker_) baker_->forgetWorld();
     if (mapRenderer_) mapRenderer_->forgetWorld();
@@ -3689,6 +3690,10 @@ void Session::handleEvent(const SDL_Event& ev) {
     const int side = playerSide_;
     const bool ended = myEndState() != game::GameEnd::None;
     if (!ended && !classicUi() && handleRadarEvent(e)) return;
+    const auto plainDeploy = [&] {
+        return !ended && !cursorMode_ && placingType_ < 0 && !attackMoveActive() &&
+               !(SDL_GetModState() & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI));
+    };
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN:
         if (e.key.key == SDLK_ESCAPE && attackMoveArmed_) {  // Esc first drops a pending attack-move
@@ -3907,6 +3912,18 @@ void Session::handleEvent(const SDL_Event& ev) {
                 leftX_ = e.button.x;
                 leftY_ = e.button.y;
                 screenToWorld(leftX_, leftY_, leftWX_, leftWY_, false);  // the box's anchor on the ground
+                // The Deploy cursor refers to the MCV under the press. The
+                // vehicle or pointer can cross a cell edge before release.
+                mcvPress_ = {};
+                if (plainDeploy()) {
+                    float wx = 0, wy = 0;
+                    screenToWorld(leftX_, leftY_, wx, wy);
+                    int owner = -1, index = -1;
+                    if (const auto* u = world.unitAt(int(wx), int(wy), owner, index);
+                        u && owner == side && u->selected && !(u->flags & game::unit_flags::kExcluded) &&
+                        world.unitTemplate(*u).specialBehavior == game::behaviour::kMcv)
+                        mcvPress_ = {side, index, u->bornTick, leftX_, leftY_};
+                }
             }
         }
         break;
@@ -4001,6 +4018,19 @@ void Session::handleEvent(const SDL_Event& ev) {
                     attackMoveArmed_ = false;
                     leftDown_ = false;
                     break;
+                }
+                // A quick select then deploy may arrive as a double-click.
+                // Honour a plain click on that selected MCV before type
+                // selection. Never apply this shortcut to a self-destruct.
+                if (mcvPress_.side == side && plainDeploy() && inMapColumn(e.button.x, e.button.y) &&
+                    std::abs(e.button.x - mcvPress_.x) < 4 && std::abs(e.button.y - mcvPress_.y) < 4) {
+                    if (const auto* u = world.unit(side, mcvPress_.index);
+                        u && u->bornTick == mcvPress_.born && u->alive && u->selected && u->state != game::UnitState::Dead &&
+                        !(u->flags & game::unit_flags::kExcluded) && world.unitTemplate(*u).specialBehavior == game::behaviour::kMcv) {
+                        world.orderDeploy(side, mcvPress_.index);
+                        leftDown_ = false;
+                        break;
+                    }
                 }
                 // Modern controls (not original; PR #42 by morfidon): double-click an own unit = every own unit of its type
                 // on screen; Shift + double-click = every one on the map, added to the selection (Ctrl / Alt / Cmd: the
@@ -5437,9 +5467,15 @@ void Session::update() {
         restart();
         // D2K_TEST_RESTART: the pointer over the battlefield right away, before any frame is drawn with the new
         // World (the 3D picking once read the freed one here: Renderer3D::forgetWorld).
-        if (std::getenv("D2K_TEST_RESTART"))
+        if (std::getenv("D2K_TEST_RESTART")) {
+            // No frame of the new world has been drawn yet. Effects left
+            // here include long-lived blast marks on the previous ground.
+            const int fx = mapRenderer_ ? mapRenderer_->effectParticles() : 0;
+            const int cine = r3d_ ? r3d_->lastCinematicParticles() : 0;
+            if (fx || cine) SDL_Log("Restart left old effects (2D %d, 3D %d)", fx, cine);
             for (int i = 1; i < 8; ++i)
                 for (int j = 1; j < 8; ++j) cursorAt(float(viewW_) * float(i) / 8.0f, float(viewH_) * float(j) / 8.0f);
+        }
     }
     updateStartNs_ = SDL_GetTicksNS();
     syncGraphics();
@@ -5842,6 +5878,7 @@ bool Session::fogHidesAt(int wx, int wy) const {
 
 void Session::render(Ui& ui) {
     renderFrame(ui);
+    if (render3d::gpuDeviceLost()) return;
     static const bool inputCheckOn = [] { const char* e = std::getenv("D2K_INPUT_CHECK"); return e && *e && *e != '0'; }();
     if (inputCheckOn) inputCheck();
     if (net_) drawNetOverlay(ui);
@@ -6374,6 +6411,12 @@ void Session::renderFrame(Ui& ui) {
         {
             render::FrameProbe::Scope ps("bakeUpd");
             mapRenderer_->terrainLayer = baker_ && baker_->update(world, atlas_.get()) ? baker_.get() : nullptr;
+            // Do not upload the tile fallback or any model textures to a lost
+            // device. App::handleLostGpu owns the recovery and notification.
+            if (render3d::gpuDeviceLost()) {
+                if (smooth) motion_.restore(world);
+                return;
+            }
         }
         mapRenderer_->packAnchors = packAnchors2D();  // weld flashes / sparks in the redesigned works
         if (render::Effects* fx = mapRenderer_->effects()) {
@@ -6450,6 +6493,7 @@ void Session::renderFrame(Ui& ui) {
         }
     }
     if (smooth) motion_.restore(world);
+    if (render3d::gpuDeviceLost()) return;
     // The world's markers: SBS - drawn in each eye (projected with its camera); the order feedback stepped once after.
     auto worldMarkers = [&] {
         if (!mapRenderer_->classicSelection && !peek) {  // Enhanced / 3D order markers (Original: puffs in MapRenderer)
@@ -6898,6 +6942,7 @@ void Session::drawEndPrompt(Ui& ui) {
         return;
     }
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
+    if (phone_) phoneMenu(ui);
     const std::string msg = render::tr("Click or press Enter to return to the menu");
     const float s = ui.textScale;
     const float w = ui.textWidth(msg, s) + 40, h = ui.textHeight(s) + 18;
@@ -6933,6 +6978,36 @@ void Session::drawCheats(Ui& ui) {
         setPaused(false);
         break;
     }
+}
+
+Session::PhoneMenu Session::phoneMenu(Ui& ui) const {
+    PhoneMenu m;
+    m.d = ppp_ * Settings::phoneMenuScale(settings_.uiScale, float(outW_) / ppp_, float(outH_) / ppp_);
+    const float in = std::round(6 * ppp_);
+    m.box = SDL_FRect{std::round(safe_.x + in), std::round(safe_.y + in), std::round(safe_.w - 2 * in), std::round(safe_.h - 2 * in)};
+    ui.textScale = std::ceil(16 * m.d / 12.5f * 4 - 0.01f) / 4;
+    ui.bodyScale = std::ceil(14 * m.d / 12.5f * 4 - 0.01f) / 4;
+    return m;
+}
+
+std::vector<SDL_FRect> Session::phoneMenuButtons(Ui& ui, const std::string& title, const std::string& sub, int n) const {
+    const PhoneMenu m = phoneMenu(ui);
+    const float d = m.d, pad = 10 * d, gap = 7 * d, ts = ui.textScale * 1.2f;
+    const int lines = 1 + n / 2;
+    const float head = ui.textHeight(ts) + 4 * d + ui.textHeight(ui.bodyScale) + 8 * d;
+    const float bh = std::floor(std::min(48 * d, (m.box.h - 2 * pad - head - (lines - 1) * gap) / lines));
+    const float w = std::min(m.box.w, 640 * d), h = 2 * pad + head + lines * bh + (lines - 1) * gap;
+    const SDL_FRect box{std::round(m.box.x + (m.box.w - w) / 2), std::round(m.box.y + (m.box.h - h) / 2), w, h};
+    ui.panel(box);
+    ui.text(title, box.x + w / 2, box.y + pad, theme::kTitle, ts, Align::Centre);
+    ui.text(ui.ellipsize(sub, w - 2 * pad, ui.bodyScale), box.x + w / 2, box.y + pad + ui.textHeight(ts) + 4 * d, theme::kDim, ui.bodyScale,
+            Align::Centre);
+    std::vector<SDL_FRect> out;
+    const float x = box.x + pad, y = box.y + pad + head, full = w - 2 * pad, half = (full - gap) / 2;
+    for (int i = 0; i < n; ++i)
+        out.push_back(i == 0 ? SDL_FRect{x, y, full, bh}
+                             : SDL_FRect{x + float((i - 1) % 2) * (half + gap), y + float(1 + (i - 1) / 2) * (bh + gap), half, bh});
+    return out;
 }
 
 void Session::drawPauseMenu(Ui& ui) {
@@ -6972,14 +7047,20 @@ void Session::drawPauseMenu(Ui& ui) {
     const std::string title = data_->start.title.empty() ? data_->start.map : data_->start.title;
     const float h = top + lines * bh + (lines - 1) * gap + 24 * s;
     const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
-    ui.panel(box);
-    const float ts = ui.textScale + 1;
-    ui.text(render::tr("PAUSED"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
-    ui.text(ui.ellipsize(title, w - 30 * s, s), box.x + w / 2, box.y + 22 * s + ui.textHeight(ts) + 6 * s, theme::kDim, s,
-            Align::Centre);
+    std::vector<SDL_FRect> phoneRows;
+    if (phone_) {
+        phoneRows = phoneMenuButtons(ui, render::tr("PAUSED"), title, kRows);
+    } else {
+        ui.panel(box);
+        const float ts = ui.textScale + 1;
+        ui.text(render::tr("PAUSED"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
+        ui.text(ui.ellipsize(title, w - 30 * s, s), box.x + w / 2, box.y + 22 * s + ui.textHeight(ts) + 6 * s, theme::kDim, s,
+                Align::Centre);
+    }
     float y = box.y + top;
     const SDL_FRect b{box.x + 24 * s, y, w - 48 * s, bh};
     auto row = [&](int i) {
+        if (phone_) return phoneRows[std::size_t(i)];
         if (!twoCols || i == 0) return SDL_FRect{b.x, y + i * (bh + gap), b.w, bh};
         const float cw = (b.w - gap) / 2;
         return SDL_FRect{b.x + ((i - 1) % 2) * (cw + gap), y + (1 + (i - 1) / 2) * (bh + gap), cw, bh};
@@ -7022,17 +7103,24 @@ void Session::openSlots(bool saving) {
 // Save / load slot page of the pause menu.
 void Session::drawPauseSlots(Ui& ui) {
     const bool saving = pauseSlots_ == 1;
-    const float s = Ui::bodyScaleFor(outW_, outH_);
+    float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
     ui.bodyScale = ui.textScale;
-    const float w = std::min(620 * s, outW_ - 20.0f), bh = 40 * s;
+    PhoneMenu pm;
+    if (phone_) {
+        pm = phoneMenu(ui);
+        s = pm.d;
+    }
+    const float w = phone_ ? pm.box.w : std::min(620 * s, outW_ - 20.0f), bh = 40 * s;
     const float rowH = std::round(ui.textHeight(ui.bodyScale) + 10 * ui.bodyScale);  // Ui::list row height
-    const float listH = std::min(kSaveSlots * rowH + 8 * s, outH_ - 220 * s);
+    // (a phone: the panel fills the screen, title and buttons closer to its edges)
+    const float listTop = phone_ ? 12 * s + ui.textHeight(ui.textScale * 1.2f) : 80 * s;
+    const float listH = phone_ ? pm.box.h - listTop - bh - 14 * s : std::min(kSaveSlots * rowH + 8 * s, outH_ - 220 * s);
     const float h = 80 * s + listH + 16 * s + ui.textHeight(ui.textScale) + 16 * s + bh + 24 * s;
-    const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
+    const SDL_FRect box = phone_ ? pm.box : SDL_FRect{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
     ui.panel(box);
-    const float ts = ui.textScale + 1;
-    ui.text(render::tr(saving ? "SAVE GAME" : "LOAD GAME"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
+    const float ts = phone_ ? ui.textScale * 1.2f : ui.textScale + 1;
+    ui.text(render::tr(saving ? "SAVE GAME" : "LOAD GAME"), box.x + w / 2, box.y + (phone_ ? 6 : 18) * s, theme::kTitle, ts, Align::Centre);
     std::vector<ListRow> rows;
     for (const SaveSlot& sl : slots_) rows.push_back({slotTitle(sl, true),
                         sl.used && !sl.valid
@@ -7040,17 +7128,23 @@ void Session::drawPauseSlots(Ui& ui) {
                                                                                                     : "unreadable"))
                             : slotDetail(sl),
                         saving || sl.valid});
-    const SDL_FRect listR{box.x + 20 * s, box.y + 80 * s, w - 40 * s, listH};
+    const SDL_FRect listR{box.x + 20 * s, box.y + listTop, w - 40 * s, listH};
+    const float oldMinRow = ui.minRowH;
+    if (phone_) ui.minRowH = std::round(40 * ppp_);
     const int activated = ui.list(listR, rows, slotSel_, slotScroll_);
+    ui.minRowH = oldMinRow;
     const bool selValid = slotSel_ >= 0 && slotSel_ < int(slots_.size());
     const SaveSlot* sel = selValid ? &slots_[slotSel_] : nullptr;
-    const float statusY = listR.y + listR.h + 12 * s;
+    const float statusW = phone_ ? w - 420 * s : w - 40 * s;  // (a phone: between the two buttons)
+    const float statusY = phone_ ? listR.y + listR.h + 7 * s + (bh - ui.textHeight(ui.textScale)) / 2 : listR.y + listR.h + 12 * s;
     if (!slotStatus_.empty())
-        ui.text(ui.ellipsize(slotStatus_, w - 40 * s, ui.textScale), box.x + w / 2, statusY, theme::kAccent, ui.textScale,
+        ui.text(ui.ellipsize(slotStatus_, statusW, ui.textScale), box.x + w / 2, statusY, theme::kAccent, ui.textScale,
                 Align::Centre);
     else if (saving && sel && sel->used)
-        ui.text(render::tr("This overwrites the selected save"), box.x + w / 2, statusY, theme::kDim, ui.textScale, Align::Centre);
-    const float by = statusY + ui.textHeight(ui.textScale) + 16 * s;
+        ui.text(phone_ ? ui.ellipsize(render::tr("This overwrites the selected save"), statusW, ui.textScale)
+                       : std::string(render::tr("This overwrites the selected save")),
+                box.x + w / 2, statusY, theme::kDim, ui.textScale, Align::Centre);
+    const float by = phone_ ? listR.y + listR.h + 7 * s : statusY + ui.textHeight(ui.textScale) + 16 * s;
     const bool back = ui.button(SDL_FRect{box.x + 20 * s, by, 180 * s, bh}, render::tr("Back"));
     const bool canAct = sel && (saving || sel->valid);
     const char* label = render::tr(saving ? (sel && sel->used ? "Overwrite" : "Save") : "Load");
@@ -7087,20 +7181,29 @@ void Session::openBriefing() {
 // the mission title, the briefing text (wrapped, scrolls by wheel / drag / scroll bar / Up-Down).
 void Session::drawPauseBriefing(Ui& ui) {
     buildBriefing();
-    const float s = Ui::bodyScaleFor(outW_, outH_);
+    float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
     ui.bodyScale = ui.textScale;
-    const float w = std::min(680 * s, outW_ - 20.0f), bh = 40 * s, pad = 20 * s;
-    const float h = std::min(560 * s, outH_ - 20.0f);
-    const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
+    PhoneMenu pm;
+    if (phone_) {
+        pm = phoneMenu(ui);
+        s = pm.d;
+        ui.bodyScale = ui.textScale;
+    }
+    const float w = phone_ ? pm.box.w : std::min(680 * s, outW_ - 20.0f), bh = 40 * s, pad = (phone_ ? 8 : 20) * s;
+    const float h = phone_ ? pm.box.h : std::min(560 * s, outH_ - 20.0f);
+    const SDL_FRect box = phone_ ? pm.box : SDL_FRect{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
     ui.panel(box);
-    const float ts = ui.textScale + 1;
-    ui.text(render::tr("MISSION BRIEFING"), box.x + w / 2, box.y + 14 * s, theme::kAccent, ui.textScale, Align::Centre);
-    float y = box.y + 14 * s + ui.textHeight(ui.textScale) + 6 * s;
+    const float ts = phone_ ? ui.textScale * 1.2f : ui.textScale + 1;
+    float y = box.y + 6 * s;
+    if (!phone_) {  // (a phone: the room goes to the text)
+        ui.text(render::tr("MISSION BRIEFING"), box.x + w / 2, box.y + 14 * s, theme::kAccent, ui.textScale, Align::Centre);
+        y = box.y + 14 * s + ui.textHeight(ui.textScale) + 6 * s;
+    }
     const std::string title = uiUtf8(data_->start.title.empty() ? data_->start.map : data_->start.title);
     ui.text(ui.ellipsize(title, w - 2 * pad, ts), box.x + w / 2, y, theme::kTitle, ts, Align::Centre);
     y += ui.textHeight(ts) + 4 * s;
-    if (!briefingHeading_.empty() && title.find(briefingHeading_) == std::string::npos) {
+    if (!phone_ && !briefingHeading_.empty() && title.find(briefingHeading_) == std::string::npos) {
         ui.text(ui.ellipsize(briefingHeading_, w - 2 * pad, ui.textScale), box.x + w / 2, y, theme::kDim, ui.textScale,
                 Align::Centre);
         y += ui.textHeight(ui.textScale) + 4 * s;
@@ -7132,21 +7235,29 @@ void Session::drawPauseBriefing(Ui& ui) {
 // In-game options (the original's Esc menu has game speed and scroll rate sliders too). The rows
 // scroll (wheel, scroll bar, keyboard focus) when the window is too small; Back stays fixed below.
 void Session::drawPauseOptions(Ui& ui) {
-    const float s = Ui::bodyScaleFor(outW_, outH_);
+    float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
-    const float w = std::min(880 * s, outW_ - 20.0f), rh = 34 * s, gap = 6 * s, bh = 40 * s, tabH = 34 * s, tabGap = 10 * s;
+    PhoneMenu pm;
+    if (phone_) {
+        pm = phoneMenu(ui);
+        s = pm.d;
+    }
+    const float w = phone_ ? pm.box.w : std::min(880 * s, outW_ - 20.0f), rh = phone_ ? 42 * ppp_ : 34 * s, gap = (phone_ ? 3 : 6) * s;
+    const float bh = 40 * (phone_ ? ppp_ : s), tabH = phone_ ? 38 * ppp_ : 34 * s, tabGap = (phone_ ? 4 : 10) * s;
+    // The title's height above the tabs and the margin below Back (a phone: no title line, the tabs name the page).
+    const float tabTop = (phone_ ? 6 : 70) * s, foot = (phone_ ? 6 : 24) * s;
     constexpr int kRows = kInGameOptionRows;  // the tallest tab (Graphics) sets the panel's height for all of them
     const float rowsH = kRows * (rh + gap) - gap + 8 * s;
-    const float chrome = 80 * s + tabH + tabGap + 16 * s + bh + 24 * s;  // title, tabs, gap, Back, bottom margin
-    const float h = std::min(chrome + rowsH, outH_ - 20.0f);
-    const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
+    const float chrome = tabTop + 10 * s + tabH + tabGap + (phone_ ? 0 : 16) * s + bh + foot;  // title, tabs, gap, Back, bottom margin
+    const float h = phone_ ? pm.box.h : std::min(chrome + rowsH, outH_ - 20.0f);
+    const SDL_FRect box = phone_ ? pm.box : SDL_FRect{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
     ui.panel(box);
     const float ts = ui.textScale + 1;
-    ui.text(render::tr("Options"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
+    if (!phone_) ui.text(render::tr("Options"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
     // The tabs (the same set as the main menu's Options): General | Controls | Game rules | Graphics.
     {
         const float tw = (w - 46 * s - 3 * 6 * s) / kOptionsTabCount;
-        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) { return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + 70 * s, tw, tabH}; });
+        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) { return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + tabTop, tw, tabH}; });
         if (t >= 0 && t != pauseOptionsTab_) {
             pauseOptionsTab_ = t;
             pauseOptionsScroll_ = 0;
@@ -7154,11 +7265,11 @@ void Session::drawPauseOptions(Ui& ui) {
         }
     }
     const int tab = std::clamp(pauseOptionsTab_, 0, kOptionsTabCount - 1);
-    const SDL_FRect view{box.x + 14 * s, box.y + 76 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
+    const SDL_FRect view{box.x + 14 * s, box.y + tabTop + 6 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
     // Controls -> Key bindings: the editor over the tab's area; Back returns to the Controls tab.
     if (pauseKeysOpen_ && tab == static_cast<int>(OptionsTab::Controls)) {
         keyBindingsEditor(ui, settings_, pauseKeyEditor_, SDL_FRect{box.x + 20 * s, view.y, w - 40 * s, view.h}, rh, gap / 2);
-        const SDL_FRect back{box.x + w / 2 - 100 * s, box.y + h - bh - 24 * s, 200 * s, bh};
+        const SDL_FRect back{box.x + w / 2 - 100 * s, box.y + h - bh - foot, 200 * s, bh};
         if (!pauseKeyEditor_.busy() && (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack())) {
             pauseKeysOpen_ = false;
             ui.resetFocus(1);
@@ -7205,7 +7316,7 @@ void Session::drawPauseOptions(Ui& ui) {
                                          std::max(200 * s, ui.textWidth(render::tr("Adjust on the battlefield"), ui.textScale) + 28 * s))
                               : 0.0f;
     const float pairW = adjust ? adjW + 10 * s + 200 * s : 200 * s;
-    const SDL_FRect back{box.x + w / 2 - pairW / 2 + (adjust ? adjW + 10 * s : 0), box.y + h - bh - 24 * s, 200 * s, bh};
+    const SDL_FRect back{box.x + w / 2 - pairW / 2 + (adjust ? adjW + 10 * s : 0), box.y + h - bh - foot, 200 * s, bh};
     if (adjust && ui.button(SDL_FRect{back.x - 10 * s - adjW, back.y, adjW, bh}, render::tr("Adjust on the battlefield"))) {
         openLiveAdjust();
         return;
@@ -7242,8 +7353,12 @@ void Session::drawLiveAdjust(Ui& ui) {
         ui.resetFocus(0);
     };
     if (!settings_.enhanced()) { close(); return; }
-    const float s = Ui::bodyScaleFor(outW_, outH_);
+    float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
+    if (phone_) {  // (one step smaller than the other pages: the bar must leave the battlefield visible)
+        s = phoneMenu(ui).d;
+        ui.textScale = ui.bodyScale;
+    }
     const Settings::PresetValues before = settings_.presetValues();
     // The display adjustments need the half-float canvas pass, which Direct3D 12 does not get (render3d::gpuHdrOk).
     const bool picture = render3d::gpuHdrOk();

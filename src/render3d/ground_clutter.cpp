@@ -322,7 +322,7 @@ void GroundClutter::build(const game::World& w, const Terrain& t, const Designed
         float* lk = look_[spiceLayer_];
         lk[0] = 0.0f, lk[1] = 0.85f, lk[2] = 0.0f, lk[3] = 0.0f;
     }
-    place(w, t);
+    place(w, t, d);
     // Spice clumps: every chunk.
     {
         const Uint64 ts = SDL_GetTicksNS();
@@ -344,7 +344,7 @@ void GroundClutter::build(const game::World& w, const Terrain& t, const Designed
     placeBeyond(t, nullptr);  // (the renderer places it again for the new map)
 }
 
-void GroundClutter::place(const game::World& w, const Terrain& t) {
+void GroundClutter::place(const game::World& w, const Terrain& t, const DesignedTerrain& designed) {
     namespace cf = game::cell_flags;
     const Uint64 t0 = SDL_GetTicksNS();
     cw_ = w.width();
@@ -361,6 +361,7 @@ void GroundClutter::place(const game::World& w, const Terrain& t) {
     auto excluded = [&](int x, int y) {
         if (!inMap(x, y)) return true;
         const game::Cell& c = w.cell(x, y);
+        if (designed.crossingAt(x, y)) return true;
         if (propMask_ && propMask_->size() == nCells && (*propMask_)[std::size_t(y) * cw_ + x]) return true;  // a decoration prop
         return (c.flags & (cf::kBuilding | cf::kWall | cf::kConcrete)) != 0 || c.spice() > 0 ||
                t.foundationAt(x, y, -1e9f) > -1e8f;

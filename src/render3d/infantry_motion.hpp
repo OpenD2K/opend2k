@@ -54,6 +54,8 @@ private:
         float first = 0;  // initial support (-1), first swing's starting phase (>0), or a normal stride (0)
     } feet_[2];
     float duck_ = 0, halfWidth_ = 0, release_ = 0;
+    double rotorTime_ = 0;
+    float rotorPhase_ = 0, rotorSpeed_ = 0;
     float lowering() const;
     int pivot_ = -1;
     float pivotTime_ = 0, plantLead_ = 0;
@@ -101,6 +103,7 @@ private:
     std::vector<Joint> joints_;  // parent first, excluding visibility and effects
     Limb limbs_[2]{};
     int pelvis_ = -1, chest_ = -1, head_ = -1, carry_ = -1, light_ = -1;
+    int rotor_ = -1;  // optional spinning cluster, child of the carried prop
     Vec3 hips_, waist_, neck_, lightPivot_;
     // Pivot between the hands and lateral half-width in the ready pose.
     Vec3 loadCentre_{};

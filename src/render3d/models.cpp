@@ -1593,6 +1593,29 @@ ModelRenderer::UnitPose ModelRenderer::unitPose(const game::Unit& u, int type, i
     return p;
 }
 
+// The engine moves blockFrom onto the target partway through the step.
+// Look one cell behind the exit until the walker is clear. Only marked
+// barracks get an authored path. Other packs, PS1 and the lion keep theirs.
+render::BarracksOffset ModelRenderer::barracksOffset(const game::World& w, const game::Unit& u) const {
+    if (u.state != game::UnitState::LeavingBuilding || u.animType > 1 || u.posZ || u.targetY < 1 ||
+        u.targetX != u.blockFromX || (u.targetY != u.blockFromY + 1 && u.targetY != u.blockFromY)) return {};
+    int owner = -1, index = -1;
+    const auto* b = w.buildingAt(u.targetX, u.targetY - 1, owner, index);
+    if (!b || owner != u.side || !isBarracksType(b->type) || usesEmperorBarracks(*b) ||
+        u.targetX != b->tileX + 1 || u.targetY != b->tileY + 2) return {};
+    const int mi = modelOf(*b);
+    if (mi < 0 || mi >= int(models_.size())) return {};
+    const auto& m = models_[std::size_t(mi)];
+    if (m.anchor != formats::Model3D::Anchor::Centre) return {};
+    for (const auto& a : m.anchors) {
+        if (a.name != "fx_lintel_0") continue;
+        const float across = float(u.posX) / 65536.f - (float(u.targetX * 32) + a.pos[0]);
+        const float along = float(u.posY) / 65536.f - float((u.targetY - 1) * 32 + 14);
+        return render::barracksExit(rBldName_[std::size_t(b->type)], across, along);
+    }
+    return {};
+}
+
 // A barracks can mark the last covered step with an fx_lintel_0 node.
 // The author positions it over the clear part of the arch, allowing for
 // the width of the helmet and shoulders. The anchor already has the
@@ -1669,6 +1692,11 @@ InfantryMotion* ModelRenderer::easeInfantryYaw(const ModelFrame& f, const game::
         InfantryMotion::Input in;
         in.x = float(u.posX) / 65536.0f;
         in.z = float(u.posY) / 65536.0f;
+        if (!sheet_ && u.state == game::UnitState::LeavingBuilding) {
+            const auto offset = barracksOffset(*f.world, u);
+            in.x += offset.east;
+            in.z += offset.south;
+        }
         in.action = u.animType > 1 ? u.animType : 0;
         in.actionFrame = p.actionFrame;
         // A visible, stationary attack order gives the character a moment to
@@ -2493,6 +2521,12 @@ bool ModelRenderer::unitPlacement(const Terrain& terr, const game::World& w, con
     // Sub-pixel (the tick interpolation's positions, render/motion.hpp): whole pixels made a soldier walking
     // 1 px per tick step at the tick rate (20 Hz at GameSpeed 75) instead of gliding.
     float gx = float(u.posX) / 65536.0f, gy = float(u.posY) / 65536.0f;
+    if (!flying && u.state == game::UnitState::LeavingBuilding && type == u.type &&
+        type < formats::kMaxUnitTypes && t_.bin.units[type].isInfantry) {
+        const auto offset = barracksOffset(w, u);
+        gx += offset.east;
+        gy += offset.south;
+    }
     if (!flying && !serviceOffsets_.empty() && factoryWorld_ == &w) {
         const auto it = serviceOffsets_.find(u.side * game::kMaxObjectsUnlimited + u.index);
         if (it != serviceOffsets_.end() && it->second.born == u.bornTick) {

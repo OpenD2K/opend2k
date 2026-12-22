@@ -34,6 +34,19 @@ links their profiles (docs: the release checklist, export step).
 
 | Handle | What | Where | Release |
 |---|---|---|---|
+| mmagaszd-byte | reported Android Vulkan failures with Enhanced and 3D graphics | GitHub #73 | 0.0.8 (in development) |
+| Tempgame | supplied an Android log that isolated the Vulkan failure during graphics previews | Discord | 0.0.8 (in development) |
+| GreenIsNikola | spotted blast marks on the ground after a mission restart | YouTube | 0.0.8 (in development) |
+| PKgamer425 | the Windows cursor apart from the game cursor in Stereo | GitHub #107 | 0.0.8 (in development) |
+| Noctis4822 | menu, loading and briefing text too small on a wide phone | GitHub #109 | 0.0.8 (in development) |
+| CTLN7 | missed MCV deployment clicks near the edge or just after selection | Discord #bug-reports | 0.0.8 (in development) |
+| CTLN7 | health bar placement in Enhanced 2D | Discord #bug-reports | 0.0.8 (in development) |
+| darthskarr8975 | light infantry carrying a minigun | YouTube 0.0.6 | 0.0.8 (in development) |
+| DaveKing12345 | Imperial Palace picture and Emperor house identity in skirmish and multiplayer | GitHub #87 | 0.0.8 (in development) |
+| darthskarr8975 | a visible starship on the Imperial Palace | YouTube | 0.0.8 (in development) |
+| disorderforever-cmd, Slon, Mihail, ДжекКовальский | checking when tanks fire on the PC and PlayStation versions | GitHub #90, Discord and YouTube | 0.0.8 (in development) |
+| Qbert | walking out through the angled barracks doors | Discord barracks thread | 0.0.8 (in development) |
+| TheVekToR | reported the canyon bridge hidden by ruins and the missing crossings in Enhanced and 3D | Discord #bug-reports | 0.0.8 (in development) |
 | Random Bystander and TAK02 | silhouettes of own units hidden behind buildings | Discord #suggestions | 0.0.7 (in development) |
 | CTLN7 and Module | bolder selection marks and a ground halo for small infantry | Discord #suggestions | 0.0.7 (in development) |
 | DaveKing12345 | unit names when pointing at a unit | GitHub #96 | 0.0.7 (in development) |

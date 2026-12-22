@@ -85,6 +85,88 @@ def beacon(u):
         u.tube("tarnish", (0, y-.095, -.77), (0, y+.095, -.77), .331, n=10)
 
 
+# Field light infantry, in local pixels from the trigger hand. The hub
+# stays on the carried frame so both renderers measure the same tip. The
+# rotor inherits it and turns around the line through this point.
+ROTARY_TIP = (0., 7.72, .258)
+
+
+def rotary(u):
+    _, end, z = ROTARY_TIP
+    u.on("rifle")
+    # Short stock with a padded heel and a worn steel spine.
+    u.loft("basalt", [(-2.51, -.18, 0, .63, .37, 3.5), (-2.19, -.16, 0, .63, .37, 3.5),
+                       (-1.10, .16, 0, .38, .32, 3), (-.18, .24, 0, .43, .37, 3)], "y")
+    u.faceplate("seal", (0, -2.54, -.18), (.86, .32, 1.39), rz=180)
+    u.faceplate("iron", (0, -1.32, .458), (.56, .19, 1.76), rx=99)
+    u.faceplate("binding", (0, -.05, -.74), (.506, .64, 1.46), rx=-11)
+    u.faceplate("basalt", (0, -.057, -1.327), (.596, .606, .138))
+    # Tapered case with two visible fasteners, a compact sight and a
+    # side service hatch. Keep the colour on a single enamel inlay.
+    u.loft("basalt", [(-.72, .21, 0, .44, .36, 3), (-.48, .26, 0, .62, .545, 3.5),
+                       (1.85, .26, 0, .62, .545, 3.5), (2.43, z, 0, .46, .414, 3)], "y", n=12)
+    u.faceplate("seal", (0, .66, .91), (.64, .18, 2.32), rx=90)
+    u.faceplate("iron", (0, .34, 1.072), (.51, .28, .96), rx=90)
+    u.faceplate("polar", (0, .831, 1.07), (.29, .039, .135))
+    for side in (-1, 1):
+        u.faceplate("iron", (side*.524, .79, z), (2.25, .143, .714), rz=-90*side)
+        u.faceplate("indigo", (side*.59, .66, z), (1.68, .067, .53), rz=-90*side)
+        for y in (-.166, 1.7):
+            u.tube("seal", (side*.575, y, z), (side*.628, y, z), .089, n=8)
+        for k in range(3):
+            u.box("ochre", (side*.633, .65+.19*k, z), (.04, .094, .344), rx=-25)
+    # A drum beneath the feed. A shallow recess leaves room at both grips.
+    u.faceplate("basalt", (0, 1.43, -.41), (.93, .69, .66))
+    for r, w, mat in ((.746, 1., "basalt"), (.638, 1.076, "iron"), (.552, 1.12, "seal")):
+        u.tube(mat, (-w/2, 1.43, -.941), (w/2, 1.43, -.941), r, n=14)
+    # A shutter over the winding mechanism, and a few cartridge ends
+    # showing in the crescent beneath it.
+    for side in (-1, 1):
+        for k in range(-2, 3):
+            y, h = 1.43+.409*np.sin(k*.555), -.941-.409*np.cos(k*.555)
+            u.tube("tarnish", (side*.53, y, h), (side*.585, y, h), .087, n=8)
+        u.faceplate("ceramic", (side*.565, 1.43, -.77), (.841, .13, .664), rz=-side*90)
+        u.faceplate("burnish", (side*.637, 1.43, -.88), (.495, .071, .153), rz=-side*90)
+        u.faceplate("indigo", (side*.363, -1.676, -.035), (1.092, .081, .454), rx=14, rz=-side*90)
+    band(u, "indigo", 3.06, z, .421, 1.819, .07, 2.75, 12)
+    for y in (2.52, 2.76, 3.57, 3.81):
+        band(u, "basalt", y, z, .434, .091, .022, 2.75, 10)
+    # Bell and fixed centre pin. Clear the support glove before widening.
+    band(u, "basalt", 4.405, z, .815, .802, .132)
+    band(u, "tarnish", 4.154, z, .827, .122, .022)
+    band(u, "ceramic", 4.491, z, .845, .532, .072)
+    for k in range(10):
+        u.put("pitch", box=((0, 4.48, .846), (.161, .306, .046)),
+              tm=K.translate((0, 0, z)) @ K.rot_y(k*36))
+    band(u, "seal", 4.772, z, .746, .188)
+    u.tube("pitch", (0, 4.79, z), (0, end, z), .184, n=10)
+    u.on("rotor")
+    for k in range(6):
+        a = (k+.5)*np.pi/3
+        x, h = .485*np.cos(a), z+.485*np.sin(a)
+        u.tube("iron", (x, 4.75, h), (x, end-.295, h), .171, n=8)
+        u.tube("basalt", (x, end-.32, h), (x, end-.054, h), .181, n=10)
+        u.tube("burnish", (x, end-.06, h), (x, end, h), .183, n=10)
+        u.tube("pitch", (x, end-.003, h), (x, end+.007, h), .126, n=10)
+    band(u, "basalt", 5.09, z, .684, .169, .035)
+    band(u, "basalt", 6.944, z, .721, .416, .083)
+    band(u, "tarnish", 7.025, z, .738, .145, .022)
+    for angle in (0, 120, 240):
+        u.put("ochre", box=((0, 6.927, .73), (.207, .263, .042)),
+              tm=K.translate((0, 0, z)) @ K.rot_y(angle))
+
+    # A narrow incandescent core through the rotor and three short gas jets.
+    # This entire node scales with the rifle recoil in both firing stances.
+    u.on("flash")
+    u.put("flash_core", fx=True, axis="y", segs=9,
+          loft=[(0., 0, 0, .37, .37), (.67, .02, 0, .63, .56),
+                (1.66, -.03, 0, .49, .42), (3.92, .05, -.12, .023, .017)])
+    for angle, length, radius in ((9, 2.6, 1.33), (145, 3.17, 1.11), (241, 2.02, 1.43)):
+        u.put("flash_jet", fx=True, axis="y", segs=7, tm=K.rot_y(angle),
+              loft=[(.05, .39, 0, .16, .15), (.84, .54, .02, .38, .32),
+                    (1.27, .73, -.05, .22, .19), (length, radius, .18, .017, .015)])
+
+
 def livery(suit):
     # Faded paint on the worn metal. Three related colourways with a small
     # asymmetric maker's mark, readable on the near side in the walk cycle.
@@ -105,7 +187,9 @@ def livery(suit):
 
 def dress(suit, retained):
     key = suit.key
-    if key in ("LIGHT_INF", "FREMEN", "SARDAUKAR"):
+    if key == "LIGHT_INF":
+        rotary(suit)
+    elif key in ("FREMEN", "SARDAUKAR"):
         livery(suit)
     elif key == "TROOPER":
         trooper(suit)
@@ -120,7 +204,9 @@ def dress(suit, retained):
                  tm=K.translate((-.46, 1.69, .88)) @ K.rot_y(-24))
     for p in retained:
         bone, mat = p["bone"], p["mat"]
-        if bone == "rifle" and key in ("LIGHT_INF", "FREMEN", "SARDAUKAR"):
+        if key == "LIGHT_INF" and (bone == "flash" or (bone == "rifle" and not p.get("fx"))):
+            continue
+        if bone == "rifle" and key in ("FREMEN", "SARDAUKAR"):
             # Shared proportions at the palm. The previous per-costume
             # exaggeration would pass through the fingers of the new rig.
             p = dict(p, tm=K.translate((0, 0, .11)) @ np.diag((1.351, 1., 1.113, 1.)),

@@ -6,8 +6,10 @@
 #include "platform/keybindings.hpp"
 #include "platform/platform_info.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <iosfwd>
 #include <optional>
 #include <string>
@@ -1046,6 +1048,14 @@ struct Settings {
     static std::string uiScaleLabel(const std::string& v);  // "Auto", "125%"
     // The UI scale for a window (outW x outH pixels); auto = autoK. Kept below ~40 % of the width.
     static float uiScaleFor(const std::string& v, float autoK, int outW);
+    // The same setting in the menus of a phone (GitHub #109): a factor on their dp sizes. Auto and up to 175 (the touch
+    // default) = 1, 300 = the largest the page layouts take: as if the screen were only kPhoneMenuMinW x H dp large.
+    static constexpr float kPhoneMenuMinW = 620, kPhoneMenuMinH = 300;
+    static float phoneMenuScale(const std::string& v, float wDp, float hDp) {
+        const float pct = v.empty() || v[0] < '1' || v[0] > '9' ? 175.0f : float(std::atoi(v.c_str()));  // ("auto")
+        const float maxK = std::clamp(std::min(wDp / kPhoneMenuMinW, hDp / kPhoneMenuMinH), 1.0f, 1.5f);
+        return 1.0f + (maxK - 1.0f) * std::clamp((pct - 175.0f) / 125.0f, 0.0f, 1.0f);
+    }
     // Touch layout (Enhanced / 3D, not original; docs/ios.md "Phone layout"): Phone = the full-screen
     // battlefield with a slim top bar, a small transparent radar and the sidebar as a right-edge
     // drawer (Session::phoneLayout); Tablet = the iPad column; Auto = Phone on an iPhone or a screen

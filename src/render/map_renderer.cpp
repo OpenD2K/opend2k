@@ -81,7 +81,7 @@ constexpr int kFrameGroupDigit = 17;         // DAT_006e2df0[10]; [1] = DAT_006e
 constexpr int kFrameAirliftIcon = 112;       // DAT_00782060 (0x782058[2])
 constexpr int kFrameRockCrater = 114;        // DAT_006d7be8[i*2], 32 frames (cell flag 0x8000)
 constexpr int kFrameSandCrater = 146;        // DAT_006d7bec[i*2], 32 frames (cell flag 0x10000)
-constexpr int kSelectionBoxHeight[6] = {19, 24, 32, 64, 96, 32};  // 0x4e3e48
+static_assert(MapRenderer::kInfantryFootY == kSoldierFoot);
 
 // A fully shrouded cell (low nibble 1) of the drawn shroud; off the map counts as shrouded.
 bool shroudedCell(const game::World& w, int x, int y) {
@@ -267,7 +267,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             }
             if (u.selected) {
                 if (classicSelection) drawClassicUnitSelection(w, u, cam);
-                else drawSelection(w, u, cam);
+                else drawSelection(u, cam);
             }
         }
 
@@ -499,7 +499,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             drawUnit(w, *e.u, cam);
             if (e.u->selected) {
                 if (classicSelection) drawClassicUnitSelection(w, *e.u, cam);
-                else drawSelection(w, *e.u, cam);
+                else drawSelection(*e.u, cam);
             }
         }
     }
@@ -1155,7 +1155,7 @@ void MapRenderer::drawFlyers(const game::World& w, const Camera& cam, int pass) 
             blitUnit(*sp, unitPx(u.posX), unitPx(u.posY) - float(height(u.posZ)), cam);
             flyerDrawn_ = true;
             // 0x42a5d0 draws no box; drawn again over a body drawn again (flyerRedraw_).
-            if (u.selected && !classicSelection && (!flyerRedraw_ || redrawHit_)) drawSelection(w, u, cam);
+            if (u.selected && !classicSelection && (!flyerRedraw_ || redrawHit_)) drawSelection(u, cam);
         });
 }
 
@@ -2552,7 +2552,7 @@ bool MapRenderer::drawMachinery(int side, int index, const Camera& cam) {
 }
 
 void MapRenderer::drawModelTile(const ModelSheet& sheet, int tile, int cells, float x, float y, const Camera& cam,
-                                float scale, float opacity, bool translucent, float light) {
+                                float scale, float opacity, bool translucent, float light, float lintel) {
     const float z = cam.zoom * scale;
     const float sx = x * cam.zoom - std::round(cam.x * cam.zoom);
     const float sy = y * cam.zoom - std::round(cam.y * cam.zoom);
@@ -2560,7 +2560,20 @@ void MapRenderer::drawModelTile(const ModelSheet& sheet, int tile, int cells, fl
     auto draw = [&](bool shadow, SDL_FRect dst, float alpha) {
         alpha *= opacity * fadeAlpha_;  // (fadeAlpha_: a fog of war / large map fade)
         const auto xy = sheet.source(tile, shadow);
-        const SDL_FRect src{float(xy.x), float(xy.y), float(sheet.pitch * cells), float(sheet.pitch * cells)};
+        SDL_FRect src{float(xy.x), float(xy.y), float(sheet.pitch * cells), float(sheet.pitch * cells)};
+        // The large doorway cut in the Enhanced base also contains part
+        // of the roof. Keep the rig and its shadow below the visible arch.
+        if (lintel > 0) {
+            const float top = lintel * cam.zoom - std::round(cam.y * cam.zoom);
+            if (top >= dst.y + dst.h) return;
+            if (top > dst.y) {
+                const float cut = src.h * (top - dst.y) / dst.h;
+                src.y += cut;
+                src.h -= cut;
+                dst.h -= top - dst.y;
+                dst.y = top;
+            }
+        }
         // Premultiplied coverage. The roof takes light off the uniform, leaving
         // it opaque. The projected shadow weakens as it enters the same shade.
         const float colour = alpha * light;
@@ -2631,7 +2644,7 @@ void MapRenderer::drawUnit(const game::World& w, const game::Unit& unit, const C
         if (slot.tile >= 0) {
             if (slot.alpha > 0)
                 drawModelTile(*infantrySheet, slot.tile, 1, ax, ay + kInfantryFootY - slot.door.inset(), cam,
-                              infantryScale, slot.alpha, flash == Blend::Half, slot.door.light());
+                              infantryScale, slot.alpha, flash == Blend::Half, slot.door.light(), slot.door.lintel);
             return;
         }
     }
@@ -2929,26 +2942,40 @@ void MapRenderer::drawBar(float x, float y, float bw, float bh, float frac) {
     SDL_RenderFillRect(r_, &bar);
 }
 
-// Enhanced: building health bars (selected ones always, others per Damaged / Always) with
-// corner brackets around selected buildings, and unselected unit bars (Always), drawn above the
-// objects and under the shroud.
 // The Enhanced infantry sheet stands taller than the legacy hit box.
 // Keep a veteran's chevrons, group and bar together just above the helmet,
 // including the first few steps out of the doorway.
-float MapRenderer::unitBarGap(const game::World& w, const game::Unit& u, float zoom, float z) const {
-    const float gap = std::round(5 * z);
-    if (!w.veterancy() || !infantrySheet || !templates_.bin.units[u.type].isInfantry) return gap;
-    const auto slot = infantrySheet->slot(u.side, u.index);
-    return slot.tile < 0 ? gap : gap + std::round((5 * infantryScale + slot.door.inset()) * zoom);
+UnitOverlay MapRenderer::overlayFor(const game::Unit& u, float zoom, float ox, float oy, float z) const {
+    const auto& t = templates_.bin.units[u.type];
+    float y = unitPx(u.posY - u.posZ);
+    if (t.isInfantry && infantrySheet && u.state == game::UnitState::LeavingBuilding) {
+        const auto slot = infantrySheet->slot(u.side, u.index);
+        if (slot.tile >= 0) y -= slot.door.inset();
+    }
+    return unitOverlay(std::round(unitPx(u.posX) * zoom - ox), std::round(y * zoom - oy),
+                       t.healthBarSize, t.isInfantry != 0, infantryScale, zoom, z);
+}
+
+static int buildingBarTop(const game::Building& b, const formats::BuildingTemplate& t, int yOffset) {
+    int y = b.tileY * 32 + t.artHeight - yOffset;
+    if (t.specialBehavior == kSpecialBehaviorSilo) y -= 6;
+    if (t.barrelArt >= 0 && t.barrelArt < formats::kMaxBuildingArt) y -= 12;
+    return y;
 }
 
 int MapRenderer::buildingArtTop(const game::World& w, const game::Building& b, int firstRow) {
     const auto& t = templates_.bin.buildings[b.type];
-    int top = (b.tileY + firstRow) * 32;
-    if (t.buildingArt >= 0 && t.buildingArt < formats::kMaxBuildingArt)
-        if (const Sprite* main = sprites_.get(templates_.buildingArtFirstFrame[t.buildingArt], sideColour(w, b.side)))
-            top = std::min(top, b.tileY * 32 + t.artHeight - main->frame->y);
-    return top;
+    const int top = (b.tileY + firstRow) * 32;
+    if (t.buildingArt < 0 || t.buildingArt >= formats::kMaxBuildingArt) return top;
+    // The first frame is the apron. Take the main frame's header so
+    // extra transparent padding in an Enhanced pack cannot move the bar.
+    const int first = templates_.buildingArtFirstFrame[t.buildingArt];
+    const auto* main = sprites_.frame(first + 1);
+    if (!main || main->empty()) main = sprites_.frame(first);
+    // A house-specific replacement can have a different roof altogether.
+    if (const int hv = houseVariant(w, b))
+        if (const auto* sp = sprites_.get(hv + first + 1, sideColour(w, b.side))) main = sp->frame;
+    return main && !main->empty() ? std::min(top, buildingBarTop(b, t, main->y)) : top;
 }
 
 std::uint32_t MapRenderer::houseRgb(const game::World& w, int side) const {
@@ -2993,10 +3020,13 @@ void MapRenderer::drawInfantryHalos(const game::World& w, const Camera& cam) {
             if (showShroud && (!w.inBounds(tx, ty) || (w.shroudOf(playerSide, tx, ty) & 15) == 1)) continue;
             const std::uint32_t c = houseRgb(w, u.side);
             SDL_SetTextureColorMod(haloTex_, Uint8(c & 0xFF), Uint8((c >> 8) & 0xFF), Uint8((c >> 16) & 0xFF));
-            SDL_SetTextureAlphaModFloat(haloTex_, u.side == playerSide ? 0.75f : 0.6f);
+            InfantrySheet::Door door{};
+            if (infantrySheet && !classicSelection && u.state == game::UnitState::LeavingBuilding)
+                door = infantrySheet->slot(u.side, u.index).door;
+            SDL_SetTextureAlphaModFloat(haloTex_, (u.side == playerSide ? 0.75f : 0.6f) * (1 - door.remaining));
             // (the feet: the unit position; the ring a little wider than the soldier, flattened by the view)
             const float rw = 8.5f * infantryScale * z, rh = 6.0f * infantryScale * z;
-            const float cx = unitPx(u.posX) * z - ox, cy = (unitPx(u.posY) + 2.5f * infantryScale) * z - oy;
+            const float cx = unitPx(u.posX) * z - ox, cy = (unitPx(u.posY) + 2.5f * infantryScale - door.inset()) * z - oy;
             const SDL_FRect d{cx - rw, cy - rh, 2 * rw, 2 * rh};
             SDL_RenderTexture(r_, haloTex_, nullptr, &d);
         }
@@ -3186,10 +3216,10 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             const float barH = std::round(3 * z);
             const float width = std::max(8.0f, x1 - x0 - std::round(6 * zoom));
             const float left = std::round((x0 + x1 - width) / 2);
-            const float top = std::round(artTop * zoom - oy) - barH - std::round(3 * z);
+            const float top = std::round(artTop * zoom - oy);
             if (b.selected) {
                 // Corner brackets around the footprint (as the unit brackets), the bar on top.
-                const float y0 = std::min(fy0, std::round(artTop * zoom - oy) + 1);
+                const float y0 = std::min(fy0, top + barH + std::round(z));
                 const float len = std::round(std::min(8 * z, (x1 - x0) / 4));
                 const float th = std::max(1.0f, std::round(z));  // arm thickness, with a dark outline
                 SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
@@ -3220,8 +3250,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
                 drawPipRow(left, top + barH + std::round(2 * z), width, std::round(3 * z), filled, n - 1, z);
             }
         }
-        // Own units' control-group badges, left of the health bar (drawSelection's bar for selected
-        // units: no altitude; the Always bar below: posY - posZ).
+        // Group badges and other markers follow the same anchor as the visible bar.
         auto* groupFont = badgeSkin ? badgeSkin->font(true) : nullptr;
         if (groupNumbers > 0 && groupFont && &side == &w.sides()[playerSide])
             for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
@@ -3229,13 +3258,8 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
                 const int grp = groupOf(u);
                 if (!u.alive || grp < 1 || grp > 10 || (u.flags & 0x1200100) || u.state == game::UnitState::Dead) continue;
                 if (!u.selected && groupNumbers != 2) continue;
-                const auto& t = templates_.bin.units[u.type];
-                float bx = unitPx(u.posX), by = unitPx(u.selected ? u.posY : u.posY - u.posZ), half = t.isInfantry ? 9.0f : 14.0f;
-                if (t.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
-                const float cx = std::round(bx * zoom - ox);
-                const float cy = std::round(by * zoom - oy);
-                const float h = std::round(half * zoom);
-                drawGroupBadge(r_, groupFont, grp, cx - h - std::round(2 * z), cy - h - unitBarGap(w, u, zoom, z) + std::round(1.5f * z), z);
+                const auto box = overlayFor(u, zoom, ox, oy, z);
+                drawGroupBadge(r_, groupFont, grp, box.cx - box.half - std::round(2 * z), box.barY + std::round(1.5f * z), z);
             }
         // Sandworms (Settings::wormHealthBar; MrChaser, strategyfun): never selectable nor drawn (NOT_DRAWN), so the
         // loop below skips them; with the option their bar floats over the wormsign on a visible cell.
@@ -3276,12 +3300,8 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             const auto marker = veteranMarker(w, u, playerSide, bar, hidden);
             const bool lift = showAirliftBadge(u, playerSide, bar, hidden);
             if ((!bar || u.selected) && !marker.rank && !lift) continue;
-            float bx = unitPx(u.posX), by = unitPx(u.selected ? u.posY : u.posY - u.posZ), half = t.isInfantry ? 9.0f : 14.0f;
-            if (t.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
-            const float cx = std::round(bx * zoom - ox);
-            const float cy = std::round(by * zoom - oy);
-            const float h = std::round(half * zoom);
-            const float top = cy - h - unitBarGap(w, u, zoom, z);
+            const auto box = overlayFor(u, zoom, ox, oy, z);
+            const float cx = box.cx, h = box.half, top = box.barY;
             if (bar && !u.selected)  // drawSelection already drew the selected bar
                 drawBar(cx - h, top, 2 * h, std::round(3 * z),
                         std::clamp(float(u.health) / float(t.hitPoints), 0.f, 1.f));
@@ -3291,24 +3311,21 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
     }
 }
 
-void MapRenderer::drawSelection(const game::World& w, const game::Unit& unit, const Camera& cam) {
+void MapRenderer::drawSelection(const game::Unit& unit, const Camera& cam) {
     // Corner brackets around the unit cell plus a health bar (modern-style overlay).
     // The box follows the unit's size on screen (h ~ the zoom); the bracket arms, bar heights
     // and gaps grow only gently (sqrt, at most 2x) so zoomed-in overlays stay thin.
     const float zoom = cam.zoom;
-    const auto& tmpl = templates_.bin.units[unit.type];
-    // Infantry drawn bigger (infantryScale): the box grows with the figure, about its feet (infantryBox).
-    float bx = unitPx(unit.posX), by = unitPx(unit.posY), half = tmpl.isInfantry ? 9.0f : 14.0f;
-    if (tmpl.isInfantry) infantryBox(bx, by, infantryScale, bx, by, half);
-    const float cx = std::round(bx * zoom - std::round(cam.x * zoom));
-    const float cy = std::round(by * zoom - std::round(cam.y * zoom));
-    const float z = std::round(std::clamp(std::sqrt(zoom), 1.0f, 2.0f) * 2) / 2;  // 1, 1.5 or 2
-    const float h = std::round(half * zoom), len = std::round(4 * z);
-    const float xs[2] = {cx - h, cx + h}, ys[2] = {cy - h, cy + h};
-    if (boldSelection) {
+    const float z = std::round(std::clamp(std::sqrt(zoom), 1.0f, 2.0f) * 2) / 2;
+    const auto box = overlayFor(unit, zoom, std::round(cam.x * zoom), std::round(cam.y * zoom), z);
+    const float cx = box.cx, cy = (box.top + box.bottom) * 0.5f, h = box.half;
+    const float maxArm = std::max(1.f, std::min(h, (box.bottom - box.top) * 0.5f) - 1);
+    const float len = std::min(maxArm, std::round(4 * z));
+    const float xs[2] = {cx - h, cx + h}, ys[2] = {box.top, box.bottom};
+    if (boldSelection && maxArm >= 3) {
         // Bold marks (Settings::boldSelection; CTLN7, Discord): arms 2 px+ thick and a little longer, each with a
         // dark 1 px outline so they read on light sand as on dark rock - as the building brackets.
-        const float th = std::max(2.0f, std::round(1.5f * z)), bl = std::round(5 * z);
+        const float th = std::max(2.0f, std::round(1.5f * z)), bl = std::min(maxArm, std::round(5 * z));
         SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
         for (int pass = 0; pass < 2; ++pass) {
             const float o = pass == 0 ? 1 : 0;
@@ -3335,7 +3352,7 @@ void MapRenderer::drawSelection(const game::World& w, const game::Unit& unit, co
     }
     const auto& t = templates_.bin.units[unit.type];
     const float frac = t.hitPoints ? std::clamp(float(unit.health) / float(t.hitPoints), 0.f, 1.f) : 1.f;
-    const SDL_FRect back{cx - h, cy - h - unitBarGap(w, unit, zoom, z), 2 * h, std::round((boldSelection ? 4 : 3) * z)};
+    const SDL_FRect back{cx - h, box.barY, 2 * h, std::round((boldSelection ? 4 : 3) * z)};
     const SDL_FRect bar{back.x, back.y, back.w * frac, back.h};
     if (boldSelection) {  // a dark frame round the bar
         const SDL_FRect frame{back.x - 1, back.y - 1, back.w + 2, back.h + 2};
@@ -3351,8 +3368,7 @@ void MapRenderer::drawSelection(const game::World& w, const game::Unit& unit, co
     // Own harvester: spice load (Unit +0x29, 0..7 blobs) as 7 pips under the box, green when
     // loaded and black when empty like the 7 classic pips (BlitVehicles 0x428e30, behaviour 1).
     if (t.specialBehavior == 1 && unit.side == playerSide)
-        drawPipRow(cx - h, std::round(cy + h + 2 * z), 2 * h, std::round(3 * z), std::min<int>(unit.byte29, 7), 7, z);
-    (void)w;
+        drawPipRow(cx - h, std::round(box.bottom + 2 * z), 2 * h, std::round(3 * z), std::min<int>(unit.byte29, 7), 7, z);
 }
 
 // Classic selection overlay (BlitVehicles 0x428e30, per display-list entry right after its
@@ -3405,8 +3421,7 @@ void MapRenderer::drawClassicUnitSelection(const game::World& w, const game::Uni
     const int boxH = kSelectionBoxHeight[s];
     const int x = game::fixToPixel(unit.posX), y = game::fixToPixel(unit.posY - unit.posZ);
     const int x0 = x - bar->frame->width / 2;
-    int y0 = y - ((boxH * 5) >> 3);
-    if (t.isInfantry) y0 -= 8;
+    const int y0 = y - unitBarLift(boxH, t.isInfantry != 0);
     drawClassicBox(x0, y0, s, unit.health, static_cast<std::int32_t>(t.hitPoints), cam);
     if (unit.side != playerSide) return;
     int groupUp = 6;
@@ -3439,9 +3454,7 @@ void MapRenderer::drawClassicBuildingSelection(const game::World& w, const game:
     if (!main && t.buildingArt >= 0 && t.buildingArt < formats::kMaxBuildingArt)
         main = sprites_.get(templates_.buildingArtFirstFrame[t.buildingArt], sideColour(w, bld.side));
     const int x0 = bld.tileX * 32;
-    int y0 = bld.tileY * 32 + t.artHeight - (main ? main->frame->y : 0);
-    if (t.specialBehavior == 5) y0 -= 6;   // silo
-    if (t.barrelArt >= 0 && t.barrelArt < formats::kMaxBuildingArt) y0 -= 12;
+    const int y0 = buildingBarTop(bld, t, main ? main->frame->y : 0);
     drawClassicBox(x0, y0, s, bld.health, static_cast<std::int32_t>(t.hitPoints), cam);
     if (bld.side != playerSide) return;
     const Sprite* tr = sprites_.get(kFrameBracketTR, -1);
@@ -3480,6 +3493,8 @@ void MapRenderer::drawMarker(const game::MapObject& o, const Camera& cam) {
 }
 
 void MapRenderer::forgetWorld() {
+    // A replacement world can have the same or a later tick.
+    resetEffects();
     if (soft_) soft_->forgetWorld();
 }
 

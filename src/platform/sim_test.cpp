@@ -1315,11 +1315,13 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // D2K_VFX_DEMO=slabs: an 8 x 4 apron of concrete slabs (side 0) laid at tick 1 west of the
     // tile - and with D2K_VFX_DEMO=slabs-built a wind trap built in the middle of it at tick 12
     // (after the slabs were drawn): the slabs must look the same with and without the building.
+    // D2K_VFX_DEMO=slabs-hit: shell the apron at tick 12 for a restart check.
     // D2K_VFX_DEMO=slabs-buildup: that wind trap rises from the ground (its build-up animation, as a
     // placed building) - a look at the build-up art / Modern build-up. D2K_VFX_DEMO_BUILDING=<Templates
     // name> builds another building there (e.g. "ATREIDES REFINERY").
     if (const char* mode = std::getenv("D2K_VFX_DEMO");
-        mode && (std::string(mode) == "slabs" || std::string(mode) == "slabs-built" || std::string(mode) == "slabs-buildup")) {
+        mode && (std::string(mode) == "slabs" || std::string(mode) == "slabs-built" ||
+                 std::string(mode) == "slabs-hit" || std::string(mode) == "slabs-buildup")) {
         auto building = [&](const char* name) {
             for (int i = 0; i < int(T.bin.buildingCount); ++i)
                 if (std::string(T.bin.buildingNames[i]) == name) return i;
@@ -1330,6 +1332,21 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             if (const int conc = building("HARKONNEN CONCRETE"); conc >= 0)
                 for (int y = 0; y < 4; y += 2)
                     for (int x = 0; x < 8; x += 2) world.addConcrete(0, conc, ax + x, ay + y, 0x33);
+        } else if (t == 12 && std::string(mode) == "slabs-hit") {
+            // Damage actual ground through the normal weapon path. Give the
+            // cinematic pass a lasting scorch mark at each impact as well.
+            const int gun = weapon("155MM HOWITZER"), ex = explosion("EX_BANG14");
+            for (const int dx : {2, 4, 6}) {
+                const int tx = ax + dx, ty = ay + (dx == 4 ? 1 : 2);
+                if (!world.inBounds(tx, ty)) continue;
+                const int x = tx * 32 + 16, y = ty * 32 + 16;
+                if (gun >= 0)
+                    for (int i = 0; i < 32 && world.cell(tx, ty).damage <= 16; ++i)
+                        world.damageTiles(x, y, 0, gun, 1, kNoIndex, false);
+                if (ex >= 0) world.addExplosion(0, ex, x, y, 0);
+                SDL_Log("slab hit %d,%d damage %u concrete %d", tx, ty, unsigned(world.cell(tx, ty).damage),
+                        int(bool(world.cell(tx, ty).flags & cell_flags::kConcrete)));
+            }
         } else if (t == 12 && std::string(mode) != "slabs") {
             const char* name = std::getenv("D2K_VFX_DEMO_BUILDING");
             if (const int type = building(name && *name ? name : "HARKONNEN WIND TRAP"); type >= 0) {
@@ -1391,6 +1408,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
     // side, 8 tiles apart; at tick 2 the armed ones attack their opposite number (walk, fire, lie
     // down and crawl under fire, die, fidget), the unarmed ones walk past - the infantry animation
     // check (3D models: docs/3d-models.md "Animation"). D2K_VFX_DEMO_ROWS=N: N squads (stress).
+    // D2K_VFX_DEMO_UNIT="LIGHT INF": isolate one type, already close enough to shoot.
     if (demo == "infantry") {
         static std::vector<std::array<int, 4>> pairs;  // type, my index, foe index, foe side
         const int me = world.mySide(), bx = cx / 32, by = cy / 32;
@@ -1402,11 +1420,15 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             static const char* kInf[] = {"LIGHT INF", "TROOPER", "GRENADIER", "FREMEN", "SARDAUKAR", "ENGINEER", "THUMPER", "SABOTEUR"};
             const char* rowsEnv = std::getenv("D2K_VFX_DEMO_ROWS");
             const int rows = std::clamp(rowsEnv ? std::atoi(rowsEnv) : 1, 1, 12);
+            const char* only = std::getenv("D2K_VFX_DEMO_UNIT");
+            if (only && !*only) only = nullptr;
             for (int r = 0; r < rows; ++r)
                 for (int k = 0; k < int(std::size(kInf)); ++k) {
+                    if (only && std::string_view(only) != kInf[k]) continue;
                     const int type = unitType(kInf[k]);
                     if (type < 0) continue;
-                    const int y = by - 4 + k, xa = bx - 4 - r, xb = bx + 4 + r;
+                    const int y = only ? by : by - 4 + k;
+                    const int dx = (only ? 1 : 4) + r, xa = bx - dx, xb = bx + dx;
                     const int a = demoAddUnit(world, me, type, xa, y), b = demoAddUnit(world, foe, type, xb, y);
                     pairs.push_back({type, a, b, foe});
                 }
@@ -1590,6 +1612,10 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
         return;
     }
     if (demo == "allbuildings") {
+        // D2K_VFX_DEMO_ONLY="IMPERIAL PALACE" for a single model at the tile. The same
+        // damage and working controls apply without the crowd of test units and silos.
+        const char* model = std::getenv("D2K_VFX_DEMO_ONLY");
+        const bool solo = model && *model;
         // D2K_VFX_DEMO_DX / _DY=N: the layout N tiles east / south of the camera tile (close-ups).
         const char* dxe = std::getenv("D2K_VFX_DEMO_DX");
         const char* dye = std::getenv("D2K_VFX_DEMO_DY");
@@ -1605,7 +1631,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
                 if (n.find("CONCRETE") != std::string::npos || n.find("WALL") != std::string::npos) continue;
                 bool other = false, mine = n.rfind(house + " ", 0) == 0;
                 for (const char* h : kHouses) other |= n.rfind(std::string(h) + " ", 0) == 0;
-                if (mine || !other) types.push_back(i);
+                if (solo ? n == model : mine || !other) types.push_back(i);
             }
             const int silo = buildingType((house + " SILO").c_str());
             const int x0 = bx - 8;
@@ -1614,10 +1640,13 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             for (const int ty : types) {
                 const auto& bt = T.bin.buildings[ty];
                 const int w = std::max(1, int(bt.artWidth) / 32), h = std::max(1, int(bt.artHeight) / 32);
-                if (x + w > x0 + rowW) x = x0, y += rowH, rowH = 0;
+                if (solo) {
+                    x = bx - w / 2;
+                    y = by - h / 2;
+                } else if (x + w > x0 + rowW) x = x0, y += rowH, rowH = 0;
                 const int idx = world.addBuilding(me, ty, x, y, false, true, true);
                 SDL_Log("allbuildings: %s at %d,%d (%dx%d) -> %d", T.bin.buildingNames[ty], x, y, w, h, idx);
-                if (silo >= 0 && h == 4 && bt.tilesOccupiedAll == 0x7772) {
+                if (!solo && silo >= 0 && h == 4 && bt.tilesOccupiedAll == 0x7772) {
                     world.addBuilding(me, silo, x, y, false, true, true);
                     world.addBuilding(me, silo, x + 2, y, false, true, true);
                 }
@@ -1676,7 +1705,7 @@ void vfxDemoTick(game::World& world, int cx, int cy) {
             if (t % 100 == 0) sd.spice = sd.maxStorage * int((t / 100) % 4) / 3;
         }
         const char* park = std::getenv("D2K_VFX_DEMO_PARK");
-        if (t % 30 == 2 && t < 400 && !(park && park[0] == '1')) {  // along the walkable front rows of the first two building rows
+        if (!solo && t % 30 == 2 && t < 400 && !(park && park[0] == '1')) {  // along the walkable front rows of the first two building rows
             const int inf = unitType("LIGHT INF"), trike = unitType("TRIKE");
             const int k = int(t / 30);
             const int ty = (k & 1) ? trike : inf, row = (k / 2) % 2 == 0 ? by - 3 : by + 1;

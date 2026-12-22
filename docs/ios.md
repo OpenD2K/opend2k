@@ -156,6 +156,10 @@ layout** (`render/phone_hud.*`, wired in `Session::layoutPhone` / `renderPhoneUi
   (settings.ini `touchLayout`). *HUD size*: Tiny / **Small** / Normal = top-bar icons of 22 / 26 / 30 points
   (`phoneUiSize`); the drawer's panel scales with it (UI scale 1.15 / 1.3 / 1.45). Graphics: Original keeps the
   original letterboxed frame on any device.
+- **Menus on a phone** (GitHub #109): with the Enhanced menus, `Menu::phoneText()` stretches the 640x400 stage of the
+  front end to the screen's width (labels 16 dp, body text 13 dp), and `Session::phoneMenu()` gives the Esc menu and its pages
+  the whole safe area. UI scale enlarges both (`Settings::phoneMenuScale`: up to 175 % = 1, 300 % = as if the screen
+  were 620 x 300 dp). Screenshots on a desktop: `--window 2560x1096 --phone-menus 2.625 --phone-layout --ui-scale 300`.
 - The battlefield is the whole screen. Everything sits inside the safe area (`SDL_GetWindowSafeArea`: notch /
   Dynamic Island side insets, home indicator), the bar band and the drawer background run to the screen edges.
 - **Top bar** (icon + 6 points high, a dark band fading downwards): menu (pause menu) · a click-mode chip while

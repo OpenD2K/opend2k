@@ -364,7 +364,9 @@ the shadow softness scaled to the light frustum of the chunk around the tile (so
 re-bakes soften shadows by the same world px as whole chunks). Scheduling (`updateDetail`, called by
 `drawTerrain`, so new tiles show in the same frame): the first frame after a build bakes every visible
 tile at once (part of the build pause; screenshots are sharp); later the missing tiles of the wanted
-level from the view centre out, then a one-tile ring around the view, ~1 M texels per frame (one
+level from the view centre out, then a one-tile ring around the view. A visible tile can reclaim a
+ring slot. Tiles queued for a GPU update keep their slots through submission. See [Android](android.md)
+for mobile limits. Desktop builds schedule ~1 M texels per frame (one
 256-tile, two 192-tiles, four 128-tiles; after 30 frames without a bake the budget starts at 1/8 and doubles
 per baking frame - the GPU at rest runs at a low clock: 0.15 M texels took 3.9 ms after 5 s at rest, 0.7 ms
 right after other work; no new tiles while the last bake's fence is still pending), not until the level has been the same for 6 frames (a wheel
@@ -538,6 +540,10 @@ docs/3d-mode.md "Terrain v3"; this section is the 2D bake.
   under buildings and their skirt cells paler, after the original's skirt tiles, and wiped the grime with
   it). Check: `D2K_VFX_DEMO=slabs` / `slabs-built` with `--vfx-demo` lay an apron of slabs and build a wind
   trap on it after the first bake - the two frames differ only in the building and its shadow.
+  To check restart after shelling, use `D2K_VFX_DEMO=slabs-hit` with `--vfx-demo --map A8V1.MAP --at 88 24
+  --reveal --record-fps 20 --game-speed 75`. Three howitzer impacts break concrete at tick 12. Compare
+  `--frames 4`, `--frames 63` and `D2K_TEST_RESTART=64` with `--frames 78` at the same camera. The last
+  apron should look as clean as the first, with no scorch, smoke, embers or craters from the old world.
 - **Fallback**: a tileset whose tiles cannot be classified (no plain sand cells, or sand and rock too close
   in colour) gets the Designed layout (a log line). `D2K_GUIDE_OFF=1` forces that; `D2K_GUIDE_DUMP=<dir>`
   writes the four guide fields as BMPs plus two one-pixel-per-cell maps for the passability audit

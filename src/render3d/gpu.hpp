@@ -98,6 +98,9 @@ const std::string& gpuDescription();
 void gpuNoteFailure(const char* what);
 int gpuFailures();
 bool gpuDeviceLost();
+// Limit menu previews and the Enhanced terrain workload on Android. Desktop tests
+// exercise the same paths with D2K_TEST_ANDROID_GPU=1.
+bool gpuAndroidLimits();
 // The first failure's log line ("3D frame: vkQueueSubmit VK_ERROR_DEVICE_LOST"), empty without one.
 std::string gpuFailureText();
 

@@ -979,7 +979,7 @@ def blender_main():
 def fx_material(bpy, name):
     """Plain materials of the fx parts: FLASH (emissive; the renderer gives it its glow), blood (wet, dark red), and
     the body pieces' own colours."""
-    mname = "FLASH" if name == "flash" else name if name.startswith("blood") else "fx_" + name
+    mname = name.upper() if name.startswith("flash") else name if name.startswith("blood") else "fx_" + name
     m = bpy.data.materials.get(mname)
     if m is not None:
         return m
@@ -990,6 +990,12 @@ def fx_material(bpy, name):
         b.inputs["Base Color"].default_value = (1.0, 0.72, 0.2, 1)
         b.inputs["Emission Color"].default_value = (1.0, 0.78, 0.35, 1)
         b.inputs["Emission Strength"].default_value = 6.0
+    elif name in ("flash_core", "flash_jet"):
+        core = name == "flash_core"
+        colour = (1., .94, .66, 1) if core else (1., .32, .043, 1)
+        b.inputs["Base Color"].default_value = colour
+        b.inputs["Emission Color"].default_value = colour
+        b.inputs["Emission Strength"].default_value = 5. if core else 1.25
     elif name == "blood":           # the original's blood is a dark red-brown (mean 150, 38, 8): wet, not jelly
         b.inputs["Base Color"].default_value = (0.26, 0.016, 0.006, 1)
         b.inputs["Roughness"].default_value = 0.28

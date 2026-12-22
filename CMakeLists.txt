@@ -5,7 +5,10 @@ cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     set(CMAKE_CONFIGURATION_TYPES "RelWithDebInfo;Release;Debug" CACHE STRING "Xcode configurations (first = default)" FORCE)
 endif()
-project(d2k VERSION 0.0.7 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
+project(d2k VERSION 0.0.8 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
+# Test builds only (never in a release): shown in the menu, the log and the User-Agent. A pre-release of 0.0.8: newer than
+# 0.0.7, older than 0.0.8 for the update check (formats::compareSemver).
+set(D2K_VERSION_SUFFIX "-test1")
 # Apple: Objective-C++ (platform/http_client_apple.mm) enabled here, before the fetched SDL3 subdirectory is added:
 # enabled only further down, the generate step fails with D2K_FETCH_SDL=ON ("CMAKE_OBJCXX_COMPILE_OBJECT" not set).
 if(APPLE)
@@ -123,6 +126,7 @@ add_library(d2k_core STATIC
     src/render/cursor_pick.cpp  # pure (no SDL): the cursor decision (pickCursor), tested by game_test
     src/render/control_groups.cpp  # pure (no SDL): the local player's control groups, tested by game_test
     src/render/selection.cpp  # pure (no SDL): which units the player may select, tested by game_test
+    src/render/crossings.cpp
     src/render/decor_props.cpp  # pure (no SDL): decoration props (docs/decoration-props.md), tested by game_test
     src/render/storm_clear.cpp  # pure (no SDL): the own units' clear discs at the Sandstorm shroud's edge
     src/render3d/model_texture.cpp  # pure (no SDL): model texture mips + BC encoding, tested by game_test
@@ -498,7 +502,7 @@ else()
     target_compile_definitions(d2k_frontend PRIVATE D2K_HTTP_HAVE_CURL=1)
     target_link_libraries(d2k_frontend PUBLIC ${CMAKE_DL_LIBS})
 endif()
-target_compile_definitions(d2k_frontend PRIVATE "D2K_VERSION=\"${PROJECT_VERSION}\"")
+target_compile_definitions(d2k_frontend PRIVATE "D2K_VERSION=\"${PROJECT_VERSION}${D2K_VERSION_SUFFIX}\"")
 # Desktop app name: the macOS bundle name and the window title. Development builds keep "Dune 2000";
 # release builds (tools/release/package_*.sh) pass -DD2K_APP_NAME=OpenD2K. Settings, saves and
 # unpacked data stay in SDL_GetPrefPath("OpenD2K", "Dune 2000") either way.
@@ -717,6 +721,12 @@ add_executable(factory_floor_test tests/factory_floor_test.cpp src/render3d/fact
 target_include_directories(factory_floor_test PRIVATE src)
 d2k_project_options(factory_floor_test)
 add_test(NAME factory_floor_test COMMAND factory_floor_test)
+
+add_executable(terrain_cache_test tests/terrain_cache_test.cpp)
+target_include_directories(terrain_cache_test PRIVATE src)
+d2k_project_options(terrain_cache_test)
+add_test(NAME terrain_cache_test COMMAND terrain_cache_test)
+
 foreach(t formats_test game_test)
     d2k_project_options(${t})
     # OpenD2K's own missions (campaigns/: text + compiled mission scripts, no maps; docs/emperor-campaign.md).
@@ -743,11 +753,57 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(mp_localhost PROPERTIES TIMEOUT 600)
         # "Restart mission" (Discord #bug-reports, Cartman_, 0.0.4): the pause menu's restart twice in a 3D game,
         # the picking probed right after each (Session::update, D2K_TEST_RESTART; the 3D picking read the freed World).
+        # Force real explosions in view before restarting. A reset on the first frame is too late
+        # and a clock comparison misses two worlds with the same tick.
         add_test(NAME restart_check
                  COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map H1V1.MAP --graphics-preset 3d --frames 90
+                         --vfx-demo --at 15 15 --reveal --record-fps 20 --mute
                          --screenshot "${CMAKE_BINARY_DIR}/restart_check.bmp")
-        set_tests_properties(restart_check PROPERTIES TIMEOUT 300 ENVIRONMENT "D2K_TEST_RESTART=4,40"
-                             FAIL_REGULAR_EXPRESSION "AddressSanitizer|The game stopped")
+        set_tests_properties(restart_check PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             ENVIRONMENT "D2K_TEST_RESTART=4,40"
+                             FAIL_REGULAR_EXPRESSION "AddressSanitizer|The game stopped|Restart left old effects")
+        # A stale/missing preview pack must never start a second game on Android (#73).
+        add_test(NAME android_preview_check
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --window 1100x720 --mute
+                         --graphics-preset enhanced --menu-page graphics-enhanced
+                         --menu-screenshot "${CMAKE_BINARY_DIR}/android_preview_check.bmp")
+        set_tests_properties(android_preview_check PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             ENVIRONMENT "D2K_TEST_ANDROID_GPU=1;D2K_SHIPPED_PREVIEWS=-;D2K_PREF_DIR=${CMAKE_BINARY_DIR}/android-preview/"
+                             FAIL_REGULAR_EXPRESSION "preview game ready|Terrain: Designed|GPU failure")
+        if(EXISTS "${CMAKE_SOURCE_DIR}/assets/terrain/materials/sand/albedo.jpg")
+            # A real Enhanced map still bakes. Backends without SDL_gpu use the existing tile fallback.
+            add_test(NAME android_terrain_check
+                     COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tests/terrain_check.py" $<TARGET_FILE:d2k>
+                             --data "${D2K_TEST_DATA_DIR}" --map H5V1.MAP --graphics-preset enhanced
+                             --window 1100x720 --zoom 2.2 --frames 12 --mute
+                             --screenshot "${CMAKE_BINARY_DIR}/android_terrain_check.bmp")
+            set_tests_properties(android_terrain_check PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                                 ENVIRONMENT "D2K_TEST_ANDROID_GPU=1")
+            add_test(NAME android_terrain_restart
+                     COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tests/terrain_restart.py" $<TARGET_FILE:d2k>
+                             --data "${D2K_TEST_DATA_DIR}" --map H5V1.MAP --graphics-preset enhanced
+                             --window 1100x720 --at 15 9 --zoom 2.2 --reveal --record-fps 20 --frames 63 --mute)
+            set_tests_properties(android_terrain_restart PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                                 ENVIRONMENT "D2K_TEST_ANDROID_GPU=1" SKIP_RETURN_CODE 77)
+            # Inject a lost first submission without persisting any test settings.
+            add_test(NAME android_gpu_loss_check
+                     COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map H5V1.MAP --graphics-preset enhanced
+                             --window 1100x720 --frames 2 --mute
+                             --screenshot "${CMAKE_BINARY_DIR}/android_gpu_loss_check.bmp")
+            set_tests_properties(android_gpu_loss_check PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                                 ENVIRONMENT "D2K_TEST_ANDROID_GPU=1;D2K_GPU_FAIL=lost:1"
+                                 PASS_REGULAR_EXPRESSION "next start: Enhanced with upscaled tiles|using the tiles"
+                                 FAIL_REGULAR_EXPRESSION "AddressSanitizer|The game stopped")
+        endif()
+        # Use the Original viewport offsets and the actual SDL input path for deployment (CTLN7).
+        add_test(NAME mcv_click_check
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map H5V1.MAP --graphics-preset original
+                         --window 1100x720 --frames 2000 --reveal --record-fps 20 --mute
+                         --screenshot "${CMAKE_BINARY_DIR}/mcv_click_check.bmp")
+        set_tests_properties(mcv_click_check PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             ENVIRONMENT "D2K_INPUT_CHECK=mcv"
+                             PASS_REGULAR_EXPRESSION "INPUT_CHECK RESULT: PASS"
+                             FAIL_REGULAR_EXPRESSION "AddressSanitizer|The game stopped|INPUT_CHECK RESULT: FAIL")
         # The co-op table (assets/coop/missions.ini): deterministic and still what the analysis gives.
         add_test(NAME coop_table
                  COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/mission/coop_table_check.py" $<TARGET_FILE:d2k>

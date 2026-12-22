@@ -79,7 +79,7 @@ bool EditorView::prepare(const std::string& tileset, const std::string& tileAtr,
     }
     kit_ = std::make_unique<editor::TilesetKit>(data_->tileAtr, int(data_->tiles.frames.size()));
     specials_ = editor::SpecialTable::from(data_->tileData, &data_->templates);
-    atlas_ = std::make_unique<render::TileAtlas>(r_, data_->tiles, enhanced_);
+    atlas_ = std::make_unique<render::TileAtlas>(r_, data_->tiles, enhanced_, nullptr, data_->tilesetName);
     sprites_ = std::make_unique<render::SpriteCache>(r_, data_->sprites, data_->colours);
     if (enhanced_) sprites_->setHq(true);
     map_ = std::make_unique<render::MapRenderer>(r_, *atlas_, *sprites_, data_->templates);
