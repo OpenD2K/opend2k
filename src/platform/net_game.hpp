@@ -36,7 +36,7 @@ std::string trRegion(const net::OnlineRegion& r);
 
 // The rules files every peer must share (data/bin: Templates.bin, VARS.BIN, SPEED, ARMOUR, TILEDATA,
 // TECHPOS, BUILEXP, CIRCLES, TILEATR1..7): FNV-1a of names + bytes; checked at HELLO.
-std::uint64_t mpRulesHash(const std::string& dataDir);
+net::RulesInfo mpRulesInfo(const std::string& dataDir);
 // The content fingerprint of a lobby choice (formats/content_manifest.hpp): the map / mission and everything it loads.
 // 0 = this machine cannot load it (a file is missing) or nothing to check (a saved game).
 std::uint64_t mpContentHash(const std::string& dataDir, const net::LobbySettings& set, std::string* verifiedOverlay = nullptr);
@@ -49,7 +49,7 @@ std::uint64_t mpDataHash(const std::string& dataDir, const std::string& map);
 std::uint64_t mpDataHash(const std::string& dataDir, const game::MpStart& m);
 // "modern,unlimited-units,rally,queue,attack-move,unlimited-orders,pause" -> mp_rules bits.
 std::uint32_t parseMpRules(const std::string& list);
-// The second rules word (game::mp_rules2) from the same --mp-rules list: "push-infantry".
+// The second rules word (game::mp_rules2) from the same --mp-rules list: "push-infantry", "repair-airlift", "imperial-guard" and "smarter-harvesters".
 std::uint32_t parseMpRules2(const std::string& list);
 // What App::startGame / loadGameData need to build that game.
 GameStart gameStartOf(const game::MpStart& m);
@@ -86,7 +86,7 @@ struct NetReturn {
     std::string address;        // joiner: the host's address ("room CODE" online); online host: the server
     std::uint16_t port = 0;     // LAN host: its UDP port
     std::vector<net::OnlineRegion> regions;  // online host: for the invite link
-    std::uint64_t rulesHash = 0;
+    net::RulesInfo rulesInfo;
     std::string name;           // joiner: its name on the wire
 };
 
@@ -115,8 +115,8 @@ struct NetGame {
 class NetConnect {
 public:
     static std::unique_ptr<NetConnect> host(const net::LobbySettings& set, const net::LobbyPlayer& me, std::uint16_t port,
-                                            std::uint64_t rulesHash, std::string& error);
-    static std::unique_ptr<NetConnect> join(const std::string& address, const std::string& name, std::uint64_t rulesHash,
+                                            const net::RulesInfo& rulesInfo, std::string& error);
+    static std::unique_ptr<NetConnect> join(const std::string& address, const std::string& name, const net::RulesInfo& rulesInfo,
                                             std::uint64_t nowMs, std::string& error);
     // Internet play (docs/online-play.md) through the online server `server` ("host[:port]"): a hosted
     // room (public or private, optional password) or a room joined by its code / invite link.
@@ -127,10 +127,10 @@ public:
         std::vector<net::OnlineRegion> regions;  // for the invite link (no ?server= for a listed region)
     };
     static std::unique_ptr<NetConnect> hostOnline(const net::LobbySettings& set, const net::LobbyPlayer& me, const OnlineHost& online,
-                                                  std::uint64_t rulesHash, std::string& error);
+                                                  const net::RulesInfo& rulesInfo, std::string& error);
     // `server` + `code`: from net::resolveRoom (the region in the code picks the server).
     static std::unique_ptr<NetConnect> joinOnline(const std::string& server, const std::string& code, const std::string& password,
-                                                  const std::string& name, std::uint64_t rulesHash, std::uint64_t nowMs, std::string& error,
+                                                  const std::string& name, const net::RulesInfo& rulesInfo, std::uint64_t nowMs, std::string& error,
                                                   bool relayOnly = false);
     net::InternetTransport* online() const { return online_; }  // null for LAN / direct IP
     std::string inviteLink() const;                              // online host: the room's link ("" before the code)
@@ -165,6 +165,7 @@ public:
     bool hostLoad(const std::string& path, std::string& error);
     // The save being loaded on this machine ("" = a new game, or a joiner without the host's save).
     const std::string& savePath() const { return savePath_; }
+    const std::string& saveModBlock() const { return saveModBlock_; }
     // Leaving the lobby (host: closes it for everyone).
     void leave();
     // "Back to lobby" after a match: the same room's lobby on the finished match's socket. The host gets the lobby the
@@ -224,9 +225,10 @@ private:
     std::unique_ptr<net::LanBeacon> beacon_;
     std::string address_, error_;
     std::uint16_t port_ = 0;
-    std::uint64_t rulesHash_ = 0;  // (for "Back to lobby")
+    net::RulesInfo rulesInfo_;  // (for "Back to lobby")
     bool left_ = false;
     std::string savePath_;
+    std::string saveModBlock_;  // local copy exists, downloading it again cannot resolve the rules
     std::uint64_t checkedSave_ = 0;            // joiner: the save hash looked for last
     std::optional<net::LobbySettings> beforeLoad_;  // host: the lobby settings before a save was picked
 };
@@ -243,8 +245,8 @@ std::vector<net::OnlineRegion> onlineRegionsOf(const Settings& s);
 // The command line's connection: an online room (--server / --room / --join-room / an invite link) or
 // LAN / direct IP (--host [--port] / --join HOST[:PORT]).
 std::unique_ptr<NetConnect> hostFromOptions(const Options& o, const Settings& s, const net::LobbySettings& set, const net::LobbyPlayer& me,
-                                            std::uint64_t rulesHash, std::string& error);
-std::unique_ptr<NetConnect> joinFromOptions(const Options& o, const Settings& s, const std::string& name, std::uint64_t rulesHash,
+                                            const net::RulesInfo& rulesInfo, std::string& error);
+std::unique_ptr<NetConnect> joinFromOptions(const Options& o, const Settings& s, const std::string& name, const net::RulesInfo& rulesInfo,
                                             std::uint64_t nowMs, std::string& error);
 
 // `d2k --host/--join ... --mp-headless`: connect, play --ticks N with scripted orders, print

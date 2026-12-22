@@ -363,7 +363,9 @@ void Session::inputCheck() {
         settings_.doubleClickOriginal = true;
         const SDL_Keymod held = SDL_GetModState();
         enum Click { Single, Double, Slip, Shift, Control, Drag, First };
-        int checked = 0, wrong = 0;
+        // The exact 1998 rule: the cell under the pointer at release (never with Unit movement: Modern).
+        const bool original = !modern && appliedGraphics_ == Settings::Graphics::Original && !world.modernMovement();
+        int checked = 0, wrong = 0, moved = 0;
         for (int dy : {-15, -8, 0, 8, 15})
             for (int dx : {-15, -8, 0, 8, 15}) {
                 if (view3d()) {
@@ -413,10 +415,23 @@ void Session::inputCheck() {
                         ev.button.x += dx < 0 ? -2.5f : 2.5f;
                         ev.button.y += dy < 0 ? -2.5f : 2.5f;
                     }
+                    // Original orders use the map position at button up. At
+                    // fractional window scales some slips stay inside the cell.
+                    bool outside = false;
+                    if (original && test == Slip) {
+                        float x = ev.button.x, y = ev.button.y, mx, my;
+                        if (classicUi()) toGame(x, y);
+                        screenToWorld(x, y - mapTop_, mx, my);
+                        int owner = -1, index = -1;
+                        outside = !world.unitAt(int(mx), int(my), owner, index) || owner != side || index != u;
+                    }
                     handleEvent(ev);
                     const auto orders = world.takeOrders();
                     bool ok = orders.empty();
-                    if (guard)
+                    if (outside && canNow) {
+                        ok = orders.size() == 1 && orders[0].kind == game::World::Order::Move && orders[0].unitIndex == u;
+                        if (ok) ++moved;
+                    } else if (guard || outside)
                         ok = std::none_of(orders.begin(), orders.end(), [](const auto& o) { return o.kind == game::World::Order::Deploy; });
                     else if (canNow)
                         ok = orders.size() == 1 && orders[0].kind == game::World::Order::Deploy &&
@@ -426,8 +441,49 @@ void Session::inputCheck() {
                     ++checked;
                 }
             }
+        if (!is3d && canNow) {
+            // SDL may count these as double-clicks. Five pixels along
+            // just one axis is still a click. Also exercise the drawn
+            // body extending beyond the cell that a driving MCV holds
+            // (X3M: Original controls too, unless the exact 1998 rule applies: then the click is a move order).
+            for (bool body : {false, true}) {
+                if (!modern && !body) continue;
+                if (!modern && !original && !world.modernMovement() && !pickDrawn()) continue;
+                SDL_SetModState(SDL_KMOD_NONE);
+                deselectAll();
+                me.units[u].selected = true;
+                world.discardPendingOrders();
+                const auto oldX = mu.posX;
+                if (body) me.units[u].posX += 10 << 16;
+                SDL_Event ev{};
+                ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                ev.button.button = SDL_BUTTON_LEFT;
+                ev.button.clicks = modern ? 2 : 1;
+                ev.button.down = true;
+                ev.button.x = (wx + (body ? 18 : 0) - cam_.x) * cam_.zoom;
+                ev.button.y = (wy - cam_.y) * cam_.zoom;
+                if (classicUi()) {
+                    ev.button.x = present_.x + ev.button.x * present_.w / float(gameW_);
+                    ev.button.y = present_.y + (ev.button.y + mapTop_) * present_.h / float(gameH_);
+                }
+                handleEvent(ev);
+                ev.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                ev.button.down = false;
+                if (!body) ev.button.x += 5 * (classicUi() ? present_.w / float(gameW_) : 1.f);
+                handleEvent(ev);
+                me.units[u].posX = oldX;
+                const auto orders = world.takeOrders();
+                ++checked;
+                const auto expected = original ? game::World::Order::Move : game::World::Order::Deploy;
+                if (orders.size() != 1 || orders[0].kind != expected || orders[0].unitIndex != u) {
+                    log("INPUT_CHECK deploy: %s click missed %s", modern ? "double" : "second", body ? "moving body" : "one-axis slip");
+                    ++wrong;
+                }
+            }
+        }
         SDL_SetModState(held);
         settings_.doubleClickOriginal = prior;
+        if (original && canNow) log("INPUT_CHECK Original release outside: %d move orders", moved);
         if (checked < 4) ++wrong;
         log("INPUT_CHECK deploy [%s, %s]: %d clicks, %d failures", modern ? "Modern" : "Original",
             canNow ? "with room" : "blocked", checked, wrong);

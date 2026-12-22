@@ -24,8 +24,10 @@ struct Settings;
 //   Game rules (rulesOptionRows, what a new game uses): unit movement, infantry turns, veterancy, factory queues, unit limit, order limit, starport retries,
 //            build on the top row, cheats, AI, wall repair, starport order limit, last enemy units, worms eat thumpers, free harvester, co-op enemy strength.
 //   Graphics: the Graphics page (presets / Custom) in the main menu; in game inGameGraphicsRows below.
-enum class OptionsTab { General, Controls, Rules, Graphics };
-constexpr int kOptionsTabCount = 4;
+//   Mods: user folders in priority order, shared with the pause menu.
+enum class OptionsTab { General, Controls, Rules, Graphics, Mods };
+constexpr int kOptionsTabCount = static_cast<int>(OptionsTab::Mods) + 1;
+bool chooseSubtitles(Ui& ui, const SDL_FRect& row, std::string& code);
 int soundOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row);
 int generalGameRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
 constexpr int kGeneralGameRows = 4;
@@ -38,7 +40,7 @@ int rulesOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(in
 int rulesOptionRowCount(const Settings& settings);
 // The pause menu sets the running game's rules while its options are open (null = main menu): rows that differ get a
 // "next game" tag (a game's rules are fixed when it starts; Restart and new games take the Options values).
-void setRunningRules(const Settings* running);
+void setRunningRules(const Settings* running, bool splitScreen = false);
 void infantryTurnsChoice(Ui& ui, Settings& settings, const SDL_FRect& r);
 void factoryQueuesChoice(Ui& ui, Settings& settings, const SDL_FRect& r);
 void veterancyChoice(Ui& ui, Settings& settings, const SDL_FRect& r);
@@ -55,12 +57,12 @@ inline constexpr int kBuildSpeedChoices[4] = {100, 150, 200, 300};
 std::vector<std::string> buildSpeedNames();
 int buildSpeedIndex(int percent);
 // The other 0.0.7 rules rows (Options -> Game rules; the lobby has its own rows): Build speed, Multiplayer-only units,
-// Idle harvesters and Start positions. Returns the rows used (kRules007Rows).
-inline constexpr int kRules007Rows = 4;
+// Idle harvesters, Start positions and Wall placement (0.0.8). Returns the rows used (kRules007Rows).
+inline constexpr int kRules007Rows = 5;
 int rules007Choices(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row, int first);
 // The tab names (untranslated), in OptionsTab order.
 inline const char* optionsTabName(int tab) {
-    static const char* const kNames[kOptionsTabCount] = {"General", "Controls", "Game rules", "Graphics"};
+    static const char* const kNames[kOptionsTabCount] = {"General", "Controls", "Game rules", "Graphics", "Mods"};
     return kNames[tab < 0 ? 0 : tab >= kOptionsTabCount ? kOptionsTabCount - 1 : tab];
 }
 // The tab strip of the Enhanced options pages: `rect(i)` gives tab i's rect; returns the tab tapped (-1: none).
@@ -82,7 +84,7 @@ int stereoRowCount(const Settings& s);
 void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::function<void(const SDL_FRect&)>&)>& row);
 void stereoSeparationSlider(Ui& ui, Settings& s, const SDL_FRect& r);
 void stereoConvergenceSlider(Ui& ui, Settings& s, const SDL_FRect& r);
-constexpr int kInGameGraphicsRows = 24;  // the most rows (3D: shroud look | storm lightning (2D: storm lightning | zoom limit, then silhouettes | bold selection, infantry halo | unit names), Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, sand drift / wildlife, infantry size, epic sandworm, minimap look, Brightness, Contrast, Gamma, Saturation, Reset)
+constexpr int kInGameGraphicsRows = 27;  // the most rows (3D: shroud look | storm lightning (2D: storm lightning | zoom limit, then silhouettes | bold selection, infantry halo | unit names), Enhanced: + effects intensity / ground detail, 3D: dust haze / ground dust, aerial haze / world beyond the map, realistic grade / vehicle wrecks, photo terrain / ambient occlusion, sand drift / wildlife, infantry size, epic sandworm, minimap look, icons, Brightness, Contrast, Gamma, Saturation, Reset)
 // The most rows of any in-game tab (the pause menu keeps one panel height for all of them).
 constexpr int kInGameOptionRows = kInGameGraphicsRows;
 

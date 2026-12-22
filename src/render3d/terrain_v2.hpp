@@ -28,6 +28,7 @@
 #include "render3d/light_buffer.hpp"
 #include "render3d/lights.hpp"
 #include "render3d/math3d.hpp"
+#include "render3d/model_texture.hpp"
 #include "render3d/terrain_guide.hpp"
 
 #include <SDL3/SDL.h>
@@ -110,6 +111,9 @@ public:
     // classified (the map then gets the Designed layout). reimagined (3D): the guide's heights for the
     // Reimagined relief (TerrainGuide::Params::reimagined; Terrain::setReimagined must match).
     const TerrainGuide* prepareGuide(const game::World& w, const render::TileAtlas* atlas, bool reimagined = false);
+    // Scripted bridge changes: 0 = the layout this terrain was built from, else a hash of the current one
+    // (LayoutSettle waits for it to stop changing). cell: a changed cell.
+    std::uint64_t crossingsPending(const game::World& w, const render::TileAtlas* atlas, int* cell = nullptr) const;
     // Decoration props (render/decor_props.hpp): the cells under a drawn prop (w * h of the next world built; nullptr
     // = none) - no boulder field there. Before prepareGuide().
     void setPropMask(const std::vector<std::uint8_t>* mask) { propMask_ = mask; }
@@ -145,6 +149,7 @@ public:
     static std::vector<float> tileMeans(const render::TileAtlas* atlas);
     // Uploads (its own copy pass) and mip generation, before the render pass.
     // Until finishUpload(true), retain all sources for a retry, including the first material upload.
+    // False: a texture or a staging buffer is missing (nothing is marked as uploaded; the next call tries again).
     bool prepare(SDL_GPUCommandBuffer* cmd);
     void finishUpload(bool submitted);
 
@@ -254,6 +259,10 @@ private:
     SDL_GPUDevice* dev_;
     // CPU data waiting for the first upload.
     std::vector<std::uint32_t> albedoCpu_[kLayers], normalCpu_[kLayers], rockTexCpu_[kRockTypes];
+    // The colours of both in blocks where the GPU has them (init): a quarter, and an eighth, of the memory. The normals stay:
+    // the shaders read all three of their channels.
+    std::array<PreparedTexture, kLayers> albedoBc_;
+    std::array<PreparedTexture, kRockTypes> rockBc_;
     std::vector<float> rockVerts_;  // pos3 nrm3 uv2 per vertex, triangle lists of all types
     std::uint32_t rockFirst_[kRockTypes] = {}, rockCount_[kRockTypes] = {};
     float rockHeight_[kRockTypes] = {};  // mesh height (px) at scale 1 (1 unit = 32 px wide)
@@ -305,6 +314,7 @@ private:
     SDL_GPUTexture* albedoArr_ = nullptr;
     SDL_GPUTexture* normalArr_ = nullptr;
     SDL_GPUTexture* rockArr_ = nullptr;
+    void ensureMapTextures();  // (re)creates whichever of the three is missing
     SDL_GPUTexture* splatATex_ = nullptr;
     SDL_GPUTexture* splatBTex_ = nullptr;
     SDL_GPUTexture* spiceTex_ = nullptr;

@@ -34,9 +34,12 @@ class Ui;
 class Menu;
 class Movies;
 class Session;
+class SplitScreen;
+struct SessionConfig;
 class NetConnect;
 class TouchControls;
 class Gamepad;
+class PadScript;
 class GraphicsPreviews;
 class StereoOutput;
 class EditorScreen;
@@ -56,7 +59,11 @@ private:
     int runInstallFrom();
     bool initVideo();
     void shutdownVideo();
+    void selectMods(const std::string& dir);
+    std::string toolDataDir();
     bool loadData(const std::string& dir);
+    bool loadMenuData(const std::string& dir);
+    std::uint64_t loadedModRevision_ = 0;
     bool startGame(const GameStart& start);
     bool loadSavedGame(int slot, std::string& error);  // platform/saves.hpp slot -> new session
     void drawLoading(const std::string& what);
@@ -191,6 +198,16 @@ private:
     game::SoundSystem menuSpeech_;  // QueueAudioToPlay in the front end (campaign pages)
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Session> session_;
+    // Split screen (docs/split-screen.md; app_split.cpp): the other kind of running game; never together with session_.
+    std::unique_ptr<SplitScreen> split_;
+    Session* gameSession() const;  // session_ or player 1's half: music, notices
+    bool drawsFreshSeed() const;  // new games take their random seed from the clock (not with --seed, in tests or recordings)
+    bool prepareSplit(GameStart& start);
+    void startSplit(std::unique_ptr<GameData> first, const SessionConfig& cfg);
+    void closeSplit();
+    bool splitFrame();
+    bool splitResult();
+    bool splitAfterCheck(int& rc);
     // The map editor (docs/map-editor.md): the third state next to the menu and a game; it stays alive (with its
     // document and history) while one of its Test games runs.
     std::unique_ptr<EditorScreen> editor_;
@@ -214,8 +231,10 @@ private:
     std::unique_ptr<TouchControls> touch_;
     // Gamepads and TV remotes (platform/gamepad.hpp): the virtual cursor, panel mode, ring menu, menus.
     std::unique_ptr<Gamepad> gamepad_;
+    std::vector<std::unique_ptr<PadScript>> padScripts_;  // --gamepad-script
     Uint64 padLastNs_ = 0;
     bool padWasActive_ = false;
+    void noteRealMouse(const SDL_Event& e);
     bool realMouse_ = !kDevicePlatform;
     // iPad: set from an SDL event watch when the app goes to the background (no drawing, audio
     // paused, the game paused) and back.

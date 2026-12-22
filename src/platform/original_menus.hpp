@@ -34,6 +34,7 @@ struct OriginalMenuAction {
         CustomMission,   // our custom missions page: slot = Catalog::custom index
         CommunityMission,  // our community campaign page: slot = Catalog::custom, campaign index
         Multiplayer,     // MULTIPLAYERTYPE Network / Internet: our Multiplayer page (slot: 0 host tab, 1 join tab)
+        Workshop,        // shared Community workshop and campaign editor
         Editor,          // the community page's "Map editor" button (docs/map-editor.md; owner 2026-12-18: under Community)
     } kind = None;
     GameStart start;

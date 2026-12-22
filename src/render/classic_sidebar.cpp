@@ -1,4 +1,5 @@
 #include "render/classic_sidebar.hpp"
+#include "render/shown_timer.hpp"
 #include "render/large_radar.hpp"
 #include "render/house_mark.hpp"
 
@@ -401,9 +402,9 @@ void ClassicSidebar::drawRadar(const game::World& w, int side, float camX, float
     if (!on && !navigateWithoutRadar) {
         const int house = w.sides()[side].house;
         const int a = std::min(radarFade_, 64);
-        if (house == game::kSkirmishEmperor && (w.skirmish || side == w.coopPartner())) {
-            // The three PC graphics have no fourth house. Use the lobby
-            // insignia only in games that allow picking the Emperor.
+        if (house == game::kSkirmishEmperor) {
+            // The Emperor campaign and Play as use the same fourth house
+            // as skirmish and co-op. The PC data has only three insignia.
             drawHouseMark(r_, house, rx + kRadarSize * .5f, ry + kRadarSize * .5f, kRadarSize * .77f, true);
             // Fade through the radar glass once, after compositing all the
             // overlapping triangles. Leave the scanlines faintly visible.
@@ -879,6 +880,8 @@ void ClassicSidebar::drawTooltip(const game::World& w, int side, float camX, flo
     auto unitName = [&](int type) {
         if (T.units[type].specialBehavior == game::behaviour::kSardaukarDrop)  // (not original: no Text.UIB entry)
             return formats::lang::toCodepage(tr("Sardaukar drop"), formats::lang::activeCodepage());
+        if (type >= 0 && type == w.imperialGuardType())
+            return formats::lang::toCodepage(tr("Imperial Guard tank"), formats::lang::activeCodepage());
         return text(T.unitGroupNames[T.units[type].unitGroup]);
     };
     auto buildingName = [&](int type) { return text(T.buildingGroupNames[T.buildings[type].buildingGroup]); };
@@ -1019,8 +1022,8 @@ void ClassicSidebar::draw(const game::World& w, int side, float camX, float camY
     drawButtons();
     if (tooltips) drawTooltip(w, side, camX, camY, mouseX, mouseY);
     // Display__DrawMissionTimer 0x4255e0: timer, then the message lines (newest first).
-    if (w.missionTimer() >= 0) {
-        const int t = w.missionTimer();
+    if (shownMissionTimer(w) >= 0) {
+        const int t = shownMissionTimer(w);
         char buf[32];
         std::snprintf(buf, sizeof buf, "%02d:%02d", t / 0x5dc, (t / 0x19) % 0x3c);
         drawText(buf, kTimerX + dx_, kOptionsBarH + 4);

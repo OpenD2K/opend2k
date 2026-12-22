@@ -701,7 +701,7 @@ float4 crossingSurface(float2 p, int tag, float px) {
         const float across = abs((stairs ? x : y) - 48.0);
         const float along = stairs ? y : x;
         const float lip = min(along, (stairs ? 96.0 : 192.0) - along);
-        const float width = stairs ? 24.7 : 20.0;
+        const float width = stairs ? 24.7 : 26.0;
         const float edge = width - across;
         const float outer = min(lip - (stairs ? 5.0 : 15.0), edge);
         alpha = smoothstep(-1.5 - aa, 1.15 + aa, outer + dust * 2.1);
@@ -728,34 +728,107 @@ float4 crossingSurface(float2 p, int tag, float px) {
         col += float3(0.49, 0.36, 0.24) * (roadLine(edge - 2.2, 0.63, aa) + post * rail * 0.32);
         col = mix(col, float3(0.60, 0.40, 0.245), 0.76 * (1.0 - smoothstep(0.0, stairs ? 18.0 : 39.0, lip + dust * 22.0)));
     } else {
-        const float d = side == 1 ? 32.0 - (vertical ? cell.x : cell.y) : (vertical ? cell.x : cell.y);
-        const float lengthPx = vertical ? cell.y : cell.x;
-        const float toEnd = (endCode == 1 || endCode == 3) ? lengthPx : 32.0 - lengthPx;
-        const float fray = endCode >= 3 ? 5.0 + 16.0 * vnoise(float2(floor(v / 3.5), 3.0)) : 0.0;
+        const float local = vertical ? cell.x : cell.y;
+        const float row = vertical ? cell.y : cell.x;
+        const float toEnd = (endCode == 1 || endCode == 3) ? row : 32.0 - row;
+        const float lane = abs(local - 16.0);
+        const float iron = vnoise(float2(floor(u / 16.0), floor(v / 8.0)) * 1.57) - 0.5;
+        const float seam = roadPhase(u, 16.0);
+        const float pin = roadLine(abs(seam) - 5.9, 0.64, aa);
+        const float3 black = float3(0.127, 0.103, 0.086);
+        const float3 rust = float3(0.438, 0.296, 0.183);
+        const float3 brass = float3(0.773, 0.554, 0.306);
         if (side == 0) {
-            // Open grating with a broad sill on each side and a transverse tie.
-            const float rib = roadPhase(u, 4.0);
-            const float tie = roadPhase(u, 16.0);
-            const float beam = abs(roadPhase(v, 16.0)) - 6.05;
-            const float iron = roadLine(beam, 0.93, aa);
-            col = float3(0.338, 0.302, 0.252) * (0.91 + 0.45 * grain * fine);
-            col *= 1.0 - 0.58 * roadLine(rib, 0.85, aa) + 0.51 * roadLine(rib + 1.26, 0.35, aa);
-            col *= 1.0 - 0.50 * roadLine(tie, 1.2, aa);
-            col = mix(col, float3(0.485, 0.373, 0.255), iron);
-            col += float3(0.41, 0.32, 0.22) * iron * roadLine(tie - 2.5, 0.65, aa);
+            // A pair of wide, worn tread plates on each cassette. Narrow
+            // openings between them reveal the darker transverse ties.
+            const float slot = roadPhase(u, 4.0);
+            const float echo = 1.0 - smoothstep(0.75, 2.2, px);
+            const float grate = roadLine(slot, 0.81, aa);
+            col = black * (1.19 + 0.31 * grain * fine)
+                + float3(0.22, 0.20, 0.17) * mix(0.47, grate, echo);
+            col += float3(0.17, 0.14, 0.11) * roadLine(slot + 0.49, 0.29, aa) * fine;
+            const float cover = roadLine(lane - 8.31, 5.23, aa);
+            const float shoulder = roadLine(lane - 8.31, 4.36, aa);
+            const float streak = vnoise(float2(u * 0.027, v * 0.95));
+            float3 plate = float3(0.389, 0.351, 0.293) *
+                (0.90 + 0.28 * iron + 0.27 * streak + 0.29 * grain * fine);
+            plate *= 1.0 - 0.49 * roadLine(seam, 0.74, aa) + 0.27 * roadLine(seam+1.04, 0.39, aa);
+            const float cleat = roadPhase(u - abs(lane - 8.31) * 0.38, 5.333333);
+            plate *= 1.0 + fine * (0.19 * roadLine(cleat - 0.57, 0.39, aa) - 0.24 * roadLine(cleat, 0.36, aa));
+            col = mix(col, black, cover);
+            col = mix(col, plate, shoulder);
+            col = mix(col, rust * (1.0 + iron * .22), roadLine(abs(lane - 8.31) - 5.02, .44, aa));
+            col += brass * 0.36 * pin * roadLine(abs(lane - 8.31) - 4.88, 0.74, aa);
+            // At each approach a chamfered threshold sinks into windblown sand.
+            if (endCode == 1 || endCode == 2) {
+                const float end = toEnd + .37 * min(6.0, 16.0 - lane);
+                float3 footing = float3(0.518, 0.414, 0.307) * (1.0 + dust * 0.53 + 0.20 * grain);
+                footing *= 1.0 - 0.31 * roadLine(roadPhase(v, 8.0), 0.55, aa);
+                col = mix(col, footing, 1.0 - smoothstep(10.5-aa, 10.5+aa, end));
+                col = mix(col, black, roadLine(end-11.2, 1.21, aa));
+                col += brass * roadLine(end-10.74, 0.48, aa);
+                const float paint = roadLine(roadPhase(v + end * 0.64, 6.4), 1.46, aa);
+                col = mix(col, mix(black, brass, paint), roadLine(end - 6.74, 1.81, aa) * (0.67+grain*.29));
+                alpha = smoothstep(-aa, 6.0 + aa, toEnd + dust * 7.0);
+            } else if (endCode >= 3) {
+                // Four fractured plates, with a pair of damaged girders in
+                // the gaps. A scorched edge survives at low resolution.
+                const bool reverse = (int(floor(v / 32.0)) % 2) != 0;
+                const float f = vertical != reverse ? 32.0-local : local;
+                const float t = f - 8.0*floor(f/8.0);
+                const float4 edge = endCode == 3 ? float4(12,10,8,15) : float4(7,10,14,6);
+                const float4 rake = endCode == 3 ? float4(2,-6,3,-2) : float4(-3,1,-6,3);
+                const int k = clamp(int(f/8.0), 0, 3);
+                const float torn = edge[k] + rake[k]*t/8.0;
+                const float rib = endCode == 3 ?
+                    max(max(roadLine(f-3.4, 2.2, aa), roadLine(f-6.8, .8, aa)), roadLine(f-25.6, 2.6, aa)) :
+                    max(max(roadLine(f-10.1, 1.1, aa), roadLine(f-17.4, 3.2, aa)), roadLine(f-28.9, .8, aa));
+                const float exposed = 1.0 - smoothstep(torn-aa, torn+aa, toEnd);
+                const float depth = endCode == 3 ? (f < 6.0 ? 4.3-.43*(f-1.0) :
+                    f < 9.0 ? 1.2+.48*(f-6.0) : 2.5+.72*(f-23.0)) :
+                    (f < 14.0 ? 2.4+.22*(f-9.0) : f < 24.0 ? 5.6-.61*(f-14.0) : 1.1+.44*(f-28.0));
+                const float stub = rib*smoothstep(depth-aa, depth+aa, toEnd);
+                alpha = max(1.0-exposed, max(stub, .29 * smoothstep(-1.0, 4.0, toEnd)));
+                col = mix(col, mix(black, rust, stub), exposed);
+                col *= 0.47 + 0.53 * smoothstep(6.0, 25.0, toEnd + dust*8.0);
+                col += brass * 0.46 * roadLine(toEnd-torn, 0.58, aa);
+            }
         } else {
-            const float braces = roadLine(roadPhase(u + (side == 1 ? d : -d), 16.0), 1.7, aa);
-            const float post = roadLine(roadPhase(u, 16.0), 1.55, aa);
-            alpha = 1.0 - smoothstep(5.4 - aa, 7.2 + aa, d - 7.7 * max(braces, post));
-            col = float3(0.245, 0.184, 0.126) * (1.0 + 0.30 * grain + 0.49 * braces + 0.54 * post);
-            col += float3(0.41, 0.34, 0.26) * roadLine(d - 2.0, 0.88, aa);
-            col += float3(0.32, 0.24, 0.15) * post * roadLine(d - 3.1, 2.0, aa);
-        }
-        if (endCode >= 3) {
-            alpha *= smoothstep(-aa, aa, toEnd - fray);
-            col *= 0.53 + 0.47 * smoothstep(0.0, 11.0, toEnd - fray);
-        } else if (endCode > 0) {
-            col = mix(col, float3(0.57, 0.40, 0.25), 0.81 * (1.0 - smoothstep(0.0, 17.0, toEnd + dust * 18.0)));
+            const float across = side == 1 ? 32.0 - local : local;
+            const float d = across - 10.0; // 10 px service strip (SpanBuilder::ledge).
+            // Boxed side beams. Keep braces inside the rail to avoid a saw
+            // edge where it meets open sand. Simulate the lip shadow in 2D.
+            const float post = roadLine(roadPhase(u - 5.0, 32.0), 2.57, aa);
+            const float truss = roadLine(roadPhase(u + abs(d - 4.0), 8.0), 1.05, aa);
+            col = black * (1.16 + 0.68 * truss + 0.14 * grain);
+            col = mix(col, rust, roadLine(d - 2.64, 2.04, aa));
+            col += brass * .58 * roadLine(d - 2.07, .73, aa);
+            col += rust * .78 * roadLine(d - 7.29, .79, aa);
+            const float pad = roadLine(d - 3.86, 4.45, aa) * post;
+            col = mix(col, float3(.46, .357, .231), pad);
+            col += float3(.56, .397, .17) * pad * roadLine(d - 2.83, 1.31, aa);
+            alpha = 1.0 - smoothstep(8.35-aa, 10.4+aa, d - post * 1.12);
+            // Solid side plates carry the outside wheels of a Harvester.
+            const float joint = roadLine(seam, .76, aa);
+            const float inset = roadLine(across - 4.8, 3.51, aa);
+            const float hatch = roadLine(across - 4.8, 2.91, aa);
+            const float drain = roadLine(roadPhase(u, 5.333333), .61, aa) * hatch;
+            float3 strip = mix(rust, float3(.337,.293,.239), inset);
+            strip += float3(.064,.061,.045) * hatch;
+            strip *= 1.0 + .22 * iron + .19 * grain * fine - .29 * drain - .64 * joint;
+            strip += .39 * brass * pin * roadLine(across-1.6, .72, aa);
+            col = mix(strip, col, smoothstep(-aa, aa, d));
+            if (endCode >= 3) col *= .52 + .48 * smoothstep(3.0, 25.0, toEnd + dust*8.0);
+            // The shallow penumbra is visible from overhead. The 3D
+            // girders cast a real shadow and skip this branch entirely.
+            const float shade = 0.36 * (1.0 - smoothstep(6.0, side == 1 ? 14.0 : 20.0, d));
+            col = mix(black, col, alpha);
+            alpha = max(alpha, shade);
+            if (endCode > 0) {
+                const float trim = endCode >= 3 ? (side == 1 ? 6.0 : 11.0) : 3.8;
+                alpha *= smoothstep(trim-aa, trim+aa, toEnd);
+                col = mix(col, brass, roadLine(toEnd - trim - 1.8, 1.25, aa) * roadLine(d - 3.3, 2.3, aa));
+            }
         }
     }
     // Wind streaks and small piles of sand soften the joints and the landings.
@@ -1136,6 +1209,40 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
         }
     }
 
+    // The bridge shares the terrain and shadow passes. All vertices on
+    // one face carry the same negative tag in the visibility channel.
+    if (in.sun < -0.5) {
+        const int part = int(-in.sun + 0.5);
+        const float2 q = p + in.wpos.y * float2(.56, .91);
+        const float stain = vnoise(q * .115);
+        const float mark = vnoise(q * 1.05);
+        if (part >= 10) {
+            albedo = crossingSurface(p, part, pxWorld).rgb;
+        } else if (part == 8 || part == 9) {
+            const float3 body = float3(.474,.297,.176);
+            const float3 cap = float3(.765,.568,.336);
+            const float bed = in.wpos.y + .17*mark;
+            const float offset = floor(bed/6.0);
+            const float chip = vnoise(float2(floor((p.x+p.y+6.0*offset)/12.0),offset)*.83);
+            const float cut = min(abs(roadPhase(bed,6.0)),abs(roadPhase(p.x+p.y+6.0*offset,12.0)));
+            albedo = part == 8 ? body*(1.0-.47*roadLine(cut,.35,.3)) : cap;
+            albedo *= .62 + .27*stain + .28*mark + .26*chip;
+        } else {
+            albedo = part == 1 ? float3(.18,.152,.133) :
+                     part == 2 ? float3(.33,.31,.277) :
+                     part == 3 ? float3(.51,.315,.171) :
+                     part == 4 ? float3(.72,.55,.31) :
+                     part == 5 ? float3(.63,.458,.313) :
+                     part == 6 ? float3(.93,.58,.21) : float3(.17,.124,.087);
+            albedo *= .73 + stain * .37 + mark * .23;
+        }
+        n = gn;
+        reliefW = 1.0;
+        ao = part == 1 ? .84 : .98;
+        gloss = part == 4 ? .35 : .14;
+        glow = part == 6 ? .42 : 0.0;
+    }
+
     // Light. Level ground: the fine detail under detailSun (sand and plain rock exactly as the
     // Designed terrain shows them), darkened by the sun shadow map. Broken rock: its small relief
     // under sunDir. Baked from above, a face is shaded by the slope shading above, so the shadow
@@ -1145,7 +1252,7 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     // shadow then starts at the rock, not a ramp's width away from it.)
     float3 sp = in.wpos;
     if (bake && rockW < 0.5 && gn.y < 0.85 && dot(gn.xz, u.sunDir.xz) < 0.0) sp.y = 0.0;
-    float sm = in.sun;
+    float sm = in.sun < 0.0 ? 1.0 : in.sun;
     if (u.shadow.x > 0.5) {
         const float3 lp = (u.lightVP * float4(sp, 1.0)).xyz;
         sm = reim && u3.reim[3].y > 0.0 ? shadowSoft(shadowMap, shadowSamp, lp, u.shadow, u3.reim[3].x, u3.reim[3].y, in.pos.xy)
@@ -1176,7 +1283,8 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
         }
     }
     rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
-    if (pl.drift.w > 0.0) {  // Reimagined: sand drift (docs/3d-mode.md "Sand drift"; 0 strength = off)
+    // Drift samples the ground beneath a bridge. Do not project it up the piers or onto the vault.
+    if (in.sun >= 0.0 && pl.drift.w > 0.0) {  // Reimagined: sand drift (docs/3d-mode.md "Sand drift"; 0 strength = off)
         const float4 dr = sandDrift(pl, in.wpos, gn, u.fog.xyz, (1.0 - rockW) * (1.0 - cw) * (1.0 - spice), pxWorld);
         // Lit as grains in the air: the sun from above (not the slope's), the sky, the ground's shadow.
         const float3 lit = sunAmb(pl, u.light.x, u.light.y * max(u3.detailSun.y, 0.0) * visAll) * u3.detailSun.w;

@@ -8,6 +8,7 @@ The components below keep their own licences. All of them are compatible with GP
 | SDL3 3.4.20 (Sam Lantinga and contributors) | downloaded at build time (`cmake/FetchSDL.cmake`) or the system's; shipped as `libSDL3` / `SDL3.dll` | zlib | `licenses/SDL3-LICENSE.txt` in the packages |
 | LZMA SDK decoder (Igor Pavlov) | `third_party/lzma` | public domain | `third_party/lzma/README.md` |
 | blast 1.3 (Mark Adler), the PKWARE DCL decoder from zlib's `contrib/blast` | `third_party/blast` | zlib | `third_party/blast/README.md`, the head of `blast.c` / `blast.h` |
+| stb_vorbis 1.25 (Sean Barrett and contributors) | [upstream source](https://github.com/nothings/stb/blob/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_vorbis.c) in `third_party/stb` (trailing blank line removed) | public domain or MIT | end of `stb_vorbis.c` |
 | stb_truetype, stb_image (Sean Barrett) | `third_party/stb` | public domain or MIT (dual, at the user's choice) | end of each header; stb_image's zlib decoder also unpacks the downloaded art pack zip (`src/formats/zip_reader.cpp`) |
 | cgltf (Johannes Kuhlmann) | `third_party/cgltf` | MIT | `third_party/cgltf/LICENSE` |
 | QR Code generator 1.8.0, C++ (Project Nayuki) | `third_party/qrcodegen`, the Wi-Fi receive page's code | MIT | `third_party/qrcodegen/LICENSE` |

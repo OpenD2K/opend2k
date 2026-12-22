@@ -150,7 +150,7 @@ int CheatMenu::grid(Ui& ui, const SDL_FRect& area, const std::vector<Cell>& cell
                               sp->height * k};
             SDL_ScaleMode prev = SDL_SCALEMODE_NEAREST;
             SDL_GetTextureScaleMode(sp->texture, &prev);
-            SDL_SetTextureScaleMode(sp->texture, SDL_SCALEMODE_LINEAR);
+            SDL_SetTextureScaleMode(sp->texture, sp->pixelIcon ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
             SDL_RenderTexture(r, sp->texture, nullptr, &d);
             SDL_SetTextureScaleMode(sp->texture, prev);
         } else {
@@ -198,7 +198,11 @@ CheatMenu::Result CheatMenu::frame(Ui& ui, game::World& w, int playerSide, rende
     ui.panel(box);
     const float ts = ui.textScale + 1, pad = 18 * s, rowH = std::round(ui.textHeight(ui.textScale) + 14 * s);
     ui.text(tr("CHEATS"), box.x + pad, box.y + 14 * s, theme::kTitle, ts);
-    if (w.cheatsUsed()) ui.text(tr("cheats used in this game"), box.x + bw - pad, box.y + 18 * s, theme::kDim, ui.textScale, Align::Right);
+    const char* warning = tr(w.cheatsUsed() ? "Achievements disabled by cheats" : "Cheats disable achievements");
+    const SDL_FRect info{box.x + bw * .32f, box.y + 18 * s, bw * .68f - pad, rowH};
+    const float note = ui.fitScale(warning, info, {ui.textScale, ui.textScale * .85f, ui.textScale * .7f});
+    ui.text(ui.ellipsize(warning, info.w, note), info.x + info.w, info.y, w.cheatsUsed() ? theme::kBad : theme::kDim,
+            note, Align::Right);
 
     // Side the page acts on (all sections).
     float y = box.y + 14 * s + ui.textHeight(ts) + 12 * s;

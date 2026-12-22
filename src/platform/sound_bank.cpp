@@ -1,6 +1,8 @@
 #include "platform/sound_bank.hpp"
 
+#include "formats/content_transfer.hpp"
 #include "formats/io.hpp"
+#include "platform/mod_audio.hpp"
 #include "platform/audio.hpp"
 #include "platform/data_dir.hpp"
 #include "platform/language.hpp"
@@ -22,7 +24,7 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
     const char* env = std::getenv("D2K_SOUND_LOG");
     logFiles_ = env && *env && *env != '0';
     try {
-        const auto uib = findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "samples.uib");
+        const auto uib = formats::findGameFile(formats::dataSubdir(dataDir, "UI_DATA"), "samples.uib");
         if (!uib.empty()) samples_ = formats::loadUib(uib);
         // The speech language's folder (platform/language.hpp) first: its AUDs and SOUND.RS.
         voicesDir_ = activeLanguage().voicesDir;
@@ -35,6 +37,16 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
         if (!rs.empty()) archive_ = formats::SoundArchive::load(rs);
     } catch (const std::exception& e) {
         SDL_Log("Sound data unavailable: %s", e.what());
+    }
+    auto layer = formats::userMods();
+    if (layer->appliesTo(dataDir_)) {
+        mods_ = std::move(layer);
+        try {
+            const auto rs = modFile("SOUND.RS", modArchivePriority_);
+            if (!rs.empty()) modArchive_ = formats::SoundArchive::load(rs);
+        } catch (const std::exception& e) {
+            SDL_Log("Mod sounds: %s", e.what());
+        }
     }
     // The Emperor announcer, unit replies and E_MAP1..10 all use campaigns/emperor/voice/<EVENT>.AUD.
     // A translated file under the selected speech language's subfolder overrides the English event.
@@ -131,15 +143,15 @@ bool SoundBank::setOverlay(const std::string& modsData) {
     samples_ = baseSamples_;
     overlayArchive_.reset();
     if (modsData.empty()) return true;
-    using formats::findFileNoCase;
+    using formats::findGameFile;
     try {
-        if (const auto ui = findFileNoCase(modsData, "UI_DATA"); !ui.empty())
-            if (const auto uib = findFileNoCase(ui, "samples.uib"); !uib.empty()) {
+        if (const auto ui = findGameFile(modsData, "UI_DATA"); !ui.empty())
+            if (const auto uib = findGameFile(ui, "samples.uib"); !uib.empty()) {
                 samples_ = formats::loadUib(uib);
                 appendHouseVoices(samples_);
             }
-        if (const auto sfx = findFileNoCase(modsData, "GAMESFX"); !sfx.empty())
-            if (const auto rs = findFileNoCase(sfx, "SOUND.RS"); !rs.empty()) overlayArchive_ = formats::SoundArchive::load(rs);
+        if (const auto sfx = findGameFile(modsData, "GAMESFX"); !sfx.empty())
+            if (const auto rs = findGameFile(sfx, "SOUND.RS"); !rs.empty()) overlayArchive_ = formats::SoundArchive::load(rs);
     } catch (const std::exception& e) {
         SDL_Log("Mission sounds %s: %s", modsData.c_str(), e.what());
     }
@@ -151,6 +163,15 @@ const formats::AudClip* SoundBank::resolve(const std::string& file) {
     return resolveLocked(file);
 }
 
+std::string SoundBank::modFile(const std::string& name, std::size_t& priority) const {
+    std::vector<std::string> files;
+    const auto voice = std::filesystem::path(voicesDir_).filename().string();
+    if (!voice.empty()) files.push_back("data/" + voice + "/" + name);
+    files.push_back("data/GAMESFX/" + name);
+    files.push_back("data/GAMESFXEng/" + name);
+    return mods_->preferred(files, &priority);
+}
+
 const formats::AudClip* SoundBank::resolveLocked(const std::string& file) {
     const std::string key = overlay_.empty() ? file : overlay_ + "|" + file;
     auto it = cache_.find(key);
@@ -160,31 +181,56 @@ const formats::AudClip* SoundBank::resolveLocked(const std::string& file) {
     try {
         if (!file.empty() && file[0] == '*') {
             // OpenD2K's own generated speech (the Emperor voice): a file path, not a game sample file.
+            // Only our appended table entries can refer directly to files. A samples.uib cannot.
+            if (std::none_of(houseVoiceFiles_.begin(), houseVoiceFiles_.end(),
+                             [&](const auto& entry) { return entry.second == file; })) return nullptr;
             clip = formats::loadAud(file.substr(1));
             source = file.substr(1);
+        } else if (!formats::isSafeFileName(file)) {
+            return nullptr;
         } else if (!overlay_.empty()) {
             if (overlayArchive_ && overlayArchive_->contains(file + ".wav")) {
                 clip = overlayArchive_->clip(file + ".wav");
                 source = "mods SOUND.RS";
             } else {
                 for (const char* dir : {"GAMESFX", "GAMESFXEng"}) {
-                    const auto d = formats::findFileNoCase(overlay_, dir);
-                    const auto path = d.empty() ? std::string() : formats::findFileNoCase(d, file + ".aud");
-                    if (!path.empty()) { clip = formats::loadAud(path); source = path; break; }
+                    const auto d = formats::findGameFile(overlay_, dir);
+                    if (d.empty()) continue;
+                    for (const char* ext : {".aud", ".wav", ".ogg"}) {
+                        const auto path = formats::findGameFile(d, file + ext);
+                        if (!path.empty()) { clip = loadSoundFile(path); source = path; break; }
+                    }
+                    if (clip) break;
                 }
             }
         }
-        if (clip) {
-        } else if (ps1_ && ps1_->isOpen() && (clip = ps1_->clip(file))) {
+        if (!clip && mods_) {
+            // A loose replacement can override an effect packed in SOUND.RS. Respect the top mod
+            // even across languages and formats. A broken replacement leaves the stock sound usable.
+            std::size_t rank;
+            const auto path = modFile(file + ".aud", rank);
+            try {
+                if (modArchive_ && (path.empty() || modArchivePriority_ < rank) && modArchive_->contains(file + ".wav")) {
+                    clip = modArchive_->clip(file + ".wav");
+                    source = "user SOUND.RS";
+                } else if (!path.empty()) {
+                    clip = loadSoundFile(path);
+                    source = path;
+                }
+            } catch (const std::exception& e) {
+                SDL_Log("Mod sample %s: %s", file.c_str(), e.what());
+            }
+        }
+        if (!clip && ps1_ && ps1_->isOpen() && (clip = ps1_->clip(file))) {
             // Русский (PS1): the disc's speech for the PC file (formats/ps1_sound.hpp).
             std::string bank;
             int slot = -1;
             formats::ps1::speechSlotFor(file, bank, slot);
             source = "ps1:" + bank + "#" + std::to_string(slot);
-        } else if (archive_ && archive_->contains(file + ".wav")) {
+        } else if (!clip && archive_ && archive_->contains(file + ".wav")) {
             clip = archive_->clip(file + ".wav");
             source = "SOUND.RS";
-        } else {
+        } else if (!clip) {
             // Translation voices first, then the game's own. Some translations ship 1-second silent
             // placeholders (the Stream dub's *_MAP* and *_PRMRY lines): skip those so the original plays.
             auto silent = [](const formats::AudClip& c) {

@@ -1,4 +1,6 @@
 #pragma once
+
+#include "render/guard_sprites.hpp"
 // Art packs (Enhanced graphics only): replacement images at any resolution for DATA.R16 frames
 // and terrain tiles, loaded lazily from a folder; anything the pack lacks falls back to the
 // original frame. Layout (docs/enhanced-graphics.md):
@@ -102,7 +104,7 @@ public:
     const ModArt* modArt() const { return mod_; }
     // The install's DATA.R16 numbering (its Templates.bin): older data (the 1998 CD's 1.00) is mapped onto the 1.06
     // numbering the packs use (render/data_frame_layout.hpp, GitHub #69). Set right after open().
-    void setDataLayout(const formats::Templates& t);
+    void setDataLayout(const formats::Templates& t, GuardFrames guard = {});
 
     bool hasFrame(int frame) const;
     // Building life (docs/enhanced-graphics.md "Building life"): a redesign pack may hold a loop of overlay
@@ -173,6 +175,7 @@ private:
     std::string folder_, title_, root_;
     const ModArt* mod_ = nullptr;
     framelayout::Map layout_;
+    GuardFrames guard_;
     int packFrame(int frame) const;
     int baseFrame(int frame) const;  // a DATA.R16 frame (mission's) -> the pack's: ModArt, then the data version
     int scale_ = 1;

@@ -8,6 +8,7 @@
 // the main thread the first time a unit answered an order, and froze the game and its cursor).
 
 #include "formats/aud.hpp"
+#include "formats/mod_layer.hpp"
 #include "formats/ps1_sound.hpp"
 #include "formats/soundrs.hpp"
 #include "formats/uib.hpp"
@@ -60,6 +61,7 @@ public:
 private:
     const formats::AudClip* resolve(const std::string& file);
     const formats::AudClip* resolveLocked(const std::string& file);
+    std::string modFile(const std::string& name, std::size_t& priority) const;
     void stopPrefetch();
     void appendHouseVoices(formats::StringTable& table) const;
     std::recursive_mutex mutex_;  // everything below (the worker and the main thread)
@@ -73,6 +75,9 @@ private:
     formats::StringTable samples_;
     formats::StringTable baseSamples_;
     std::optional<formats::SoundArchive> archive_;
+    std::shared_ptr<const formats::ModLayer> mods_;
+    std::optional<formats::SoundArchive> modArchive_;
+    std::size_t modArchivePriority_ = 0;
     std::string overlay_;
     std::vector<std::pair<std::string, std::string>> houseVoiceFiles_;  // ("E_EVENT", "*" + path)
     std::optional<formats::SoundArchive> overlayArchive_;

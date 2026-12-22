@@ -144,6 +144,17 @@ Property ✗, 38 AI Property, 39 Memory ✗, 40 Variable Value, 41 Variable Chan
 
 ## 4. Object filters (ObjectFilterStruct, 24 bytes)
 
+**Your house** applies to exact template and group references in extended missions started
+with a different house. The original filter bytes remain in the mission. When evaluating a
+literal equality, the interpreter translates the requested unit or building for the side
+that actually owns the object. This also applies to negated tests, wildcard sides, objects
+on a tile, attackers and targets. Explicit objects, production counters, upgrade
+and icon conditions and Starport orders follow the same trade. A side that begins
+with a captured palace keeps a foreign palace. Shared types and unaffected sides keep
+their IDs. The interpreter compares numeric lower bounds, variable values, tags and
+weapon types directly.
+This is a single-player option. See [Play as and Your house](play-as.md).
+
 `pos_min_x, pos_min_y, pos_max_x, pos_max_y, pos_flags, criteria_var_flags, u16 and_or,
 criteria_type[8], criteria_value[8]`. pos_flags: bit 0 check position, bit 1 negate, bits 2-3
 area kind (0 rectangle, 1 square radius, 2 circle radius in tiles, 3 circle radius in pixels),

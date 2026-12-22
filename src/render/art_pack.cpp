@@ -295,7 +295,8 @@ std::unique_ptr<ArtPack> ArtPack::open(const std::string& name) {
     return nullptr;
 }
 
-void ArtPack::setDataLayout(const formats::Templates& t) {
+void ArtPack::setDataLayout(const formats::Templates& t, GuardFrames guard) {
+    guard_ = guard;
     layout_ = {};
     const auto& b = t.bin;
     if (b.buildingCount == 0 || t.unitArtFirstFrame.empty() || t.buildingArtFirstFrame.empty() ||
@@ -322,6 +323,9 @@ int ArtPack::baseFrame(int frame) const {
 }
 
 int ArtPack::packFrame(int frame) const {
+    // The supplemental sprites were appended after loading the player's game data.
+    // Neither CD numbering nor a mod's redirects apply to their pack slots.
+    if (const int extra = guard_.packFrame(frame); extra >= 0) return extra;
     if (!mod_ && !layout_.active) return frame;
     if (frame >= kHouseVariantBase) {  // a house variant: follows the template's frame
         const int m = packFrame(frame - kHouseVariantBase);

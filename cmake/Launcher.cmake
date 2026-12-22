@@ -14,6 +14,7 @@ endif()
 set(D2K_LAUNCHER_SOURCES
     src/launcher/launcher_main.cpp
     src/launcher/launcher_core.cpp
+    src/launcher/launcher_place.cpp
     src/launcher/launcher_update.cpp
     src/platform/http_client.cpp
     src/platform/pack_update.cpp
@@ -40,7 +41,7 @@ endif()
 
 function(d2k_launcher_setup t)
     target_link_libraries(${t} PRIVATE d2k_core SDL3::SDL3 ${D2K_LAUNCHER_HTTP_LIBS})
-    target_compile_definitions(${t} PRIVATE ${D2K_LAUNCHER_HTTP_DEFS} "D2K_VERSION=\"${PROJECT_VERSION}\"")
+    target_compile_definitions(${t} PRIVATE ${D2K_LAUNCHER_HTTP_DEFS} "D2K_VERSION=\"${PROJECT_VERSION}${D2K_VERSION_SUFFIX}\"")
     d2k_project_options(${t})
     d2k_warnings(${t})
 endfunction()

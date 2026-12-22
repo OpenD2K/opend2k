@@ -1,5 +1,5 @@
 #pragma once
-// Minimal blocking HTTPS GET for the art pack download (platform/artpack_download.*), on each
+// Blocking HTTPS downloads and opt-in workshop uploads on each
 // platform's own stack - no new libraries in the build:
 //   Apple (macOS, iOS)  NSURLSession            http_client_apple.mm
 //   Windows             WinHTTP                 http_client_win.cpp
@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 
 namespace d2k::platform::http {
@@ -45,6 +46,9 @@ struct Callbacks {
 };
 
 Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel);
+// Send a non-empty package as application/octet-stream. No redirects, retries, or byte ranges.
+// The caller owns the buffer until this blocking request returns.
+Response postBinary(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb, const std::atomic<bool>& cancel);
 
 // Whether the backend works here (Linux: libcurl could be loaded); `why` explains when not.
 bool available(std::string* why = nullptr);

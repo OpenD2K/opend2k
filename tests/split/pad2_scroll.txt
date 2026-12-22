@@ -1,0 +1,2 @@
+200 rightx 1
+240 rightx 0

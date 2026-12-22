@@ -1,11 +1,12 @@
 package org.opend2k;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * The art pack download's HTTPS GET on Android (src/platform/http_client_android.cpp calls get() through
+ * HTTPS downloads and workshop uploads on Android (src/platform/http_client_android.cpp calls request() through
  * JNI from a worker thread). Same rules as the other platforms' backends (src/platform/http_client.hpp):
  * HTTPS only (plain http only to localhost, for tests), redirects followed by hand and never to a
  * non-HTTPS URL, "Range: bytes=N-" to resume, a generic User-Agent, no cookies or other identifying
@@ -18,6 +19,7 @@ public final class HttpBridge {
     private static native boolean nativeOnStart(long ctx, int status, boolean partial, long contentLength);
     private static native boolean nativeOnData(long ctx, byte[] data, int n);
     private static native boolean nativeCancelled(long ctx);
+    private static native int nativeReadUpload(long ctx, byte[] buffer, int offset);
 
     private static boolean allowed(URL u) {
         final String p = u.getProtocol();
@@ -32,7 +34,8 @@ public final class HttpBridge {
      * "write failed", "HTTP 404", ...). The final status / partial / length reach nativeOnStart (2xx only);
      * statusOut[0] gets the final HTTP status (0 = no response).
      */
-    public static String get(long ctx, String url, long resumeFrom, int connectMs, int stallMs, String userAgent, int[] statusOut) {
+    public static String request(long ctx, String url, long resumeFrom, int connectMs, int stallMs,
+                                 int uploadBytes, String userAgent, int[] statusOut) {
         HttpURLConnection c = null;
         try {
             URL u = new URL(url);
@@ -48,10 +51,26 @@ public final class HttpBridge {
                 c.setRequestProperty("User-Agent", userAgent);
                 c.setRequestProperty("Accept-Encoding", "identity");  // byte ranges of the file itself
                 if (resumeFrom > 0) c.setRequestProperty("Range", "bytes=" + resumeFrom + "-");
+                if (uploadBytes > 0) {
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/octet-stream");
+                    c.setFixedLengthStreamingMode(uploadBytes);
+                    byte[] buffer = new byte[64 * 1024];
+                    try (OutputStream out = c.getOutputStream()) {
+                        for (int offset = 0; offset < uploadBytes; ) {
+                            int n = nativeReadUpload(ctx, buffer, offset);
+                            if (n <= 0) return "cancelled";
+                            out.write(buffer, 0, n);
+                            offset += n;
+                        }
+                    }
+                }
                 final int status = c.getResponseCode();
                 statusOut[0] = status;
                 if (nativeCancelled(ctx)) return "cancelled";
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    if (uploadBytes > 0) return "refused an upload redirect";
                     final String loc = c.getHeaderField("Location");
                     c.disconnect();
                     c = null;

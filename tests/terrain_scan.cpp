@@ -380,7 +380,7 @@ int main(int argc, char** argv) {
                 if (!platform::writeSaveSlot(1, game::writeSaveFile(m, *w), err)) std::printf("save failed: %s\n", err.c_str());
             }
         }
-        render::TileAtlas atlas(ren, g.tiles, false);
+        render::TileAtlas atlas(ren, g.tiles, false, nullptr, g.tilesetName);
         const std::vector<float> rgb = render3d::DesignedTerrain::tileMeans(&atlas);
         Stats st[2];
         for (int r = 0; r < 2; ++r) {

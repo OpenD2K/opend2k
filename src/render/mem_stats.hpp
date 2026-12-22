@@ -13,6 +13,9 @@ enum class Cat : int {
     ModelCpuImages,    // decoded glTF images still held on the CPU
     ModelGpuTextures,  // model textures on the GPU (incl. mip chains)
     ModelGpuBuffers,   // the models' vertex / index buffers
+    Poses,             // joint palettes of recent poses (render3d/pose_cache.hpp)
+    SpriteTextures,    // the sprite caches' textures (render/sprites.hpp)
+    TerrainTextures,   // Enhanced's baked ground: chunks, detail tiles and its working targets (render3d/terrain_bake.*)
     Count
 };
 
@@ -24,6 +27,8 @@ const char* name(Cat c);
 // lifetime peak; elsewhere: the highest value seen by footprint() calls).
 std::uint64_t footprint();
 std::uint64_t peakFootprint();
+// All GPU memory of the process as the driver counts it (macOS: Metal's currentAllocatedSize; elsewhere 0 = unknown).
+std::uint64_t gpuAllocated();
 bool enabled();  // D2K_MEM=1
 // Hands memory the allocator keeps after frees back to the system (macOS: malloc_zone_pressure_relief,
 // glibc: malloc_trim, Windows: _heapmin). After big transient work (a game's load, a game closed).

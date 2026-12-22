@@ -30,7 +30,7 @@ struct Topic {
 };
 
 constexpr Topic topics[]{
-    {"news", "New in this version", "Keep your current settings or try the new options.", "factory-queues"},
+    {"news", "New in this version", "Keep your current settings or try the new options.", "models-3d"},
     {"preset", "Graphics preset", "Choose a starting look.", "graphics-mode"},
     {"controls", "Controls", "Choose how you give orders.", "smooth-unit-motion"},
     {"general", "General", "Set the game speed, menus and automatic saves.", "frame-time"},
@@ -39,6 +39,7 @@ constexpr Topic topics[]{
     {"3d", "3D", "Adjust models, shadows and the camera.", "sun-shadows"},
     {"display", "Display", "Choose your resolution and picture settings.", "display-adjust"},
     {"rules", "Game rules", "Set the defaults for new games.", "factory-queues"},
+    {"mods", "Mods", "Choose mods and their order.", ""},
     {"sound", "Sound", "Set music, sound and intro playback.", ""},
     {"language", "Language", "Choose text, voices and movie languages.", ""},
     {"movies", "Cutscenes", "Add movies from your game files.", ""},
@@ -91,7 +92,18 @@ void illustration(Ui& ui, const SDL_FRect& r, Step step) {
         const SDL_Vertex v[]{{point(a, b), tint, {}}, {point(c, d), tint, {}}, {point(e, f), tint, {}}};
         SDL_RenderGeometry(ui.renderer(), nullptr, v, 3, nullptr, 0);
     };
-    if (step == Step::Movies) {
+    if (step == Step::Mods) {
+        for (int i = 0; i < 3; ++i) {
+            const float top = 14.f + i*25;
+            rect(17, top, 126, 20, {74, 58, 42, 255});
+            rect(23, top + 5, 10, 10, i == 2 ? shadow : cyan);
+            if (i != 2) checkMark(ui, point(24, top+10).x, point(24, top+10).y, r.h*.07f, shadow);
+            rect(40, top + 5, i == 1 ? 46 : 57, 3, theme::kTitle);
+            rect(40, top + 12, 67, 2, theme::kDim);
+            if (i > 0) triangle(121, top + 12, 126, top + 6, 131, top + 12, cyan);
+            else triangle(121, top + 7, 126, top + 13, 131, top + 7, cyan);
+        }
+    } else if (step == Step::Movies) {
         rect(0, 20, 160, 60, Colour{101, 56, 28, 255});
         triangle(0, 57, 99, 31, 151, 72, Colour{189, 109, 48, 255});
         triangle(0, 54, 160, 28, 160, 80, Colour{215, 144, 63, 255});
@@ -125,6 +137,8 @@ void illustration(Ui& ui, const SDL_FRect& r, Step step) {
 
 void Menu::startSetup(SetupEntry why) {
     guide_.begin(why, settings_.graphics == Settings::Graphics::Original);
+    modOptions_ = {};
+    classicPickFailed_ = false;
     guideStepScroll_ = guideBodyScroll_ = guideHeight_ = guideHelpScroll_ = 0;
     guideFollow_ = true;
     guideTip_.clear();
@@ -194,10 +208,10 @@ float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float 
     };
     switch (step) {
     case Step::News: {
-        constexpr Step links[]{Step::Controls, Step::Interface, Step::Rules};
-        const char* captions[]{"Queue orders, repair groups and send calls to allies.",
-                               "See units behind buildings and choose a sidebar layout.",
-                               "Try independent production queues and shared starts."};
+        constexpr Step links[]{Step::Models, Step::Mods, Step::Rules};
+        const char* captions[]{"Use your own disc models in 3D Classic.",
+                               "Choose mods and their order.",
+                               "Let carryalls return repaired vehicles to a rally point."};
         const float descScale = phoneUi() ? ts_ : ts_ * 1.40f;
         const float h = std::max(rowH, std::min(body.h / 3 - gap, 2 * ui.textHeight(ui.textScale) + 18 * unit));
         for (int i = 0; i < 3; ++i) {
@@ -253,6 +267,10 @@ float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float 
                });
     case Step::Rules:
         return pitch * rulesOptionRows(ui, s, row);
+    case Step::Mods:
+        // ModOptions provides its own scroll view, including the action buttons above it.
+        modOptions_.draw(ui, s, body, false);
+        return body.h;
     case Step::Language:
         return pitch * languageOptionRows(ui, s, row);
     case Step::Sound:
@@ -292,20 +310,21 @@ float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float 
     case Step::Models: {
         {
             std::lock_guard lock(folderMutex_);
-            const bool picked = ps1Picked_;
             acceptPs1Image();
-            if (picked) wantSave = true;
         }
         int n = 0;
-        if (action(n++, tr("Import disc"), true)) {
-            if constexpr (kTVOS) open(MenuPage::WifiReceive);
-            else if constexpr (kDevicePlatform) open(MenuPage::DataDir);
-            else requestPs1Image();
-        }
-        if (!dataDirError.empty()) setup_ui::centred(ui, row(n++), dataDirErrorText(), ts_, theme::kBad);
-        if (!s.ps1Image.empty()) {
-            ui.text(ui.ellipsize(uiUtf8(s.ps1Image), body.w - 4 * unit, ts_), body.x, row(n++).y, theme::kDim, ts_);
+        const auto* pick = s.ps1ModelsReady ? tr("Change PS1 disc...") : tr("Import PS1 disc...");
+        if (action(n++, pick, true, s.ps1Override.empty())) beginModelImport();
+        if (classicPickFailed_ || (!s.ps1ModelsReady && !s.ps1ModelImage().empty()))
+            setup_ui::centred(ui, row(n++), tr("Could not read PS1 models. Choose a valid .cue or .bin file."), ts_, theme::kBad);
+        if (s.ps1ModelsReady) {
+            const auto& file = s.ps1ModelImage();
+            const auto name = file.substr(file.find_last_of("/\\") + 1);
+            setup_ui::centred(ui, row(n++), uiUtf8(name), ts_, theme::kDim);
             if (Settings::modelPackInstalled()) {
+                const bool active = s.activePreset() == Preset::ThreeDClassic;
+                if (action(n++, active ? tr("3D Classic") : tr("Use 3D Classic"), false, !active))
+                    setupPreset(int(Preset::ThreeDClassic));
                 const auto before = s.presetValues();
                 int m = int(s.models3d);
                 if (ui.choice(row(n++), tr("3D models"), m, {tr("New (art pack)"), tr("PS1")})) {
@@ -316,7 +335,10 @@ float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float 
             }
         }
         if (!Settings::modelPackInstalled() && action(n++, tr("Get the art pack"))) openPacks();
-        if (action(n++, tr("Receive files over Wi-Fi"))) open(MenuPage::WifiReceive);
+        if (action(n++, tr("Receive files over Wi-Fi"), false, s.ps1Override.empty())) {
+            classicImport_ = true;
+            open(MenuPage::WifiReceive);
+        }
         return n * pitch;
     }
     case Step::Movies: {
@@ -409,12 +431,13 @@ MenuResult Menu::pageSetup() {
     const SDL_FRect hero{page.x + pad, page.y + pad, page.w - 2 * pad, started == Step::Preset ? headH * .73f : headH};
     const SDL_FRect viewport{hero.x, hero.y + hero.h + pad, hero.w - scrollBar - 2 * unit, page.y + page.h - hero.y - hero.h - 2 * pad};
     if (started == guide_.current) {
-        const float top = ui_.beginScroll(viewport, guideBodyScroll_, guideHeight_, scrollBar);
+        const bool selfScroll = started == Step::Mods;
+        const float top = selfScroll ? viewport.y : ui_.beginScroll(viewport, guideBodyScroll_, guideHeight_, scrollBar);
         const SDL_FRect body{viewport.x, top, viewport.w, viewport.h};
         ui_.beginInlineHelp();
         guideHeight_ = setupRows(res, body, rowH, gap, unit);
         const auto hint = ui_.endInlineHelp();
-        ui_.endScroll();
+        if (!selfScroll) ui_.endScroll();
         if (page_ != MenuPage::Setup || res.kind != MenuResult::None) return res;
         if (hint.text != guideTip_) guideHelpScroll_ = 0;
         guideTip_ = hint.text;
@@ -435,8 +458,10 @@ MenuResult Menu::pageSetup() {
         body = tr(settings_.controls == Settings::Controls::Modern
                       ? "Left click selects, right click gives orders. As in most strategy games today."
                       : "Left click gives orders, right click deselects, right-drag pans the screen. As in the original game.");
+    } else if (started == Step::Mods) {
+        body = tr("The top mod takes priority. Changes apply when you leave the guide.");
     } else if (started == Step::Models) {
-        body = tr("PS1 models need your own disc image and the 3D art pack. The camera stays fixed.");
+        body = tr("3D Classic uses the models on your disc when available. It needs the 3D art pack. You can tilt and zoom with PS1 models.");
     } else if (started == Step::Voices) {
         body = tr("Open the voice packs, download a language, then select it under Language.");
     } else if (started == Step::Art) {
@@ -469,7 +494,7 @@ MenuResult Menu::pageSetup() {
         SDL_RenderTexture(r_, image.texture, &image.src, &dst);
         ui_.outline(dst, theme::kEdge);
         textW -= w + pad;
-    } else if (started == Step::Movies || started == Step::Language || started == Step::Sound || started == Step::Voices) {
+    } else if (started == Step::Movies || started == Step::Language || started == Step::Sound || started == Step::Voices || started == Step::Mods) {
         const float h = std::min(hero.h - 2 * pad, hero.w * .21f);
         const float w = h * 1.6f;
         illustration(ui_, {hero.x + hero.w - w - pad, hero.y + (hero.h - h) * .5f, w, h}, started);
@@ -529,6 +554,10 @@ MenuResult Menu::pageSetup() {
     else if (advance) guide_.move(1);
     if (guide_.current != started) {
         guideBodyScroll_ = guideHeight_ = guideHelpScroll_ = 0;
+        // The update card promises the Repair Pad setting. Land on its group at the end of
+        // the rules, even on a short phone. Normal Next / Back still start at the top.
+        if (started == Step::News && guide_.current == Step::Rules)
+            guideBodyScroll_ = guideHeight_ = rulesOptionRowCount(settings_) * (rowH + gap);
         guideTip_.clear();
         guideClip_.clear();
         guideFollow_ = true;

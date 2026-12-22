@@ -9,12 +9,15 @@
 #include "game/world.hpp"
 #include "game/savegame.hpp"
 #include "game/sound_system.hpp"
+#include "platform/achievements.hpp"
 #include "platform/game_data.hpp"
 #include "platform/production_input.hpp"
 #include "platform/ping_gesture.hpp"
+#include "platform/ally_panel.hpp"
 #include "platform/resolution3d.hpp"
 #include "platform/saves.hpp"
 #include "platform/key_bindings_page.hpp"
+#include "platform/mod_options.hpp"
 #include "platform/keybindings.hpp"
 #include "platform/settings.hpp"
 #include "platform/touch_logic.hpp"
@@ -77,6 +80,7 @@ enum class BuildRingPage;
 
 namespace d2k::render3d {
 class Renderer3D;
+class Terrain;
 class ModelRenderer;
 class TerrainBaker;
 class InfantryAtlas;
@@ -91,6 +95,7 @@ class ChannelOutput;
 class InGamePages;
 class CheatMenu;
 class Ui;
+struct PauseGrid;
 class Movies;
 }
 namespace d2k::net {
@@ -100,6 +105,7 @@ namespace d2k::platform {
 
 // Debug/demo switches from the command line.
 struct NetGame;  // platform/net_game.hpp: a networked game (socket + lockstep)
+struct SplitState;  // platform/split_screen.hpp: what the two halves of a split screen share
 
 struct SessionConfig {
     std::optional<std::pair<int, int>> at;  // tile to centre the view on
@@ -109,6 +115,7 @@ struct SessionConfig {
     bool vfxDemo = false;   // --vfx-demo: weapons fire and explode in a gallery around --at (effects demo)
     bool autoSaves = false;  // Settings::autoSave may write autosaves (a normal run; never one-frame / record runs)
     bool selectAll = false; // select all own units
+    bool waitForModels = false;  // one-frame runs and previews: a model that appears is read before the frame is drawn
     bool asyncModels = false;  // Graphics previews: 3D models load on a worker thread (Session::setAsyncModels)
     bool reveal = false;    // no shroud (debug / screenshots)
     int gameEnd = 0;        // --game-end won|lost (one-frame runs): myEndState() reports it (banner screenshots)
@@ -130,6 +137,8 @@ struct SessionConfig {
     // A real (windowed) game: "3D resolution: Auto" may follow the frame times; one-frame runs and
     // previews keep its cap (reproducible pictures).
     bool liveTiming = false;
+    bool recordAchievements = false;  // live local play only
+    int emperorMission = 0;
     int outputW = 0, outputH = 0;
     int mpView = -1;  // multiplayer: the human side this session shows (-1: the first local one)
     // A networked game (docs/multiplayer.md Phase B): the World ticks only through its lockstep;
@@ -138,6 +147,10 @@ struct SessionConfig {
     // A replay to watch (docs/multiplayer.md "Replays"): the World is built from its start and fed its orders;
     // the session's own orders are dropped. Null: a game.
     std::shared_ptr<game::Replay> replay;
+    // One half of a split screen (docs/split-screen.md): the World ticks only through splitTick(), the pause belongs to
+    // both. Null: a normal game.
+    SplitState* split = nullptr;
+    int splitPlayer = 0;  // 0 = player 1 (left / top), 1 = player 2
 };
 
 // LoadGame: the pause menu picked a save slot (loadSlot()); the App replaces the session.
@@ -163,6 +176,24 @@ public:
     void handleEvent(const SDL_Event& e);
     // Scrolling and fixed-step simulation for the time since the last call.
     void update();
+    // One half of a split screen (session_split.cpp): SplitScreen owns the clock. splitTick() is one tick (its orders are
+    // exchanged already); splitAfterTicks() once per frame after them, `phase` = the share of the next tick that has passed.
+    void splitTick();
+    void splitAfterTicks(double phase);
+    void writeNetReplay();  // (also before a split screen restart, which drops the old connection)
+    void setSplitSeed(std::uint32_t seed) { data_->start.mp->seed = seed; }  // before splitRestart
+    void splitRestart();  // restart() on a new lockstep session: nothing of the old one stays on the screen
+    const game::World& world() const { return *world_; }
+    game::World& world() { return *world_; }
+    net::NetSession& lockstep();
+    // SDL's keyboard state, or all keys up for player 2's half (the keyboard is player 1's).
+    const bool* keyboard(int* count) const;
+    const render3d::Terrain* terrain3d() const;  // null: no 3D view
+    SDL_FPoint viewCentre() const;  // world pixels
+    void centreView(float wx, float wy);  // lays out for the current frame size first
+    void dropPointer();  // ends a selection box, drags and a held click, without an order
+    bool boxSelecting() const { return leftDown_; }  // the left button is held on the battlefield (a selection box or a click)
+    void coopNotice(const std::string& text, Uint64 ms);  // a line for this player, bottom left
     // Recording (--record): every update advances exactly `dt` s and the render clock follows
     // it (0 = real time).
     void setFixedStep(double dt) { fixedStep_ = dt; }
@@ -187,6 +218,7 @@ public:
     // the menu opens over it and closing the menu returns to it. Space / the Pause key / the touch
     // Pause button toggle it; it ends by itself when the setting is turned off or the game ends.
     bool tacticallyPaused() const { return tacticalPaused_; }
+    bool pauseSubPage() const { return paused_ && (pauseOptions_ || cheatsOpen_); }  // Options or a page below it
     bool tacticalPauseAvailable() const;
     float upgradePulse() const;
     void toggleTacticalPause();
@@ -293,6 +325,13 @@ public:
     void setGamepadSidebar(int mode, bool panel = false) { padSidebar_ = mode; padPanel_ = panel; }
     // The ally call wheel. Touch supplies output pixels, a pad supplies a stick direction.
     bool mapPingsAvailable() const;
+    bool humanPingsAvailable() const;
+    bool allyOrdersAvailable() const;
+    bool allyOrdersOpen() const { return allyMenu_.side >= 0; }
+    bool openAllyOrders(float x, float y);
+    void allyPanelDirection(int d);
+    void allyPanelConfirm(bool confirm);
+    void allyPanelTouch(const SDL_Event& ev, float x, float y);
     bool openPingWheel(float x, float y, bool pad);
     bool padPingOpen() const { return ping_.source == PingSource::Pad; }
     void movePingWheel(float x, float y);
@@ -433,6 +472,7 @@ private:
     // without SDL_gpu the session stays Enhanced (logged once).
     void sync3d();
     void syncModels();
+    float textureZoom() const;
     // The 3D renderer while it draws the battlefield (nullptr in 2D and during the classic view,
     // which shows the 2D original view; input then maps through the 2D camera too).
     render3d::Renderer3D* view3d() const { return classicPeek() ? nullptr : r3d_.get(); }
@@ -476,6 +516,12 @@ private:
     bool repairBoxEnabled() const { return cursorMode_ == 2 && (!originalControls() || touchInput_ || gamepadInput_); }
     void classicMapClick(float mx, float my);  // repair / sell / weapon-target cursor modes
     void drawPlacement(const game::World& world);
+    // "Wall placement: Line" (session_walls.cpp).
+    void drawWallLines(Ui& ui, const game::World& world);
+    bool cancelWallLineAt(float mx, float my);
+    bool nothingSelected() const;
+    void wallLineDemo(game::World& world, bool beforeTicks);  // screenshots
+    bool rightPressIdle_ = false;  // nothing was selected when the right button went down
     void unitResponse(bool order);
     void unitVoice(int type, bool order);  // one unit type's select / order voice (speech queue)
     // Sounds (re/notes/audio.md): the original's channel rules through game::SoundSystem.
@@ -483,6 +529,7 @@ private:
     int sampleOf(const game::SoundEvent& ev) const;
     void playSoundEvents(const game::World& world);
     void queueSpeech(int sample, bool queue, int throttle = 0, int priority = 0);
+    game::SoundSystem& speech();  // the speech queue: the shared one in a half of a split screen, else snd_
     game::SoundView soundView() const;
     void playDropInSounds(const game::World& world, const render::Effects& fx);  // drop-in landings (3D)
     void selectInRect(float x0, float y0, float x1, float y1, bool additive);
@@ -545,6 +592,16 @@ private:
     // Its panel with the title and a grid of n buttons (the first across, the others in two columns); returns their rects.
     std::vector<SDL_FRect> phoneMenuButtons(Ui& ui, const std::string& title, const std::string& sub, int n) const;
     void drawPauseMenu(Ui& ui);
+    void drawPauseBox(Ui& ui, const PauseGrid& g);
+    // Split screen (session_split.cpp): the menu of the player who opened it; the other half meanwhile.
+    void drawSplitPauseMenu(Ui& ui);
+    void drawSplitHeld(Ui& ui);
+    void drawPadLost(Ui& ui);
+    void drawSplitEnd(Ui& ui);
+    double endClock_ = 0;   // split screen: seconds since this half's game ended, again from 0 when both have ended
+    bool endBoth_ = false;
+    // The battle stands still (menu, tactical pause; split screen: also the other half's).
+    bool battleHeld() const;
     void drawPauseOptions(Ui& ui);
     // Live adjust mode ("Adjust on the battlefield", 0.0.4; not original): the in-game options hide, the paused
     // battlefield shows undimmed with a compact bar at the bottom (display adjustments, 3D colour grade, effects
@@ -589,6 +646,7 @@ private:
     // Enhanced production icons (syncUiArt): the chosen art pack, or the first installed one.
     std::unique_ptr<render::ArtPack> uiArtPack_;
     std::string appliedUiPack_ = "-";
+    Settings::IconStyle appliedIcons_ = Settings::IconStyle::Redesign;
     std::unique_ptr<render::TileAtlas> atlas_;
     // Decoration props (docs/decoration-props.md): the map's props with art (syncTerrain), their 2D sprites.
     render::decor::Layer decor_;
@@ -750,6 +808,7 @@ public:
     bool isReplay() const { return replay_ != nullptr; }
 private:
     void stepSimulation(double dt);
+    void simulateTick(game::World& world);  // one tick of it
     void netEvents();
     void updateEndMovie(net::NetSession& ns);  // Cutscenes: Together: the victory / defeat movie, then every human's "done" (session_net.cpp)
     void drawEndWaiting(Ui& ui);
@@ -791,6 +850,20 @@ private:
         net::PingKind choice = net::PingKind::Point;
         ping::Stroke stroke;
     } ping_;
+    struct AllyMenu {
+        int side = -1, tileX = 0, tileY = 0;
+        float screenX = 0, screenY = 0;
+        int choice = 0, pressed = -1;
+        std::optional<SDL_FingerID> finger;
+    } allyMenu_;
+    int lastAlly_ = -1;
+    std::vector<int> computerAllies() const;
+    AllyPanelLayout allyLayout() const;
+    bool handleAllyEvent(const SDL_Event& ev);
+    void drawAllyPanel(Ui& ui);
+    void switchAlly(int step);
+    void allyPointer(float x, float y, int action);
+    bool pingMapPosition(float x, float y, float& wx, float& wy, bool& radar) const;
     Uint64 lastPingSound_ = 0;
     bool handlePingEvent(const SDL_Event& ev);
     bool pingTarget(float x, float y, net::PingPoint& point, bool& radar) const;
@@ -805,6 +878,7 @@ private:
         int player = -1;
     };
     std::vector<NetButton> netButtons_;
+    Uint64 restartArmed_ = 0, leaveArmed_ = 0;  // split screen: Restart and Quit to main menu ask again too
     Uint64 surrenderArmed_ = 0;  // the menu's Surrender asks again within 3 s
     void renderFrame(Ui& ui);
     // D2K_INPUT_CHECK=1 (debug, input_check.cpp): scripted end-to-end check of the enter orders (repair pad / refinery)
@@ -825,7 +899,6 @@ private:
     std::vector<int> transferTargets(bool credits) const;
     int transferTarget(bool credits) const;
     std::vector<int> selectedTransferable() const;
-    void coopNotice(const std::string& text, Uint64 ms);
     bool giveSelectedTo(int side);
     bool sendCreditsTo(int side, int amount);
     void giveKey();
@@ -857,7 +930,6 @@ private:
     bool netBoard_ = false;
     void drawNetBoard(Ui& ui);
     void writeNetSave(int asker);
-    void writeNetReplay();
     std::vector<std::uint8_t> netStartWorld_;  // a resumed save: its world section (the replay's start)
     std::uint32_t netStartWorldVersion_ = 0;
     // The replay viewer (session_replay.cpp): speed (index into kReplaySpeeds; 0 = paused), reveal, the end.
@@ -917,6 +989,18 @@ private:
     int lastGroupKey_ = -1;      // Smooth camera: a control group key pressed twice centres on the group
     // Auto save (not original; GitHub #16): the game tick of the last autosave (UINT32_MAX = not yet counted), whether
     // the won-mission save was written.
+    struct Awards {
+        bool started = false, done = false;
+        int localSide = -1;
+        std::optional<awards::Battle> battle;
+        std::filesystem::path file;
+        awards::Mask announced, earned;
+        std::uint64_t until = 0;
+        int notice = -1;
+    } awards_;
+    void beginAwards();
+    void observeAwards();
+    void drawAwards(Ui& ui);
     std::uint32_t lastAutoSaveTick_ = UINT32_MAX;
     bool autoSavedWon_ = false;
     void autoSaveTick();
@@ -1010,7 +1094,8 @@ private:
     bool pauseOptions_ = false; // pause menu shows the in-game options page
     bool pauseKeysOpen_ = false;  // ... its Controls -> Key bindings page (platform/key_bindings_page.hpp)
     KeyEditorState pauseKeyEditor_;
-    int pauseOptionsTab_ = 0;       // the in-game options tab: 0 General, 1 Controls, 2 Game rules, 3 Graphics
+    int pauseOptionsTab_ = 0;  // OptionsTab
+    ModOptions modOptions_;
     float pauseOptionsScroll_ = 0;  // its rows scroll when the window is too small
     int pauseGraphicsRows_ = -1;  // the Graphics tab's rows as last drawn (its scroll range; -1: not drawn yet)
     bool liveAdjust_ = false;   // the options page is in its live adjust mode (drawLiveAdjust)

@@ -1,4 +1,5 @@
 #include "platform/menu.hpp"
+#include "formats/mod_layer.hpp"
 #include "platform/menu_starts.hpp"
 #include "platform/map_labels.hpp"
 
@@ -128,11 +129,11 @@ void Menu::setData(const std::string& dataDir) {
     mpMissionsCache_.clear();
     lobbyDownloadedOverlay_.clear();
     if (dataDir.empty()) return;
-    const std::string gfx = formats::findFileNoCase(dataDir, "UI_GFX");
+    const std::string gfx = formats::findGameFile(dataDir, "UI_GFX");
     const std::string d = gfx.empty() ? dataDir + "/UI_GFX" : gfx;
     // The language's own title art (the Russian translation's UI_gfx) first.
     const std::string& over = uiGfxOverlayDir();
-    title_ = render::Texture::load(r_, !over.empty() && !formats::findFileNoCase(over, "Title.tga").empty() ? over : d, "Title.tga");
+    title_ = render::Texture::load(r_, !over.empty() && !formats::findGameFile(over, "Title.tga").empty() ? over : d, "Title.tga");
     multi_ = render::Texture::load(r_, d, "MULTIUI.TGA");
     back_ = render::Texture::load(r_, d, "back.tga");
     acct_[0] = render::Texture::load(r_, d, "AACCT.TGA");
@@ -171,9 +172,24 @@ void Menu::open(MenuPage p) {
     // An import can reload the data and ask to open Main. Keep the player on the
     // guide step they came from until they choose Finish or Skip.
     if (guide_.entry != SetupEntry::None && (p == MenuPage::Options || p == MenuPage::Main)) p = MenuPage::Setup;
+    if (classicImport_ && guide_.choosingModels() && (p == MenuPage::Graphics || p == MenuPage::Setup)) {
+        classicImport_ = false;
+        p = MenuPage::Setup;
+    }
+    if (p != MenuPage::WifiReceive) wifiFromSubtitles_ = false;
+    if (p != MenuPage::Movies && p != MenuPage::Subtitles && !wifiFromSubtitles_) moviesFromOptions_ = false;
     if (p != MenuPage::WifiReceive) stopWifiReceive();  // (also before the original pages below)
     if (p != MenuPage::WifiSend) stopWifiSend();
     if (p != MenuPage::Options) musicPreview_ = 0;
+    if (p == MenuPage::Options) modOptions_ = {};
+    if (p == MenuPage::Subtitles) {
+        subtitleRefresh_ = 0;
+        subtitleSource_ = {};
+        subtitleId_.clear();
+#ifdef D2K_SUBTITLE_TOOLS
+        subtitleJobVisible_ = subtitleJob_.status().busy();
+#endif
+    }
     // Original menus -> the original pages for the screens that have one.
     if (!settings_.enhancedMenus() && hasData()) {
         switch (p) {
@@ -208,21 +224,24 @@ void Menu::open(MenuPage p) {
     if (p == MenuPage::WifiSend) startWifiSend();
     if (p == MenuPage::Lobby) lobbyDownloadedOverlay_.clear();
     // Shared option clips stay loaded while a page that uses them is open.
-    if (p != MenuPage::Options && p != MenuPage::Graphics && p != MenuPage::Skirmish && p != MenuPage::Setup) OptionClips::release();
+    if (p != MenuPage::Options && p != MenuPage::Graphics && p != MenuPage::Skirmish && p != MenuPage::SplitScreen && p != MenuPage::Setup) OptionClips::release();
     if (p != MenuPage::Missions && p != MenuPage::Briefing) emperorTab_ = userMissions_ = false;
     loadFromGlobe_ = false;
     ui_.resetFocus(p == MenuPage::Briefing ? 1 : 0);  // briefing: the Start button
+    if (p == MenuPage::Options) ui_.resetFocus(optionsTab_);
     if (p == MenuPage::Welcome)  // the card of the look in use
         ui_.resetFocus(std::min(static_cast<int>(settings_.activePreset()), static_cast<int>(Settings::GraphicsPreset::Enhanced)));
     if (p == MenuPage::Campaign && hasData()) campaign_->openHouseSelect();
     listScroll_ = 0;
     briefScroll_ = 0;
-    if (p == MenuPage::Skirmish && mapSel_ >= 0 && mapSel_ < int(library_.skirmish.size()) &&
+    if ((p == MenuPage::Skirmish || p == MenuPage::SplitScreen) && mapSel_ >= 0 && mapSel_ < int(library_.skirmish.size()) &&
         (mapClass(library_.skirmish[mapSel_].info) != game::MapClass::Original || std::size_t(mapSel_) >= catalog_.skirmish.size()))
         listScroll_ = Ui::kShowSelected;
     if (p == MenuPage::Graphics) {
         ui_.resetFocus(static_cast<int>(OptionsTab::Graphics));  // the Graphics tab of the Options strip
-        graphicsTab_ = static_cast<int>(settings_.activePreset());
+        settings_.refreshPs1Models();  // the drive may have been connected or removed
+        graphicsTab_ = static_cast<int>(classicImport_ ? Settings::GraphicsPreset::ThreeDClassic : settings_.activePreset());
+        classicImport_ = classicPickFailed_ = false;
         graphicsScroll_ = 0;
     }
     if (p == MenuPage::Load) {
@@ -257,7 +276,7 @@ bool Menu::openByName(const std::string& name) {
         page_ = MenuPage::Original;
         return original_->openByName(name.empty() ? "main" : name);
     }
-    if (name.rfind("multiplayer", 0) == 0 || name.rfind("lobby", 0) == 0 || name.rfind("mp-result", 0) == 0) return openMultiplayerPreview(name);
+    if (name.rfind("multiplayer", 0) == 0 || name.rfind("lobby", 0) == 0 || name.rfind("mp-result", 0) == 0 || name == "split-result") return openMultiplayerPreview(name);
     if (name.empty() || name == "main") open(MenuPage::Main);
     else if (name == "campaign" || name == "house") open(MenuPage::Campaign);
     else if (name.rfind("house-confirm", 0) == 0 || name.rfind("campaign-map", 0) == 0 || name.rfind("briefing-original", 0) == 0 ||
@@ -298,6 +317,10 @@ bool Menu::openByName(const std::string& name) {
         if (const auto at = name.find("-house"); at != std::string::npos) yourHouseSel_ = std::atoi(name.c_str() + at + 6);
     }
     else if (name == "custom") open(MenuPage::Custom);
+    else if (name == "achievements") openAchievements(false);
+    else if (name == "workshop") openWorkshop(false, true);
+    else if (name == "workshop-browse") openWorkshop(false);
+    else if (name == "campaign-editor") openWorkshop(true);
     else if (name == "community") { communityTab_ = 0; open(MenuPage::Community); }
     else if (name == "community-maps") { communityTab_ = 1; open(MenuPage::Community); }
     else if (name == "community-campaign") {
@@ -344,6 +367,20 @@ bool Menu::openByName(const std::string& name) {
         }
     }
     else if (name == "skirmish") open(MenuPage::Skirmish);
+    else if (name.rfind("split-screen", 0) == 0 || name.rfind("skirmish-split", 0) == 0) {
+        // The Players tab (skirmish-split: of the Skirmish page). A digit at the end: that many opponents on a map for them.
+        const int n = std::isdigit(static_cast<unsigned char>(name.back())) ? name.back() - '0' : 2;
+        for (std::size_t i = 0; i < library_.skirmish.size(); ++i)
+            if (library_.skirmish[i].maxPlayers >= std::min(n + 2, 8)) {
+                mapSel_ = int(i);
+                break;
+            }
+        settings_.splitOpponents = n;
+        skirmishTab_ = 1;
+        const bool page = name.rfind("split-screen", 0) == 0;
+        if (!page) settings_.splitScreen = true;
+        open(page ? MenuPage::SplitScreen : MenuPage::Skirmish);
+    }
     else if (name == "skirmish-team" || name == "skirmish-team-phone") {  // the Players table: you + an ally vs two computers
         for (std::size_t i = 0; i < library_.skirmish.size(); ++i)
             if (library_.skirmish[i].maxPlayers >= 4) {
@@ -364,6 +401,11 @@ bool Menu::openByName(const std::string& name) {
         warn3dFull_ = name == "warn-3d";
         warn3dWanted_ = static_cast<int>(warn3dFull_ ? Settings::GraphicsPreset::ThreeD : Settings::GraphicsPreset::ThreeDClassic);
     }
+    else if (name == "options-restore") {  // the question before the reset
+        optionsTab_ = int(OptionsTab::General);
+        open(MenuPage::Options);
+        restoreAsk_ = true;
+    }
     else if (name == "options" || name == "options-general" || name == "settings" || name == "game-options" ||
              name == "language" || name == "sound") {
         optionsTab_ = int(OptionsTab::General);
@@ -372,6 +414,7 @@ bool Menu::openByName(const std::string& name) {
     else if (name == "options-controls") { optionsTab_ = 1; open(MenuPage::Options); }
     else if (name == "options-controls-end") { optionsTab_ = 1; open(MenuPage::Options); optionsScroll_ = 1e6f; }  // (its last rows)
     else if (name == "options-rules") { optionsTab_ = 2; open(MenuPage::Options); }
+    else if (name == "options-mods") { optionsTab_ = int(OptionsTab::Mods); open(MenuPage::Options); }
     else if (name == "keys" || name == "keys-capture" || name == "keys-conflict" || name == "keys-wasd") {
         // Options -> Controls -> Key bindings; -capture: waiting for a key; -conflict: the swap question (D for Stop);
         // -wasd: the WASD preset applied (one-frame runs never save settings).
@@ -431,6 +474,7 @@ bool Menu::openByName(const std::string& name) {
     else if (name == "datadir-nocutscenes") { previewCutscenes_ = 0; open(MenuPage::DataDir); }
     else if (name == "load") open(MenuPage::Load);
     else if (name == "movies") open(MenuPage::Movies);
+    else if (name == "subtitles") open(MenuPage::Subtitles);
     else if (name.rfind("wifi-send", 0) == 0) return openWifiSendPreview(name);
     else if (name.rfind("wifi", 0) == 0) return openWifiPreview(name);
     else return false;
@@ -441,6 +485,19 @@ void Menu::openCampaignSave(const game::SaveMeta& m) {
     page_ = MenuPage::Campaign;
     loadError.clear();
     campaign_->openSaved(m);
+}
+
+void Menu::returnFromSplit(const GameStart& start, SplitOutcome outcome, const game::ScoreInput* score) {
+    if (!score) {
+        open(splitFrom_);
+        return;
+    }
+    mpResult_ = {};
+    mpResult_.start = start;
+    mpResult_.ended = true;
+    mpResult_.score = *score;
+    mpResult_.split = outcome;
+    open(MenuPage::MpResult);
 }
 
 void Menu::returnFromGame(const GameStart& start, bool won, const game::ScoreInput* score, std::shared_ptr<NetGame> net) {
@@ -458,9 +515,11 @@ void Menu::returnFromGame(const GameStart& start, bool won, const game::ScoreInp
         mpResult_.score = score ? *score : game::ScoreInput{};
         mpResult_.net = std::move(net);  // (kept for "Back to lobby" while the result page shows)
         mpResult_.fakeReturn = false;
+        mpResult_.split = SplitOutcome::None;
         open(MenuPage::MpResult);
         return;
     }
+    if (!start.contentOverlay.empty() && returnToWorkshop(start, won)) return;
     if (start.skirmish) {
         // Original: the result page (score.uil), Continue -> the lobby.
         if (!settings_.enhancedMenus() && score) {
@@ -664,6 +723,10 @@ SDL_FRect Menu::safeArea() const {
 
 bool Menu::phoneText() const { return phoneUi() && settings_.enhancedMenus(); }
 
+float Menu::phoneGrowth(float k) const {
+    return phoneText() && k > 0 ? std::clamp(16 * dp() / 12.5f / (1.16f * k), 1.f, 1.3f) : 1.f;
+}
+
 float Menu::rawDp() const { return gForcedPhoneDp > 0 ? gForcedPhoneDp : pixelsPerPoint(r_); }
 
 float Menu::dp() const {
@@ -690,14 +753,16 @@ void Menu::backdrop(const render::Texture& t, float dim) {
     if (phoneText()) {
         // The page takes the whole width of the screen (inside the notch), so the larger text has room. Labels 16 dp,
         // body 13 dp, times the UI scale; a label still has to fit the stage's 20-22 unit buttons.
+        // The height stays the whole screen's, as in 0.0.7: a stage fitted between the system bars made every button lower.
         const SDL_FRect safe = safeArea();
-        st_.s = std::min(safe.w / 640, safe.h / 400);
         st_.wide = std::clamp(safe.w / (640 * st_.s), 1.0f, 1.75f);
-        st_.x = std::round(safe.x + (safe.w - 640 * st_.s * st_.wide) / 2);
-        st_.y = std::round(safe.y + (safe.h - 400 * st_.s) / 2);
+        if (st_.wide > 1) st_.x = std::round(safe.x + (safe.w - 640 * st_.s * st_.wide) / 2);
         const auto step = [](float v) { return std::ceil(v * 4 - 0.01f) / 4; };
-        ui_.textScale = std::max({ui_.textScale, step(16 * rawDp() / 12.5f), std::min(step(16 * dp() / 12.5f), 1.45f * st_.s)});
-        ts_ = std::max(ts_, step(13 * dp() / 12.5f));
+        // (never below 0.0.7's sizes, whatever the page or the UI scale: tools/phone_metrics.py)
+        phoneLabel_ = std::max(ui_.textScale, std::round(16 * rawDp() / 12.5f * 2) / 2);
+        phoneBody_ = std::max(ts_, std::round(13 * rawDp() / 12.5f * 2) / 2);
+        ui_.textScale = std::max({phoneLabel_, step(16 * rawDp() / 12.5f), std::min(step(16 * dp() / 12.5f), 1.45f * st_.s)});
+        ts_ = std::max(phoneBody_, step(13 * dp() / 12.5f));
     } else if (phoneUi()) {  // labels ~16 sp, body ~14 sp (12.5 px of text per scale step)
         ui_.textScale = std::max(ui_.textScale, std::round(16 * dp() / 12.5f * 2) / 2);
         ts_ = std::max(ts_, std::round(13 * dp() / 12.5f * 2) / 2);
@@ -720,9 +785,15 @@ void Menu::backdrop(const render::Texture& t, float dim) {
 }
 
 void Menu::title(const std::string& text, float x, float y) {
-    const SDL_FRect p = st_.r(x, y, 0, 0);
-    // (a phone's larger labels: still above the panel, which starts at 60 on the pages with the title at the top)
-    const float s = phoneText() ? std::min(ui_.textScale * 1.5f, (y <= 16 ? 1.6f : 1.45f) * st_.s) : std::round(ui_.textScale * 1.5f);
+    SDL_FRect p = st_.r(x, y, 0, 0);
+    float s = std::round(ui_.textScale * 1.5f);
+    if (phoneText()) {
+        // The larger labels: still above the panel, which starts at 60 on the pages with the title at the top. A title
+        // that needs more height (never less than 0.0.7's) grows upwards.
+        const float fits = std::min(ui_.textScale * 1.5f, (y <= 16 ? 1.6f : 1.45f) * st_.s);
+        s = std::max(fits, std::round(phoneLabel_ * 1.5f));
+        p.y = std::max(0.f, p.y - (ui_.textHeight(s) - ui_.textHeight(fits)));
+    }
     ui_.text(text, p.x, p.y, theme::kTitle, s);
     const float w = ui_.textWidth(text, s);
     ui_.gradient({p.x, p.y + ui_.textHeight(s) + 4 * ts_, w + 40 * ts_, 2 * ts_}, theme::kAccent, Colour{240, 184, 80, 0});
@@ -802,7 +873,8 @@ MenuResult Menu::frame() {
     case MenuPage::Custom: res = pageMissions(true); break;
     case MenuPage::Briefing: res = pageBriefing(); break;
     case MenuPage::Difficulty: res = pageDifficulty(); break;
-    case MenuPage::Skirmish: res = pageSkirmish(); break;
+    case MenuPage::Skirmish:
+    case MenuPage::SplitScreen: res = pageSkirmish(); break;
     case MenuPage::Options: res = pageOptions(); break;
     case MenuPage::Graphics: res = pageGraphics(); break;
     case MenuPage::Keys: res = pageKeys(); break;
@@ -813,8 +885,16 @@ MenuResult Menu::frame() {
     case MenuPage::WifiSend: res = pageWifiSend(); break;
     case MenuPage::Load: res = pageLoad(); break;
     case MenuPage::Community: res = pageCommunity(); break;
+    case MenuPage::Workshop: res = pageWorkshop(); break;
+    case MenuPage::Achievements: res = pageAchievements(); break;
     case MenuPage::CommunityCampaign: res = pageCommunityCampaign(); break;
     case MenuPage::Movies: res = pageMovies(); break;
+    case MenuPage::Subtitles: {
+        const auto& list = Movies::gallery();
+        movieSel_ = std::clamp(movieSel_, 0, int(list.size()) - 1);
+        res = pageSubtitles(movieTitle(list[std::size_t(movieSel_)]));
+        break;
+    }
     case MenuPage::Welcome: res = pageWelcome(); break;
     case MenuPage::Setup: res = pageSetup(); break;
     case MenuPage::Multiplayer: res = pageMultiplayer(); break;
@@ -882,11 +962,13 @@ MenuResult Menu::pageMain() {
     if (phoneUi()) {  // a 2 x 4 grid of large buttons under the title picture's logo
         int w = 0, h = 0;
         d2k::platform::currentRenderOutputSize(r_, &w, &h);
-        // (all five rows below the logo: 52 dp each, less on a low screen)
-        const float d = dp(), gap = std::round(8 * d), bh = std::round(std::min(52 * d, (h * 0.70f - 6 * gap) / 5));
+        // Five rows of 52 dp (0.0.7's; its fifth row was cut off): below the logo while they fit there, on a low screen a
+        // little over it. The UI scale enlarges them only as far as there is room below the logo.
+        const float d = dp(), gap = std::round(4 * rawDp());
+        const float bh = std::round(std::max(std::min(52 * rawDp(), (h * 0.80f - 6 * gap) / 5), std::min(52 * d, (h * 0.70f - 6 * gap) / 5)));
         const float bw = std::round(std::min(w * 0.3f, 300 * d));
         const float gw = 2 * bw + gap, gh = 5 * bh + 4 * gap;
-        const float x0 = std::round((w - gw) / 2), y0 = std::round(std::max(h * 0.30f, h - gh - 24 * d));
+        const float x0 = std::round((w - gw) / 2), y0 = std::round(std::min(std::max(h * 0.30f, h - gh - 24 * d), h - gh - 1.5f * gap));
         ui_.fill({x0 - gap, y0 - gap, gw + 2 * gap, gh + 2 * gap}, Colour{0, 0, 0, 140});
         int i = 0;
         auto cell = [&] {
@@ -901,7 +983,7 @@ MenuResult Menu::pageMain() {
         if (ui_.button(cell(), tr("Skirmish"))) open(MenuPage::Skirmish);
         if (ui_.button(cell(), tr("Multiplayer"))) open(MenuPage::Multiplayer);
         if (ui_.button(cell(), tr("Select mission"))) open(MenuPage::Missions);
-        if (ui_.button(cell(), tr("Community"), ButtonStyle::Normal, !catalog_.custom.empty())) {
+        if (ui_.button(cell(), tr("Community"), ButtonStyle::Normal, hasData())) {
             communityTab_ = 0;
             open(MenuPage::Community);
         }
@@ -909,6 +991,7 @@ MenuResult Menu::pageMain() {
         if (ui_.button(cell(), tr("Options"))) open(MenuPage::Options);
         if (ui_.button(cell(), tr("Movies"))) open(MenuPage::Movies);
         if (ui_.button(cell(), tr("Quit"))) res.kind = MenuResult::Quit;
+        if (ui_.button(cell(), tr("Achievements"))) openAchievements(false);
         if (ui_.takeBack() && !kTVOS) res.kind = MenuResult::Quit;  // (Apple TV: Menu never quits; the TV button goes Home)
         // The version (ROADMAP 0.0.4), small in the bottom-right corner as on the desktop layout.
         const float vs = std::max(1.0f, std::round(10 * d / 8)), m = std::round(8 * d);
@@ -940,7 +1023,7 @@ MenuResult Menu::pageMain() {
     y += h + gap;
     if (ui_.button(st_.r(x, y, w, h), tr("Multiplayer"))) open(MenuPage::Multiplayer);
     y += h + gap;
-    if (ui_.button(st_.r(x, y, w, h), tr("Community"), ButtonStyle::Normal, !catalog_.custom.empty())) {
+    if (ui_.button(st_.r(x, y, w, h), tr("Community"), ButtonStyle::Normal, hasData())) {
         communityTab_ = 0;
         open(MenuPage::Community);
     }
@@ -957,6 +1040,7 @@ MenuResult Menu::pageMain() {
     y += h + gap;
     if (ui_.button(st_.r(x, y, w, h), tr("Quit"))) res.kind = MenuResult::Quit;
     if (ui_.takeBack() && !kTVOS) res.kind = MenuResult::Quit;  // (Apple TV: Menu never quits; the TV button goes Home)
+    if (ui_.button(st_.r(14, 363, 144, 24), tr("Achievements"))) openAchievements(false);
     const SDL_FRect foot = st_.r(632, 388, 0, 0);
     // The version (ROADMAP 0.0.4: the owner could not find it; also on Options -> Updates): under the label, a
     // little larger and with a soft shadow so it reads over the bright sand.
@@ -1014,6 +1098,7 @@ MenuResult Menu::pageOriginal() {
         optionsScroll_ = optionsListH_ = 0;
         open(MenuPage::Options);
         break;
+    case OriginalMenuAction::Workshop: openWorkshop(false); break;
     case OriginalMenuAction::Editor: res.kind = MenuResult::Editor; break;  // Community -> Map editor
     case OriginalMenuAction::ArtPack: openArtPackFrom(""); break;       // A mod can link directly to the pack page.
     case OriginalMenuAction::CustomMission:
@@ -1056,8 +1141,11 @@ MenuResult Menu::pageLoad() {
     }
     const SDL_FRect listR = st_.r(20, 60, 360, 296);
     const SDL_FRect info = st_.r(392, 60, 228, 296);
+    const int previous = slotSel_;
     const int activated = ui_.list(listR, rows, slotSel_, slotScroll_);
+    if (slotSel_ != previous) loadError.clear();
     const SaveSlot* sel = slotSel_ >= 0 && slotSel_ < int(slots_.size()) ? &slots_[slotSel_] : nullptr;
+    const auto mods = sel && sel->valid ? saveModNotice(sel->meta) : SaveModNotice{};
     ui_.panel(info);
     float x = info.x + 12 * st_.s, y = info.y + 12 * st_.s;
     if (sel && sel->valid) {
@@ -1082,6 +1170,11 @@ MenuResult Menu::pageLoad() {
             line(trf("Game time: %u:%02u:%02u", secs / 3600, secs / 60 % 60, secs % 60));
         }
         line(trs("Saved: %s", slotDetail(*sel)));
+        if (!mods.text.empty() && loadError.empty()) {
+            y += 6 * st_.s;
+            ui_.wrapped(mods.text, {x, y, info.w - 24 * st_.s, info.y + info.h - y - 10 * st_.s},
+                        mods.blocked ? theme::kBad : theme::kDim, ts_);
+        }
     } else if (sel && sel->used) {
         ui_.text(tr("This save cannot be loaded:"), x, y, theme::kBad, ts_);
         y += ui_.textHeight(ts_) + 6 * ts_;
@@ -1094,7 +1187,7 @@ MenuResult Menu::pageLoad() {
     }
     if (!loadError.empty())
         ui_.wrapped(saveErrorText(loadError), SDL_FRect{x, info.y + info.h - 60 * st_.s, info.w - 24 * st_.s, 50 * st_.s}, theme::kBad, ts_);
-    const bool canLoad = sel && sel->valid;
+    const bool canLoad = sel && sel->valid && !mods.blocked;
     if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) {
         if (loadFromGlobe_) {
             // Opened from the territory map (Globe.uil Load = JumpToMenu LOAD): Cancel = BackMenu.
@@ -1143,7 +1236,9 @@ MenuResult Menu::pageMovies() {
     help += std::string("\n\n") + tr("The data-folder page can add a Gruntmods cutscene installer (.exe).");
     ui_.wrapped(help, SDL_FRect{x, y, tw, info.y + info.h - y - 10 * st_.s}, theme::kDim, ts_);
     const bool canPlay = movieSel_ >= 0 && movieSel_ < int(have.size()) && have[std::size_t(movieSel_)];
-    if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+    if (ui_.button(st_.r(20, 366, 96, 22), tr("Back")) || ui_.takeBack())
+        open(moviesFromOptions_ ? MenuPage::Options : MenuPage::Main);
+    if (ui_.button(st_.r(128, 366, 174, 22), tr("Subtitles"))) open(MenuPage::Subtitles);
     if (ui_.button(st_.r(476, 366, 144, 22), tr("Play"), ButtonStyle::Primary, canPlay) || (activated >= 0 && canPlay)) {
         const auto& e = all[std::size_t(movieSel_)];
         movies_->play(e.name, e.house, true);
@@ -1320,7 +1415,7 @@ MenuResult Menu::pageMissions(bool custom) {
     if (!custom) missionTabs();
     if (custom)
         ui_.text(tr("Gruntmods/community missions (extended event system: docs/extended-events.md)"),
-                 st_.r(24, 44, 0, 0).x, st_.r(24, 44, 0, 0).y, theme::kDim, phoneText() ? std::min(ts_, .95f * st_.s) : ts_);
+                 st_.r(24, 44, 0, 0).x, st_.r(24, 44, 0, 0).y, theme::kDim, phoneText() ? std::min(ts_, std::max(.95f * st_.s, phoneBody_)) : ts_);
 
     std::vector<ListRow> rows;
     rows.reserve(list.size());
@@ -1347,7 +1442,7 @@ MenuResult Menu::pageMissions(bool custom) {
         }
         const std::string name = authored ? m.name : originalMissionLabel(m);
         float ns = 2 * ts_;
-        if (phoneText()) ns = std::max(ts_, std::min({ns, 1.6f * st_.s, ns * (info.w - 90 * st_.s) / std::max(1.f, ui_.textWidth(name, ns))}));
+        if (phoneText()) ns = std::max(ts_, std::min({ns, std::max(1.6f * st_.s, 2 * phoneBody_), ns * (info.w - 90 * st_.s) / std::max(1.f, ui_.textWidth(name, ns))}));
         ui_.text(ui_.ellipsize(name, info.w - 90 * st_.s, ns), x, y, theme::kTitle, ns);
         y += ui_.textHeight(ns) + 6 * ts_;
         const std::string sub = m.author.empty() ? m.map : trs2("%s  -  by %s", m.map, m.author);
@@ -1506,7 +1601,7 @@ void Menu::refreshPreview() {
     try {
         auto& selected = library_.skirmish[mapSel_];
         const auto* package = library_.package(selected.file, false);
-        const auto path = package ? package->mapPath : formats::findFileNoCase(formats::dataSubdir(dataDir_, "maps"), selected.file);
+        const auto path = package ? package->mapPath : formats::findGameFile(formats::dataSubdir(dataDir_, "maps"), selected.file);
         selected.info = formats::inspectMap(path, false);
         if (!selected.info.complete || std::max(selected.info.width, selected.info.height) > game::kFlatMapMax) {
             preview_.clear();
@@ -1514,8 +1609,8 @@ void Menu::refreshPreview() {
         }
         const auto map = formats::loadMap(path);
         const auto tileset = package ? package->tileset : std::string("BLOXBGBS");
-        auto tiles = formats::findFileNoCase(dataDir_, tileset + ".R16");
-        if (tiles.empty()) tiles = formats::findFileNoCase(dataDir_, tileset + ".R8");
+        auto tiles = formats::findGameFile(dataDir_, tileset + ".R16");
+        if (tiles.empty()) tiles = formats::findGameFile(dataDir_, tileset + ".R8");
         preview_.build(map, tiles);
         selected.info.starts = int(preview_.spawns().size());
     } catch (const std::exception& e) {
@@ -1527,7 +1622,7 @@ void Menu::refreshPreview() {
 void Menu::skirmishRules(const SDL_FRect& area, float rowHeight, float gap, bool phone) {
     ui_.panel(area);
     const bool enhancedRules = settings_.graphics != Settings::Graphics::Original;
-    const int count = (enhancedRules ? 19 : 17) + 2 + kRules007Rows;
+    const int count = (enhancedRules ? 19 : 17) + 2 + kRules007Rows + 3;  // harvesters, airlift and Imperial Guard
     const float h = phone ? rowHeight + gap : rowHeight;
     const SDL_FRect view{area.x + gap, area.y + gap, area.w - 2 * gap, area.h - 2 * gap};
     const float top = ui_.beginScroll(view, skirmishRulesScroll_, count * h, gap);
@@ -1594,8 +1689,41 @@ void Menu::skirmishRules(const SDL_FRect& area, float rowHeight, float gap, bool
     if (ui_.choice(choiceR(row++), tr("Building decay"), decay, {tr("Original"), tr("Off")})) settings_.noBuildingDecay = decay == 1;
     int moving = settings_.fireOnTheMove ? 1 : 0;
     if (ui_.choice(choiceR(row++), tr("Firing on the move"), moving, {tr("Original"), tr("On")})) settings_.fireOnTheMove = moving == 1;
-    rules007Choices(ui_, settings_, choiceR, row);
+    row += rules007Choices(ui_, settings_, choiceR, row);
+    ui_.toggle(choiceR(row++), tr("Smarter harvesters"), settings_.smarterHarvesters);
+    ui_.toggle(choiceR(row++), tr("Imperial Guard tank"), settings_.imperialGuard);
+    ui_.toggle(choiceR(row++), tr("Repair Pad airlift"), settings_.repairAirlift);
     ui_.endScroll();
+}
+
+const char* Menu::splitReason() {
+    if (const Uint64 now = SDL_GetTicks(); lobbySeatsAt_ == 0 || now - lobbySeatsAt_ > 250) {
+        lobbySeatsAt_ = std::max<Uint64>(now, 1);
+        static const char* fake = std::getenv("D2K_SPLIT_PADS");
+        lobbyPads_ = connectedPads && !fake ? connectedPads() : std::vector<PadInfo>{};
+        for (int i = 0; fake && i < std::atoi(fake); ++i) lobbyPads_.push_back({std::uint32_t(i + 1), i ? "DualSense Wireless Controller" : "Xbox Wireless Controller", true});
+    }
+    lobbySeats_ = assignSeats(lobbyPads_, !kDevicePlatform, splitSwapped_);
+    const bool plain = (settings_.artPack == "upscaled" || settings_.artPack == "original") &&
+                       (settings_.terrain2d == Settings::Terrain2D::Original || settings_.terrain2d == Settings::Terrain2D::Upscaled);
+    const auto look = settings_.threeD() ? SplitGraphics::ThreeD
+                      : !settings_.enhanced() ? SplitGraphics::Original
+                      : plain ? SplitGraphics::EnhancedLite : SplitGraphics::Enhanced;
+    return splitBlockedReason(lobbySeats_, settings_.stereo != Settings::Stereo::Off, look, SDL_GetSystemRAM(), kSplit3d && !kDevicePlatform);
+}
+
+std::string Menu::splitDevice(int player) const {
+    for (const PadInfo& p : lobbyPads_)
+        if (p.id == lobbySeats_.pad[std::size_t(player)]) return uiUtf8(p.name);
+    return player == 0 && lobbySeats_.desk ? tr("Mouse and keyboard") : "-";
+}
+
+int Menu::lobbyComputers() const { return lobbySplit_ ? settings_.splitOpponents : settings_.skirmishAi; }
+
+std::vector<int> Menu::lobbyAiTeams() const {
+    std::vector<int> teams;
+    for (int i = 0; i < lobbyComputers(); ++i) teams.push_back(settings_.skirmishAiSlots[std::size_t(i)].team);
+    return teams;
 }
 
 void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone) {
@@ -1603,7 +1731,8 @@ void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone)
     auto& settings = settings_;
     auto& bots = settings.skirmishAiSlots;
     auto& picks = skirmishPicks_;
-    const int count = settings.skirmishAi + 1;
+    const bool two = lobbySplit_, shared = two && lobbyRole_ == SplitRole::Shared;
+    const int count = lobbyComputers() + (two ? 2 : 1);
     const float gap = std::max(1.f, 1.3f * d), s = ts_ * (phone ? 1.f : 1.38f);
     const float head = phone ? 24 * d : 16 * d;
     const bool palette = !phone && count <= 6;
@@ -1621,19 +1750,39 @@ void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone)
     for (int i = 0; i < 7; ++i) centred(ui_, cell(i, area.y, head), tr(heading[i]), ts_ * (phone ? 1.f : 1.16f), theme::kDim);
     const float top = ui_.beginScroll(view, skirmishPlayersScroll_, count * rowH, 5 * d);
     const char* difficulty[] = {"Easy", "Normal", "Hard"};
+    int none = -1;  // (a shared base: player 2 has no choices of its own)
+    auto rowHouse = [&](const SplitRow& w) -> int& {
+        return w.kind == SplitRow::Player1 ? settings.skirmishHouse : w.kind == SplitRow::Player2 ? settings.splitHouse : bots[std::size_t(w.computer)].house;
+    };
+    auto rowColour = [&](const SplitRow& w) -> int& {
+        if (w.kind == SplitRow::Player2 && shared) return none = -1;
+        return w.kind == SplitRow::Player1 ? settings.skirmishColour : w.kind == SplitRow::Player2 ? settings.splitColour : bots[std::size_t(w.computer)].color;
+    };
+    auto rowName = [&](const SplitRow& w) {
+        if (w.kind == SplitRow::Computer) return trf("AI %d", w.computer + 1);
+        return two ? trf("Player %d", w.kind == SplitRow::Player2 ? 2 : 1) : std::string(tr("You"));
+    };
     auto used = [&](int colour, int row) {
-        if (row && settings.skirmishColour == colour) return true;
-        for (int i = 1; i < count; ++i)
-            if (i != row && bots[std::size_t(i - 1)].color == colour) return true;
+        for (int i = 0; i < count; ++i)
+            if (i != row && rowColour(splitRow(i, two)) == colour) return true;
         return false;
     };
+    // Player 2 takes the next free colour, also when a computer player has it: those are the normal skirmish's choices.
+    if (two && !shared && used(settings.splitColour, 1))
+        for (const int c : colours)
+            if (!used(c, 1)) {
+                settings.splitColour = c;
+                break;
+            }
+    const auto [team1, team2] = splitTeams(two ? lobbyRole_ : SplitRole::Rival, settings.skirmishTeam, lobbyAiTeams());
     for (int row = 0; row < count; ++row) {
         const float y = top + rowH * row;
         const bool active = row == skirmishSeat_;
-        const bool human = row == 0;
-        auto& ai = bots[std::size_t(std::max(0, row - 1))];
-        int& house = human ? settings.skirmishHouse : ai.house;
-        int& colour = human ? settings.skirmishColour : ai.color;
+        const SplitRow who = splitRow(row, two);
+        const bool human = who.kind != SplitRow::Computer, second = who.kind == SplitRow::Player2;
+        auto& ai = bots[std::size_t(std::max(0, who.computer))];
+        int& house = rowHouse(who);
+        int& colour = rowColour(who);
         if (!human && colour >= 0 && used(colour, row)) colour = -1;
         int& team = human ? settings.skirmishTeam : ai.team;
         auto slot = [&](int i) { return cell(i, y, rowH - gap); };
@@ -1643,7 +1792,12 @@ void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone)
             if (!value.empty()) centred(ui_, slot(i), value, s, selected ? theme::kTitle : theme::kText);
             return hit;
         };
-        button(0, human ? std::string(tr("You")) : trf("AI %d", row), active);
+        if (second && shared) {  // player 2 commands player 1's side
+            centred(ui_, slot(0), rowName(who), s, theme::kText);
+            for (int i = 1; i < 7; ++i) centred(ui_, slot(i), "-", s, theme::kDim);
+            continue;
+        }
+        button(0, rowName(who), active);
         if (button(1, house < 0 ? "?" : "")) house = nextSkirmishHouse(house, !human);
         auto glyph = slot(1);
         glyph.y += gap;
@@ -1668,12 +1822,14 @@ void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone)
             ui_.outline(sw, {255, 241, 207, 168}, std::max(1.f, .55f * d));
             ui_.describe(r, tr(names[colour & 7]));
         }
-        if (button(3, team ? std::to_string(team) : "-")) team = (team + 1) % 5;
-        const int chosen = picks.at[std::size_t(row)];
-        if (button(4, chosen < 0 ? std::string(tr("Random")) : std::to_string(chosen + 1))) picks.cycle(row);
+        if (second) centred(ui_, slot(3), team2 ? std::to_string(team2) : "-", s, theme::kDim);  // follows the Player 2 choice
+        else if (const int shown = human ? team1 : team; button(3, shown ? std::to_string(shown) : "-")) team = (team + 1) % 5;
+        const int seat = lobbyPick(row), chosen = picks.at[std::size_t(seat)];
+        if (button(4, chosen < 0 ? std::string(tr("Random")) : std::to_string(chosen + 1))) picks.cycle(seat);
         if (human) {
             centred(ui_, slot(5), "-", s, theme::kDim);
-            if (button(6, std::to_string(settings.skirmishCredits))) {
+            if (second) centred(ui_, slot(6), std::to_string(settings.skirmishCredits), s, theme::kDim);  // (one amount for both)
+            else if (button(6, std::to_string(settings.skirmishCredits))) {
                 const int next = (nearestCreditIndex(kCredits, settings.skirmishCredits) + 1) % int(kCredits.size());
                 settings.skirmishCredits = kCredits[std::size_t(next)];
             }
@@ -1688,11 +1844,12 @@ void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone)
     ui_.endScroll();
     if (phone) return;
     // Large, direct house choices below the roster. A computer can also return to a random house.
-    const bool own = skirmishSeat_ == 0;
-    int& house = own ? settings.skirmishHouse : bots[std::size_t(skirmishSeat_ - 1)].house;
+    const SplitRow chosen = splitRow(skirmishSeat_, two);
+    const bool own = chosen.kind != SplitRow::Computer;
+    int& house = rowHouse(chosen);
     const float y = view.y + view.h + 5 * d, bw = std::min(44 * d, area.w * .13f);
     const float left = area.x + area.w - (own ? 4 : 5) * bw;
-    const auto name = own ? std::string(tr("You")) : trf("AI %d", skirmishSeat_);
+    const auto name = rowName(chosen);
     centred(ui_, {area.x, y, left - area.x - 4 * d, 15 * d}, name, ts_, theme::kDim);
     centred(ui_, {area.x, y + 15 * d, left - area.x - 4 * d, 22 * d}, tr(house < 0 ? "Random" : skirmishHouseName(house)), 1.44f * ts_,
             theme::kTitle);
@@ -1705,7 +1862,7 @@ void Menu::skirmishTable(const SDL_FRect& area, float rowH, float d, bool phone)
         ui_.describe(r, tr(choice < 0 ? "Random" : skirmishHouseName(choice)));
     }
     if (palette) {
-        int& colour = own ? settings.skirmishColour : bots[std::size_t(skirmishSeat_ - 1)].color;
+        int& colour = rowColour(chosen);
         const float rowY = y + 44 * d, chip = std::min(29 * d, area.w * .09f);
         const float start = area.x + area.w - chip * (own ? 8 : 9);
         centred(ui_, {area.x, rowY, start - area.x - 4 * d, 26 * d}, tr(colour < 0 ? "Auto" : names[colour & 7]), ts_ * 1.3f, theme::kTitle);
@@ -1781,7 +1938,8 @@ MenuResult Menu::pageSkirmish() {
     const float bar = bounds.y + bounds.h - h;
     const float action = phone ? (lw - gap) * .5f : 100 * d;
     const SDL_FRect backR{bounds.x, bar, action, h}, goR{phone ? bounds.x + lw - action : rx + rw - action, bar, action, h};
-    if (!phone) title(tr("Skirmish"), 17, 15);
+    const bool splitPage = page_ == MenuPage::SplitScreen;
+    if (!phone) title(tr(splitPage ? "Split screen" : "Skirmish"), 17, 15);
     const char* tabs[] = {"Map", "Players", "Game rules"};
     const float tab = (rw - 2 * gap) / 3;
     for (int i = 0; i < 3; ++i) {
@@ -1811,6 +1969,21 @@ MenuResult Menu::pageSkirmish() {
     const auto issue = map ? mapIssue(map->info, settings_.threeD()) : std::string{};
     const int maxAi = map ? std::clamp(map->maxPlayers - 1, 1, 7) : 7;
     settings_.skirmishAi = std::clamp(settings_.skirmishAi, 1, maxAi);
+    // Split screen: on when it is wanted and can start; its own page keeps the table while something is missing.
+    const char* reason = phone ? nullptr : splitReason();
+    const bool wantSplit = !phone && (splitPage || (settings_.splitScreen && !reason));
+    const int mapPlayers = map ? map->maxPlayers : 8;
+    const bool allyFits = splitOpponents(SplitRole::Ally, mapPlayers).offered();
+    const SplitRole role = settings_.splitRole == SplitRole::Ally && !allyFits ? SplitRole::Rival : settings_.splitRole;
+    if (wantSplit != lobbySplit_ || (wantSplit && (role == SplitRole::Shared) != (lobbyRole_ == SplitRole::Shared))) {
+        skirmishPicks_ = {};  // (the rows mean other players now)
+        skirmishSeat_ = 0;
+    }
+    lobbySplit_ = wantSplit;
+    lobbyRole_ = role;
+    const SplitRange range = splitOpponents(role, mapPlayers);
+    const int maxOther = std::clamp(range.max, range.min, 7);
+    if (lobbySplit_) settings_.splitOpponents = std::clamp(settings_.splitOpponents, range.min, maxOther);
     auto& picks = skirmishPicks_;
     if (!map || skirmishPinMap_ != map->file) {
         skirmishPinMap_ = map ? map->file : "";
@@ -1823,29 +1996,97 @@ MenuResult Menu::pageSkirmish() {
     if (skirmishTab_ == 1) {
         ui_.panel(panel);
         const SDL_FRect area{panel.x + gap, panel.y + gap, panel.w - 2 * gap, panel.h - 2 * gap};
-        int ai = settings_.skirmishAi - 1;
+        const int fewest = lobbySplit_ ? range.min : 1, most = lobbySplit_ ? maxOther : maxAi;
+        int ai = lobbyComputers() - fewest;
         std::vector<std::string> counts;
-        for (int i = 1; i <= maxAi; ++i) counts.push_back(std::to_string(i));
+        for (int i = fewest; i <= most; ++i) counts.push_back(std::to_string(i));
         const float headerW = phone ? area.w : area.w * .56f;
         ui_.choice({area.x, area.y, headerW, h}, tr("Opponents"), ai, counts);
-        settings_.skirmishAi = ai + 1;
+        (lobbySplit_ ? settings_.splitOpponents : settings_.skirmishAi) = ai + fewest;
         if (!phone) {
             const SDL_FRect countBox{area.x + headerW, area.y, area.w - headerW, h};
             centred(ui_, countBox, trf("Up to %d players", maxAi + 1), ts_ * 1.2f, theme::kDim);
         }
-        skirmishSeat_ = std::clamp(skirmishSeat_, 0, settings_.skirmishAi);
-        for (int i = settings_.skirmishAi + 1; i < 8; ++i) picks.at[std::size_t(i)] = -1;
-        skirmishTable({area.x, area.y + h + gap, area.w, area.h - h - gap}, h, d, phone);
+        float used = h + gap;
+        if (!phone) {
+            // Split screen | Player 2 (or why not), and who plays with what.
+            const SDL_FRect rowS{area.x, area.y + used, area.w * .56f, h}, rowR{area.x + area.w * .56f + gap, area.y + used, area.w * .44f - gap, h};
+            const auto fitted = [&](const SDL_FRect& r, const std::string& text, float scale, Colour colour) {
+                const float w = ui_.textWidth(text, scale), room = r.w - 6 * d;
+                centred(ui_, r, text, w > room ? scale * room / w : scale, colour);
+            };
+            // (long translations: the whole row smaller instead of a cut value)
+            const auto choose = [&](const SDL_FRect& r, const std::string& label, int& index, const std::vector<std::string>& options) {
+                const float full = ui_.textScale;
+                float widest = 0;
+                for (const auto& o : options) widest = std::max(widest, ui_.textWidth(o, full));
+                const float need = ui_.textWidth(label, full) + widest + 78 * full;
+                ui_.textScale = full * std::clamp(r.w / need, 0.6f, 1.0f);
+                const bool changed = ui_.choice(r, label, index, options);
+                ui_.textScale = full;
+                return changed;
+            };
+            std::vector<std::string> layouts{tr("Left and right"), tr("Top and bottom")};
+            if (!splitPage) layouts.insert(layouts.begin(), tr("Off"));
+            int layout = (splitPage ? 0 : lobbySplit_ ? 1 : 0) + (lobbySplit_ && settings_.splitLayout == SplitLayout::Stacked ? 1 : 0);
+            if (!lobbySplit_ && reason) {
+                ui_.text(tr("Split screen"), rowS.x + 10 * ui_.textScale, rowS.y + (h - ui_.textHeight(ui_.textScale)) / 2, theme::kDisabled, ui_.textScale);
+                ui_.text(tr("Off"), rowS.x + rowS.w - 10 * ui_.textScale, rowS.y + (h - ui_.textHeight(ui_.textScale)) / 2, theme::kDisabled,
+                         ui_.textScale, Align::Right);
+            } else if (choose(rowS, tr("Split screen"), layout, layouts)) {
+                if (!splitPage) settings_.splitScreen = layout > 0;
+                if (splitPage || layout > 0) settings_.splitLayout = layout == (splitPage ? 1 : 2) ? SplitLayout::Stacked : SplitLayout::Side;
+            }
+            ui_.describe(rowS, tr("Two players on this screen, each with their own half."));
+            if (lobbySplit_) {
+                std::vector<SplitRole> roles{SplitRole::Rival, SplitRole::Shared};
+                std::vector<std::string> names{tr("Your rival"), tr("Shares your base")};
+                if (allyFits) {
+                    roles.insert(roles.begin(), SplitRole::Ally);
+                    names.insert(names.begin(), tr("Your ally"));
+                }
+                int at = int(std::find(roles.begin(), roles.end(), role) - roles.begin());
+                if (choose(rowR, trf("Player %d", 2), at, names)) settings_.splitRole = roles[std::size_t(at)];
+                ui_.describe(rowR, tr("Ally: own base, same team. Rival: own base, against you. Shares your base: you both command one side."));
+            } else if (reason) {
+                const float scale = ui_.fitScale(tr(reason), rowR, {ts_ * 1.1f, ts_ * .95f, ts_ * .8f});
+                const float high = ui_.wrapped(tr(reason), rowR, theme::kDim, scale, 0, false);
+                ui_.wrapped(tr(reason), {rowR.x, rowR.y + std::max(0.f, (h - high) / 2), rowR.w, h}, theme::kDim, scale);
+            }
+            used += h + gap;
+            if (lobbySplit_) {
+                const bool pads = lobbySeats_.pad[0] && lobbySeats_.pad[1];
+                const SDL_FRect line{area.x, area.y + used, pads ? area.w * .7f - gap : area.w, h};
+                if (reason) fitted(line, tr(reason), ts_ * 1.1f, theme::kBad);
+                else fitted(line, trf("Player %d", 1) + ": " + splitDevice(0) + ",  " + trf("Player %d", 2) + ": " + splitDevice(1), ts_ * 1.1f, theme::kText);
+                if (pads) {
+                    const SDL_FRect b{area.x + area.w * .7f, area.y + used, area.w * .3f, h};
+                    const float w = ui_.textWidth(tr("Swap gamepads"), ui_.textScale), room = b.w - 8 * d;
+                    if (ui_.button(b, tr("Swap gamepads"), ButtonStyle::Normal, true, w > room ? room / w : 1.f)) splitSwapped_ = !splitSwapped_;
+                }
+                used += h + gap;
+            }
+        }
+        skirmishSeat_ = std::clamp(skirmishSeat_, 0, lobbyComputers() + (lobbySplit_ ? 1 : 0));
+        for (int i = std::max(0, lobbyPick(lobbyComputers() + (lobbySplit_ ? 1 : 0))) + 1; i < 8; ++i) picks.at[std::size_t(i)] = -1;
+        skirmishTable({area.x, area.y + used, area.w, area.h - used}, h, d, phone);
     } else if (skirmishTab_ == 2) {
         skirmishRules(panel, h, gap, phone);
         picks.shared = settings_.sharedStarts;
         picks.normalize();
     }
-    for (int i = settings_.skirmishAi + 1; i < 8; ++i) picks.at[std::size_t(i)] = -1;
-    const int target = skirmishTab_ == 1 ? skirmishSeat_ : 0;
+    const int lastRow = lobbyComputers() + (lobbySplit_ ? 1 : 0);
+    const int sides = std::max(0, lobbyPick(lastRow)) + 1;  // places taken on the map
+    for (int i = sides; i < 8; ++i) picks.at[std::size_t(i)] = -1;
+    const int seat = skirmishTab_ == 1 ? std::min(skirmishSeat_, lastRow) : 0;
+    const int target = std::max(0, lobbyPick(seat));
     Swatches colours{};
     colours[0] = swatch(settings_.skirmishColour);
-    for (int i = 0; i < settings_.skirmishAi; ++i) colours[std::size_t(i + 1)] = swatch(settings_.skirmishAiSlots[std::size_t(i)].color);
+    for (int i = 1; i <= lastRow; ++i) {
+        const SplitRow who = splitRow(i, lobbySplit_);
+        if (const int at = lobbyPick(i); at > 0)
+            colours[std::size_t(at)] = swatch(who.kind == SplitRow::Player2 ? settings_.splitColour : settings_.skirmishAiSlots[std::size_t(who.computer)].color);
+    }
     const float mapTop = phone ? bounds.y : panel.y;
     const float noteH = (phone ? 40 : 67) * d;
     const SDL_FRect pv{bounds.x, mapTop, lw, bar - gap - mapTop - noteH};
@@ -1870,7 +2111,9 @@ MenuResult Menu::pageSkirmish() {
             centred(ui_, {pv.x, posY + line, lw, line}, stats, ts_, theme::kDim);
         }
         const int chosen = picks.at[std::size_t(target)];
-        const auto who = target == 0 ? std::string(tr("You")) : trf("AI %d", target);
+        const SplitRow w = splitRow(seat, lobbySplit_);
+        const auto who = w.kind == SplitRow::Computer ? trf("AI %d", w.computer + 1)
+                         : lobbySplit_ ? trf("Player %d", w.kind == SplitRow::Player2 ? 2 : 1) : std::string(tr("You"));
         const auto value = chosen < 0 ? std::string(tr("Random")) : std::to_string(chosen + 1);
         const auto detail = who + "   /   " + tr("Position") + "   " + value + (picks.shared ? "    ·    " + std::string(tr("Shared")) : "");
         const float rowY = posY + (phone ? 1 : 2) * line;
@@ -1886,7 +2129,8 @@ MenuResult Menu::pageSkirmish() {
         const int team = settings_.skirmishAiSlots[std::size_t(i)].team;
         if (team == 0 || team != settings_.skirmishTeam) enemies = true;
     }
-    const bool locations = picks.count > 0 && (picks.shared || picks.count >= settings_.skirmishAi + 1);
+    if (lobbySplit_) enemies = splitHasEnemy(role, splitTeams(role, settings_.skirmishTeam, lobbyAiTeams()).first, lobbyAiTeams());
+    const bool locations = picks.count > 0 && (picks.shared || picks.count >= sides);
     const auto* why = !enemies ? tr("Every computer player is on your team") : !locations ? tr("Invalid start position") : nullptr;
     if (!phone) {
         const SDL_FRect note{backR.x + backR.w + gap, bar, goR.x - backR.x - backR.w - 2 * gap, h};
@@ -1907,9 +2151,9 @@ MenuResult Menu::pageSkirmish() {
         centred(ui_, note, why, ts_, theme::kBad);
     }
     const bool back = ui_.button(backR, tr("Back"));
-    const bool available = map && issue.empty() && enemies && locations;
+    const bool available = map && issue.empty() && enemies && locations && !(lobbySplit_ && reason);
     const bool go = ui_.button(goR, tr("Start"), ButtonStyle::Primary, available);
-    if (back || ui_.takeBack()) open(MenuPage::Main);
+    if (back || ui_.takeBack()) open(splitPage ? MenuPage::Multiplayer : MenuPage::Main);
     if (go && available) {
         settings_.skirmishMap = map->stem;
         res.kind = MenuResult::Start;
@@ -1919,7 +2163,7 @@ MenuResult Menu::pageSkirmish() {
         s.skirmish = true;
         s.title = std::string(tr("Skirmish")) + " - " + uiUtf8(rows[mapSel_].text);
         s.sk.playerHouse = settings_.skirmishHouse;
-        s.sk.aiPlayers = settings_.skirmishAi;
+        s.sk.aiPlayers = lobbyComputers();
         s.sk.techLevel = settings_.skirmishTech;
         s.sk.startingCredits = std::uint32_t(settings_.skirmishCredits);
         s.sk.difficulty = settings_.skirmishDifficulty;
@@ -1932,7 +2176,11 @@ MenuResult Menu::pageSkirmish() {
         s.sk.playerTeam = std::clamp(settings_.skirmishTeam, 0, 4);
         for (int o = 0; o < s.sk.aiPlayers && o < int(settings_.skirmishAiSlots.size()); ++o) {
             const Settings::SkirmishAiSlot& a = settings_.skirmishAiSlots[static_cast<std::size_t>(o)];
-            s.sk.computers.push_back({a.house, a.color, a.team, a.difficulty, picks.at[std::size_t(o + 1)], a.credits});
+            s.sk.computers.push_back({a.house, a.color, a.team, a.difficulty, picks.at[std::size_t(lobbyPick(o + (lobbySplit_ ? 2 : 1)))], a.credits});
+        }
+        if (lobbySplit_) {
+            s.split = SplitSecond{role, settings_.splitHouse, settings_.splitColour, role == SplitRole::Shared ? -1 : picks.at[1], splitSwapped_};
+            splitFrom_ = page_;
         }
         s.movement = settings_.modernMovement ? 1 : 0;
         s.infantryTurnsRule = settings_.newGameInfantryTurns() ? 1 : 0;
@@ -1953,49 +2201,58 @@ MenuResult Menu::pageSkirmish() {
         s.idleHarvestersRule = settings_.idleHarvesters ? 1 : 0;
         s.sharedStartsRule = settings_.sharedStarts ? 1 : 0;
         s.pushInfantryRule = settings_.pushInfantry ? 1 : 0;
+        s.repairAirliftRule = settings_.repairAirlift ? 1 : 0;
+        s.smarterHarvestersRule = settings_.smarterHarvesters ? 1 : 0;
+        s.imperialGuardRule = settings_.imperialGuard ? 1 : 0;
+        s.wallLinesRule = settings_.wallLines ? 1 : 0;
     }
     return res;
 }
 
 namespace {
-// The Options tab strip (General | Controls | Game rules | Graphics) in 640x400 stage units: the same rectangle on
+// The Options tab strip (General | Controls | Game rules | Graphics | Mods) in 640x400 stage units: the same rectangle on
 // the Options page and on the Graphics page, so the strip does not move when switching tabs.
 constexpr float kOptTabsX = 104, kOptTabsY = 60, kOptTabsW = 426, kOptTabsH = 22;
-constexpr float optionsTabW() { return (kOptTabsW - 3 * 2) / 4.0f; }
+constexpr float optionsTabW() { return (kOptTabsW - (kOptionsTabCount - 1) * 2) / kOptionsTabCount; }
 }  // namespace
+
+bool Menu::editingMods() const {
+    return page_ == MenuPage::Options && optionsTab_ == static_cast<int>(OptionsTab::Mods);
+}
 
 MenuResult Menu::pageOptions() {
     MenuResult res;
     backdrop(back_, 0.25f);
     // Rectangles in stage units through R(): the 640x400 stage, or (phoneUi) the panel stretched over the
     // screen width with ~48 dp rows (the rows scroll; Back along the bottom).
+    if (restoreAsk_) return pageRestoreDefaults();
     float sx = st_.s, sy = st_.s, ox = st_.x, oy = st_.y;
     const bool phone = phoneUi();
+    // Keep the entire tab strip, mod checkboxes and scroll bar clear of phone cutouts in either orientation.
+    const SDL_FRect safe = phone ? safeArea() : SDL_FRect{};
     if (phone) {
-        int w = 0, h = 0;
-        d2k::platform::currentRenderOutputSize(r_, &w, &h);
         const float d = phoneText() ? rawDp() : dp(), m = std::round(10 * d);  // (touch sizes do not follow the UI scale)
-        sx = (w - 2 * m) / 440.0f;
+        sx = (safe.w - 2 * m) / 440.0f;
         sy = 48 * d / 21.0f;
-        ox = m - 100 * sx;
-        oy = std::round(h - m - 48 * d) - 377 * sy;  // Back's row at the bottom edge
+        ox = safe.x + m - 100 * sx;
+        oy = std::round(safe.y + safe.h - m - 48 * d) - 377 * sy;
     }
     auto R = [&](float x0, float y0, float w0, float h0) { return SDL_FRect{ox + x0 * sx, oy + y0 * sy, w0 * sx, h0 * sy}; };
     if (phone) {
         const float ts = std::round(ui_.textScale * 1.3f);
-        ui_.text(tr("Options"), R(110, 0, 0, 0).x, std::round(8 * dp()), theme::kTitle, ts);
+        ui_.text(tr("Options"), R(110, 0, 0, 0).x, safe.y + std::round(8 * dp()), theme::kTitle, ts);
     } else {
         title(tr("Options"), 110, 30);
     }
     SDL_FRect box = R(100, 56, 440, 318);
     if (phone) {  // from under the title to above Back
-        const float top = std::round(8 * dp()) + ui_.textHeight(std::round(ui_.textScale * 1.3f)) + std::round(6 * dp());
+        const float top = safe.y + std::round(8 * dp()) + ui_.textHeight(std::round(ui_.textScale * 1.3f)) + std::round(6 * dp());
         box.h = R(0, 377, 0, 0).y - std::round(6 * dp()) - top;
         box.y = top;
     }
     ui_.panel(box);
     const float x = 116, w = 408, gap = 1;
-    // The tabs (General | Controls | Game rules | Graphics; the same set as the in-game options): inside the panel,
+    // The tabs (General | Controls | Game rules | Graphics | Mods; the same set as the in-game options): inside the panel,
     // above the rows. Graphics is its own page.
     const float tabH = kOptTabsH;
     SDL_FRect view = R(104, 59 + tabH + 4, 426, 312 - tabH - 4);
@@ -2005,7 +2262,7 @@ MenuResult Menu::pageOptions() {
     if (phone) {  // from under the title to above Back; touch-size tabs
         const float th = std::round(40 * rawDp());
         tabRect = [&, th](int i) {
-            const float vw = box.w - 14 * sx, tw = (vw - 3 * 4 * dp()) / 4.0f;
+            const float vw = box.w - 14 * sx, tw = (vw - (kOptionsTabCount - 1) * 4 * dp()) / kOptionsTabCount;
             return SDL_FRect{box.x + 4 * sx + i * (tw + 4 * dp()), box.y + 3 * sy, tw, th};
         };
         view = {box.x + 4 * sx, box.y + 3 * sy + th + 6 * dp(), box.w - 14 * sx, box.h - 6 * sy - th - 6 * dp()};
@@ -2017,20 +2274,26 @@ MenuResult Menu::pageOptions() {
     }
     if (tabTapped >= 0 && tabTapped != optionsTab_) {
         optionsTab_ = tabTapped;
+        modOptions_ = {};
         musicPreview_ = 0;
         optionsScroll_ = 0;
         optionsListH_ = 0;
         ui_.resetFocus(tabTapped);
     }
+    if (editingMods()) {
+        modOptions_.draw(ui_, settings_, view, false);
+        if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+        return res;
+    }
     // The rows scroll inside the panel (Back stays below it): wheel, scroll bar, keyboard focus.
     const int tab = optionsTab_;
     const auto& tracks = original_->musicTracks();
-    const int generalRows = kLanguageOptionRows + 5 + kGeneralGameRows + int(!tracks.empty());
+    const int generalRows = kLanguageOptionRows + 6 + kGeneralGameRows + int(!tracks.empty());
     const int tabRows = tab == 0 ? generalRows : tab == 1 ? controlsOptionRowCount() : rulesOptionRowCount(settings_);
     // Fit the rules, including the optional CD row, in the desktop panel. Touch keeps the full row height.
     const float h = !phone && tab == static_cast<int>(OptionsTab::Rules)
                         ? std::min(20.f, (view.h / sy - 6) / tabRows - gap) : 20.f;
-    const float contentH = std::max(2 + tabRows * (h + gap) + 4 + (tab == 0 ? 2 * (h + gap) + 30 + 22 + 4 + (kDevicePlatform ? 0 : 8 + 30 + 22 + 4) : 0),
+    const float contentH = std::max(2 + tabRows * (h + gap) + 4 + (tab == 0 ? 3 * (h + gap) + 30 + 22 + 4 + (kDevicePlatform ? 0 : 8 + 30 + 22 + 4) : 0),
                                     optionsListH_);
     float y = (ui_.beginScroll(view, optionsScroll_, contentH * sy, std::max(4.f, 5 * sy)) - oy) / sy + 2;
     const float optionsTop = y;
@@ -2069,6 +2332,14 @@ MenuResult Menu::pageOptions() {
         // Is a newer OpenD2K out? (menu_update.cpp; checked when Options opens, never at startup).
         if (ui_.button(R(x, y, w, h), updatesRowLabel() + "  >")) open(MenuPage::Updates);
         y += h + gap;
+        {   // Not original (nithanoz, Discord): asks first (menu_restore.cpp).
+            const bool done = restoredAt_ != 0 && SDL_GetTicks() - restoredAt_ < 2500;
+            if (ui_.button(R(x, y, w, h), done ? std::string(tr("Default settings restored")) : std::string(tr("Restore default settings")) + "...")) {
+                restoreAsk_ = true;
+                ui_.resetFocus(0);  // (Cancel)
+            }
+            y += h + gap;
+        }
         y += 4;
         const SDL_FRect lab = R(x + 5, y, 0, 0);
         ui_.text(tr("Game data folder"), lab.x, lab.y, theme::kText, ui_.textScale);
@@ -2113,6 +2384,12 @@ MenuResult Menu::pageOptions() {
     optionsListH_ = y + 6 - optionsTop;  // what was really drawn (the next frame scrolls that far)
     ui_.endScroll();
     if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+    // Also reachable with the original main menu, which has no modern movie gallery.
+    if (ui_.button(R(220, 377, 148, 22), tr("Movies"))) {
+        moviesFromOptions_ = true;
+        open(MenuPage::Movies);
+    }
+    if (ui_.button(R(378, 377, 162, 22), tr("Achievements"))) openAchievements(true);
     std::lock_guard lock(folderMutex_);
     if (folderPicked_) {
         folderPicked_ = false;
@@ -2148,11 +2425,15 @@ MenuResult Menu::pageKeys() {
 MenuResult Menu::pageGraphics() {
     using GP = Settings::GraphicsPreset;
     MenuResult res;
+    {
+        std::lock_guard lock(folderMutex_);
+        acceptPs1Image();
+    }
     backdrop(back_, 0.25f);
     title(tr("Options"), 50, 30);
     const float px = 40, pw = 560;  // the panel (wide: the Custom tab has a preview column)
     ui_.panel(st_.r(px, 56, pw, 318));
-    // The Options tabs (General | Controls | Game rules | Graphics) on top, Graphics being this page.
+    // The Options tabs (General | Controls | Game rules | Graphics | Mods) on top, Graphics being this page.
     const float stripH = kOptTabsH, dy = stripH + 4;  // everything below moves down by dy
     {
         const int t = optionsTabStrip(ui_, static_cast<int>(OptionsTab::Graphics), [&](int i) {
@@ -2185,6 +2466,8 @@ MenuResult Menu::pageGraphics() {
             if (ui_.button(r, tr(kNames[i]), style)) {
                 graphicsTab_ = i;
                 graphicsScroll_ = 0;
+                if (i == static_cast<int>(GP::ThreeDClassic)) settings_.refreshPs1Models();
+                classicPickFailed_ = false;
                 if (i < kCustomTab && (!is3dTab(i) || can3d)) settings_.applyPreset(static_cast<GP>(i));  // one tap applies the preset
             }
             if (static_cast<int>(active) == i)  // the preset in use
@@ -2193,6 +2476,7 @@ MenuResult Menu::pageGraphics() {
     }
     const bool custom = graphicsTab_ == kCustomTab;
     const bool tab3d = is3dTab(graphicsTab_);
+    const bool classic = graphicsTab_ == static_cast<int>(GP::ThreeDClassic);
     // Custom: the rows on the left, the preview column (now / with the row pointed at) on the right.
     const float x = px + 16, w = custom ? 352 : pw - 32, h = 20, gap = 1;
     const float bodyTs = ui_.textScale * 0.85f;  // running text of the preset tabs
@@ -2202,7 +2486,9 @@ MenuResult Menu::pageGraphics() {
     const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)
     const float promptH = tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;  // "download the 3D art pack?"
     // (Custom: the height the rows took when last drawn - the estimate fell behind as rows were added.)
-    const float contentH = custom ? std::max(graphicsOptionListHeight(layout, settings_), graphicsListH_) : pvH + 10 + promptH + layout.headerH + (kDisplayOptionRows + stereoRowCount(settings_)) * (h + gap);
+    const float cardH = classic ? std::max(pvH, classicCardH_) : pvH;
+    const float contentH = custom ? std::max(graphicsOptionListHeight(layout, settings_), graphicsListH_)
+                                  : cardH + 10 + promptH + layout.headerH + (kDisplayOptionRows + stereoRowCount(settings_)) * (h + gap);
     const float y0 = (ui_.beginScroll(view, graphicsScroll_, (contentH + 6) * st_.s, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + 3;
     float y = y0;
     PictureProbe probe;
@@ -2232,13 +2518,20 @@ MenuResult Menu::pageGraphics() {
             ui_.text(tr(kNames[graphicsTab_]), tr0.x, tr0.y, theme::kTitle, ui_.textScale + 0.5f);
             ty += ui_.textHeight(ui_.textScale + 0.5f) / st_.s + 4;
         }
-        ty += ui_.wrapped(tr(kLine[graphicsTab_]), st_.r(tx, ty, tw, 70), theme::kText, bodyTs) / st_.s + 6;
+        // Keep the status clear of the disc hint even with large text or a translated error on a phone.
+        if (classic && can3d && static_cast<int>(active) == graphicsTab_) {
+            const SDL_FRect a = st_.r(tx, y + 4, tw, 0);
+            ui_.text(tr("Active"), a.x + a.w, a.y, Colour{150, 220, 120, 255}, bodyTs, Align::Right);
+        }
+        ty += ui_.wrapped(tr(kLine[graphicsTab_]), st_.r(tx, ty, tw, classic ? 160 : 70), theme::kText, bodyTs) / st_.s + 6;
         std::string details;
         auto add = [&](const char* label, const std::string& value) {
             details += (details.empty() ? "" : "\n") + std::string(tr(label)) + ": " + value;
         };
         if (graphicsTab_ == 0) {
             add("Interface", tr("Original"));
+        } else if (classic) {
+            add("3D models", tr(settings_.ps1ModelsReady ? "PS1 (disc)" : "New (art pack)"));
         } else {
             add("Terrain", tr(tab3d ? (settings_.terrain3d == Settings::Terrain3D::Designed ? "Designed"
                                                     : settings_.terrain3d == Settings::Terrain3D::Faithful ? "Faithful"
@@ -2257,6 +2550,23 @@ MenuResult Menu::pageGraphics() {
             }
         }
         ty += ui_.wrapped(details, st_.r(tx, ty, tw, 60), theme::kDim, bodyTs) / st_.s + 6;
+        if (classic) {
+            // The desktop reads in place. Phones and tablets use Documents, Apple TV the Wi-Fi receiver.
+            const char* label = settings_.ps1ModelsReady ? tr("Change PS1 disc...") : tr("Import PS1 disc...");
+            const float bh = phoneUi() ? std::max(23.f, 48 * dp() / st_.s) : 23.f;
+            if (ui_.button(st_.r(tx, ty, tw, bh), label, ButtonStyle::Normal, settings_.ps1Override.empty())) {
+                beginModelImport();
+            }
+            ty += bh + 4;
+            const bool failed = classicPickFailed_ || (!settings_.ps1ModelsReady && !settings_.ps1ModelImage().empty());
+            const char* hint = failed ? tr("Could not read PS1 models. Choose a valid .cue or .bin file.")
+                              : settings_.ps1ModelsReady ? tr("PS1 models use a fixed camera.")
+                              : tr("Use your own PS1 disc image (.cue or .bin).");
+            ty += ui_.wrapped(hint, st_.r(tx, ty, tw, 120), failed ? theme::kBad : theme::kDim, bodyTs) / st_.s;
+            if (!can3d)
+                ty += ui_.wrapped(tr(Settings::kNeeds3dPackNote), st_.r(tx, ty + 2, tw, 90), theme::kBad, bodyTs) / st_.s + 2;
+            classicCardH_ = std::max(pvH, ty - y);
+        }
         if (graphicsTab_ == static_cast<int>(GP::ThreeD) && can3d) {
             // The colours of 3D (Reimagined): vivid (default) or the optional Realistic grade (not part of the
             // preset, so switching it keeps the preset; also in Custom and the in-game options).
@@ -2272,13 +2582,18 @@ MenuResult Menu::pageGraphics() {
                            ButtonStyle::Primary))
                 openArtPackFrom("graphics");
         }
-        if (tab3d && !can3d) {
+        if (classic) {
+            y += classicCardH_ - pvH;
+        } else if (tab3d && !can3d) {
             const SDL_FRect a = st_.r(tx, y + pvH + 2, tw, 0);
             ui_.wrapped(tr(Settings::kNeeds3dPackNote), SDL_FRect{a.x, a.y - 2 * ui_.textHeight(ui_.textScale), a.w,
                         2 * ui_.textHeight(ui_.textScale)}, theme::kBad, ui_.textScale);
         } else if (static_cast<int>(active) == graphicsTab_) {
             const SDL_FRect a = st_.r(tx, y + pvH + 2, 0, 0);
-            ui_.text(tr("Active"), a.x, a.y - ui_.textHeight(ui_.textScale), Colour{150, 220, 120, 255}, ui_.textScale);
+            if (st_.r(tx, ty, 0, 0).y <= a.y - ui_.textHeight(ui_.textScale))
+                ui_.text(tr("Active"), a.x, a.y - ui_.textHeight(ui_.textScale), Colour{150, 220, 120, 255}, ui_.textScale);
+            else  // (larger text fills the card: beside the title, as on the 3D Classic card)
+                ui_.text(tr("Active"), st_.r(tx + tw, 0, 0, 0).x, st_.r(0, y + 4, 0, 0).y, Colour{150, 220, 120, 255}, ui_.textScale, Align::Right);
         }
         y += pvH + 10;
         if (promptH > 0) y += artPackPrompt(x, y, w);
@@ -2391,12 +2706,30 @@ void Menu::requestTranslation() {
     SDL_ShowOpenFolderDialog(cb, this, window_, nullptr, false);
 }
 
+void Menu::beginModelImport() {
+    classicPickFailed_ = false;
+    if constexpr (kDevicePlatform) {
+        classicImport_ = true;
+        dataDirScroll_ = dataDirContentH_ = 0;
+        docScanAt_ = 0;
+        open(kTVOS || SDL_IsTV() ? MenuPage::WifiReceive : MenuPage::DataDir);
+    } else requestPs1Image();
+}
+
 void Menu::acceptPs1Image() {
     if (ps1Picked_) {
         ps1Picked_ = false;
+        if (page_ == MenuPage::Graphics || classicImport_ || (page_ == MenuPage::Setup && guide_.choosingModels())) {
+            classicPickFailed_ = !settings_.setPs1Image(pickedPs1_, true);
+            if (!classicPickFailed_) {
+                wantSave = true;
+                cutscenesAt_ = 0;
+            }
+            return;
+        }
         const std::string why = Movies::checkPs1Image(pickedPs1_);
         if (why.empty()) {
-            settings_.ps1Image = pickedPs1_;
+            settings_.setPs1Image(pickedPs1_);
             dataDirError.clear();
             importInfo_ = {.key = ps1DiscIsRussian(pickedPs1_) ? "Russian PS1 disc image set: voices and cutscenes for \"Russian (PS1)\""
                                                                : "PS1 disc image set: its movies fill in for missing PC cutscenes"};
@@ -2427,15 +2760,33 @@ void Menu::requestPs1Image() {
     SDL_ShowOpenFileDialog(cb, this, window_, folderFilters_, 1, nullptr, false);
 }
 
-// iPad: how to get the data in (Files app / Finder file sharing) and one button per usable item
-// found in the app's Documents: a game folder, an installer (unpacked like a chosen .exe), a PS1
-// disc image. The scan repeats every 2 s, so files copied while the page is open show up.
-void Menu::documentsSection(float& y, float cx, float w, float s, float bw, float bh) {
+void Menu::refreshDocuments() {
     const Uint64 now = SDL_GetTicks();
     if (docScanAt_ == 0 || now - docScanAt_ > 2000) {
         docScan_ = scanDocuments();
         docScanAt_ = now;
     }
+}
+
+void Menu::documentDiscs(float& y, float cx, float wide, float s, float bh) {
+    for (const std::string& f : docScan_.ps1Images) {
+        const bool current = f == settings_.ps1Image && settings_.ps1ModelsReady;
+        if (current && !classicImport_) continue;
+        const std::string file = std::filesystem::path(f).filename().string();
+        const std::string label = std::string(tr(current ? "Active" : "Use PS1 disc image")) + " " + uiUtf8(file);
+        if (ui_.button({cx - wide / 2, y, wide, bh}, ui_.ellipsize(label, wide - 16, s), ButtonStyle::Normal, !current)) {
+            pickedPs1_ = f;
+            ps1Picked_ = true;
+        }
+        y += bh + 6 * s;
+    }
+}
+
+// iPad: how to get the data in (Files app / Finder file sharing) and one button per usable item
+// found in the app's Documents: a game folder, an installer (unpacked like a chosen .exe), a PS1
+// disc image. The scan repeats every 2 s, so files copied while the page is open show up.
+void Menu::documentsSection(float& y, float cx, float w, float s, float bw, float bh) {
+    refreshDocuments();
     static const char* const kIosLines[] = {"OpenD2K plays with the data files of your own copy of Dune 2000.",
                                             "Copy your Dune 2000 installer (.exe) or a \"Dune 2000\" game folder",
                                             "into this app's folder: Files app > On My iPad > OpenD2K,",
@@ -2530,14 +2881,7 @@ void Menu::documentsSection(float& y, float cx, float w, float s, float bw, floa
         }
         y += bh + 6 * s;
     }
-    for (const std::string& f : docScan_.ps1Images) {
-        if (f == settings_.ps1Image) continue;
-        if (ui_.button({cx - wide / 2, y, wide, bh}, ui_.ellipsize(std::string(tr("Use PS1 disc image")) + " " + name(f), wide - 16, s))) {
-            pickedPs1_ = f;
-            ps1Picked_ = true;
-        }
-        y += bh + 6 * s;
-    }
+    documentDiscs(y, cx, wide, s, bh);
 }
 
 void Menu::startPickedImport() {
@@ -2649,13 +2993,58 @@ MenuResult Menu::pageDataDir() {
         }
     } endScroll{ui_, y, top, 16 * s, dataDirContentH_};
     const float titleS = phone ? 2.5f * s : 4 * s;
-    ui_.text("DUNE 2000", cx, y, theme::kTitle, titleS, Align::Centre);
+    ui_.text(classicImport_ ? tr("PS1 models") : "DUNE 2000", cx, y, theme::kTitle, titleS, Align::Centre);
     const float titleY = y;
     y += ui_.textHeight(titleS) + (phone ? 6 : 18) * s;
     float bw = 280 * s, bh = 18 * s + 8;
     if (phoneUi()) {  // >= 48 dp buttons
         bh = std::max(bh, std::round(48 * dp()));
         bw = std::min(float(w) * (phoneText() ? 0.47f : 0.6f), std::max(bw, std::round(320 * dp())));
+    }
+
+    // From Classic, show only the player's discs. Return directly to the preview on success.
+    if (classicImport_) {
+        refreshDocuments();
+        const float wide = std::min(w - 40.f, 2 * bw + 16 * s);
+        auto line = [&](const std::string& text, Colour colour) {
+            y += ui_.wrapped(text, {cx - wide / 2, y, wide, 120 * s}, colour, s) + 8 * s;
+        };
+        if constexpr (kAndroid) {
+            line(std::string(tr("Use your own PS1 disc image (.cue or .bin).")) + " Android/data/com.opend2k.app/files", theme::kText);
+        } else {
+            std::string tip = tr("Copy your PS1 .cue and .bin files to Files > On My iPad > OpenD2K.");
+            if (const auto i = tip.find("iPad"); i != std::string::npos && isPhoneDevice()) tip.replace(i, 4, "iPhone");
+            line(tip, theme::kText);
+        }
+        if (docScan_.ps1Images.empty())
+            line(tr("Nothing found in the OpenD2K folder yet (checked every few seconds)."), theme::kDim);
+        {
+            std::lock_guard lock(folderMutex_);
+            documentDiscs(y, cx, wide, s, bh);
+            if (ps1Picked_) {
+                acceptPs1Image();
+                if (!classicPickFailed_) {
+                    open(MenuPage::Graphics);
+                    return res;
+                }
+            }
+        }
+        if (classicPickFailed_) line(tr("Could not read PS1 models. Choose a valid .cue or .bin file."), theme::kBad);
+        if (!settings_.ps1Image.empty()) {
+            if (ui_.button({cx - wide / 2, y, wide, bh}, tr("No PS1 disc image"))) {
+                settings_.setPs1Image({});
+                wantSave = true;
+                cutscenesAt_ = 0;
+                open(MenuPage::Graphics);
+                return res;
+            }
+            y += bh + 6 * s;
+        }
+        const float half = (wide - 16 * s) / 2;
+        if (ui_.button({cx - wide / 2, y, half, bh}, tr("Receive files over Wi-Fi"))) open(MenuPage::WifiReceive);
+        else if (ui_.button({cx + 8 * s, y, half, bh}, tr("Back")) || ui_.takeBack()) open(MenuPage::Graphics);
+        y += bh;
+        return res;
     }
 
     if (import_ || previewImport_) {
@@ -2837,12 +3226,12 @@ MenuResult Menu::pageDataDir() {
             if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr("PS1 disc image..."), b3 - 12 * s, s))) requestPs1Image();
             if (ui_.button({x3 + 2 * (b3 + 16 * s), y, b3, bh}, ui_.ellipsize(tr("No PS1 disc image"), b3 - 12 * s, s), ButtonStyle::Normal,
                            !settings_.ps1Image.empty()))
-                settings_.ps1Image.clear();
+                settings_.setPs1Image({});
         } else {
             if (!kDevicePlatform && ui_.button({cx - bw - 8 * s, y, bw, bh}, tr("PS1 disc image..."))) requestPs1Image();
             if (ui_.button({kDevicePlatform ? cx - bw / 2 : cx + 8 * s, y, bw, bh}, tr("No PS1 disc image"), ButtonStyle::Normal,
                            !settings_.ps1Image.empty()))
-                settings_.ps1Image.clear();
+                settings_.setPs1Image({});
         }
         y += bh + 10 * s;
         // Languages (platform/language.hpp): a Russian PC translation folder (text, fonts, voices,

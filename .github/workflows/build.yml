@@ -19,6 +19,26 @@ env:
   D2K_TEST_DATA_DIR: ${{ github.workspace }}/no-game-data
 
 jobs:
+  sanitize:
+    name: Simulation with UBSan (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: brew install ninja sdl3
+      - name: Configure
+        run: >
+          cmake -S . -B build-ubsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DD2K_SANITIZE=ub -DD2K_APP_BUNDLE=OFF -DD2K_LAUNCHER_BUNDLE=OFF
+          -DD2K_TEST_DATA_DIR="$D2K_TEST_DATA_DIR"
+      - name: Build simulation and tests
+        run: cmake --build build-ubsan -j 4 --target formats_test game_test
+      - name: Run tests without game data
+        run: ctest --test-dir build-ubsan --no-tests=error --output-on-failure -R '^(formats_test|game_test)$'
+
   macos:
     name: macOS (arm64)
     runs-on: macos-15

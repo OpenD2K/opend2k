@@ -152,6 +152,10 @@ double MoviePlayer::clockSeconds() const {
     return double(SDL_GetTicksNS() - startNs_) / 1e9;
 }
 
+int MoviePlayer::playbackMs() const {
+    return movie_ && shown_ >= 0 ? int(std::clamp(clockSeconds() * 1000., 0., 360000000.)) : -1;
+}
+
 void MoviePlayer::handleEvent(const SDL_Event& e) {
     if (!movie_) return;
     bool skip = false;

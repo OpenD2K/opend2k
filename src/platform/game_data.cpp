@@ -9,6 +9,7 @@
 #include "formats/io.hpp"
 #include "formats/language.hpp"
 #include "formats/mission_ini.hpp"
+#include "formats/mod_layer.hpp"
 #include "formats/rules106.hpp"
 #include "formats/ui_art_fixes.hpp"
 #include "game/scenario.hpp"
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <ctime>
 #include <filesystem>
 #include <stdexcept>
 #include <string_view>
@@ -55,7 +57,7 @@ std::string missionMusic(const std::string& dataDir, const std::string& stem, bo
                           std::isdigit(static_cast<unsigned char>(s[1]));
     if (!campaign || side < 0 || side > 2) return "arakatak";
     const int mission = std::atoi(s.c_str() + 1);
-    const std::string uib = formats::findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "campaign.uib");
+    const std::string uib = formats::findGameFile(formats::dataSubdir(dataDir, "UI_DATA"), "campaign.uib");
     if (uib.empty() || mission < 0 || mission > 9) return "arakatak";
     const auto bytes = formats::readFile(uib);
     const std::size_t at = static_cast<std::size_t>(mission + side * 10) * 0x104 + 0xF4;
@@ -241,9 +243,21 @@ void applyMissionVars(const formats::IniSection& vars, formats::Vars& v, game::R
     }
 }
 
+std::uint32_t newGameSeed() {
+    // Mixed (splitmix64), so starts a moment apart don't begin with similar numbers.
+    static std::uint64_t calls = 0;
+    std::uint64_t h = (std::uint64_t(std::time(nullptr)) << 24) ^ std::uint64_t(SDL_GetTicksNS()) ^ (++calls << 56);
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+    const auto seed = std::uint32_t((h ^ (h >> 31)) & 0x7FFFFFFFu);
+    return seed ? seed : 1u;
+}
+
 game::Rules rulesOf(const GameData& g) {
-    return {&g.templates, &g.speed, &g.armour, &g.buildingArt, g.builExp.empty() ? nullptr : &g.builExp, &g.vars,
-            g.circles.empty() ? nullptr : &g.circles, &g.rulesExt};
+    game::Rules r{&g.templates, &g.speed, &g.armour, &g.buildingArt, g.builExp.empty() ? nullptr : &g.builExp, &g.vars,
+                  g.circles.empty() ? nullptr : &g.circles, &g.rulesExt};
+    if (g.start.seed) r.seed = g.start.seed;
+    return r;
 }
 
 game::SkirmishSetup skirmishSetupOf(const GameData& g) {
@@ -251,6 +265,8 @@ game::SkirmishSetup skirmishSetupOf(const GameData& g) {
     game::SkirmishSetup s;
     s.techPos = g.haveTechPos ? &g.techPos : nullptr;
     s.playerHouse = g.start.sk.playerHouse;
+    s.imperialGuard = g.start.imperialGuardRule == 1;
+    s.savedImperialOpponent = g.start.savedImperialOpponent;
     s.aiPlayers = g.start.sk.aiPlayers;
     s.techLevel = g.start.sk.techLevel;
     s.startingCredits = g.start.sk.startingCredits;
@@ -258,6 +274,7 @@ game::SkirmishSetup skirmishSetupOf(const GameData& g) {
     s.worms = g.start.sk.worms;
     s.difficulty = g.start.sk.difficulty;
     s.crates = g.start.sk.crates;
+    if (g.start.seed) s.seed = g.start.seed;
     s.playerColor = g.start.sk.playerColor;
     s.playerSpawn = g.start.sk.playerSpawn;
     s.playerTeam = g.start.sk.playerTeam;
@@ -301,7 +318,7 @@ formats::MissionIni loadDownloadedMissionIni(const std::string& dataDir, const s
     const auto builtin = formats::findBuiltinMission(dataDir, {formats::overlayCampaignsDir(overlay)}, stem);
     if (builtin.builtin()) return loadBuiltinMissionIni(builtin.ini, dataDir, stem, true);
     const auto missions = formats::missionsDir(formats::overlayDataDir(overlay));
-    return formats::loadMissionIni(formats::findFileNoCase(missions, stem + ".ini"));
+    return formats::loadMissionIni(formats::findGameFile(missions, stem + ".ini"));
 }
 
 void stockMapTileset(const std::string& stem, std::string& tileset, std::string& tileAttributes) {
@@ -314,7 +331,7 @@ void stockMapTileset(const std::string& stem, std::string& tileset, std::string&
 }
 
 GameData loadGameData(const std::string& dataDir, const GameStart& start) {
-    using formats::findFileNoCase;
+    using formats::findGameFile;
     GameData g;
     g.dataDir = dataDir;
     g.start = start;
@@ -353,7 +370,7 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     if (builtin.builtin()) {
         mi = loadBuiltinMissionIni(builtin.ini, dataDir, stem, useOverlay);
     } else if (!start.skirmish) {
-        mi = formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+        mi = formats::loadMissionIni(findGameFile(missionsDir, stem + ".ini"));
     }
     const std::string modsData = formats::missionModsDataDir(root, mi);
     if (!modsData.empty()) SDL_Log("Mission data overrides: %s", modsData.c_str());
@@ -367,8 +384,8 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     };
 
     std::string mapPath = start.mapFile.empty() ? builtin.map : start.mapFile;
-    if (mapPath.empty()) mapPath = findFileNoCase(mapsDir, start.map);
-    if (mapPath.empty()) mapPath = findFileNoCase(missionsDir, start.map);
+    if (mapPath.empty()) mapPath = findGameFile(mapsDir, start.map);
+    if (mapPath.empty()) mapPath = findGameFile(missionsDir, start.map);
     // Refuse an unsupported header before loading the grid. Check the decoded
     // dimensions too in case the map was replaced between inspection and load.
     const auto checkMap = [&](int width, int height) {
@@ -386,15 +403,15 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     // have their own _NAME.MIS / NAME.MIS; skirmish maps share _SPAWN.MIS.
     std::string misPath = builtin.mis;
     if (!start.skirmish && misPath.empty()) {
-        misPath = findFileNoCase(mapsDir, "_" + stem + ".MIS");
-        if (misPath.empty()) misPath = findFileNoCase(missionsDir, stem + ".MIS");
-        if (misPath.empty()) misPath = findFileNoCase(missionsDir, "_" + stem + ".MIS");  // Gruntmods missions
+        misPath = findGameFile(mapsDir, "_" + stem + ".MIS");
+        if (misPath.empty()) misPath = findGameFile(missionsDir, stem + ".MIS");
+        if (misPath.empty()) misPath = findGameFile(missionsDir, "_" + stem + ".MIS");  // Gruntmods missions
     }
-    if (misPath.empty()) misPath = findFileNoCase(dataMapsDir, "_SPAWN.MIS");
+    if (misPath.empty()) misPath = findGameFile(dataMapsDir, "_SPAWN.MIS");
     // The original game (1.0 CD, 1.06) has no _SPAWN.MIS (a community-patch file): its skirmish reads
     // _PRAC.MIS (the "prac" mission data, Game__LoadMap's GameType 1 / network branch), which the
     // Gruntmods _SPAWN.MIS copies apart from a leftover timer and events.
-    if (misPath.empty()) misPath = findFileNoCase(dataMapsDir, "_PRAC.MIS");
+    if (misPath.empty()) misPath = findGameFile(dataMapsDir, "_PRAC.MIS");
     formats::MisFile mis;
     if (cd106 && start.skirmish && upper(std::filesystem::path(misPath).filename().string()) == "_PRAC.MIS") {
         // The CD has no _SPAWN.MIS: Gruntmods' skirmish mission from _PRAC.MIS + the table (formats/rules106.hpp).
@@ -448,8 +465,8 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     std::string coloursPath;
     if (!mi.coloursFile.empty()) {
         const std::string dir = formats::customCampaignDir(root, mi.campaignFolder);
-        const std::string cdir = dir.empty() ? std::string() : findFileNoCase(dir, "Colours");
-        if (!cdir.empty()) coloursPath = findFileNoCase(cdir, mi.coloursFile);
+        const std::string cdir = dir.empty() ? std::string() : findGameFile(dir, "Colours");
+        if (!cdir.empty()) coloursPath = findGameFile(cdir, mi.coloursFile);
         if (coloursPath.empty()) SDL_Log("ColoursFile %s not found", mi.coloursFile.c_str());
     }
     if (coloursPath.empty()) coloursPath = dfind("bin", "COLOURS.BIN");
@@ -460,10 +477,11 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     const std::string tileAtrPath = require(dfind("bin", atrName), atrName);
     g.tileAtr = formats::loadTileAtr(tileAtrPath);
     const char* modArtEnv = std::getenv("D2K_MOD_ART");  // "0": off (A/B checks), "1": list the types / frames
-    if (!modsData.empty() && !(modArtEnv && modArtEnv[0] == '0')) {
+    if ((!modsData.empty() || formats::userMods()->appliesTo(data)) && !(modArtEnv && modArtEnv[0] == '0')) {
         // Community art (render/mod_art.hpp): the mods folder's files compared with the base install's.
         auto base = [&](const std::string& sub, const std::string& name) {
-            return formats::findOverlayFile(std::string(), data, sub, name);
+            // The comparison side must always be the unmodified installation.
+            return formats::findFileNoCase(sub.empty() ? data : formats::dataSubdir(data, sub), name);
         };
         render::ModArtInput in;
         in.sprites = &g.sprites;
@@ -506,8 +524,8 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     if (!textPath.empty()) g.text = loadGameText(data, textPath);
     // Sidebar art: UI_ENG.R16, or the language's ui_<lng>.r16 (Setup__LoadUI_LanguageFile 0x460ec0).
     {
-        std::string ui = modsData.empty() ? std::string() : dfind("", "UI_ENG.R16");
-        if (ui.empty() || ui.rfind(data, 0) == 0) ui = uiR16Path(data);
+        std::string ui = formats::findOverlayFile(modsData, {}, "", "UI_ENG.R16");
+        if (ui.empty()) ui = uiR16Path(data);
         if (!ui.empty()) {
             g.ui = formats::loadR16(ui, formats::R16Layout::Ui);
             // Spelling errors drawn into the original art (ui_SPA.r16 "COMPLIDA"), corrected in memory.
@@ -515,7 +533,7 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
         }
     }
     (void)require(dfind("", "FONT.FNT"), "FONT.FNT");
-    g.font = loadGameFont(data, false);
+    g.font = loadGameFont(data, false, modsData);
     if (auto p = dfind("", "UIBB.R16"); !p.empty()) {
         g.uibb = formats::readFile(p);
         if (g.uibb.size() < 640u * 400u * 2u) g.uibb.clear();
@@ -523,7 +541,7 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     try {
         const auto fnt = dfind("", "FONTCOL.FNT"), fpl = dfind("", "FONTCOL.FPL");
         if (!fnt.empty() && !fpl.empty()) {
-            g.fontCol = loadGameFont(data, true);
+            g.fontCol = loadGameFont(data, true, modsData);
             g.fontColPalette = formats::loadFontPalette(fpl);
             g.haveFontCol = true;
         }
@@ -534,11 +552,15 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
     g.scenario = game::buildScenario(map, mis, g.templates, g.tileData);
     if (const std::string p = dfind("bin", "BUILEXP.BIN"); !p.empty()) g.builExp = formats::readFile(p);
     if (const std::string p = dfind("bin", "VARS.BIN"); !p.empty()) g.vars = formats::loadVars(p);
-    if (!start.skirmish && mi.present) {
+    const auto mods = formats::userMods();
+    const auto modRules = mods->appliesTo(data) ? mods->replacement("rules.ini") : std::string();
+    if ((!start.skirmish && mi.present) || !modRules.empty()) {
         // LoadRulesFromMap (1.06p rules.ini.c): VARS.BIN, then the game folder's rules.ini
         // [Vars], then the mission .ini [Vars] (InfiniteSpice only from the mission).
-        const auto rootIni = formats::readIni(findFileNoCase(gameFolder(dataDir), "rules.ini"));
+        const auto rootIni = formats::readIni(modRules.empty() ? formats::findFileNoCase(gameFolder(dataDir), "rules.ini") : modRules);
         if (const formats::IniSection* v = formats::iniSection(rootIni, "Vars")) applyMissionVars(*v, g.vars, g.rulesExt, false);
+    }
+    if (!start.skirmish && mi.present) {
         applyMissionVars(mi.vars, g.vars, g.rulesExt, true);
         // In-game strings are bytes of the active code page (like the game's text table): the
         // .ini's own code page converted (formats/language.hpp recode).
@@ -547,8 +569,8 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start) {
         for (int i = 0; i < 8; ++i) g.sideNames[std::size_t(i)] = formats::lang::recode(mi.sides[std::size_t(i)], mi.codepage, cp);
         if (!mi.playersFile.empty()) {
             const std::string dir = formats::customCampaignDir(root, mi.campaignFolder);
-            const std::string pdir = dir.empty() ? std::string() : findFileNoCase(dir, "Players");
-            const std::string pf = pdir.empty() ? std::string() : findFileNoCase(pdir, mi.playersFile);
+            const std::string pdir = dir.empty() ? std::string() : findGameFile(dir, "Players");
+            const std::string pf = pdir.empty() ? std::string() : findGameFile(pdir, mi.playersFile);
             if (!pf.empty()) {
                 const auto names = formats::loadPlayersFile(pf);
                 for (int i = 0; i < 8; ++i)
@@ -630,7 +652,7 @@ const char* houseName(int house) {
 }
 
 std::vector<PlayAsOption> playAsOptions(const std::string& dataDir, const std::string& map, const std::string& overlay) {
-    using formats::findFileNoCase;
+    using formats::findGameFile;
     std::vector<PlayAsOption> out;
     try {
         const auto& root = overlay.empty() ? dataDir : formats::overlayDataDir(overlay);
@@ -638,15 +660,15 @@ std::vector<PlayAsOption> playAsOptions(const std::string& dataDir, const std::s
         const std::string stem = std::filesystem::path(map).stem().string();
         // OpenD2K's own missions are written for one side: no choice.
         if (overlay.empty() && formats::findBuiltinMission(dataDir, builtinMissionDirs(), stem).builtin()) return out;
-        std::string mapPath = findFileNoCase(mapsDir, map);
-        if (mapPath.empty()) mapPath = findFileNoCase(missionsDir, map);
+        std::string mapPath = findGameFile(mapsDir, map);
+        if (mapPath.empty()) mapPath = findGameFile(missionsDir, map);
         // (the same .MIS search as loadGameData; no _SPAWN.MIS fallback: campaign-style missions only)
-        std::string misPath = findFileNoCase(mapsDir, "_" + stem + ".MIS");
-        if (misPath.empty()) misPath = findFileNoCase(missionsDir, stem + ".MIS");
-        if (misPath.empty()) misPath = findFileNoCase(missionsDir, "_" + stem + ".MIS");
-        const std::string tdPath = findFileNoCase(formats::dataSubdir(dataDir, "bin"), "TILEDATA.BIN");
+        std::string misPath = findGameFile(mapsDir, "_" + stem + ".MIS");
+        if (misPath.empty()) misPath = findGameFile(missionsDir, stem + ".MIS");
+        if (misPath.empty()) misPath = findGameFile(missionsDir, "_" + stem + ".MIS");
+        const std::string tdPath = findGameFile(formats::dataSubdir(dataDir, "bin"), "TILEDATA.BIN");
         if (mapPath.empty() || misPath.empty() || tdPath.empty()) return out;
-        const formats::MissionIni mi = formats::loadMissionIni(findFileNoCase(missionsDir, stem + ".ini"));
+        const formats::MissionIni mi = formats::loadMissionIni(findGameFile(missionsDir, stem + ".ini"));
         const int own = mi.present && mi.sideId >= 0 ? (mi.sideId & 7) : std::max(formats::originalCampaignHouse(stem), 0);
         const auto mis = formats::loadMis(misPath);
         const auto counts = game::sideObjectCounts(formats::loadMap(mapPath), formats::loadTileData(tdPath));

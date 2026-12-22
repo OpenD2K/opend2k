@@ -27,6 +27,7 @@ namespace d2k::platform {
 class Ui;
 struct Settings;
 class EditorLink;
+class WorkshopScreen;
 
 // <prefPath>/usermaps, or --user-maps-dir; "" in one-frame / headless runs without --user-maps-dir (nothing written).
 std::string userMapsDir(const std::string& cliDir, bool persist);
@@ -108,6 +109,7 @@ private:
     Settings& settings_;
     std::string dataDir_;
     editor::WriteGate gate_;
+    std::unique_ptr<WorkshopScreen> upload_;
     editor::EditorCore core_;
     EditorView view_;
     EditorChrome chrome_;

@@ -273,6 +273,7 @@ bool TerrainGuide::build(const game::World& w, const render::TileAtlas* atlas, c
             }
         }
     if (prm.topDown || prm.reimagined) crossings_ = render::crossings::detect(atlas->tileset(), cw_, ch_, tileOf);
+    if (!prm.topDown && prm.reimagined && !crossings_.empty()) render::crossings::markRaised(crossings_, cw_, ch_);
     Model m{};
     {
         static thread_local float rgb[PP][3], lum[PP], sd[PP];
@@ -595,6 +596,53 @@ bool TerrainGuide::build(const game::World& w, const render::TileAtlas* atlas, c
             }
         return wsum > 1e-4f ? sum / wsum : 0.0f;
     };
+
+    // The old grates cast shadows and diagonal supports onto the sand. Use
+    // them to establish the two bank elevations above, then clear the bed
+    // before resolving individual rock faces. Keep the natural rock in the
+    // corners where a landing meets the cliff outside a span.
+    if (!crossings_.empty()) {
+        namespace cr = render::crossings;
+        auto codeAt = [&](int x, int y) {
+            if (x < 0 || x >= cw_ || y < 0 || y >= ch_) return 0;
+            return crossings_[std::size_t(y)*cw_ + x] & ~cr::kRaised;
+        };
+        for (int cy = 0; cy < ch_; ++cy)
+            for (int cx = 0; cx < cw_; ++cx) {
+                const int code = codeAt(cx, cy);
+                if (code == 16 && cy >= 2 && cy+2 < ch_) {
+                    // The stone kit has a painted shadow and side faces between
+                    // two open canyon mouths. Match the sand visible at both
+                    // ends of the arch, without erasing either rock bank.
+                    const int top = (cy-1)*P, bottom = (cy+2)*P;
+                    for (int x = cx*P+46; x < (cx+6)*P-46; ++x) {
+                        if (!sand[std::size_t(top-1)*W+x] || !sand[std::size_t(bottom)*W+x]) continue;
+                        for (int y=top; y<bottom; ++y) sand[std::size_t(y)*W+x] = 1;
+                    }
+                }
+                if (!cr::overSand(code)) continue;
+                const bool vertical = code >= cr::kVertical;
+                const int dx = vertical ? 0 : 1, dy = 1-dx, side = code%4;
+                const int end = (vertical ? cr::kVertical : cr::kMetal) + side;
+                const bool first = side && codeAt(cx-dx, cy-dy) == end+4;
+                const bool last = side && codeAt(cx+dx, cy+dy) == end+8;
+                const int across = side == 1 ? -1 : 1;
+                const int ox = cx+dy*across, oy = cy+dx*across;
+                const bool outer = (first || last) && ox >= 0 && ox < cw_ && oy >= 0 && oy < ch_ && !codeAt(ox, oy);
+                for (int i = 0; i < P; ++i) {
+                    const int x = (cx*P + i*dx), y = (cy*P + i*dy);
+                    const int adj = side == 1 ? -1 : P;
+                    const bool rock = outer && !sand[std::size_t(y + dx*adj)*W+x+dy*adj];
+                    const int d = std::min(first ? i : P, last ? P-1-i : P);
+                    for (int j = 0; j < P; ++j) {
+                        auto& k = sand[std::size_t(y+dx*j)*W+x+dy*j];
+                        const int r = side == 1 ? j : P-1-j;
+                        const int chip = (i*3+j*13+cx+cy)%5;
+                        k = rock && d + r + chip < P-3 ? 0 : 1;
+                    }
+                }
+            }
+    }
 
     // ---- the faces' profile: an anisotropic distance into the rock (Dial's algorithm) ------
     // 1.0 = a full face width from the outline: a step that travels north (enters from the south

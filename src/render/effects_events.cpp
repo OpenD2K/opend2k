@@ -12,6 +12,7 @@
 #include "render/map_renderer.hpp"
 #include "render/tileset.hpp"
 #include "render/weld_fx.hpp"
+#include "render/death_hand_flight.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1040,14 +1041,18 @@ void Effects::updateWeldSparks(const game::World& w, float dt, const Camera& cam
             // A launch (fx_launch*, render/weld_fx.hpp launchFlame): exhaust smoke billowing out of the silo
             // mouth, light grey lit warm from below, and a few embers.
             float la = 0, ls = 1;
-            if (anchors_->buildingAnchors(w, s, i, "fx_launch", anchorTmp_) && launchFlame(w, b, t_, la, ls))
+            const bool hatch = anchors_->buildingAnchors(w, s, i, kDeathHandHatch, anchorTmp_);
+            if ((hatch || anchors_->buildingAnchors(w, s, i, "fx_launch", anchorTmp_)) && launchFlame(w, b, t_, la, ls))
                 for (const EffectAnchor& an : anchorTmp_) {
-                    const float want = dt * 40.0f * la * load();
+                    // Vent the smoke around the moving missile. Let the leaves
+                    // part before the first puffs appear over the rim.
+                    const float jets = hatch ? std::clamp((float(b.animCounter) - 3.f) / 5.f, 0.f, 1.f) : 1.f;
+                    const float want = dt * 40.0f * la * load() * jets;
                     int n = int(want);
                     if (rnd() < want - float(n)) ++n;
                     for (int k = 0; k < n; ++k) {
                         Particle p{};
-                        const float a = rnd(0, 6.2831853f), r = rnd(0, 3) * an.size;
+                        const float a = rnd(0, 6.2831853f), r = (hatch ? rnd(6, 9) : rnd(0, 3)) * an.size;
                         p.x = an.x + std::cos(a) * r;
                         p.y = an.y + std::sin(a) * r * 0.7f;
                         p.z = an.z + rnd(0, 4);
@@ -1061,6 +1066,14 @@ void Effects::updateWeldSparks(const game::World& w, float dt, const Camera& cam
                         const int g = int(rnd(150, 190));
                         p.c0 = rgba(std::min(255, g + 60), g, std::max(0, g - 60), int(rnd(150, 190)));
                         p.c1 = rgba(g - 20, g - 22, g - 24, 0);
+                        if (hatch) {
+                            p.vx *= 2.2f;
+                            p.vy *= 2.2f;
+                            p.vz *= .52f;
+                            p.size1 *= .74f;
+                            p.life *= .78f;
+                            p.c0 = rgba(g + 54, g, g - 44, 118);
+                        }
                         p.tex = kSmoke;
                         p.blend = Blend::Alpha;
                         p.rot = rnd(0, 2 * kPi);

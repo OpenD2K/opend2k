@@ -7,32 +7,7 @@
 
 namespace d2k::editor::mcp {
 
-std::string quote(std::string_view s) {
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s) {
-        switch (c) {
-        case '"': o += "\\\""; break;
-        case '\\': o += "\\\\"; break;
-        case '\n': o += "\\n"; break;
-        case '\r': o += "\\r"; break;
-        case '\t': o += "\\t"; break;
-        case '\b': o += "\\b"; break;
-        case '\f': o += "\\f"; break;
-        default:
-            if (c < 0x20) {
-                char b[8];
-                std::snprintf(b, sizeof b, "\\u%04x", c);
-                o += b;
-            } else {
-                o.push_back(char(c));
-            }
-        }
-    }
-    o.push_back('"');
-    return o;
-}
+std::string quote(std::string_view s) { return formats::json::quote(s); }
 
 std::string dump(const formats::json::Value& v) {
     using formats::json::Value;

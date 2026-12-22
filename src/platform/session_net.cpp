@@ -552,7 +552,7 @@ void Session::writeNetSave(int asker) {
 // The replay of a network game, written when the session ends (replays/ in the user data folder; a real game
 // only, not the one-frame runs).
 void Session::writeNetReplay() {
-    if (!net_ || !net_->session || !world_ || !cfg_.liveTiming) return;
+    if (!net_ || !net_->session || !world_ || !cfg_.liveTiming || (cfg_.split && cfg_.splitPlayer != 0)) return;  // (split screen: once)
     const net::NetSession& ns = *net_->session;
     if (world_->gameTicks() <= ns.start().startTick) return;
     game::Replay r = ns.replay();

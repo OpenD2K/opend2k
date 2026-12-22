@@ -45,7 +45,7 @@ NetSession::NetSession(Transport& t, NetConfig cfg, std::uint64_t nowMs)
     : t_(t), cfg_(std::move(cfg)), stamper_(cfg_.start.inputDelay, cfg_.localPlayer) {
     const auto n = static_cast<std::size_t>(players());
     const std::uint32_t base = cfg_.start.startTick;  // a resumed save starts there
-    delay_ = std::clamp<std::uint32_t>(cfg_.start.inputDelay, 1, 60);
+    delay_ = std::clamp<std::uint32_t>(cfg_.start.inputDelay, cfg_.sameProcess ? 0 : 1, 60);
     stamper_.setInputDelay(delay_);
     lastClosed_ = base + delay_;
     executedTick_ = base;
@@ -139,8 +139,8 @@ void NetSession::poll(std::uint64_t now) {
         pausedAtMs_ = now;
         pauseClock_ = false;
     }
-    // Silent peers.
-    if (state_ == State::Ended) return;
+    // Silent peers (never in one process: a window drag or a slow load stops both).
+    if (state_ == State::Ended || cfg_.sameProcess) return;
     bool anyAlive = false;
     std::vector<int> silent;
     for (LinkState& l : links_) {
@@ -447,7 +447,7 @@ void NetSession::applyPause(int p) {
     checkResume();  // (someone may have asked already)
 }
 
-void NetSession::step(game::World& w) {
+void NetSession::closeTick(game::World& w) {
     collect(w);
     // Close this player's batches up to gameTicks()+1+delay: the orders and records in the last one, empty
     // ones before it when the delay grew. When it shrank, nothing closes until the tick catches up (the
@@ -472,7 +472,10 @@ void NetSession::step(game::World& w) {
         have_[me] = target;
         newData_ = true;
     }
+}
 
+void NetSession::step(game::World& w) {
+    closeTick(w);
     const std::uint32_t T = w.gameTicks() + 1;
     game::OrderStream s;
     std::vector<std::pair<int, NetControl>> controls;  // (player order: the same on every peer)
@@ -747,7 +750,7 @@ void NetSession::flush(std::uint64_t now) {
     evaluateDelay(now);
     // "Waiting for ..." bookkeeping (the next tick lacks someone's batch).
     bool blocked = false;
-    if (state_ == State::Running && !paused_)
+    if (state_ == State::Running && !paused_ && !cfg_.sameProcess)
         for (int p = 0; p < cfg_.start.humanCount() && p < players(); ++p) {
             const auto sp = static_cast<std::size_t>(p);
             if (p != cfg_.localPlayer && humanActive(p) && leftAt_[sp] > executedTick_ && have_[sp] < executedTick_ + 1) blocked = true;
@@ -878,7 +881,7 @@ void NetSession::leave(std::uint64_t now) {
 }
 
 bool NetSession::leaveDone(std::uint64_t now) const {
-    if (state_ != State::Leaving) return true;
+    if (state_ != State::Leaving || cfg_.sameProcess) return true;
     if (now - leaveAt_ > kLeaveLingerMs) return true;
     const auto me = static_cast<std::size_t>(cfg_.localPlayer);
     for (const LinkState& l : links_) {

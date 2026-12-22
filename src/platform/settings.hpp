@@ -5,6 +5,7 @@
 #include "platform/gamepad_bindings.hpp"
 #include "platform/keybindings.hpp"
 #include "platform/platform_info.hpp"
+#include "platform/split_logic.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +20,10 @@
 namespace d2k::platform {
 
 struct Settings {
+    std::vector<std::string> enabledMods;  // user mod folder names in priority order, empty on a clean install
+    std::optional<std::vector<std::string>> modOverride;  // --mods or --no-mods, never written to disk
+    const std::vector<std::string>& modsForRun() const { return modOverride ? *modOverride : enabledMods; }
+    std::uint64_t modRevision = 0;  // apply on leaving the Mods page or returning from a game
     std::string dataDir;       // last working "Dune 2000/data" folder (empty = not chosen yet)
     // Presentation: Original = pixel-exact sprites/tiles (nearest scaling), the original selection
     // overlays and the original in-game sidebar/HUD (UIBB.R16 + UI_ENG.R16, integer-scaled);
@@ -319,6 +324,17 @@ struct Settings {
         else if (value == "off" || value == "0" || value == "false") productionMenu = ProductionPopup::Off;
         else if (value == "auto") productionMenu = ProductionPopup::Auto;
     }
+    // Personal production portraits in the modern interface. Independent of the battlefield art and presets.
+    enum class IconStyle { Redesign, Sharp, Pixel };
+    IconStyle iconStyle = IconStyle::Redesign;
+    const char* iconStyleName() const {
+        return iconStyle == IconStyle::Pixel ? "pixel" : iconStyle == IconStyle::Sharp ? "sharp" : "redesign";
+    }
+    void setIconStyle(std::string_view value) {
+        if (value == "redesign") iconStyle = IconStyle::Redesign;
+        else if (value == "sharp") iconStyle = IconStyle::Sharp;
+        else if (value == "pixel") iconStyle = IconStyle::Pixel;
+    }
     // Personal, preserved across presets. Field keeps the radar and shortcuts
     // and moves the order grid to the selected building.
     enum class SidebarLayout { Full, Compact, Field, Columns };
@@ -577,6 +593,7 @@ struct Settings {
         Terrain2D terrain2d;
         Terrain3D terrain3d;
         bool shadows3d;
+        Models3D models3d;
         Effects effects;
         Shroud shroud;
         ShroudLook shroudLook;
@@ -826,6 +843,10 @@ struct Settings {
     // buildings and at most 5 ground units left, they pulse on the minimap / radar and markers at the screen edge
     // point at them. Never for human opponents. On in the Enhanced / 3D presets. settings.ini "showLastEnemies".
     bool showLastEnemies = false;
+    // "Skirmish timer" (mrcalhoun, CTLN7 and X3M, Discord; render/shown_timer.hpp): the countdown in skirmish and
+    // multiplayer battles, which only serves as a reference. Presentation only; missions always show theirs. Shown in the
+    // Original preset, hidden in Enhanced / 3D. settings.ini "skirmishTimer".
+    bool skirmishTimer = true;
     // "Show partner's cursor / pings / camera" (co-op awareness; strategyfun and MrChaser, YouTube co-op stream; the owner;
     // presentation only, docs/multiplayer.md section 17): an allied player's building placement footprint, map pings and
     // camera frame on the minimap. On in every preset. settings.ini "showPartnerAwareness".
@@ -867,6 +888,12 @@ struct Settings {
     // walk off a building placed over them). New games; multiplayer: the lobby's rule (mp_rules2::kPushInfantry).
     // Original in every preset. settings.ini "pushInfantry".
     bool pushInfantry = false;
+    // "Wall placement" (TheVekToR and CTLN7, Discord; World::wallLines): Original / Line (the gap to an own wall in
+    // reach is built segment by segment). New games; multiplayer: the lobby's rule. Original in every preset.
+    bool wallLines = false;
+    bool repairAirlift = false;  // Repair Pad flag, optional return flight. Off in every preset.
+    bool smarterHarvesters = false;
+    bool imperialGuard = false;  // Skirmishes with an Imperial player only.
     // "Fog of war" (Mihail, Discord; snowgoos and strategyfun, YouTube; game/fog.hpp): single player and skirmish
     // (multiplayer: the lobby's rule mp_rules::kFogOfWar). Off in every preset. settings.ini "fogOfWar".
     bool fogOfWar = false;
@@ -989,19 +1016,22 @@ struct Settings {
     // the Enhanced / 3D presets, off in Original (not part of the preset match). settings.ini
     // "smoothDriving".
     bool smoothDriving = false;
-    // Building placement (Graphics: 3D with models only; not original; docs/3d-mode.md "Drop-in
+    // Building placement (Graphics: 3D models or Enhanced with the redesign pack, docs/3d-mode.md "Drop-in
     // build-up", "Assemble build-up"): how a placed building's model appears during the original's
     // build-up time - Rise = up out of the rock (render/building_rise.hpp), DropIn = it
     // comes down folded, lands in a dust cloud and unfolds (render/building_dropin.hpp), Assemble = it
-    // is built up from the ground part by part (render/building_assemble.hpp). Render only, same
+    // is built up from the ground part by part (render/building_assemble.hpp). Site adds the crane
+    // and section assembly on redesigned 2D art (render/site_crane.hpp). Render only, same
     // duration. Assemble in the Enhanced / 3D presets, Rise in Original (not part of the preset match).
-    // settings.ini "buildingPlacement" (rise|dropin|assemble); --building-placement for one run.
-    enum class BuildingPlacement { Rise, DropIn, Assemble };
+    // settings.ini "buildingPlacement" (rise|dropin|assemble|site); --building-placement for one run.
+    enum class BuildingPlacement { Rise, DropIn, Assemble, Site };
     BuildingPlacement buildingPlacement = BuildingPlacement::Rise;
     static const char* buildingPlacementName(BuildingPlacement v) {
+        if (v == BuildingPlacement::Site) return "site";
         return v == BuildingPlacement::DropIn ? "dropin" : v == BuildingPlacement::Assemble ? "assemble" : "rise";
     }
     static BuildingPlacement buildingPlacementFrom(const std::string& v) {
+        if (v == "site") return BuildingPlacement::Site;
         if (v == "assemble") return BuildingPlacement::Assemble;
         return v == "dropin" || v == "drop-in" ? BuildingPlacement::DropIn : BuildingPlacement::Rise;
     }
@@ -1016,6 +1046,8 @@ struct Settings {
     // Cutscenes (platform/movies.hpp): play the VQA movies where the original does (house
     // selection, briefings, endings, ...). settings.ini "cutscenes".
     bool cutscenes = true;
+    // Local SubRip track to show. Empty leaves the movie untouched.
+    std::string subtitleLanguage;
     // Startup movie: the original plays the full intro (MVE_INTRO1) the first time and the short
     // title movie (MVE_INTRO3 = mve_fast) on later starts. "introOnStartup", "introSeen".
     bool introOnStartup = true;
@@ -1023,6 +1055,15 @@ struct Settings {
     // PS1 disc image (.cue or .bin) used for movies that have no PC VQA file; the Russian disc
     // also gives the "Русский (PS1)" speech and cutscenes. "ps1Image".
     std::string ps1Image;
+    // The local disc may have movies but no usable 3D models. Probe on startup / import and keep
+    // the result in memory. Preset detection and drawing previews run every frame.
+    std::string ps1Override;  // --ps1 applies to this run only
+    const std::string& ps1ModelImage() const { return ps1Override.empty() ? ps1Image : ps1Override; }
+    bool ps1ModelsReady = false;
+    Models3D classicModels() const { return ps1ModelsReady ? Models3D::Ps1 : Models3D::New; }
+    void setPs1ModelsReady(bool ready);
+    void refreshPs1Models();
+    bool setPs1Image(const std::string& image, bool requireModels = false);
     // Game language (platform/language.hpp, docs/languages.md): "en", "fr", "de", "es", "ru-ps1",
     // "ru-pc", "ru-ai" switches text, fonts, speech and cutscenes together; the Advanced overrides
     // languageText / languageVoices / languageMovies ("" = follow `language`) mix them.
@@ -1101,8 +1142,9 @@ struct Settings {
     // Phone layout quick-build strip: pinned unit types ("12,5") and how often each type was
     // ordered ("12:30,5:4"; most-built first). settings.ini "quickBuildPins" / "quickBuildCounts".
     std::string quickBuildPins, quickBuildCounts;
-    // Game resolution (>= 640x400) for an output size in pixels.
-    static void gameResolution(const std::string& r, int outW, int outH, int& gameW, int& gameH);  // interpolate unit/projectile positions between model ticks (render only)
+    // Game resolution (>= 640x400) for an output size in pixels. half: one half of a split screen, "auto" is then the
+    // largest scale at which 640 x 400 fits, fractional too.
+    static void gameResolution(const std::string& r, int outW, int outH, int& gameW, int& gameH, bool half = false);  // interpolate unit/projectile positions between model ticks (render only)
     // Skirmish lobby choices, remembered between runs.
     std::string skirmishMap = "2PLAY1";
     int skirmishHouse = 0, skirmishAi = 1, skirmishTech = 7, skirmishCredits = 5000, skirmishDifficulty = 1;
@@ -1123,6 +1165,12 @@ struct Settings {
     };
     int skirmishTeam = 0;
     std::array<SkirmishAiSlot, 7> skirmishAiSlots{};
+    // Split screen (not original; docs/split-screen.md section 10): the lobby's switch, the halves, what player 2 is to
+    // player 1, player 2's house and colour, the computer players of a split screen game.
+    bool splitScreen = false;
+    SplitLayout splitLayout = SplitLayout::Side;
+    SplitRole splitRole = SplitRole::Ally;
+    int splitHouse = 1, splitColour = 1, splitOpponents = 1;
     std::string playerName = "Player";
     // Multiplayer page (docs/multiplayer.md Phase C): the last address joined, the host's port and mode
     // (0 Versus, 1 Co-op skirmish, 2 Co-op mission).
@@ -1172,10 +1220,18 @@ struct Settings {
     bool firstRunArtPackAsked = true;
     // Last release for which Setup guide was completed or skipped. Empty on upgrades from 0.0.6.
     std::string setupGuideVersion;
+    int achievementNotices = 0;  // 0 auto (quiet in Original), 1 always, 2 off
+    bool showAchievementNotices() const {
+        return achievementNotices == 1 || (achievementNotices == 0 && graphics != Graphics::Original);
+    }
     std::string appUpdateUrl;
 
     static std::string path();  // empty if SDL has no pref path
     static Settings load();
+    static Settings newPlayer();        // what load() gives without a settings.ini
+    // Options -> "Restore default settings" (nithanoz, Discord): a new player's settings for this device, with this
+    // player's data folder, disc images, packs, mods, name, network addresses and language.
+    Settings restoredDefaults() const;
     // The settings.ini text as load() reads it (the new-player defaults are load()'s; this is a file that exists).
     // newPlayer: the file is a first start's template (the portable settings-default.ini): a missing key takes the
     // new player's default instead of the behaviour an existing settings.ini had before that key.

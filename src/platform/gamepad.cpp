@@ -1,6 +1,7 @@
 #include "platform/gamepad.hpp"
 
 #include "platform/pad_glyphs.hpp"
+#include "platform/pointer.hpp"
 #include "platform/session.hpp"
 #include "platform/settings.hpp"
 #include "platform/ui.hpp"
@@ -11,8 +12,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <sstream>
 
 namespace d2k::platform {
 
@@ -49,8 +48,6 @@ Gamepad::~Gamepad() {
     close();
     for (SDL_Gamepad* g : others_) SDL_CloseGamepad(g);
     others_.clear();
-    if (scriptJs_) SDL_CloseJoystick(scriptJs_);
-    if (scriptJoy_) SDL_DetachVirtualJoystick(scriptJoy_);
 }
 
 SDL_GamepadType Gamepad::type() const { return pad_ ? SDL_GetGamepadType(pad_) : SDL_GAMEPAD_TYPE_STANDARD; }
@@ -129,6 +126,79 @@ void Gamepad::close() {
     lx_ = ly_ = rx_ = ry_ = lt_ = rt_ = 0;
 }
 
+void Gamepad::bind(SDL_JoystickID id, int player) {
+    bound_ = true;
+    for (SDL_Gamepad* g : others_) SDL_CloseGamepad(g);
+    others_.clear();
+    if (id != padId_ || !id) close();
+    if (!id) return;
+    open(id);
+    if (!pad_) return;
+    SDL_SetGamepadPlayerIndex(pad_, player);
+    active_ = true;
+}
+
+std::vector<PadInfo> Gamepad::pads() const {
+    std::vector<PadInfo> out;
+    int n = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n; ++i) {
+        SDL_Gamepad* g = SDL_OpenGamepad(ids[i]);  // (counted: usually open already)
+        if (!g) continue;
+        PadInfo p;
+        p.id = ids[i];
+        if (const char* name = SDL_GetGamepadName(g)) p.name = name;
+        p.playable = SDL_GamepadHasAxis(g, SDL_GAMEPAD_AXIS_LEFTX) && SDL_GamepadHasAxis(g, SDL_GAMEPAD_AXIS_LEFTY);
+        for (const SDL_GamepadButton b : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
+                                          SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER})
+            p.playable = p.playable && SDL_GamepadHasButton(g, b);
+        SDL_CloseGamepad(g);
+        out.push_back(std::move(p));
+    }
+    SDL_free(ids);
+    std::sort(out.begin(), out.end(), [](const PadInfo& a, const PadInfo& b) { return a.id < b.id; });
+    return out;
+}
+
+bool Gamepad::takePause() {
+    bool pause = false;
+    for (const auto& [b, down] : pending_)
+        pause |= down && resolvePad(settings_.pad, b, std::span<const bool>()).key == KeyAction::PauseMenu;
+    pending_.clear();
+    return pause;
+}
+
+bool Gamepad::takeAnyPress() {
+    const bool any = std::any_of(pending_.begin(), pending_.end(), [](const auto& p) { return p.second; });
+    pending_.clear();
+    cursorShown_ = false;
+    return any;
+}
+
+void Gamepad::updateCamera(Session& s, Ui& ui, double dt) {
+    now_ += dt;
+    ui.setPadDescriptions(false, false, SDL_GAMEPAD_TYPE_UNKNOWN);
+    mode_ = Mode::Map;
+    cursorShown_ = false;
+    if (!active()) {
+        pending_.clear();
+        return;
+    }
+    if (takePause()) {
+        s.setPaused(true);  // (the hotkey's way needs a running game)
+        return;
+    }
+    float x = 0, y = 0, rx = 0, ry = 0;
+    pad::shapeStick(lx_, ly_, x, y);
+    pad::shapeStick(rx_, ry_, rx, ry);
+    x = std::clamp(x + rx, -1.0f, 1.0f);
+    y = std::clamp(y + ry, -1.0f, 1.0f);
+    const float fast = actionHeld(PadAction::FastScroll) ? 2.0f : 1.0f;
+    if (x != 0 || y != 0) s.gamepadScroll(x * fast, y * fast, dt);
+    const float z = analog(PadAction::ZoomIn) - analog(PadAction::ZoomOut);
+    if (std::abs(z) > 0.05f) s.gamepadZoom(std::exp(z * 1.6f * float(dt)));
+}
+
 void Gamepad::activate() {
     if (!active_) SDL_Log("Gamepad: active device");
     active_ = true;
@@ -143,6 +213,23 @@ bool Gamepad::handleEvent(const SDL_Event& e) {
     static const bool log = std::getenv("D2K_PAD_LOG") != nullptr;
     if (log && (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN))
         SDL_Log("Gamepad event %#x which %u button %d", unsigned(e.type), unsigned(e.gbutton.which), int(e.gbutton.button));
+    if (bound_) {  // one device only: no switching, nothing of the others
+        switch (e.type) {
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            if (!padId_ || e.gdevice.which != padId_) return false;
+            SDL_Log("Gamepad: disconnected");
+            close();
+            return true;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            if (!padId_ || e.gbutton.which != padId_) return false;
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (!padId_ || e.gaxis.which != padId_) return false;
+            break;
+        default: return false;
+        }
+    }
     switch (e.type) {
     case SDL_EVENT_GAMEPAD_ADDED:
         open(e.gdevice.which);
@@ -197,6 +284,7 @@ void Gamepad::buttonEvent(int b, bool down) {
     if (log) SDL_Log("Gamepad: %s %s (t %.3f)", padButtonName(b).c_str(), down ? "down" : "up", now_);
     if (down) activate();
     if (PadCapture& cap = padCapture(); cap.wanted) {  // the Controls page waits for a button
+        if (!mayCapture_) return;                      // (split screen: the other player's)
         if (down) {
             cap.got = {b, kPadNone};
             for (int i = 0; i < int(held_.size()); ++i)
@@ -210,6 +298,11 @@ void Gamepad::buttonEvent(int b, bool down) {
 
 void Gamepad::axisEvent(SDL_GamepadAxis axis, float v) {
     v = std::clamp(v, -1.0f, 1.0f);
+    if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+        bool& waits = triggerWaits_[axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER ? 1 : 0];
+        if (waits && v >= 0.3f) return;
+        waits = false;
+    }
     switch (axis) {
     case SDL_GAMEPAD_AXIS_LEFTX: lx_ = v; break;
     case SDL_GAMEPAD_AXIS_LEFTY: ly_ = v; break;
@@ -250,6 +343,7 @@ bool Gamepad::tvMode(SDL_Window* win) const {
     default: break;
     }
     if (SDL_IsTV() || settings_.tvLayout()) return true;
+    if (bound_) return false;  // (a half of a split screen: a wide window is not a TV)
     if (!active() || !win || !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) return false;
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(win, &w, &h);
@@ -261,6 +355,25 @@ bool Gamepad::cursor(float& x, float& y) const {
     x = cx_;
     y = cy_;
     return true;
+}
+
+void Gamepad::releaseAll() {
+    // (added to: a second call in a row finds nothing held any more; the trigger's own return clears its flag)
+    triggerWaits_[0] |= held(kPadLT);
+    triggerWaits_[1] |= held(kPadRT);
+    held_.fill(false);
+    pending_.clear();
+    lx_ = ly_ = rx_ = ry_ = lt_ = rt_ = 0;
+    for (auto& p : press_) p = {};
+    for (auto& t : groupTimers_) t.reset();
+    confirmTimer_.reset();
+    confirmDown_ = panelConfirm_ = brConfirm_ = menuConfirmDown_ = false;
+    airPending_ = airRing_ = false;
+    if (mode_ != Mode::Panel) mode_ = Mode::Map;
+}
+
+bool Gamepad::anyHeld() const {
+    return !pending_.empty() || lx_ != 0 || ly_ != 0 || rx_ != 0 || ry_ != 0 || std::find(held_.begin(), held_.end(), true) != held_.end();
 }
 
 void Gamepad::reset() {
@@ -457,6 +570,9 @@ void Gamepad::updateGame(Session& s, Ui& ui, double dt) {
     std::vector<std::pair<int, bool>> events;
     events.swap(pending_);
     for (const auto& [b, down] : events) gameButton(s, ui, b, down);
+    // (split screen: the menu just opened; the cursor's motion below would move its highlight off Resume)
+    if (bound_ && s.paused()) return;
+    if (s.allyOrdersOpen()) return;
 
     float sx = 0, sy = 0;
     pad::shapeStick(lx_, ly_, sx, sy);
@@ -561,6 +677,13 @@ void Gamepad::updateGame(Session& s, Ui& ui, double dt) {
 }
 
 void Gamepad::gameButton(Session& s, Ui& ui, int b, bool down) {
+    if (s.allyOrdersOpen()) {
+        press_[std::size_t(b)] = {};
+        if (down && isDpad(b)) s.allyPanelDirection(dpadDir(b));
+        else if (down && b == settings_.pad[PadAction::Cancel].button) s.allyPanelConfirm(false);
+        else if (down && b == settings_.pad[PadAction::Confirm].button) s.allyPanelConfirm(true);
+        return;
+    }
     if (s.padPingOpen()) {
         if (down && isDpad(b)) s.stepPingWheel(dpadDir(b) <= 1 ? 1 : -1);
         else if (down && b == settings_.pad[PadAction::Cancel].button) s.finishPingWheel(false);
@@ -1230,7 +1353,7 @@ void Gamepad::updateMenu(Ui& ui, Session* s, double dt) {
         return;
     }
     int ow = 0, oh = 0;
-    SDL_GetCurrentRenderOutputSize(ui.renderer(), &ow, &oh);
+    currentRenderOutputSize(ui.renderer(), &ow, &oh);
     if (cx_ < 0 || cx_ > ow || cy_ > oh) cx_ = ow / 2.0f, cy_ = oh / 2.0f;
     auto mouseEv = [&](int type, int b) {
         SDL_Event e{};
@@ -1303,7 +1426,7 @@ void Gamepad::updateMenu(Ui& ui, Session* s, double dt) {
     float rx = 0, ry = 0;
     pad::shapeStick(rx_, ry_, rx, ry);
     if (std::abs(ry) > 0.3f) {
-        static double acc = 0;
+        double& acc = wheelAcc_;
         acc += double(-ry) * dt * 8.0;
         if (std::abs(acc) >= 1.0) {
             mouseEv(SDL_EVENT_MOUSE_MOTION, 0);  // (the Ui scrolls the list under its pointer)
@@ -1343,7 +1466,7 @@ void Gamepad::drawHint(Ui& ui, float& x, float y, float h, int button, int modBu
 }
 
 void Gamepad::drawGame(Session& s, Ui& ui) {
-    if (!active() && !airRing_) return;
+    if (s.allyOrdersOpen() || (!active() && !airRing_)) return;
     SDL_Renderer* r = ui.renderer();
     SDL_SetRenderViewport(r, nullptr);
     SDL_SetRenderClipRect(r, nullptr);
@@ -1432,7 +1555,7 @@ void Gamepad::drawGame(Session& s, Ui& ui) {
             const bool rallySlice = i == kAttackMove && ringRally_;
             const bool repair = !ringUnits_ && !classic && (i == kGuard || i == kDeploy);
             const bool ping = i == kForceMove && !ringUnits_ && s.mapPingsAvailable();
-            const std::string label = render::tr(ping ? "Map ping" : repair ? (i == kGuard ? "Repair all buildings" : "Repair all vehicles")
+            const std::string label = render::tr(ping ? (s.humanPingsAvailable() ? "Map ping" : "Ally orders") : repair ? (i == kGuard ? "Repair all buildings" : "Repair all vehicles")
                                                        : rallySlice ? "Rally point" : kSliceLabel[i]);
             const float w = ui.textWidth(label, ts) + 16 * k, h = ui.textHeight(ts) + 10 * k;
             const SDL_FRect box{std::round(px - w / 2), std::round(py - h / 2), std::round(w), std::round(h)};
@@ -1458,7 +1581,7 @@ void Gamepad::drawGame(Session& s, Ui& ui) {
         ui.fill({cx - 3 * k, cy - 3 * k, 6 * k, 6 * k}, theme::kAccent);
         if (!ringUnits_ || s.mapPingsAvailable()) {
             const std::string note = s.mapPingsAvailable() && active()
-                    ? padButtonName(settings_.pad[PadAction::Confirm].button) + "  " + render::tr("Map ping")
+                    ? padButtonName(settings_.pad[PadAction::Confirm].button) + "  " + render::tr(s.humanPingsAvailable() ? "Map ping" : "Ally orders")
                     : render::tr("No units selected");
             ui.text(note, cx, cy + rad * 1.35f + 4 * k, theme::kDim, ts, Align::Centre);
         }
@@ -1482,66 +1605,6 @@ void Gamepad::drawGame(Session& s, Ui& ui) {
         ui.fill(box, Colour{0, 0, 0, 175});
         ui.text(toast_, box.x + box.w / 2, box.y + 6 * k, theme::kTitle, ts, Align::Centre);
     }
-}
-
-// --- script (tests) ---
-
-bool Gamepad::loadScript(const std::string& path) {
-    std::ifstream in(path);
-    if (!in) {
-        SDL_Log("Gamepad script: cannot read %s", path.c_str());
-        return false;
-    }
-    std::string line;
-    while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#') continue;
-        std::istringstream ls(line);
-        ScriptLine l{};
-        if (ls >> l.frame >> l.what >> l.value) script_.push_back(l);
-    }
-    SDL_Log("Gamepad script: %zu lines from %s", script_.size(), path.c_str());
-    return true;
-}
-
-void Gamepad::scriptFrame() {
-    if (script_.empty()) return;
-    if (!scriptJoy_) {
-        SDL_VirtualJoystickDesc d;
-        SDL_INIT_INTERFACE(&d);
-        d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-        d.naxes = SDL_GAMEPAD_AXIS_COUNT;
-        d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
-        d.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
-        d.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
-        d.name = "OpenD2K script gamepad";
-        scriptJoy_ = SDL_AttachVirtualJoystick(&d);
-        if (!scriptJoy_) {
-            SDL_Log("Gamepad script: no virtual joystick: %s", SDL_GetError());
-            script_.clear();
-            return;
-        }
-        scriptJs_ = SDL_OpenJoystick(scriptJoy_);
-    }
-    static const bool log = std::getenv("D2K_PAD_LOG") != nullptr;
-    for (const auto& l : script_) {
-        if (l.frame != scriptFrame_ || !scriptJs_) continue;
-        if (log) SDL_Log("Gamepad script frame %d: %s %.2f", scriptFrame_, l.what.c_str(), l.value);
-        const std::string& w = l.what;
-        auto axis = [&](SDL_GamepadAxis a, float v) {
-            SDL_SetJoystickVirtualAxis(scriptJs_, a, Sint16(std::clamp(v, -1.0f, 1.0f) * 32767.0f));
-        };
-        if (w == "leftx") axis(SDL_GAMEPAD_AXIS_LEFTX, l.value);
-        else if (w == "lefty") axis(SDL_GAMEPAD_AXIS_LEFTY, l.value);
-        else if (w == "rightx") axis(SDL_GAMEPAD_AXIS_RIGHTX, l.value);
-        else if (w == "righty") axis(SDL_GAMEPAD_AXIS_RIGHTY, l.value);
-        else if (w == "lt" || w == "LT") axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, l.value);
-        else if (w == "rt" || w == "RT") axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, l.value);
-        else if (const int b = padButtonFromName(w); b >= 0 && b < SDL_GAMEPAD_BUTTON_COUNT) {
-            if (!SDL_SetJoystickVirtualButton(scriptJs_, b, l.value > 0.5f)) SDL_Log("Gamepad script: %s", SDL_GetError());
-        }
-        else SDL_Log("Gamepad script: unknown input '%s'", w.c_str());
-    }
-    ++scriptFrame_;
 }
 
 }  // namespace d2k::platform

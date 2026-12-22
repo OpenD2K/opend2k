@@ -157,8 +157,10 @@ the player's own map. Exact copies are never sent either. The test reads only th
 Share... (toolbar, owner 2026-12-19): the platform measures `ShareInfo` (saved user map without unsaved changes, not a
 draft, the near-copy test above with the original's name and the changed percent) and the dialog says which of them
 stops the sharing ("You changed 3% of this map; change at least 5% to share it.") or that the map can be shared. It
-also says that shareable user maps are sent in a multiplayer lobby automatically and that opend2k.com sharing comes
-later. Export... (only when shareable) asks for a folder with the system's folder dialog (`SDL_ShowOpenFolderDialog`)
+also says that shareable user maps are sent in a multiplayer lobby automatically. Upload... opens a
+[workshop](workshop.md) preview of the saved map. The player can save a portable file there, or confirm
+permission and publish it when the site is available.
+Export... (only when shareable) asks for a folder with the system's folder dialog (`SDL_ShowOpenFolderDialog`)
 and copies the package's game files to `<folder>/<STEM>/data/Missions/` (`exportPackage`: a new folder, `_2` ... when
 taken, never an original name, nothing overwritten).
 

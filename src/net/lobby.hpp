@@ -249,8 +249,8 @@ inline constexpr std::uint64_t kReturnWaitMs = 300000;  // how long the lobby ke
 
 class LobbyHost {
 public:
-    LobbyHost(Transport& t, LobbySettings set, LobbyPlayer host, std::uint64_t rulesHash);
-    LobbyHost(Transport& t, const LobbyReturn& back, std::uint64_t rulesHash);
+    LobbyHost(Transport& t, LobbySettings set, LobbyPlayer host, RulesInfo rules);
+    LobbyHost(Transport& t, const LobbyReturn& back, RulesInfo rules);
     // The humans of the last match who have not returned yet (names; empty for a new lobby).
     std::vector<std::string> returning() const;
     // The host's fingerprint of its choice, refreshed in changed() whenever the map / mission changes.
@@ -305,7 +305,7 @@ private:
     std::string contentKey_;
     Transport& t_;
     LobbyState state_;
-    std::uint64_t rulesHash_;
+    RulesInfo rules_;
     struct Client {
         int peer = -1;
         std::uint32_t chatGot = 0;  // its lines appended so far
@@ -330,7 +330,7 @@ private:
 class LobbyClient {
 public:
     enum class State { Connecting, InLobby, Started, Rejected, TimedOut };
-    LobbyClient(Transport& t, int hostPeer, std::string name, std::uint64_t rulesHash, std::uint64_t nowMs,
+    LobbyClient(Transport& t, int hostPeer, std::string name, RulesInfo rules, std::uint64_t nowMs,
                 std::uint32_t timeoutMs = 30000);
     void poll(std::uint64_t nowMs);
     State state() const { return state_; }
@@ -374,7 +374,7 @@ private:
     std::vector<std::string> mesh_;
     Transport& t_;
     int host_;
-    std::uint64_t rulesHash_;
+    RulesInfo rules_;
     std::uint64_t begin_, lastSent_ = 0, lastHeard_ = 0, pendingUntil_ = 0;
     std::uint32_t timeout_;
     State state_ = State::Connecting;

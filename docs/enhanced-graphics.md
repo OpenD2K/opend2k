@@ -19,6 +19,7 @@ their own RNG (xorshift), so the game RNG, the saves and `--simtest` do not chan
 | `vehicleAnimation` | `original`, `modern` | `modern` (the Enhanced / 3D presets: `modern`; inert in Graphics: Original) | Graphics page → Custom → Effects: "Vehicle animation"; `--vehicle-animation`. See "Vehicle animation" below |
 | `shroud` | `classic`, `soft` | `soft` (absent key: `soft` with Modern effects, `classic` with Classic) | Graphics page → Custom: "Shroud"; in-game options (row shared with "Health") |
 | `healthBars` | `selected`, `damaged`, `always` | `selected` | Graphics page → Custom → Interface: "Health bars"; in-game options |
+| `iconStyle` | `redesign`, `sharp`, `pixel` | `redesign` | Graphics page → Custom → Interface and in-game options. `--icons redesign\|sharp\|pixel` |
 | `panelTransparency` | `off`, `light`, `medium` | `off` | Graphics page → Custom → Interface; in-game options |
 | `classicView` | `off`, `hold`, `toggle` | `hold` | Graphics page → Custom and in-game options: "Classic view key (Tab)" (touch: "Classic view (1998 button)"); see "Classic view" below |
 | `zoomLimit` | `free`, `wider`, `original` | `free` (Enhanced / 3D presets: `free`, 3D Classic: `wider`; not part of the preset match) | Graphics page → Custom → Interface: "Zoom-out limit"; in-game options (2D: next to "Storm lightning", 3D: next to "Tilt with zoom"); `--zoom-limit`. See "Zoom-out limit" below |
@@ -295,6 +296,18 @@ rubble, the heap grows back, then sinks away).
   night); the sun-shadow caster is squashed by the progress.
 - Check: `D2K_BUILDUP=<0..1>[s][g]` puts every building at that point of its build-up (`s`: of its sale;
   `g`: first adds a gallery from cell (2, 2), a row per house) before the first frame.
+
+#### On site
+
+**Graphics → Effects → Building animation → On site** is an optional way to see
+a redesigned building go up. It fits six wall sections across the footprint
+and seats them in courses. The apron, main art and turret use the same cuts. The lifting bar
+follows the top of a centre section while it rises.
+Live workshops use their own 3D assembly in the vehicle sheet. For sprite
+buildings the renderer projects the [3D crane](3d-mode.md#on-site-construction) into
+the sprite view with SDL geometry. No 3D graphics pack or separate download
+is needed for the crane. Choose **Rise from rock** to go back to a pack's own building
+sequence or the usual rubble.
 
 ### Loading and filtering
 - Frames are decoded lazily on first use (`SDL_LoadPNG`), tinted per house, and cached per
@@ -2226,9 +2239,26 @@ A small "Original 1998 graphics" caption (`render/ui_text`, translated) shows at
 The Enhanced mode's in-game UI (`render/ui_skin.*`, `render/command_panel.*`, `render/sidebar.*`,
 `render/ttf_font.*`, `render/ui_text.*`; laid out by `Session::layout` / `Session::render`). A modern
 skin drawn procedurally at the screen's native resolution: no original UI bitmap (UIBB / UI_ENG) is
-used or stretched anywhere in the chrome. Only the unit / building icons are original content (HQ
-upscale, or AI-upscaled frames of an art pack: `Session::iconSprites_`, `Session::syncUiArt` picks the
-chosen pack or the first installed one; "Original" art keeps the HQ icons).
+used or stretched anywhere in the chrome.
+
+### Production icons
+
+The **Icons** choice applies to the desktop sidebar, Field orders, the phone build drawer and the
+gamepad build ring. Changing the option clears just the production texture cache. Graphics presets
+preserve the preference. The Original interface always uses its classic sidebar.
+
+- **Redesign** uses the chosen art pack or an installed pack with portraits. Missing frames use the
+  previous built-in upscale. Emperor portraits still use their house variant when available.
+- **Original, sharp** reads the player's own frames, including their house ramp and the original disabled
+  colours. A CPU filter follows sloped edges across similar palette shades, leaving straight edges and
+  isolated marks sharp. It enlarges each variant four times on first use and saves it in
+  `cache/build-icons/` in the user data folder. The filename depends on the pixels, dimensions and
+  filter version. A damaged entry is regenerated. With a read-only profile the result stays in memory.
+  This cache is private to the device. Never package, sync or upload it.
+- **Original, pixel** displays the local frame with nearest sampling, including the production clock.
+
+The last two choices use the active game's own templates. A unit that uses a stand-in icon in the
+classic sidebar also uses that stand-in here. They need no network connection or model download.
 
 ### Scale
 Settings "UI scale" (`Settings::uiScale`, settings.ini `uiScale`, CLI `--ui-scale auto|100..300`;

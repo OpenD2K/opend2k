@@ -19,6 +19,8 @@
 // 64-bit), so adding a member to Unit/Side/World/... without updating savegame.cpp fails to
 // compile. Determinism round trips (tests/game_test.cpp, --simtest) check the result.
 
+#include "formats/mod_stamp.hpp"
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -33,7 +35,18 @@ namespace d2k::game {
 class World;
 
 inline constexpr char kSaveMagic[8] = {'D', '2', 'K', 'S', 'A', 'V', 'E', '\0'};
-inline constexpr std::uint32_t kSaveVersion = 35;  // 35: Astra 0.0.7 combined (optional FUND / KIT1 metadata: per-AI credits, start kit); 34: the PUSH tail (Building placement: Push infantry, GitHub #90); 33: Modern movement corners on large maps (LRGE tail); 32: "AI: Modern" 0.0.7 (ModernAiArmy); 31: the large-map tail (LRGE); 30: Shift-queued orders (SHQU tail), 0.0.7 rules tail; 2: cheat state (World::cheats_); 3: Side::autoQueue;
+inline constexpr std::uint32_t kSaveVersion = 44;
+                                                  // 45 is reserved for the replay work after 0.0.8
+                                                  // 44: 0.0.8. The optional MODS metadata (the active mods), the bit 32
+                                                  //     of the third rules byte (a computer Emperor), and marked world
+                                                  //     tails, each written only when it is used: LIFT "Repair Pad
+                                                  //     airlift", SPCE "Smarter harvesters", PLAY the Play as commander,
+                                                  //     HFLT house exchanges in extended missions, ALLY orders to
+                                                  //     computer allies, IGRD "Imperial Guard tank", WALL "Wall
+                                                  //     placement: Line" with the planned walls
+                                                  // 36..43: test builds of 0.0.8 (each with only some of these tails);
+                                                  //     refused with a message of their own (testBuildSave)
+                                                  // 35: Astra 0.0.7 combined (optional FUND / KIT1 metadata: per-AI credits, start kit); 34: the PUSH tail (Building placement: Push infantry, GitHub #90); 33: Modern movement corners on large maps (LRGE tail); 32: "AI: Modern" 0.0.7 (ModernAiArmy); 31: the large-map tail (LRGE); 30: Shift-queued orders (SHQU tail), 0.0.7 rules tail; 2: cheat state (World::cheats_); 3: Side::autoQueue;
                                                   // 4: community extended events (World::ext_, tags);
                                                   // 5: cheat reinforcements, rally points, Order payload
                                                   // 6: play as any side (World::scriptSide_, SaveMeta::playAsSide)
@@ -123,6 +136,12 @@ inline constexpr std::uint32_t kRules007SaveVersion = 30;
 // in an optional "PUSH" world tail. Written and read only once kSaveVersion reaches this number, so until then every
 // save stays byte-identical to dev's (and a game with the rule on saves it off).
 inline constexpr std::uint32_t kPushInfantrySaveVersion = 34;  // (v34)
+// All that 0.0.8 added (the list at kSaveVersion): one step, so a file has every tail or none of them.
+inline constexpr std::uint32_t kRules008SaveVersion = 44;
+// Saves of the test builds between 0.0.7 (35) and 0.0.8. The same tails came in another order and under other numbers
+// there, so such a file is refused, never guessed at.
+constexpr bool testBuildSave(std::uint32_t version) { return version > 35 && version < kRules008SaveVersion; }
+inline constexpr const char* kTestBuildSaveText = "This save comes from a test version of OpenD2K 0.0.8 and can't be loaded";
 
 struct SaveError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -216,6 +235,7 @@ struct SaveMeta {
     std::string map;            // e.g. "H5V1.MAP"
     std::string tileset;        // tileset override ("" = from the mission / MP map table)
     bool skirmish = false;
+    bool imperialOpponent = false;  // v42, load the Imperial roster even when only a computer plays the Emperor
     int playerHouse = 0, aiPlayers = 1, techLevel = 7;
     std::uint32_t startingCredits = 5000;
     int unitCount = 10, worms = 1, difficulty = 1;
@@ -253,6 +273,7 @@ struct SaveMeta {
         std::uint32_t until = 0;
     };
     std::vector<Message> messages;
+    std::vector<formats::ModStamp> mods;  // enabled Rules and Content, top first
     // Not stored: the format version of the file it was read from (readSaveFile / readSaveMeta),
     // passed on to loadWorldState.
     std::uint32_t version = kSaveVersion;

@@ -17,6 +17,7 @@
 #include "game/geometry.hpp"
 #include "game/tables.hpp"
 #include "game/world.hpp"
+#include "game/your_house.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -453,7 +454,8 @@ struct ExtEventRunner {
         for (int i = 0; i < 8; ++i) {
             const int value = varOrConst(f.criteriaVarFlags(), i, f.criteriaValue(i));
             const int ct = f.criteriaType(i);
-            res[i] = crit(ct & 63, (ct & 64) != 0, (ct & 128) != 0, value);
+            const bool literal = !(ct & 128) && !(f.criteriaVarFlags() & (1 << i));
+            res[i] = crit(ct & 63, (ct & 64) != 0, (ct & 128) != 0, value, literal);
         }
         return evalExpression(f, res);
     }
@@ -463,6 +465,15 @@ struct ExtEventRunner {
                beh == behaviour::kCarryall || beh == behaviour::kDeathHand;
     }
 
+    // A literal in an authored filter refers to the original mission.
+    // Variables and numerical bounds already use the live template IDs.
+    // Resolve the side of the actual object, including wildcards, tile
+    // occupants, attackers and enemies, before trading houses.
+    int filterId(int side, HouseFilter kind, int value, bool literal) const {
+        if (!literal || !x.housePair || !(w.houseSwapped_ & (1u << (side & 7)))) return value;
+        return tradedHouseId(*w.rules_.templates, x.housePair, kind, value);
+    }
+
     // Kind of the object in a pool slot: 1 unit, 2 building, else 0.
     int slotKind(int side, int index) const {
         if (side < 0 || side >= kMaxSides || index < 0 || index >= w.sides_[side].poolSize()) return 0;
@@ -470,7 +481,7 @@ struct ExtEventRunner {
         return k == SlotKind::Unit ? 1 : k == SlotKind::Building ? 2 : 0;
     }
 
-    bool tileCheck(int x, int y, int check, bool cmp, int value) {
+    bool tileCheck(int x, int y, int check, bool cmp, int value, bool literal = false) {
         if (!w.inBounds(x, y)) return false;
         const std::uint32_t a = w.cell(x, y).flags;
         switch (check) {
@@ -488,8 +499,8 @@ struct ExtEventRunner {
             index = kNoIndex;  // (the list head: -1 read links[-1], heap garbage)
             while (Unit* u = w.getNextUnitOnTile(x, y, side, index)) {
                 switch (check) {
-                case 8: if (compareValue(u->type, value, cmp)) return true; break;
-                case 9: if (compareValue(T().units[u->type].unitGroup, value, cmp)) return true; break;
+                case 8: if (compareValue(u->type, filterId(side, HouseFilter::Unit, value, literal), cmp)) return true; break;
+                case 9: if (compareValue(T().units[u->type].unitGroup, filterId(side, HouseFilter::UnitGroup, value, literal), cmp)) return true; break;
                 case 10: if (compareValue(u->tag, value, cmp)) return true; break;
                 case 11: if (u->flags & (1u << (value & 31))) return true; break;
                 case 12: if (compareValue(static_cast<int>(u->state), value, cmp)) return true; break;
@@ -504,8 +515,8 @@ struct ExtEventRunner {
             if (!b) return false;
             const auto& bt = T().buildings[b->type];
             switch (check) {
-            case 13: return compareValue(b->type, value, cmp);
-            case 14: return compareValue(bt.buildingGroup, value, cmp);
+            case 13: return compareValue(b->type, filterId(side, HouseFilter::Building, value, literal), cmp);
+            case 14: return compareValue(bt.buildingGroup, filterId(side, HouseFilter::BuildingGroup, value, literal), cmp);
             case 15: return compareValue(b->tag, value, cmp);
             case 16: return (b->flags & (1u << (value & 31))) != 0;
             case 17: return compareValue(b->state, value, cmp);
@@ -608,14 +619,14 @@ struct ExtEventRunner {
     }
 
     // ObjectCheck: a property of the unit/building in slot (side, index).
-    bool objectCheck(int side, int index, int check, int px, int py, bool cmp, int value) {
+    bool objectCheck(int side, int index, int check, int px, int py, bool cmp, int value, bool literal = false) {
         const int kind = slotKind(side, index);
         if (kind == 1) {
             Unit& u = w.sides_[side].units[index];
             const auto& ut = T().units[u.type];
             switch (check) {
-            case 0: return compareValue(u.type, value, cmp);
-            case 1: return compareValue(ut.unitGroup, value, cmp);
+            case 0: return compareValue(u.type, filterId(side, HouseFilter::Unit, value, literal), cmp);
+            case 1: return compareValue(ut.unitGroup, filterId(side, HouseFilter::UnitGroup, value, literal), cmp);
             case 2: return unitCategory(u, side, value);
             case 3: return compareValue(u.tag, value, cmp);
             case 4: return compareValue(ut.armorType, value, cmp);
@@ -627,8 +638,8 @@ struct ExtEventRunner {
             Building& b = w.sides_[side].buildings[index];
             const auto& bt = T().buildings[b.type];
             switch (check) {
-            case 0: return compareValue(b.type, value, cmp);
-            case 1: return compareValue(bt.buildingGroup, value, cmp);
+            case 0: return compareValue(b.type, filterId(side, HouseFilter::Building, value, literal), cmp);
+            case 1: return compareValue(bt.buildingGroup, filterId(side, HouseFilter::BuildingGroup, value, literal), cmp);
             case 2: return buildingCategory(b, side, value);
             case 3: return compareValue(b.tag, value, cmp);
             case 4: return compareValue(bt.armorType, value, cmp);
@@ -642,7 +653,7 @@ struct ExtEventRunner {
 
     int weaponRange(int weapon) const { return weapon != -1 ? static_cast<int>(T().weapons[weapon].range) : 0; }
 
-    bool unitCriteria(Unit& u, int side, int ct, bool neg, bool cmp, int value) {
+    bool unitCriteria(Unit& u, int side, int ct, bool neg, bool cmp, int value, bool literal) {
         const auto& t = T().units[u.type];
         const bool special = isSpecialUnit(t.specialBehavior);
         const int px = u.posX >> 21, py = u.posY >> 21;
@@ -655,12 +666,12 @@ struct ExtEventRunner {
         bool r = true;
         switch (ct) {
         case 0: r = true; break;
-        case 1: r = compareValue(u.type, value, cmp); break;
-        case 2: r = compareValue(t.unitGroup, value, cmp); break;
+        case 1: r = compareValue(u.type, filterId(side, HouseFilter::Unit, value, literal), cmp); break;
+        case 2: r = compareValue(t.unitGroup, filterId(side, HouseFilter::UnitGroup, value, literal), cmp); break;
         case 3: r = compareValue(t.specialBehavior, value, cmp); break;
         case 4: r = unitCategory(u, side, value); break;
         case 5: r = compareValue(u.tag, value, cmp); break;
-        case 6: r = (t.ownerHouse & (1 << (value & 7))) != 0; break;
+        case 6: r = (t.ownerHouse & (1 << (filterId(side, HouseFilter::Roster, value, literal) & 7))) != 0; break;
         case 7: r = compareValue(t.armorType, value, cmp); break;
         case 8: r = compareValue(t.speedType, value, cmp); break;
         case 9: r = compareValue(t.primaryWeapon, value, cmp); break;
@@ -677,8 +688,8 @@ struct ExtEventRunner {
         case 20: r = compareValue(u.groupId, value, cmp); break;
         case 21: if (!tileValid) return false; r = tileCheck(px, py, 2, cmp, value); break;
         case 22: if (!tileValid) return false; r = tileCheck(px, py, 3, cmp, value); break;
-        case 23: if (!tileValid) return false; r = tileCheck(px, py, 13, cmp, value); break;
-        case 24: if (!tileValid) return false; r = tileCheck(px, py, 14, cmp, value); break;
+        case 23: if (!tileValid) return false; r = tileCheck(px, py, 13, cmp, value, literal); break;
+        case 24: if (!tileValid) return false; r = tileCheck(px, py, 14, cmp, value, literal); break;
         case 25: if (!tileValid) return false; r = tileCheck(px, py, 15, cmp, value); break;
         case 26: if (!tileValid) return false; r = tileCheck(px, py, 16, cmp, value); break;
         case 27: if (!tileValid) return false; r = tileCheck(px, py, 18, cmp, value); break;
@@ -692,16 +703,16 @@ struct ExtEventRunner {
         case 35: if (atTarget) return false; r = targValid && tileCheck(tx, ty, 3, cmp, value); break;
         case 36: if (atTarget) return false; r = compareDistance(u.posX >> 16, u.posY >> 16, tx * 32 + 16, ty * 32 + 16, value, cmp); break;
         case 37: if (enemyBad) return false; r = compareValue(es, value, cmp); break;
-        case 38: if (enemyBad) return false; r = objectCheck(es, ei, 0, 0, 0, cmp, value); break;
-        case 39: if (enemyBad) return false; r = objectCheck(es, ei, 1, 0, 0, cmp, value); break;
+        case 38: if (enemyBad) return false; r = objectCheck(es, ei, 0, 0, 0, cmp, value, literal); break;
+        case 39: if (enemyBad) return false; r = objectCheck(es, ei, 1, 0, 0, cmp, value, literal); break;
         case 40: if (enemyBad) return false; r = objectCheck(es, ei, 2, 0, 0, cmp, value); break;
         case 41: if (enemyBad) return false; r = objectCheck(es, ei, 3, 0, 0, cmp, value); break;
         case 42: if (enemyBad) return false; r = objectCheck(es, ei, 4, 0, 0, cmp, value); break;
         case 43: if (enemyBad) return false; r = objectCheck(es, ei, 6, u.posX >> 16, u.posY >> 16, cmp, value); break;
         case 44: r = static_cast<std::int16_t>(u.enemyIndex) == value; break;
         case 45: if (attackerBad) return false; r = compareValue(as, value, cmp); break;
-        case 46: if (attackerBad) return false; r = objectCheck(as, ai, 0, 0, 0, cmp, value); break;
-        case 47: if (attackerBad) return false; r = objectCheck(as, ai, 1, 0, 0, cmp, value); break;
+        case 46: if (attackerBad) return false; r = objectCheck(as, ai, 0, 0, 0, cmp, value, literal); break;
+        case 47: if (attackerBad) return false; r = objectCheck(as, ai, 1, 0, 0, cmp, value, literal); break;
         case 48: if (attackerBad) return false; r = objectCheck(as, ai, 2, 0, 0, cmp, value); break;
         case 49: if (attackerBad) return false; r = objectCheck(as, ai, 3, 0, 0, cmp, value); break;
         case 50: if (attackerBad) return false; r = objectCheck(as, ai, 5, 0, 0, cmp, value); break;
@@ -723,7 +734,7 @@ struct ExtEventRunner {
         return r != neg;
     }
 
-    bool buildingCriteria(Building& b, int side, int ct, bool neg, bool cmp, int value) {
+    bool buildingCriteria(Building& b, int side, int ct, bool neg, bool cmp, int value, bool literal) {
         const auto& t = T().buildings[b.type];
         const Side& s = w.sides_[side];
         const bool enemyBad = b.enemyIndex == kNoIndex, attackerBad = b.attackerIndex == kNoIndex;
@@ -735,12 +746,12 @@ struct ExtEventRunner {
         bool r = true;
         switch (ct) {
         case 0: r = true; break;
-        case 1: r = compareValue(b.type, value, cmp); break;
-        case 2: r = compareValue(t.buildingGroup, value, cmp); break;
+        case 1: r = compareValue(b.type, filterId(side, HouseFilter::Building, value, literal), cmp); break;
+        case 2: r = compareValue(t.buildingGroup, filterId(side, HouseFilter::BuildingGroup, value, literal), cmp); break;
         case 3: r = compareValue(t.specialBehavior, value, cmp); break;
         case 4: r = buildingCategory(b, side, value); break;
         case 5: r = compareValue(b.tag, value, cmp); break;
-        case 6: r = (t.ownerHouse & (1 << (value & 7))) != 0; break;
+        case 6: r = (t.ownerHouse & (1 << (filterId(side, HouseFilter::Roster, value, literal) & 7))) != 0; break;
         case 7: r = compareValue(t.armorType, value, cmp); break;
         case 8: r = compareValue(t.primaryWeapon, value, cmp); break;
         case 9: r = compareValue(t.secondaryWeapon, value, cmp); break;
@@ -760,18 +771,18 @@ struct ExtEventRunner {
         case 23: { int tot = 0, on = 0; concrete(tot, on); r = compareValue(tot ? (on * 100) / tot : 0, value, cmp); break; }
         case 24: case 25: case 26: case 27: case 50: return false;
         case 28: if (enemyBad) return false; r = compareValue(es, value, cmp); break;
-        case 29: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 0, 0, 0, cmp, value); break;
-        case 30: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 1, 0, 0, cmp, value); break;
+        case 29: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 0, 0, 0, cmp, value, literal); break;
+        case 30: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 1, 0, 0, cmp, value, literal); break;
         case 31: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 2, 0, 0, cmp, value); break;
         case 32: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 3, 0, 0, cmp, value); break;
         case 33: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 4, 0, 0, cmp, value); break;
         case 34: if (enemyBad) return false; r = objectCheck(es, b.enemyIndex, 6, cx, cy, cmp, value); break;
         case 35: r = static_cast<std::int16_t>(b.enemyIndex) == value; break;
         case 36: if (attackerBad) return false; r = compareValue(as, value, cmp); break;
-        case 37: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 0, 0, 0, cmp, value); break;
+        case 37: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 0, 0, 0, cmp, value, literal); break;
         // (the patch swaps group / category for the attacker checks; kept)
         case 38: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 2, 0, 0, cmp, value); break;
-        case 39: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 1, 0, 0, cmp, value); break;
+        case 39: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 1, 0, 0, cmp, value, literal); break;
         case 40: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 3, 0, 0, cmp, value); break;
         case 41: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 5, 0, 0, cmp, value); break;
         case 42: if (attackerBad) return false; r = objectCheck(as, b.attackerIndex, 6, cx, cy, cmp, value); break;
@@ -790,7 +801,7 @@ struct ExtEventRunner {
         return r != neg;
     }
 
-    bool tileCriteria(int x, int y, int ct, bool neg, bool cmp, int value) {
+    bool tileCriteria(int x, int y, int ct, bool neg, bool cmp, int value, bool literal) {
         const Cell& c = w.cell(x, y);
         bool r = false;
         switch (ct) {
@@ -813,23 +824,27 @@ struct ExtEventRunner {
             break;
         case 5: r = compareValue(c.damage, value, cmp); break;
         case 6: r = compareValue(c.shroud, value, cmp); break;
-        default: r = tileCheck(x, y, ct - 7, cmp, value); break;
+        default: r = tileCheck(x, y, ct - 7, cmp, value, literal); break;
         }
         return r != neg;
     }
 
     bool unitMatches(const Filter& f, Unit& u, int side) {
         if (!evalFilterPosition(f, u.posX >> 16, u.posY >> 16)) return false;
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) { return unitCriteria(u, side, ct, neg, cmp, v); });
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool literal) {
+            return unitCriteria(u, side, ct, neg, cmp, v, literal);
+        });
     }
     bool buildingMatches(const Filter& f, Building& b, int side) {
         const int px = (b.posX >> 16) + 16, py = (b.posY >> 16) - T().buildings[b.type].artHeight + 16;
         if (!evalFilterPosition(f, px, py)) return false;
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) { return buildingCriteria(b, side, ct, neg, cmp, v); });
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool literal) {
+            return buildingCriteria(b, side, ct, neg, cmp, v, literal);
+        });
     }
     bool bulletMatches(const Filter& f, Bullet& b) {
         if (!evalFilterPosition(f, b.posX >> 16, b.posY >> 16)) return false;
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) {
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool) {
             const auto& wt = T().weapons[b.type];
             bool r = true;
             switch (ct) {
@@ -860,7 +875,7 @@ struct ExtEventRunner {
     }
     bool explosionMatches(const Filter& f, Explosion& e) {
         if (!evalFilterPosition(f, e.posX >> 16, e.posY >> 16)) return false;
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) {
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool) {
             bool r = true;
             switch (ct) {
             case 1: r = compareValue(e.type, v, cmp); break;
@@ -877,7 +892,7 @@ struct ExtEventRunner {
     bool crateMatches(const Filter& f, const Crate& c) {
         if (!c.active) return false;
         if (!evalFilterPosition(f, c.x * 32 + 16, c.y * 32 + 16)) return false;
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) {
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool literal) {
             bool r = true;
             switch (ct) {
             case 0: r = true; break;
@@ -895,17 +910,19 @@ struct ExtEventRunner {
             case 7: r = compareValue(static_cast<int>(c.timer), v, cmp); break;
             case 8: r = compareValue(static_cast<int>(c.timer / 25), v, cmp); break;
             case 9: r = compareValue(0, v, cmp); break;
-            default: r = tileCheck(c.x, c.y, ct - 10, cmp, v); break;
+            default: r = tileCheck(c.x, c.y, ct - 10, cmp, v, literal); break;
             }
             return r != neg;
         });
     }
     bool tileMatches(const Filter& f, int x, int y) {
         if (!evalFilterPosition(f, x * 32 + 16, y * 32 + 16)) return false;
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) { return tileCriteria(x, y, ct, neg, cmp, v); });
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool literal) {
+            return tileCriteria(x, y, ct, neg, cmp, v, literal);
+        });
     }
     bool sideMatches(const Filter& f, int side) {
-        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v) {
+        return matchCriteria(f, [&](int ct, bool neg, bool cmp, int v, bool literal) {
             const Side& s = w.sides_[side];
             bool r = false;
             switch (ct) {
@@ -935,9 +952,11 @@ struct ExtEventRunner {
             case 12: r = compareValue(static_cast<int>(s.powerPercent), v, cmp); break;
             case 13: r = compareValue(static_cast<int>(s.powerOutput), v, cmp); break;
             case 14: r = compareValue(static_cast<int>(s.powerDemand), v, cmp); break;
-            case 15: r = s.upgrades[v & 0xff] >= 1; break;
-            case 16: r = s.upgrades[v & 0xff] >= 2; break;
-            case 17: r = s.upgrades[v & 0xff] >= 3; break;
+            case 15: case 16: case 17: {
+                const int group = filterId(side, HouseFilter::BuildingGroup, v, literal) & 0xff;
+                r = group < formats::kMaxBuildingTypes && s.upgrades[group] >= ct - 14;
+                break;
+            }
             case 18: r = compareValue(s.spiceHarvested, v, cmp); break;
             case 19: r = compareValue(s.unitsBuilt, v, cmp); break;
             case 20: r = compareValue(s.buildingsBuilt, v, cmp); break;
@@ -1079,6 +1098,22 @@ bool ExtEventRunner::evaluateCondition(int ci) {
     }
     const int side = a[0] & 7;
     Side& s = w.sides_[side];
+    // Remap only the template or group argument. Leave amounts and
+    // filter expressions in their own formats.
+    if (x.housePair) {
+        auto id = [&](int n, HouseFilter kind) {
+            a[n] = filterId(side, kind, a[n], !(c[cd::kArgVarFlags] & (1 << n)));
+        };
+        switch (type) {
+        case CT_BUILDINGEXISTS: case CT_BUILDINGS_BUILT: id(1, HouseFilter::Building); break;
+        case CT_UNITEXISTS: id(2, HouseFilter::Unit); break;
+        case CT_BUILDING_UPGRADES: id(1, HouseFilter::BuildingGroup); break;
+        case CT_STARPORT_STOCK: case CT_STARPORT_COST: case CT_STARPORT_PICK:
+        case CT_UNITS_BUILT: case CT_UNITS_LOST: id(1, HouseFilter::Unit); break;
+        case CT_BUILDING_ICON: case CT_UPGRADE_ICON: id(4, HouseFilter::BuildingGroup); break;
+        case CT_UNIT_ICON: id(4, HouseFilter::UnitGroup); break;
+        }
+    }
     const auto ticks = static_cast<std::int64_t>(w.gameTicks_);
     float fval = 0;
     std::memcpy(&fval, c + cd::kVal4, 4);
@@ -1240,24 +1275,25 @@ bool ExtEventRunner::evaluateCondition(int ci) {
         }
         return false;
     }
-    case CT_BUILDING_UPGRADES: return compareValue(s.upgrades[a[1] & 0xff], a[5], !a[3]);
+    case CT_BUILDING_UPGRADES:
+        return (a[1] & 0xff) < formats::kMaxBuildingTypes && compareValue(s.upgrades[a[1] & 0xff], a[5], !a[3]);
     case CT_STARPORT_STOCK: {
         int amount = 0;
         if (a[2]) {
             for (int t : s.starportTypes)
                 if (t >= 0 && t < formats::kMaxUnitTypes) amount += s.starportStock[t];
-        } else if (a[1] < formats::kMaxUnitTypes) {
+        } else if (a[1] >= 0 && a[1] < formats::kMaxUnitTypes) {
             amount = s.starportStock[a[1]];
         }
         return compareValue(amount, a[5], !a[3]);
     }
-    case CT_STARPORT_COST: return a[1] < formats::kMaxUnitTypes && compareValue(s.starportPrice[a[1]], a[5], !a[3]);
+    case CT_STARPORT_COST: return a[1] >= 0 && a[1] < formats::kMaxUnitTypes && compareValue(s.starportPrice[a[1]], a[5], !a[3]);
     case CT_STARPORT_PICK: {
         int amount = 0;
         if (a[2]) {
             for (int t : s.starportTypes)
                 if (t >= 0 && t < formats::kMaxUnitTypes) amount += s.starportOrdered[t];
-        } else if (a[1] < formats::kMaxUnitTypes) {
+        } else if (a[1] >= 0 && a[1] < formats::kMaxUnitTypes) {
             amount = s.starportOrdered[a[1]];
         }
         return compareValue(amount, a[5], !a[3]);
@@ -1289,11 +1325,11 @@ bool ExtEventRunner::evaluateCondition(int ci) {
     }
     case CT_SPICE_HARVESTED: return compareValue(s.spiceHarvested, a[5], !a[3]);
     case CT_UNITS_BUILT:
-        return compareValue(a[2] ? s.unitsBuilt : (a[1] < formats::kMaxUnitTypes ? s.unitsBuiltPerType[a[1]] : 0), a[5], !a[3]);
+        return compareValue(a[2] ? s.unitsBuilt : (a[1] >= 0 && a[1] < formats::kMaxUnitTypes ? s.unitsBuiltPerType[a[1]] : 0), a[5], !a[3]);
     case CT_BUILDINGS_BUILT:
-        return compareValue(a[2] ? s.buildingsBuilt : (a[1] < formats::kMaxBuildingTypes ? s.buildingsBuiltPerType[a[1]] : 0), a[5], !a[3]);
+        return compareValue(a[2] ? s.buildingsBuilt : (a[1] >= 0 && a[1] < formats::kMaxBuildingTypes ? s.buildingsBuiltPerType[a[1]] : 0), a[5], !a[3]);
     case CT_UNITS_LOST:
-        return compareValue(a[2] ? s.unitsLost : (a[1] < formats::kMaxUnitTypes ? s.unitsLostPerType[a[1]] : 0), a[5], !a[3]);
+        return compareValue(a[2] ? s.unitsLost : (a[1] >= 0 && a[1] < formats::kMaxUnitTypes ? s.unitsLostPerType[a[1]] : 0), a[5], !a[3]);
     case CT_BUILDINGS_LOST: return compareValue(s.buildingsLost, a[5], !a[3]);
     case CT_UNITS_KILLED:  // per type/enemy kill counts are not kept: totals only
         return a[3] ? compareValue(s.unitsKilled, a[5], !a[4]) : compareValue(0, a[5], !a[4]);
@@ -1689,7 +1725,6 @@ void ExtEventRunner::addUnit(int ex, int ey, int side, int props, int type, int 
         setVar(targetVar, -1);
         return;
     }
-    type = w.yourHouseUnit(side, type);  // "Your house" (not original): the same type otherwise
     Cell& c = w.cell(ex, ey);
     const auto& t = T().units[type];
     if (t.specialBehavior != behaviour::kSandworm && (c.flags & kVehicle)) {
@@ -1732,7 +1767,6 @@ void ExtEventRunner::addBuilding(int ex, int ey, int side, int props, int type, 
         setVar(targetVar, -1);
         return;
     }
-    type = w.yourHouseBuilding(side, type);  // "Your house" (not original): the same type otherwise
     bool initial = false, captured = false, concrete = false;
     switch (method) {
     case 1: concrete = true; break;
@@ -1961,7 +1995,26 @@ void ExtEventRunner::executeAction(int ei, int type, std::array<int, 4>& cx, std
                                    std::array<int, 6>& a, std::uint8_t* data, int obj) {
     const int side = a[1] & 7;  // (side 8 = any is resolved by the object loops)
     Side& s = w.sides_[side];
-    const int amount = a[0], item = a[2], en = a[3], bo = a[4], val1 = a[5];
+    const int amount = a[0], en = a[3], bo = a[4], val1 = a[5];
+    // These actions take a type in argument 2. Most other actions
+    // use that byte for a side, property, weapon or some other value.
+    int item = a[2];
+    if (x.housePair) {
+        const bool literal = !(x.events[std::size_t(ei)][ev::kArgVarFlags] & 4);
+        switch (type) {
+        case ET_ADD_UNIT: case ET_CHANGE_UNIT_TYPE: case ET_SET_STARPORT_COST:
+        case ET_SET_STARPORT_STOCK: case ET_CHANGE_STARPORT_UNIT:
+            item = filterId(side, HouseFilter::Unit, item, literal);
+            break;
+        case ET_ADD_BUILDING: case ET_CHANGE_BUILDING_TYPE: case ET_ADD_BUILDING_DESTRUCT:
+            item = filterId(side, HouseFilter::Building, item, literal);
+            break;
+        case ET_SET_BUILDING_UPGRADES:
+            item = filterId(side, HouseFilter::BuildingGroup, item, literal);
+            break;
+        }
+    } else if (type == ET_ADD_UNIT) item = w.yourHouseUnit(side, item);
+    else if (type == ET_ADD_BUILDING) item = w.yourHouseBuilding(side, item);
     const int val2 = rd32(data + 1);
     const auto& TT = T();
     switch (type) {

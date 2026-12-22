@@ -41,6 +41,7 @@ class Hdr;
 struct SceneLight;
 struct InfantrySheet;
 struct UnitOverlay;
+struct BuildingTops;
 struct MachinerySheet;
 struct ModelSheet;
 
@@ -81,7 +82,7 @@ public:
 
     // Terrain + live objects from the world; misc markers from the scenario.
     void draw(const game::World& w, const game::Scenario& s, const Camera& cam, int viewW, int viewH);
-    int buildingArtTop(const game::World& w, const game::Building& b, int firstRow = 0);
+    BuildingTops buildingTopsFor(const game::World& w, const game::Building& b, int firstRow = 0);
     bool showMarkers = false;  // player starts / worm spawners / blooms as debug markers
     bool showShroud = true;
     // Decoration props (render/decor_sprites.hpp; Enhanced 2D): drawn on the ground before the objects (nullptr = none).
@@ -108,6 +109,7 @@ public:
     // Selection overlay: false = modern brackets + bar (default), true = the original
     // bar/bracket/pip images from DATA.R16 (BlitVehicles 0x428e30), also for buildings.
     bool classicSelection = false;
+    bool onSite = false;  // optional travelling crane for redesigned buildings
     // Enhanced (classicSelection off): health bars. 0 Selected (selected units and buildings
     // only), 1 Damaged (also buildings below full health), 2 Always (every building and unit).
     // A selected building always shows corner brackets and its bar.
@@ -130,12 +132,10 @@ public:
     // The soldier's ground contact below the unit position (world px): the pivot the infantry scale grows about,
     // so the feet stay where they were and the figure grows upwards.
     static constexpr float kInfantryFootY = 4.0f;
-    // The click target round a soldier at (ax, ay) (world px) drawn at scale s: its centre and half size.
-    static void infantryBox(float ax, float ay, float s, float& cx, float& cy, float& half) {
-        cx = ax;
-        cy = ay + kInfantryFootY * (1 - s);
-        half = 9.0f * s;
-    }
+    // The drawn position follows the doorway inset until the soldier has cleared the arch.
+    // Clicks come between two draws, when infantrySheet is no longer set: they use the insets kept from the last one.
+    float infantryAnchorY(const game::Unit& u) const;
+    void keepInfantryInsets(const game::World& w);  // after a draw with infantrySheet, before it is cleared
     // Enhanced "Modern" effects (render/effects.hpp): particles, glows, treads, shake, smooth
     // turning. Off = the original presentation (always off in the Original graphics mode).
     void setModernEffects(bool on);
@@ -203,6 +203,12 @@ public:
     ~MapRenderer();
 
 private:
+    struct DoorInset {
+        int side, index;
+        std::uint32_t born;
+        float inset;
+    };
+    std::vector<DoorInset> doorInsets_;  // soldiers leaving a barracks at the last draw (keepInfantryInsets)
     // A unit coordinate (16.16) in world pixels for drawing. Original graphics: whole pixels
     // (fixToPixel, like the original blitter; classicSelection is set exactly in that mode).
     // Enhanced: the exact sub-pixel position, so blit() rounds once on the *screen* grid, as the
@@ -227,11 +233,15 @@ private:
     float buildupTickFrac(const game::World& w) const;
     float buildupCut(const Sprite& sp, float worldY, float baseY, const Camera& cam, float p) const;
     // Sets the building's look for the calls below (seed, reveal, footprint, terrain colour).
-    void prepareBuildup(const game::World& w, const game::Building& b, float p);
+    void prepareBuildup(const game::World& w, const game::Building& b, float p, float top);
+    void drawSiteRig(const Camera& cam, float p, bool ground);
     void blitBuildup(const Sprite& sp, float worldX, float worldY, const Camera& cam, float cutS);
     // pass 0: the ground stain (before the art); pass 1: the rock heap, dust puffs and sparks (after it).
     void drawBuildupRubble(const game::Building& b, float x0, float x1, float cutS, const Camera& cam, float p, int pass);
     struct BuildupLook {
+        bool site = false;
+        float top = 0, panelHeight = 0;
+        std::uint32_t house = 0;
         std::uint32_t seed = 0;
         float reveal = 0, artHeight = 0;
         float sand[3] = {0.78f, 0.63f, 0.44f};
@@ -271,7 +281,8 @@ private:
     // rotated (Modern effects) about the anchor.
     void blitUnit(const Sprite& sp, float anchorX, float anchorY, const Camera& cam, Blend mode = Blend::Normal,
                   float degrees = 0);
-    void blitScreen(const Sprite& sp, float sx, float sy, float zoom, Blend mode, float degrees, SDL_FPoint centre);
+    void blitScreen(const Sprite& sp, float sx, float sy, float zoom, Blend mode, float degrees, SDL_FPoint centre,
+                    float heightScale = 1.f);
     void drawExplosions(const game::World& w, const Camera& cam, bool high);
     void drawCursorPuffs(const Camera& cam);
     void drawBullets(const game::World& w, const Camera& cam);

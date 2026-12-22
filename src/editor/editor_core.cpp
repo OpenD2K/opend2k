@@ -1355,9 +1355,10 @@ void EditorCore::apply(const EditorAction& a) {
             applyResize();
             return;
         }
-        if (d == Dialog::Share && a.id == kBtnExport) {
+        if (d == Dialog::Share && (a.id == kBtnExport || a.id == kBtnWorkshop)) {
+            if (!share_.shareable()) return;
             closeDialog();
-            request_ = {EditorRequest::Export};
+            request_ = {a.id == kBtnExport ? EditorRequest::Export : EditorRequest::Workshop};
             return;
         }
         if (d == Dialog::Generator && a.id == kBtnNewSeed) {
@@ -1700,9 +1701,10 @@ Dialog EditorCore::dialogModel() const {
             }
         }
         line("In a multiplayer lobby, your shareable user maps are sent to the other players automatically.");
-        line("Sharing on opend2k.com comes later.");
+        if (si.shareable()) line("Review the workshop file before publishing or saving a copy.");
         if (si.shareable()) line("Export writes the map's folder (map, mission and texts) to a folder you choose.");
         d.buttons.push_back({kBtnExport, "Export...", {}, "", false, si.shareable()});
+        d.buttons.push_back({kBtnWorkshop, "Upload...", {}, "", false, si.shareable()});
         button(kBtnCancel, "Close");
         break;
     }

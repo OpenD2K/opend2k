@@ -106,6 +106,16 @@ private:
     void releaseChunks();
     void releaseTiles();
     bool allocateChunks();
+    bool makeTargets(int px);  // msaa_ / scratch_ / depth_ for a region of this size
+    void releaseTargets();
+    // The chunks' full resolution (3/4 of their memory; docs/performance.md "The ground's full size on demand") is only drawn
+    // from a certain zoom on: baked then, what is in view first and the rest of the map after it, freed when the view has been
+    // farther away for a while. Not on Android, where a bake is slow and the chunks are small.
+    void updateSharp(bool wanted, bool now, const render::Camera& cam, int viewW, int viewH);
+    int firstLevel() const { return mobile_ || detailDisabled_ ? 0 : 1; }  // of a new chunk
+    std::uint64_t sharpUsedNs_ = 0;
+    int sharpWait_ = 0;
+    void buildTerrain(const game::World& w);  // the CPU side: guide, heights, splat (a new map, a changed bridge)
 
     // A baked texture: cells [cx0, cx0 + cw) x [cy0, cy0 + ch) at ppc texels per cell. Its texture
     // is a square of `cells` cells (a chunk / tile at the map's right or bottom edge keeps the full
@@ -154,7 +164,7 @@ private:
     static constexpr std::size_t kChunksPerSubmit = 1;
     // depthRange: the light's depth range; extent: the light frustum's width x height (world px).
     Mat4 fitLight(float x0, float z0, float x1, float z1, float& depthRange, float* extent = nullptr) const;
-    bool makeSurfaceTextures(Surface& s);
+    bool makeSurfaceTextures(Surface& s, int first = 0);  // its levels from `first` on
     void releaseSurface(Surface& s);
     // Detail tiles for the view: picks the level, bakes the missing / changed visible tiles (a
     // texel budget per frame; everything at once on the first frame after a build), evicts.
@@ -204,9 +214,17 @@ private:
     std::uint64_t lastBakeFrame_ = 0;    // frame of the last detail bake
     std::uint64_t rampTexels_ = 0;       // this frame's texel budget (ramps up after a pause)
     static constexpr std::uint64_t kRampIdleFrames = 30;
-    bool detailOff_ = false;             // D2K_BAKE_DETAIL=0
+    bool detailDisabled_ = false;        // D2K_BAKE_DETAIL=0
+    RetryAfter detailRetry_;             // the detail tiles after a failure (the chunks show meanwhile)
+    RetryAfter buildRetry_;              // the whole build after a failure (the tiles show meanwhile)
+    LayoutSettle bridges_;               // scripted bridge changes
+    std::size_t firstDirty_ = 0;         // the chunk the dirty queue starts at (the changed bridge)
+    bool detailOff() const { return detailDisabled_ || detailRetry_.paused(double(SDL_GetTicksNS()) / 1e9); }
+    void detailFailed();
     bool bakeTest_ = false;              // D2K_BAKE_TEST: partial re-bakes of the tiles too
-    int targetPx_ = 0;                   // size of msaa_ / scratch_ / depth_ (chunks and tiles fit)
+    int targetPx_ = 0;                   // the largest working textures (a chunk or a tile fits)
+    int workPx_ = 0;                     // the size of msaa_ / scratch_ / depth_ now, 0 = none
+    std::uint64_t bigUsedNs_ = 0;        // when a region last needed large ones
     std::uint64_t tilesBaked_ = 0, tilesEvicted_ = 0;  // statistics (logged at the end)
     std::size_t peakDetailBytes_ = 0;
 

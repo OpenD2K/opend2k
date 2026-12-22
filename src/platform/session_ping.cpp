@@ -102,6 +102,7 @@ void Session::showPing(NetPing p) {
         coopNotice(simple ? render::trf("%s pinged the map", who.c_str()) : who + "  ·  " + callName(kind), 4600);
     }
     netPings_.push_back(std::move(p));
+    if (cfg_.split && remote) return;  // (the sender's half plays it, on the same loudspeaker)
     if (!audio_ || !audio_->ok() || !sfxVolume() || (lastPingSound_ && now < lastPingSound_ + (simple ? 240 : 90))) return;
     lastPingSound_ = now;
     if (simple) {
@@ -115,7 +116,9 @@ void Session::showPing(NetPing p) {
     }
 }
 
-bool Session::mapPingsAvailable() const {
+bool Session::mapPingsAvailable() const { return humanPingsAvailable() || allyOrdersAvailable(); }
+
+bool Session::humanPingsAvailable() const {
     if (!world_ || !net_ || !net_->session || !settings_.showPartnerAwareness || chatOpen_ || paused_ || cheatsOpen_ || netBoard_ ||
         result_ != SessionResult::None || myEndState() != game::GameEnd::None)
         return false;
@@ -126,22 +129,31 @@ bool Session::mapPingsAvailable() const {
     return false;
 }
 
-bool Session::pingTarget(float x, float y, net::PingPoint& point, bool& radar) const {
-    float rx = x, ry = y, wx = 0, wy = 0;
+bool Session::pingMapPosition(float x, float y, float& wx, float& wy, bool& radar) const {
+    float rx = x, ry = y;
     if (classicUi()) toGame(rx, ry);
     radar = coopRadarPoint(rx, ry, wx, wy);
     if (!radar) {
         if (!toBattlefield(x, y)) return false;
         screenToWorld(x, y, wx, wy, false);
     }
-    if (!(wx >= 0 && wy >= 0 && wx < world_->width() * 32 && wy < world_->height() * 32 && wx < 32768 && wy < 32768)) return false;
+    return wx >= 0 && wy >= 0 && wx < world_->width() * 32 && wy < world_->height() * 32;
+}
+
+bool Session::pingTarget(float x, float y, net::PingPoint& point, bool& radar) const {
+    float wx = 0, wy = 0;
+    if (!pingMapPosition(x, y, wx, wy, radar) || wx >= 32768 || wy >= 32768) return false;
     point = {std::int16_t(wx), std::int16_t(wy)};
     return true;
 }
 
 bool Session::startPing(PingSource source, float x, float y, SDL_Scancode key) {
     PingGesture g;
-    if (leftDown_ || dragging_ || minimapDrag_ || !mapPingsAvailable() || !pingTarget(x, y, g.anchor, g.radar)) return false;
+    if (leftDown_ || dragging_ || minimapDrag_ || !mapPingsAvailable()) return false;
+    // V, long-press on the minimap or the command ring. Alt is reserved
+    // for the existing gestures when a human ally can receive a ping.
+    if (!humanPingsAvailable()) return source != PingSource::Alt && openAllyOrders(x, y);
+    if (!pingTarget(x, y, g.anchor, g.radar)) return source != PingSource::Alt && openAllyOrders(x, y);
     if (source == PingSource::Alt && !g.radar) {
         // Option+click already means force move, transfer, rally or repeat in the relevant contexts.
         if (anyUnitSelected() || placingType_ >= 0 || cursorMode_ || attackMoveArmed_ || rallyArmed_) return false;
@@ -193,6 +205,7 @@ void Session::finishPingWheel(bool confirm) {
     if (!confirm || g.source == PingSource::None) return;
     const bool quick = (g.source == PingSource::Key || g.source == PingSource::Alt) && SDL_GetTicks() - g.since < ping::holdMs;
     if (!g.drawing && g.source == PingSource::Alt && (quick || g.choice == PingKind::Point)) return;
+    if (!g.drawing && !quick && g.choice == PingKind::Point && openAllyOrders(g.x, g.y)) return;
     const auto mark = g.drawing ? g.stroke.mark() : net::PingMark{quick ? PingKind::Point : g.choice};
     coopPing(g.anchor.x, g.anchor.y, mark);
 }
@@ -232,7 +245,7 @@ bool Session::handlePingEvent(const SDL_Event& ev) {
         const bool alt = ping_.source == PingSource::Alt || (SDL_GetModState() & SDL_KMOD_ALT);
         const auto sc = ping_.key;
         ping_ = {};
-        if ((!key && !alt) || !startPing(key ? PingSource::Key : PingSource::Alt, ev.button.x, ev.button.y, sc)) return false;
+        if ((!key && !alt) || !humanPingsAvailable() || !startPing(key ? PingSource::Key : PingSource::Alt, ev.button.x, ev.button.y, sc)) return false;
         ping_.drawing = true;
         return true;
     }
@@ -399,7 +412,8 @@ void Session::drawPingWheel(Ui& ui) {
     ink.icon(p, choice, 13 * k, accent);
     ink.draw(r_);
     float ts = 16 * k / std::max(1.0f, ui.textHeight(1));
-    std::string label = callName(choice);
+    std::string label = choice == PingKind::Point && ping_.source != PingSource::Alt && allyOrdersAvailable()
+                            ? tr("Ally orders") : callName(choice);
     if (ping_.source == PingSource::Pad) {
         label = padButtonName(settings_.pad[PadAction::Confirm].button) + "  " + label + "    " +
                 padButtonName(settings_.pad[PadAction::Cancel].button) + "  " + tr("Cancel");

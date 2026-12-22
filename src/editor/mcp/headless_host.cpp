@@ -1,4 +1,5 @@
 #include "editor/mcp/headless_host.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/ini_doc.hpp"
 #include "formats/io.hpp"
@@ -42,8 +43,8 @@ std::string attributeTableOf(const std::string& tileset) {
 std::vector<std::string> tilesetsIn(const std::string& dataDir) {
     std::vector<std::string> out;
     for (const auto& t : kTilesets) {
-        const bool have = !dataDir.empty() && (!formats::findFileNoCase(dataDir, std::string(t[0]) + ".R16").empty() ||
-                                               (std::string(t[0]) == "BLOXXMAS" && !formats::findFileNoCase(dataDir, "BLOXXMAS.R8").empty()));
+        const bool have = !dataDir.empty() && (!formats::findGameFile(dataDir, std::string(t[0]) + ".R16").empty() ||
+                                               (std::string(t[0]) == "BLOXXMAS" && !formats::findGameFile(dataDir, "BLOXXMAS.R8").empty()));
         if (have) out.push_back(std::string(t[0]) + ":" + t[1]);
     }
     return out;
@@ -154,8 +155,8 @@ void HeadlessHost::finishGenerator() {
 bool HeadlessHost::originalStem(const std::string& stemIn) const {
     if (dataDir_.empty()) return false;
     const std::string stem = upper(stemIn);
-    if (!formats::findFileNoCase(formats::dataSubdir(dataDir_, "maps"), stem + ".MAP").empty()) return true;
-    if (!formats::findFileNoCase(formats::missionsDir(dataDir_), stem + ".MAP").empty()) return true;
+    if (!formats::findGameFile(formats::dataSubdir(dataDir_, "maps"), stem + ".MAP").empty()) return true;
+    if (!formats::findGameFile(formats::missionsDir(dataDir_), stem + ".MAP").empty()) return true;
     return false;
 }
 
@@ -171,10 +172,10 @@ std::vector<MapEntry> HeadlessHost::listMaps() {
     if (!dataDir_.empty()) {
         std::set<std::string> seen;
         for (const std::string& dir : {formats::dataSubdir(dataDir_, "maps"), formats::missionsDir(dataDir_)}) {
-            std::error_code ec;
             std::vector<std::string> stems;
-            for (const auto& f : fs::directory_iterator(dir, ec))
+            formats::forEachGameEntry(dir, [&](const fs::directory_entry& f) {
                 if (upper(f.path().extension().string()) == ".MAP") stems.push_back(upper(f.path().stem().string()));
+            });
             std::sort(stems.begin(), stems.end());
             for (const std::string& s : stems) {
                 if (!seen.insert(s).second) continue;

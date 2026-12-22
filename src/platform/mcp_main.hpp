@@ -6,9 +6,8 @@
 namespace d2k::platform {
 
 struct Options;
-struct Settings;
 
-int runMcp(const Options& opt, const Settings& settings);
+int runMcp(const Options& opt, const std::string& dataDir);
 // <prefPath>/editor-link.txt: the running game's live-link port while its "AI assistant" switch is on.
 std::string editorLinkFile();
 

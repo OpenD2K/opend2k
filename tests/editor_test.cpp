@@ -1275,7 +1275,32 @@ void testMissionCorpus() {
     CHECK(files > 0 && bad == 0);
 }
 
+static void testWorkshopShare() {
+    editor::EditorCore core;
+    // The disabled controls must also reject direct actions, including keyboard shortcuts.
+    for (int reason = 0; reason < 3; ++reason) {
+        editor::ShareInfo info;
+        info.saved = reason != 0;
+        info.draft = reason == 1;
+        info.nearCopy = reason == 2;
+        core.showShare(info);
+        core.apply({editor::EditorAction::DialogButton,editor::EditorCore::kBtnWorkshop});
+        CHECK(core.takeRequest().kind == editor::EditorRequest::None);
+        core.apply({editor::EditorAction::DialogButton,editor::EditorCore::kBtnExport});
+        CHECK(core.takeRequest().kind == editor::EditorRequest::None);
+    }
+    editor::ShareInfo own;
+    own.saved = true;
+    core.showShare(own);
+    core.apply({editor::EditorAction::DialogButton,editor::EditorCore::kBtnWorkshop});
+    CHECK(core.takeRequest().kind == editor::EditorRequest::Workshop);
+    core.showShare(own);
+    core.apply({editor::EditorAction::DialogButton,editor::EditorCore::kBtnExport});
+    CHECK(core.takeRequest().kind == editor::EditorRequest::Export);
+}
+
 int main() {
+    testWorkshopShare();
     std::fprintf(stderr, "editor_test: testIniDoc\n");
     testIniDoc();
     std::fprintf(stderr, "editor_test: testMisImage\n");

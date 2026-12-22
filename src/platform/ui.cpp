@@ -4,6 +4,7 @@
 #include "platform/key_routing.hpp"
 static_assert(SDLK_ESCAPE == 0x1B && SDLK_BACKSPACE == 0x08, "key_routing.hpp mirrors these");
 #include "platform/pointer.hpp"
+#include "platform/split_logic.hpp"
 #include "platform/option_clips.hpp"
 
 #include "formats/language.hpp"
@@ -47,15 +48,25 @@ render::TtfFont* Ui::ttf() const {
 
 float Ui::ttfPx(float scale) const { return std::max(8.0f, std::round(kTtfPxPerScale * scale)); }
 
-float Ui::labelScaleFor(int w, int h) {
-    // Auto text size: proportional to the output (height-limited), in quarter steps rounded up (never the old coarse integer
-    // jumps: 1280x720 used to drop to half the 1280x800 size), crisp because the font is rasterised at this size. Issue #33.
-    return std::max(1.0f, std::ceil(std::min(w / 640.0f, h / 400.0f) * 0.8f * 4.0f - 0.001f) / 4.0f);
+SDL_Point& Ui::fullWindow() {
+    static SDL_Point p{0, 0};
+    return p;
 }
 
-float Ui::bodyScaleFor(int w, int h) {
-    return std::max(1.0f, std::ceil(std::min(w / 640.0f, h / 400.0f) * 0.5f * 4.0f - 0.001f) / 4.0f);
+namespace {
+float textScaleFor(int w, int h, float share) {
+    // Auto text size: proportional to the output (height-limited), in quarter steps rounded up (never the old coarse integer
+    // jumps: 1280x720 used to drop to half the 1280x800 size), crisp because the font is rasterised at this size. Issue #33.
+    const auto of = [&](int ow, int oh) {
+        return std::max(1.0f, std::ceil(std::min(ow / 640.0f, oh / 400.0f) * share * 4.0f - 0.001f) / 4.0f);
+    };
+    const SDL_Point full = Ui::fullWindow();
+    return full.x > 0 ? splitScaleFloor(of(w, h), of(full.x, full.y)) : of(w, h);
 }
+}  // namespace
+
+float Ui::labelScaleFor(int w, int h) { return textScaleFor(w, h, 0.8f); }
+float Ui::bodyScaleFor(int w, int h) { return textScaleFor(w, h, 0.5f); }
 
 // ---- input -------------------------------------------------------------------------------
 
@@ -490,6 +501,15 @@ float Ui::textWidth(const std::string& s, float scale) const {
     return float(s.size()) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE * scale;
 }
 
+// D2K_UI_METRICS=1 (check): logs every text's height and every button's / row's height in output pixels
+// (tools/phone_metrics.py compares two builds page by page: no page may get smaller on a phone, GitHub #109).
+namespace {
+void metric(const char* kind, const std::string& label, float h) {
+    static const bool on = std::getenv("D2K_UI_METRICS") != nullptr;
+    if (on && !label.empty()) SDL_Log("UIM|%s|%.1f|%s", kind, double(h), label.c_str());
+}
+}  // namespace
+
 float Ui::textHeight(float scale) const {
     if (render::TtfFont* f = ttf()) return f->lineHeight(ttfPx(scale));
     if (font_) return font_->height(scale);
@@ -497,6 +517,7 @@ float Ui::textHeight(float scale) const {
 }
 
 float Ui::text(const std::string& s, float x, float y, Colour c, float scale, Align a, bool shadow) {
+    metric("text", s, textHeight(scale));
     const float w = textWidth(s, scale);
     if (a == Align::Centre) x -= w / 2;
     else if (a == Align::Right) x -= w;
@@ -555,9 +576,11 @@ void Ui::textField(const SDL_FRect& r, const std::string& label, const std::stri
         const float inner = std::max(1.f, room - 2 * s);
         edit->scroll = std::clamp(edit->scroll, std::max(0.f, tail - inner), tail);
         if (textWidth(shown + edit->composition, s) <= inner) edit->scroll = 0;
+        // A horizontally scrolled value must not paint over the field's label.
+        const float clipLeft = x - 3 * s;
         x -= edit->scroll;
         const bool clipped = SDL_RenderClipEnabled(r_);
-        SDL_Rect old{}, clip{int(r.x + 3 * s), int(r.y), std::max(1, int(r.w - 6 * s)), int(r.h)};
+        SDL_Rect old{}, clip{int(clipLeft), int(r.y), std::max(1, int(r.x + r.w - 3 * s - clipLeft)), int(r.h)};
         SDL_GetRenderClipRect(r_, &old);
         if (clipped) {
             SDL_Rect both{};
@@ -589,9 +612,9 @@ void Ui::textField(const SDL_FRect& r, const std::string& label, const std::stri
     text(shown + (caret ? "_" : ""), x, ty, theme::kText, s);
 }
 
-Ui::TextResult Ui::editLine(LineEdit& edit, const SDL_Event& event) {
+Ui::TextResult Ui::editLine(LineEdit& edit, const SDL_Event& event, bool allowBreaks) {
     if (event.type == SDL_EVENT_TEXT_INPUT) {
-        if (event.text.text) edit.insert(event.text.text);
+        if (event.text.text) edit.insert(event.text.text, allowBreaks);
         edit.composition.clear();
         typed_.clear();
         return TextResult::Handled;
@@ -645,7 +668,7 @@ Ui::TextResult Ui::editLine(LineEdit& edit, const SDL_Event& event) {
     case SDLK_V:
         if (cmd) {
             char* text = SDL_GetClipboardText();
-            if (text) edit.insert(text);
+            if (text) edit.insert(text, allowBreaks);
             SDL_free(text);
         }
         break;
@@ -821,6 +844,7 @@ void Ui::focusRing(const SDL_FRect& r) {
 // ---- widgets -----------------------------------------------------------------------------
 
 bool Ui::button(const SDL_FRect& r, const std::string& label, ButtonStyle style, bool enabled, float ts) {
+    metric("button", label, r.h);
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = enabled && hovered(r);
@@ -862,6 +886,7 @@ bool Ui::hotspot(const SDL_FRect& r, bool* hot, bool drawRing) {
 }
 
 bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
+    metric("row", label, r.h);
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);
@@ -964,6 +989,7 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
 }
 
 bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const std::vector<std::string>& options) {
+    metric("row", label, r.h);
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);

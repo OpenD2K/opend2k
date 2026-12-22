@@ -297,6 +297,7 @@ SkirmishSetup skirmishSetupOf(const MpStart& s, const formats::TechPos* techPos)
     k.seed = s.seed;
     k.crates = s.crates;
     k.mpRules = s.rules;
+    k.mpRules2 = mp_rules2::knownRules2(s.rules2);
     k.coopSkirmish = !s.campaign() && s.humanCount() > s.humanSideCount();  // several humans share a side
     // One SkirmishSetup::Human per human SIDE (the first player of a side picks its house,
     // colour, team and start); co-op partners on the same side add nothing to the world.
@@ -358,7 +359,7 @@ void applyMpCampaign(World& w, const MpStart& s, const formats::TechPos* techPos
     // The computer players against two players: "Own base" always, the one-base modes by the lobby's Enemy strength
     // (Normal = only Own base, as before the rule).
     w.coopScaleEnemies(mp_rules::enemyStrengthOf(s.rules), partner >= 0);
-    w.setMpRules(s.rules);
+    w.setMpRules(s.rules, mp_rules2::knownRules2(s.rules2));
 }
 
 // --- Two peers in one process -------------------------------------------------------------

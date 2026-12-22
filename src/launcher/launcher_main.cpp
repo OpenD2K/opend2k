@@ -1,7 +1,7 @@
 // The OpenD2K Launcher (docs/launcher.md): a small window with the installed and the latest version, what's new,
 // Update and Play. The work happens in launcher_update.* on a worker thread; this file only draws and starts the game.
 //
-//   opend2k-launcher [--root DIR] [--release-url URL] [--pref-dir DIR] [--lang CODE]
+//   opend2k-launcher [--root DIR | --folder DIR] [--release-url URL] [--pref-dir DIR] [--lang CODE]
 //                    [--check | --update | --play]   (no window: one check / a whole update, log on stdout /
 //                                                     start the current build, offline too: a desktop shortcut)
 //                    [--screenshot FILE.bmp [--preview checking|checked|uptodate|offline|downloading|delta|done|failed|none]]
@@ -11,6 +11,7 @@
 
 #include "launcher/launcher_core.hpp"
 #include "launcher/launcher_layout.hpp"
+#include "launcher/launcher_place.hpp"
 #include "launcher/launcher_update.hpp"
 
 #include "formats/language.hpp"
@@ -25,11 +26,20 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bit>
+#endif
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -91,6 +101,39 @@ std::string gameLanguage(const std::string& prefDir) {
 
 bool startGame(const std::string& dir, std::string& error);
 
+// Which folder this launcher works in and where the game that runs there keeps its files (launcher_place.hpp).
+struct Setup {
+    std::string iniDir;  // launcher.ini: beside a portable launcher, else the per-user launcher folder
+    launcher::Place place;
+    bool missing = false;  // the chosen folder is gone (a stick or a drive that isn't connected)
+};
+
+void usePlace(launcher::Config& cfg, const launcher::Place& p, bool prefGiven) {
+    cfg.root = p.root;
+    cfg.inPlace = p.inPlace;
+    if (prefGiven) return;
+    // The game goes back to the normal folder when it can't write beside itself (platform/user_data.hpp prefPath).
+    const bool own = !p.prefDir.empty() && platform::user_data_detail::writableDir(platform::safefs::u8(p.prefDir));
+    cfg.prefDir = own ? p.prefDir : platform::prefPath();
+}
+
+// The folder chosen before; else the folder with the portable marker that the launcher is in; else its own folder.
+Setup findPlace(const std::string& os) {
+    Setup s;
+    const auto beside = platform::user_data_detail::appContainerDir();
+    const bool portable = platform::portableMarkerPresent(beside);
+    s.iniDir = portable ? platform::safefs::toUtf8(beside) : defaultRoot();
+    if (const std::string chosen = launcher::readChosenFolder(s.iniDir); !chosen.empty()) {
+        s.missing = !platform::safefs::isDir(platform::safefs::u8(chosen));
+        s.place = launcher::placeOf(chosen, os);
+    } else if (portable) {
+        s.place = launcher::placeOf(s.iniDir, os);
+    } else {
+        s.place.root = s.iniDir;
+    }
+    return s;
+}
+
 struct Rect {
     float x, y, w, h;
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
@@ -102,25 +145,48 @@ launcher::WindowSize fitWindow(SDL_DisplayID display, float width = 760, float h
     return launcher::windowSize(usable.w, usable.h, display ? SDL_GetDisplayContentScale(display) : 1.f, width, height);
 }
 
+bool windowArranged(SDL_Window* window) {
+#ifdef _WIN32
+    // IsWindowArranged covers Snap, which reports neither minimised nor
+    // maximised. Resolve it at run time for Windows before 10 version 1903.
+    using Arranged = BOOL(WINAPI*)(HWND);
+    static const auto arranged = []() -> Arranged {
+        const auto user32 = GetModuleHandleW(L"user32.dll");
+        return user32 ? std::bit_cast<Arranged>(GetProcAddress(user32, "IsWindowArranged")) : nullptr;
+    }();
+    if (!arranged) return false;
+    const auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    return hwnd && arranged(hwnd);
+#else
+    (void)window;
+    return false;
+#endif
+}
+
 class LauncherUi {
 public:
-    LauncherUi(SDL_Window* w, SDL_Renderer* r, Updater& up) : win_(w), r_(r), up_(up), font_(render::TtfFont::makeRegular(r)) {}
+    LauncherUi(SDL_Window* w, SDL_Renderer* r, std::unique_ptr<Updater>& up, Setup setup, bool prefGiven)
+        : win_(w), r_(r), upPtr_(up), font_(render::TtfFont::makeRegular(r)), setup_(std::move(setup)), prefGiven_(prefGiven) {
+        if (setup_.missing) folderError_ = trf("The game folder is not there: %s", up->config().root.c_str());
+    }
 
     // One frame; false = quit.
     bool frame(const Updater::Status& s) {
-        if (refit_) {
-            refit_ = false;
-            const auto size = fitWindow(SDL_GetDisplayForWindow(win_), W_, H_);
+        takePickedFolder();
+        Updater& up_ = *upPtr_;
+        const auto flags = SDL_GetWindowFlags(win_);
+        const bool managed = (flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)) || windowArranged(win_);
+        if (normal_.takeRefit(managed)) {
+            const auto size = fitWindow(SDL_GetDisplayForWindow(win_), normal_.width, normal_.height);
             SDL_SetWindowMinimumSize(win_, size.minW, size.minH);
-            // Keep the user's logical size on a new monitor. The desktop manages maximized windows.
-            if (!(SDL_GetWindowFlags(win_) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)))
-                SDL_SetWindowSize(win_, size.w, size.h);
+            SDL_SetWindowSize(win_, size.w, size.h);
         }
         int pw = 0, ph = 0, ww = 0, wh = 0;
         SDL_GetCurrentRenderOutputSize(r_, &pw, &ph);
         SDL_GetWindowSize(win_, &ww, &wh);
         if (pw <= 0 || ph <= 0 || ww <= 0 || wh <= 0) return !quit_;
         const auto layout = launcher::layout(pw, ph, ww, wh, SDL_GetWindowDisplayScale(win_));
+        normal_.remember(layout, managed);
         if (k_ != layout.scale) wrappedKey_.clear();
         k_ = layout.scale;
         W_ = layout.width;
@@ -152,9 +218,16 @@ public:
         }
         clipText(latest, 24, 88, 18, lc, W_ - 48);
 
+        // Where the game is.
+        const float pick = 150;
+        const std::string where = up_.config().inPlace ? trf("Folder: %s (portable)", shownPath(up_.config().root).c_str())
+                                                       : trf("Folder: %s", shownPath(up_.config().root).c_str());
+        clipText(where, 24, 116, 16, kDim, W_ - 48 - pick - 12);
+        if (button({W_ - 24 - pick, 110, pick, 30}, tr("Choose folder..."), !busy && !picking(), false)) pickFolder();
+
         // What's new.
-        text(tr("What's new"), 24, 124, 16, kDim);
-        const Rect box{24, 148, W_ - 48, std::max(60.f, H_ - extraRow - 148 - 140)};
+        text(tr("What's new"), 24, 148, 16, kDim);
+        const Rect box{24, 172, W_ - 48, std::max(50.f, H_ - extraRow - 172 - 140)};
         fill(box, kPanel);
         outline(box, kLine);
         notes(s, box);
@@ -183,6 +256,9 @@ public:
         } else if (s.state == Updater::State::Cancelled) {
             st = tr("Cancelled");
             sc = kDim;
+        } else if (!folderError_.empty()) {
+            st = folderError_;
+            sc = kError;
         } else if (!launchError_.empty()) {
             st = trf("Could not start the game: %s", launchError_.c_str());
             sc = kError;
@@ -213,9 +289,9 @@ public:
         if (busy) {
             if (s.state == Updater::State::Working && button({rx, by, 150, bh}, tr("Cancel"), true, false)) up_.cancel();
         } else if (s.haveRelease && s.action != launcher::Action::None && s.choice.build >= 0) {
-            if (button({rx, by, 150, bh}, tr(s.action == launcher::Action::Install ? "Install" : "Update"), true, true)) {
+            if (button({rx, by, 150, bh}, tr(s.action == launcher::Action::Install ? "Install" : "Update"), !setup_.missing, true)) {
                 launchError_.clear();
-                up_.update();
+                if (writable(up_.config().root)) up_.update();
             }
         }
         SDL_RenderPresent(r_);
@@ -225,7 +301,7 @@ public:
     void event(const SDL_Event& e) {
         if (e.type == SDL_EVENT_QUIT) quit_ = true;
         else if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED)
-            refit_ = true;
+            normal_.refit = true;
         else if (e.type == SDL_EVENT_MOUSE_MOTION) {
             mouseX_ = e.motion.x;
             mouseY_ = e.motion.y;
@@ -308,20 +384,104 @@ private:
         }
         SDL_SetRenderClipRect(r_, nullptr);
     }
+    // The folder dialog answers on another thread on some systems: only the path is handed over.
+    struct Picked {
+        std::mutex m;
+        bool open = false, ready = false;
+        std::string folder, error;
+    };
+    bool picking() {
+        std::lock_guard l(picked_->m);
+        return picked_->open;
+    }
+    void pickFolder() {
+        {
+            std::lock_guard l(picked_->m);
+            picked_->open = true;
+        }
+        // (the answer may come after the launcher closed: it owns its part)
+        auto* mine = new std::shared_ptr<Picked>(picked_);
+        const std::string start = upPtr_->config().root;
+        SDL_ShowOpenFolderDialog([](void* user, const char* const* list, int) {
+            auto* p = static_cast<std::shared_ptr<Picked>*>(user);
+            {
+                std::lock_guard l((*p)->m);
+                (*p)->open = false;
+                if (list && list[0]) {
+                    (*p)->folder = list[0];
+                    (*p)->ready = true;
+                } else if (!list) {
+                    (*p)->error = SDL_GetError();
+                }
+            }
+            delete p;
+        }, mine, win_, start.c_str(), false);
+    }
+    void takePickedFolder() {
+        if (upPtr_->busy()) return;  // (kept until the check that runs is done)
+        std::string folder, error;
+        {
+            std::lock_guard l(picked_->m);
+            error.swap(picked_->error);
+            if (picked_->ready) folder.swap(picked_->folder);
+            picked_->ready = false;
+        }
+        if (!error.empty()) {
+            SDL_Log("Launcher: folder dialog failed: %s", error.c_str());
+            folderError_ = trf("Could not open the folder dialog: %s", error.c_str());
+        }
+        if (!folder.empty()) useFolder(folder);
+    }
+    // Says so when nothing can be written there (Program Files, a read-only stick).
+    bool writable(const std::string& folder) {
+        folderError_.clear();
+        if (platform::user_data_detail::writableDir(platform::safefs::u8(folder))) return true;
+        folderError_ = trf("OpenD2K can't write to %s. Choose another folder.", shownPath(folder).c_str());
+        return false;
+    }
+    void useFolder(const std::string& folder) {
+        const launcher::Place place = launcher::placeOf(folder, upPtr_->config().platform.os);
+        // The picked folder is probed, not the subfolder it may get: refusing must not leave an empty folder behind.
+        const bool there = platform::safefs::isDir(platform::safefs::u8(place.root));
+        if (!writable(there ? place.root : folder)) return;
+        std::string error;
+        if (!launcher::writeChosenFolder(setup_.iniDir, place.root, error)) {
+            folderError_ = error;
+            return;
+        }
+        launcher::Config cfg = upPtr_->config();
+        usePlace(cfg, place, prefGiven_);
+        setup_.missing = false;
+        SDL_Log("Launcher: folder %s%s, game files in %s", cfg.root.c_str(), cfg.inPlace ? " (portable)" : "", cfg.prefDir.c_str());
+        launchError_.clear();
+        wrappedKey_.clear();
+        upPtr_ = std::make_unique<Updater>(cfg);
+        upPtr_->check();
+    }
+    static std::string shownPath(std::string p) {
+        while (p.size() > 3 && (p.back() == '/' || p.back() == '\\')) p.pop_back();
+        return p;
+    }
+
     void play() {
         launchError_.clear();
-        if (!startGame(up_.currentDir(), launchError_)) return;
+        folderError_.clear();
+        if (!startGame(upPtr_->currentDir(), launchError_)) return;
         starting_ = true;
         startedAt_ = SDL_GetTicks();
     }
 
     SDL_Window* win_;
     SDL_Renderer* r_;
-    Updater& up_;
+    std::unique_ptr<Updater>& upPtr_;  // replaced when another folder is chosen
     std::unique_ptr<render::TtfFont> font_;
+    Setup setup_;
+    bool prefGiven_ = false;
+    std::shared_ptr<Picked> picked_ = std::make_shared<Picked>();
+    std::string folderError_;
     float k_ = 1, W_ = 760, H_ = 540, mx_ = -1, my_ = -1, scroll_ = 0;
     float mouseX_ = -1, mouseY_ = -1, pressX_ = -1, pressY_ = -1;
-    bool refit_ = false;
+    launcher::NormalWindow normal_;
     bool clicked_ = false, clickedThisFrame_ = false, quit_ = false, starting_ = false;
     std::uint64_t startedAt_ = 0;
     std::string launchError_, wrappedKey_;
@@ -403,12 +563,13 @@ int main(int argc, char** argv) {
     launcher::Config cfg;
     cfg.platform = formats::currentPlatform();
     cfg.releaseUrl = platform::kAppReleaseInfoUrl;
-    std::string mode, screenshot, preview, lang;
+    std::string mode, screenshot, preview, lang, folder;
     bool prefGiven = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
         if (a == "--root") cfg.root = next();
+        else if (a == "--folder") folder = next();
         else if (a == "--release-url") cfg.releaseUrl = next();
         else if (a == "--pref-dir") {
             cfg.prefDir = next();
@@ -418,20 +579,35 @@ int main(int argc, char** argv) {
         else if (a == "--preview") preview = next();
         else if (a == "--lang") lang = next();
         else if (a == "--help" || a == "-h") {
-            std::puts("opend2k-launcher [--root DIR] [--release-url URL] [--pref-dir DIR] [--lang CODE] [--check | --update | --play]\n"
+            std::puts("opend2k-launcher [--root DIR | --folder DIR] [--release-url URL] [--pref-dir DIR] [--lang CODE] [--check | --update | --play]\n"
                       "                 [--screenshot FILE.bmp [--preview checking|checked|uptodate|offline|downloading|delta|done|failed|none]]");
             return 0;
         }
     }
     if (const char* e = SDL_getenv("D2K_UPDATE_URL"); e && *e && cfg.releaseUrl == platform::kAppReleaseInfoUrl) cfg.releaseUrl = e;
-    if (cfg.root.empty()) cfg.root = defaultRoot();
-    if (cfg.root.empty()) {
+    // --root DIR: a launcher folder as it is. --folder DIR: any folder, as picked with "Choose folder..." (this run only).
+    Setup setup;
+    if (!cfg.root.empty()) {
+        setup.iniDir = setup.place.root = cfg.root;
+    } else {
+        setup = findPlace(cfg.platform.os);
+        if (!folder.empty()) {
+            setup.place = launcher::placeOf(folder, cfg.platform.os);
+            setup.missing = false;
+        }
+    }
+    if (setup.place.root.empty()) {
         std::fprintf(stderr, "no folder for the launcher's files (use --root DIR)\n");
         return 1;
     }
-    platform::safefs::ensureDir(platform::safefs::u8(cfg.root));
-    // The game's per-user folder (D2K_PREF_DIR honoured): its art packs are updated too, and its language is used.
-    if (!prefGiven && mode != "--play") cfg.prefDir = platform::prefPath();
+    if (setup.missing && mode == "--update") {
+        std::fprintf(stderr, "the game folder is not there: %s (choose another one in the launcher)\n", setup.place.root.c_str());
+        return 1;
+    }
+    // The game's settings folder (a portable game's own, else the per-user one; D2K_PREF_DIR honoured): its art packs
+    // are updated too, and its language is used.
+    if (mode == "--play") prefGiven = true;
+    usePlace(cfg, setup.place, prefGiven);
 
     if (mode == "--play") {
         if (!SDL_Init(0)) return 1;
@@ -476,10 +652,10 @@ int main(int argc, char** argv) {
     SDL_SetRenderVSync(r, 1);
     int rc = 0;
     {
-        Updater up(cfg);
-        LauncherUi ui(win, r, up);
+        auto up = std::make_unique<Updater>(cfg);
+        LauncherUi ui(win, r, up, setup, prefGiven);
         if (shot) {
-            const Updater::Status s = preview.empty() ? up.status() : previewStatus(preview);
+            const Updater::Status s = preview.empty() ? up->status() : previewStatus(preview);
             for (int i = 0; i < 2; ++i) ui.frame(s);  // (the second frame has the wrapped notes cached)
             if (SDL_Surface* px = SDL_RenderReadPixels(r, nullptr)) {
                 rc = SDL_SaveBMP(px, screenshot.c_str()) ? 0 : 1;
@@ -488,16 +664,16 @@ int main(int argc, char** argv) {
                 rc = 1;
             }
         } else {
-            up.check();  // Play works without it (offline: the check just fails)
+            up->check();  // Play works without it (offline: the check just fails)
             bool running = true;
             while (running) {
                 SDL_Event e;
                 while (SDL_PollEvent(&e)) ui.event(e);
-                running = ui.frame(up.status());
+                running = ui.frame(up->status());
                 // The game started: the launcher closes after a moment (the game window takes over).
                 if (ui.started() && SDL_GetTicks() - ui.startedAt() > 1500) running = false;
             }
-            up.cancel();
+            up->cancel();
         }
     }
     SDL_DestroyRenderer(r);

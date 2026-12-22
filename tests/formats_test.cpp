@@ -180,6 +180,47 @@ void testLargeMapTexts() {
     setUiLanguage("en");
 }
 
+// Split screen (docs/split-screen.md section 14).
+void testSplitScreenTexts() {
+    using namespace d2k::render;
+    static const char* const kKeys[] = {
+        "Split screen",
+        "Left and right",
+        "Top and bottom",
+        "Your ally",
+        "Your rival",
+        "Shares your base",
+        "Mouse and keyboard",
+        "Swap gamepads",
+        "Two players on this screen, each with their own half.",
+        "Ally: own base, same team. Rival: own base, against you. Shares your base: you both command one side.",
+        "Connect a gamepad to play on a split screen.",
+        "Connect a second gamepad to play on a split screen.",
+        "Turn Stereo off to play on a split screen.",
+        "Split screen works with Original and Enhanced graphics.",
+        "Not enough memory for two views with these graphics. Choose Original.",
+        "%s: reconnect the gamepad",
+        "Or press a button on another gamepad.",
+        "Click to go on with the mouse and keyboard.",
+        "%s plays on",
+        "%s wins",
+        "Click or press a button to see the result",
+        "Play again",
+        "Really restart?",
+        "Really leave?",
+        "Not in split screen",
+        "Split screen games always use the fixed wave size."};
+    for (const char* code : {"fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+        setUiLanguage(code);
+        for (const char* key : kKeys) {
+            if (std::string(tr(key)) == key) std::fprintf(stderr, "untranslated (%s): %s\n", code, key);
+            CHECK(std::string(tr(key)) != key);
+            CHECK((std::string(tr(key)).find("%s") != std::string::npos) == (std::string(key).find("%s") != std::string::npos));
+        }
+    }
+    setUiLanguage("en");
+}
+
 void testSha256() {
     using d2k::formats::Sha256;
     CHECK(Sha256::hex("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -209,16 +250,25 @@ void testSetupGuide() {
     CHECK(setupDue(true, true, "0.0.10", "0.0.7") == SetupEntry::None);
     CHECK(setupDue(true, true, "0.0.9", "0.0.10") == SetupEntry::Update);
     SetupGuide g;
+    CHECK(setupDue(true, true, "0.0.7", "0.0.8") == SetupEntry::Update);
+    CHECK(setupDue(true, true, "0.0.8", "0.0.8") == SetupEntry::None);
+    CHECK(!g.choosingModels());
     g.begin(SetupEntry::Install, false);
     CHECK(g.current == S::Preset && !g.seen(S::Rules) && g.seen(S::Preset));
     CHECK(g.go(S::Rules) && g.seen(S::Rules) && g.current == S::Rules);
     CHECK(!g.go(S::News));
     g.setOriginal(true);
-    CHECK(g.current == S::Preset && !g.go(S::Rules));
+    CHECK(g.current == S::Preset && !g.go(S::Rules) && !g.go(S::Mods));
     CHECK(g.go(S::Controls) && g.go(S::Language) && g.go(S::Movies));
     CHECK(g.move(-1) && g.current == S::Language);
     g.showAll();
-    CHECK(g.go(S::Models) && g.go(S::Voices) && !g.move(1));
+    CHECK(g.go(S::Mods) && g.move(-1) && g.current == S::Rules);
+    CHECK(g.move(1) && g.current == S::Mods && g.move(1) && g.current == S::Sound);
+    CHECK(g.go(S::Models) && g.choosingModels());
+    g.entry = SetupEntry::None;
+    CHECK(!g.choosingModels());
+    g.begin(SetupEntry::Options, false);
+    CHECK(g.go(S::Models) && g.go(S::Voices) && !g.choosingModels() && !g.move(1));
     g.begin(SetupEntry::Update, true);
     CHECK(g.current == S::News && g.move(1) && g.current == S::Preset);
     CHECK(!g.seen(S::Models));
@@ -2920,6 +2970,7 @@ int main() {
     testUtf8Bom();
     testUiLanguageScope();
     testLargeMapTexts();
+    testSplitScreenTexts();
     testArtPackManifest();
     testSetupGuide();
     testReleaseInfo();

@@ -17,6 +17,7 @@ enum class SetupStep {
     ThreeD,
     Display,
     Rules,
+    Mods,
     Sound,
     Language,
     Movies,
@@ -40,6 +41,7 @@ struct SetupGuide {
     std::array<bool, std::size_t(Step::Count)> visited{};
     bool brief = false;
 
+    bool choosingModels() const { return entry != SetupEntry::None && current == Step::Models; }
     bool seen(Step s) const { return s != Step::Count && visited[std::size_t(s)]; }
     bool visible(Step s) const {
         if (s == Step::News) return entry == SetupEntry::Update;

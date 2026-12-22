@@ -773,6 +773,7 @@ void Renderer3D::buildTileArray() {
         if (!gpuSubmit(cmd, "3D tile array")) break;
     }
     SDL_ReleaseGPUTexture(dev_, scratch);  // SDL frees it once the command buffers have run
+    atlas_->releaseTextures();             // (the same)
     SDL_Log("3D: %d tiles, %dx%d texels, %d mip levels", tileArrayCount_, size, size, levels);
 }
 
@@ -821,13 +822,14 @@ const render::Sprite* Renderer3D::objectSprite(int frame, int house, const char*
         SDL_Log("3D fallback: %s %d %s: no model, %s (frame %d)", kind, type, name ? name : "", redesigned
                 ? "billboard of the redesigned art-pack frame" : campaign ? "billboard of the campaign's own sprite"
                 : original ? "ORIGINAL sprite (D2K_3D_ORIGINAL_FALLBACK)" : "no redesigned frame - not drawn", frame);
-    if (!redesigned && !original && !campaign) return nullptr;
+    // (A model still being read: the original sprite for that moment rather than nothing.)
+    if (!redesigned && !original && !campaign && !(models_ && models_->modelComing(kind[0] == 'b', type))) return nullptr;
     return sprites_.get(frame, house);
 }
 
 SDL_GPUTexture* Renderer3D::tex(SDL_Texture* t) {
     if (!t) return nullptr;
-    if (seen_.insert(t).second) newTextures_ = true;
+    if (seen_.insert(t).second && !isBatchPicture(t)) newTextures_ = true;  // (those were sent already)
     return gpuTextureOf(t);
 }
 
@@ -1226,12 +1228,12 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
     } else {
         ghosts_.update(w, 0.0f, nullptr);
     }
-    flightSmoother().beginFrame(frameDt_);
-    for (const game::Unit& g : ghosts_.units()) flightSmoother().adopt(std::uint32_t(g.side) << 16 | std::uint32_t(ghosts_.origIndex(std::size_t(&g - ghosts_.units().data()))), std::uint32_t(g.side) << 16 | std::uint32_t(g.index));
+    terrain_.flight().smoother.beginFrame(frameDt_);
+    for (const game::Unit& g : ghosts_.units()) terrain_.flight().smoother.adopt(std::uint32_t(g.side) << 16 | std::uint32_t(ghosts_.origIndex(std::size_t(&g - ghosts_.units().data()))), std::uint32_t(g.side) << 16 | std::uint32_t(g.index));
     if (o.flyerFade)  // (large maps: FlyerFade's ghosts keep the smoothed flight of the craft they were)
         for (std::size_t k = 0; k < o.flyerFade->ghosts().size(); ++k) {
             const game::Unit& g = o.flyerFade->ghosts()[k];
-            flightSmoother().adopt(std::uint32_t(g.side) << 16 | std::uint32_t(o.flyerFade->origIndex(k)), std::uint32_t(g.side) << 16 | std::uint32_t(g.index));
+            terrain_.flight().smoother.adopt(std::uint32_t(g.side) << 16 | std::uint32_t(o.flyerFade->origIndex(k)), std::uint32_t(g.side) << 16 | std::uint32_t(g.index));
         }
     infScale_ = o.infantryScale;
     infSprites_ = o.infantrySprites;
@@ -1402,7 +1404,7 @@ void Renderer3D::collect(const game::World& w, const Options& o) {
                 float z = float(game::fixToPixel(e.posZ));
                 z += airLift(gx, gy, z);  // a blast at an aircraft: at its drawn height
                 // The Death Hand's trail puffs follow its drawn arc (render/death_hand_flight.hpp).
-                if (e.type == dhmTrail) render::deathHandTrailPoint(w, int(&side - w.sides().data()), gx, gy, z, gx, gy, z);
+                if (e.type == dhmTrail) render::deathHandTrailPoint(w, int(&side - w.sides().data()), gx, gy, z, gx, gy, z, this);
                 if (pointHidden(gx, gy)) continue;
                 const bool intensity = (e.flags & (0x2 | 0x4 | 0x40 | 0x80)) != 0;
                 const render::Sprite* sp = intensity ? sprites_.getIntensity(frame) : sprite(frame, house);
@@ -2604,7 +2606,7 @@ void Renderer3D::addFlyers(const game::World& w) {
         float gx = float(game::fixToPixel(u.posX)), gy = float(game::fixToPixel(u.posY));
         // The Death Hand: on its climb / dive arc (render/death_hand_flight.hpp; a model also pitches with it).
         float dhLift = -1;
-        if (render::DeathHandLeg leg; render::deathHandLeg(w, u, leg))
+        if (render::DeathHandLeg leg; render::deathHandLeg(w, u, leg, this))
             render::deathHandPoint(leg, gx, gy, height(u.posZ), gx, gy, dhLift);
         // Beyond the map with the storm over the world there (storm-v5): drawn, faded by the storm's density at its ground
         // point (SoftShroud::flyerFadeBeyond; the model flyers: ModelRenderer::collect); the craft vanishes into it.
@@ -2762,11 +2764,28 @@ void Renderer3D::render(const game::World& w, const CameraPose& want, int viewW,
     drawView(w, so);  // (the centre view on screen: slot 0 once more)
 }
 
+void Renderer3D::finishUploads(bool submitted) {
+    if (designed_) designed_->finishUpload(submitted);
+    if (!submitted || !rare_.complete) {
+        if (rare_.small) smallTexturesUploaded_ = false;
+        if (rare_.terrain) {
+            terrainDirty_ = true;
+            terrainRows_ = {-1, -1};
+            terrainIndexCount_ = 0;  // (new buffers: the index list too)
+        }
+        if (rare_.surroundNew) surroundGen_ = -1;  // (its index list is freed once recorded: built again)
+        else if (rare_.surround) surroundDirty_ = true;
+        if (rare_.tileMap) tileMapDirty_ = true;
+        if (rare_.quads) quadIndexCap_ = 0;
+    }
+    rare_ = {};
+}
+
 bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int viewW, int viewH, float dt, const Options& o) {
     const Uint64 t0 = SDL_GetTicksNS();
     if (frame_.cmd) {  // (a prepared frame never drawn: its uploads are dropped)
         SDL_CancelGPUCommandBuffer(frame_.cmd);
-        if (designed_) designed_->finishUpload(false);
+        finishUploads(false);
         frame_.cmd = nullptr;
     }
     frame_.prepared = false;
@@ -2795,9 +2814,13 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     static const bool gradeOff = std::getenv("D2K_GRADE_OFF") != nullptr;
     const bool gradeWant = designed && o.reimagined && style == TerrainStyle::Faithful && o.naturalGrade && !gradeOff;
     const bool occSwitched = designed && designed_->setGroundOcclusion(gradeWant);
-    if (world_ != &w || !terrainBuilt_ || terrain_.cellsW() != w.width() || terrain_.cellsH() != w.height() ||
-        terrain_.designed() != designed || (designed && designed_->style() != style) ||
-        terrain_.reimagined() != (designed && o.reimagined && style == TerrainStyle::Faithful)) {
+    const bool rebuild = world_ != &w || !terrainBuilt_ || terrain_.cellsW() != w.width() || terrain_.cellsH() != w.height() ||
+                         terrain_.designed() != designed || (designed && designed_->style() != style) ||
+                         terrain_.reimagined() != (designed && o.reimagined && style == TerrainStyle::Faithful);
+    const bool due = t0 - lastSpiceCheck_ > 400000000ull;
+    // (A scripted bridge: rebuilt once, when its tiles have stopped changing.)
+    if (rebuild || (due && designed && terrain_.reimagined() &&
+                    bridges_.ready(designed_->crossingsPending(w, atlas_), double(t0) / 1e9))) {
         world_ = &w;
         const std::vector<float> rgb = DesignedTerrain::tileMeans(atlas_);
         const Uint64 tb = SDL_GetTicksNS();
@@ -2858,8 +2881,11 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
         ci.layer_count_or_depth = 1;
         ci.num_levels = 1;
         tileMap_ = SDL_CreateGPUTexture(dev_, &ci);
-        snap = true;
-    } else if (t0 - lastSpiceCheck_ > 400000000ull) {  // spice mounds: re-check ~2.5 times a second
+        // A bridge collapsing under a moving camera should not snap it.
+        if (rebuild) snap = true;
+        lastSpiceCheck_ = t0;
+        radarDirty_ = true;
+    } else if (due) {  // spice mounds: re-check ~2.5 times a second
         lastSpiceCheck_ = t0;
         spiceCheck = true;
         const Uint64 ts = SDL_GetTicksNS();
@@ -3131,7 +3157,9 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
             }
         }
     }
-    if (atlasDirty_ && atlas_ && seen_.insert(atlas_->texture()).second) newTextures_ = true;
+    // The original tiles are drawn (the designed ground reads only their colours): their array is made from the sheet.
+    const bool makeTiles = atlasDirty_ && atlas_ && !designed;
+    if (makeTiles && atlas_->texture()) newTextures_ = true;
     // Textures created this frame were uploaded into the renderer's command buffer: submit it
     // first so this frame samples them (render3d/gpu.hpp).
     if (newTextures_) submitRendererWork(r_);
@@ -3183,7 +3211,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
         // Quad indices, uploaded once per growth (below).
     }
 
-    if (atlasDirty_) buildTileArray();  // its own command buffers, submitted before this frame's
+    if (makeTiles) buildTileArray();  // its own command buffers, submitted before this frame's
     SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "3D frame");
     if (!cmd) return false;
     // The sun's view (the shadow pass below) is known now: the rocks are culled to it and to the camera.
@@ -3196,9 +3224,15 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
         for (int c = 0; c < 4; ++c) cullVP.at(0, c) /= 1.0f + cullMarginNdc_;
     if (designed) {
         designed_->cullRocks(cullVP, shadowPass ? &lightFit : nullptr);
-        if (!designed_->prepare(cmd)) {
+        if (designed_->prepare(cmd)) {
+            designedFailures_ = 0;
+        } else if (gpuDeviceLost() || ++designedFailures_ <= 3) {
             SDL_CancelGPUCommandBuffer(cmd);
             return false;
+        } else if (designedFailures_ == 4) {
+            // Short of graphics memory: the units and buildings matter more than the ground (which draw() leaves
+            // out until every texture is there; prepare tries again each frame).
+            SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "3D: the ground textures are missing - drawing without the ground for now");
         }
     }
     // (D2K_CLUTTER_AB: see gClutterAB)
@@ -3215,8 +3249,12 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     auto upload = [&](SDL_GPUCopyPass* cp, const void* data, Uint32 size, SDL_GPUBuffer* dst) {
         SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
         SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev_, &tbi);
-        if (!tb) return;
-        void* p = SDL_MapGPUTransferBuffer(dev_, tb, false);
+        void* p = tb ? SDL_MapGPUTransferBuffer(dev_, tb, false) : nullptr;
+        if (!p) {
+            if (tb) SDL_ReleaseGPUTransferBuffer(dev_, tb);
+            rare_.complete = false;
+            return;
+        }
         std::memcpy(p, data, size);
         SDL_UnmapGPUTransferBuffer(dev_, tb);
         SDL_GPUTransferBufferLocation src{tb, 0};
@@ -3227,8 +3265,12 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     auto uploadTex = [&](SDL_GPUCopyPass* cp, const void* data, Uint32 size, SDL_GPUTexture* dst, int w2, int h2) {
         SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
         SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev_, &tbi);
-        if (!tb) return;
-        void* p = SDL_MapGPUTransferBuffer(dev_, tb, false);
+        void* p = tb ? SDL_MapGPUTransferBuffer(dev_, tb, false) : nullptr;
+        if (!p) {
+            if (tb) SDL_ReleaseGPUTransferBuffer(dev_, tb);
+            rare_.complete = false;
+            return;
+        }
         std::memcpy(p, data, size);
         SDL_UnmapGPUTransferBuffer(dev_, tb);
         SDL_GPUTextureTransferInfo src{tb, 0, Uint32(w2), Uint32(h2)};
@@ -3242,7 +3284,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     };
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
     if (!smallTexturesUploaded_) {
-        smallTexturesUploaded_ = true;
+        smallTexturesUploaded_ = rare_.small = true;
         const std::uint32_t white = 0xFFFFFFFFu, clear = 0;
         uploadTex(cp, &white, 4, white_, 1, 1);
         uploadTex(cp, &clear, 4, clearMask_, 1, 1);
@@ -3274,7 +3316,10 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
                 const Uint32 size = Uint32(tt.levels[l].size() * 4);
                 SDL_GPUTransferBufferCreateInfo tbi{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
                 SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev_, &tbi);
-                if (!tb) break;
+                if (!tb) {
+                    rare_.complete = false;
+                    break;
+                }
                 std::memcpy(SDL_MapGPUTransferBuffer(dev_, tb, false), tt.levels[l].data(), size);
                 SDL_UnmapGPUTransferBuffer(dev_, tb);
                 SDL_GPUTextureTransferInfo src{tb, 0, Uint32(lw), Uint32(lh)};
@@ -3294,6 +3339,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     if (terrainDirty_) {
         radarDirty_ = true;
         terrainDirty_ = false;
+        rare_.terrain = true;
         const auto& tv = terrain_.vertices();
         const auto& ti = terrain_.indices();
         const Uint32 vbytes = Uint32(tv.size() * sizeof(TerrainVertex)), ibytes = Uint32(ti.size() * 4);
@@ -3327,6 +3373,8 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
                     SDL_GPUBufferRegion reg{terrainVB_, off, size};
                     SDL_UploadToGPUBuffer(cp, &src, &reg, false);
                     temps.push_back(tb);
+                } else {
+                    rare_.complete = false;
                 }
             } else {
                 upload(cp, tv.data(), vbytes, terrainVB_);
@@ -3363,11 +3411,14 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
                           surround_.texH());
         }
         if (surroundVB_) upload(cp, sv.data(), Uint32(sv.size() * sizeof(TerrainVertex)), surroundVB_);
+        rare_.surround = true;
+        rare_.surroundNew = surroundNew_;
         surroundNew_ = surroundDirty_ = false;
     }
     if (!designed && tileMapDirty_ && tileMap_) {
         radarDirty_ = true;
         tileMapDirty_ = false;
+        rare_.tileMap = true;
         const std::vector<float> idx(tileMapCpu_.begin(), tileMapCpu_.end());
         uploadTex(cp, idx.data(), Uint32(idx.size() * 4), tileMap_, w.width(), w.height());
     }
@@ -3382,6 +3433,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
             }
             upload(cp, idx.data(), Uint32(idx.size() * 4), quadIB_);
             quadIndexCap_ = spriteCapacity_;
+            rare_.quads = true;
         }
         const Uint32 bytes = quads * 4 * kSpriteFloats * 4;
         void* p = SDL_MapGPUTransferBuffer(dev_, spriteTB_, true);
@@ -3500,6 +3552,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
     const bool surroundDraw = surroundOn_ && surroundVB_ && surroundIB_ && surroundTex_;
     const std::pair<std::uint32_t, std::uint32_t> surroundRange =
         surround_.drawRange(cam_.pixelsPerUnit(cam_.distance()) < 1.5f);
+    if (!gpuTimingMark(dev_, cmd, "gpu:upload")) return false;
     float shadowU[4] = {0, 1.0f / float(kShadowSize), kShadowKeep, 0};
     Mat4 lightVP;
     shadowMs_ = 0;
@@ -3544,6 +3597,7 @@ bool Renderer3D::prepareFrame(const game::World& w, const CameraPose& want, int 
         }
         shadowMs_ = double(SDL_GetTicksNS() - ts) / 1e6;
         if (render::FrameProbe::get().on) render::FrameProbe::get().add("3dShadowRec", SDL_GetTicksNS() - ts);
+        if (!gpuTimingMark(dev_, cmd, "gpu:shadow")) return false;
     }
     mf.shadowMap = shadowTex_;
     mf.shadowSampler = shadowSampler_;
@@ -3927,6 +3981,7 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
     // With the pass on, the lit shaders darken only the innermost part of the shroud's soft band (shroudLit) and the
     // storm's edge covers the rest: lit ground between its dust. (Set before anything lit is drawn this frame.)
     lightsU_.storm[0] = hazeDepth ? 1.0f : 0.0f;
+    if (!gpuTimingMark(dev_, cmd, "gpu:depth+ao")) return;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &cti, 1, &dti);
     if (pass && (rw != tw_ || rh != th_)) {
         const SDL_GPUViewport vpt{0, 0, float(rw), float(rh), 0, 1};
@@ -4049,6 +4104,7 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
         if (cine_ && cinematic) drawCalls_ += cine_->draw(pass, cmd, cf);
         SDL_EndGPURenderPass(pass);
     }
+    if (!gpuTimingMark(dev_, cmd, "gpu:scene")) return;
     // The cinematic particles' half-resolution pass (smoke, dust, fire: most of their pixels): a half-size depth
     // of the scene (terrain, rocks, models through their depth-only pipelines from the camera), the puffs on a
     // half-size colour target, then blended over the resolved scene (CinematicFx::composite).
@@ -4103,6 +4159,7 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
             SDL_EndGPURenderPass(hp);
             cine_->composite(cmd, sceneTex_, rw, rh);
         }
+        if (!gpuTimingMark(dev_, cmd, "gpu:particles")) return;
     }
     // Sandstorm shroud: the haze over everything the shroud darkens (render3d/shroud_haze3d.hpp), before the tone map,
     // bloom and grade, so it is lit and graded like the rest of the picture.
@@ -4227,10 +4284,7 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
     }
     // D2K_GPU_TIMING=1 (measurement only: stalls the CPU every frame): the 3D pass's GPU time,
     // submit -> fence (SDL_gpu has no timestamp queries), averaged and logged every 120 frames.
-    static const bool gpuTiming = [] {
-        const char* e = std::getenv("D2K_GPU_TIMING");
-        return e && e[0] == '1';
-    }();
+    const bool gpuTiming = gpuTimingLevel() > 0;
     bool submitted = false;
     if (gpuTiming) {
         const Uint64 s0 = SDL_GetTicksNS();
@@ -4241,6 +4295,8 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
         static double sum = 0, worst = 0;
         static int n = 0;
         const double ms = double(SDL_GetTicksNS() - s0) / 1e6;
+        if (render::FrameProbe::get().on)  // (level 2: what is left after the last mark, the sandstorm)
+            render::FrameProbe::get().add(gpuTimingLevel() > 1 ? "gpu:sandstorm" : "gpu:3D", SDL_GetTicksNS() - s0);
         if (gClutterAB) {  // (see D2K_CLUTTER_AB above; the first 120 frames are warm-up)
             static double abSum[2] = {}, abN[2] = {};
             if (gClutterABFrame > 120) {
@@ -4287,7 +4343,7 @@ void Renderer3D::drawView(const game::World& w, const Options& o, const Camera3D
             submitted = gpuSubmit(cmd, "3D frame");
         }
     }
-    if (designed_) designed_->finishUpload(submitted);
+    finishUploads(submitted);
 
     render::FrameProbe::Scope postScope("3dPost");
     const SDL_FRect dst{0, 0, float(viewW), float(viewH)};

@@ -84,10 +84,14 @@ void World::updateRally() {
             case UnitState::Idle:
             case UnitState::Guarding:
                 processOrder({Order::Move, p.side, p.unit, p.x, p.y});
+                if (repairAirlift_) tryRepairAirlift(*u);
                 break;
             case UnitState::Harvesting:
             case UnitState::MovingToHarvest:  // harvesters only follow a rally point on spice
-                if (cell(p.x, p.y).flags & kSpiceMask) processOrder({Order::Move, p.side, p.unit, p.x, p.y});
+                if (cell(p.x, p.y).flags & kSpiceMask) {
+                    processOrder({Order::Move, p.side, p.unit, p.x, p.y});
+                    if (repairAirlift_) tryRepairAirlift(*u);
+                }
                 break;
             default: break;  // given another order meanwhile
             }

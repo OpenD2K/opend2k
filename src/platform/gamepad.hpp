@@ -23,6 +23,7 @@
 
 #include "platform/gamepad_bindings.hpp"
 #include "platform/gamepad_logic.hpp"
+#include "platform/split_logic.hpp"
 #include "render/sidebar.hpp"
 
 #include <SDL3/SDL.h>
@@ -70,16 +71,24 @@ public:
     bool cursor(float& x, float& y) const;
     // Drops the game state (a game started / ended): map mode, no ring, cursor recentred.
     void reset();
+    // Nothing is held any more and no event waits: a button counts again at its next press, a trigger after it was let go.
+    void releaseAll();
+    bool anyHeld() const;
     // TV mode in effect (Settings::tvMode; Auto: Android TV, or fullscreen wider than 1600 px with the gamepad active).
     bool tvMode(SDL_Window* win) const;
 
-    // --gamepad-script FILE (one-frame runs, tests): a virtual gamepad (SDL_AttachVirtualJoystick) driven by the script:
-    // lines "<frame> <button|axis> <value>", e.g. "3 A 1", "9 A 0", "5 leftx 0.8", "20 Y 1"; buttons by the
-    // settings.ini names (A B X Y LB RB LT RT Start Back L3 R3 Up Down Left Right), axes leftx lefty rightx righty
-    // (-1..1), triggers lt rt (0..1). The layer runs on a fixed 1/60 s clock then.
-    bool loadScript(const std::string& path);
-    void scriptFrame();  // apply this frame's lines (call once per frame before polling events)
-    bool scripted() const { return !script_.empty() || scriptJoy_ != 0; }
+    // Split screen (docs/split-screen.md section 5): this object works for one half and one device.
+    void bind(SDL_JoystickID id, int player);  // from now on only this device (0 = none): no switching; sets SDL's player index
+    bool bound() const { return bound_; }
+    SDL_JoystickID device() const { return padId_; }  // the active device, 0 none
+    // Every connected device by id; playable = left stick, A, B, X, Y, LB, RB (not the Siri Remote).
+    std::vector<PadInfo> pads() const;
+    void setCapture(bool on) { mayCapture_ = on; }  // the Controls page takes its button only from the menu's own pad
+    // Drops the waiting button events; true when the in-game menu button went down.
+    bool takePause();
+    bool takeAnyPress();  // drops them too; true when any button went down
+    // Instead of updateGame for a player who only looks on: the sticks scroll, the triggers zoom, the menu button opens the menu.
+    void updateCamera(Session& s, Ui& ui, double dt);
 
 private:
     enum class Mode { Map, Panel, Ring, Build };
@@ -137,6 +146,10 @@ private:
     // used last takes over (switchTo).
     std::vector<SDL_Gamepad*> others_;
     bool active_ = false;
+    bool bound_ = false;     // bind(): this device only
+    bool mayCapture_ = true;
+    std::array<bool, 2> triggerWaits_{};  // releaseAll(): LT / RT must come back first
+    double wheelAcc_ = 0;    // the right stick over a list: wheel steps owed
     std::array<bool, 72> held_{};
     std::array<Press, 72> press_{};
     std::vector<std::pair<int, bool>> pending_;  // button events since the last update (button code, down)
@@ -188,16 +201,6 @@ private:
     // Toast
     std::string toast_;
     double toastUntil_ = 0;
-    // Script
-    struct ScriptLine {
-        int frame;
-        std::string what;
-        float value;
-    };
-    std::vector<ScriptLine> script_;
-    SDL_JoystickID scriptJoy_ = 0;
-    SDL_Joystick* scriptJs_ = nullptr;
-    int scriptFrame_ = 0;
 };
 
 }  // namespace d2k::platform

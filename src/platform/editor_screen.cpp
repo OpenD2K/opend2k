@@ -1,5 +1,7 @@
 #include "platform/editor_screen.hpp"
+#include "formats/mod_layer.hpp"
 #include "platform/editor_symbols.hpp"
+#include "platform/workshop_screen.hpp"
 #include "platform/editor_link.hpp"
 #include "platform/mcp_main.hpp"
 
@@ -140,10 +142,10 @@ EditorScreen::~EditorScreen() {
 bool EditorScreen::stemTaken(const std::string& stem) const {
     std::error_code ec;
     if (gate_.enabled() && fs::exists(fs::path(gate_.root()) / stem, ec)) return true;
-    if (!formats::findFileNoCase(formats::dataSubdir(dataDir_, "maps"), stem + ".MAP").empty()) return true;
-    if (!formats::findFileNoCase(formats::missionsDir(dataDir_), stem + ".MAP").empty()) return true;
+    if (!formats::findGameFile(formats::dataSubdir(dataDir_, "maps"), stem + ".MAP").empty()) return true;
+    if (!formats::findGameFile(formats::missionsDir(dataDir_), stem + ".MAP").empty()) return true;
     for (const std::string& d : builtinMissionDirs())
-        if (!formats::findFileNoCase(d, stem + ".ini").empty()) return true;
+        if (!formats::findGameFile(d, stem + ".ini").empty()) return true;
     return false;
 }
 
@@ -156,8 +158,8 @@ bool EditorScreen::prepareView(std::string& err) {
     s.templates = &view_.templates();
     s.techPos = view_.data()->haveTechPos ? &view_.data()->techPos : nullptr;
     for (const auto& t : kTilesets) {
-        const bool have = !formats::findFileNoCase(dataDir_, std::string(t[0]) + ".R16").empty() ||
-                          (std::string(t[0]) == "BLOXXMAS" && !formats::findFileNoCase(dataDir_, "BLOXXMAS.R8").empty());
+        const bool have = !formats::findGameFile(dataDir_, std::string(t[0]) + ".R16").empty() ||
+                          (std::string(t[0]) == "BLOXXMAS" && !formats::findGameFile(dataDir_, "BLOXXMAS.R8").empty());
         if (have) s.tilesets.push_back(std::string(t[0]) + ":" + t[1]);
     }
     s.translate = [](const char* k) { return std::string(render::tr(k)); };  // the Mission tab's sentences
@@ -257,18 +259,18 @@ bool EditorScreen::open(const std::string& nameIn, std::string& err) {
     p.kind = editor::Provenance::Copy;
     p.sourceStem = stem;
     try {
-        if (const std::string m = formats::findFileNoCase(maps, stem + ".MAP"); !m.empty()) {
+        if (const std::string m = formats::findGameFile(maps, stem + ".MAP"); !m.empty()) {
             p.sourceWhere = "Skirmish map";
             std::string ts, atr;
             stockMapTileset(stem, ts, atr);
             return openFiles(readLoose(m, {}, {}), p, ts, atr, err);
         }
-        if (const std::string m = formats::findFileNoCase(missions, stem + ".MAP"); !m.empty()) {
+        if (const std::string m = formats::findGameFile(missions, stem + ".MAP"); !m.empty()) {
             p.sourceWhere = formats::originalCampaignHouse(stem) >= 0 ? "Campaign mission" : "Community mission";
-            std::string mis = formats::findFileNoCase(missions, "_" + stem + ".MIS");
-            if (mis.empty()) mis = formats::findFileNoCase(missions, stem + ".MIS");
-            if (mis.empty()) mis = formats::findFileNoCase(maps, "_" + stem + ".MIS");
-            const std::string ini = formats::findFileNoCase(missions, stem + ".ini");
+            std::string mis = formats::findGameFile(missions, "_" + stem + ".MIS");
+            if (mis.empty()) mis = formats::findGameFile(missions, stem + ".MIS");
+            if (mis.empty()) mis = formats::findGameFile(maps, "_" + stem + ".MIS");
+            const std::string ini = formats::findGameFile(missions, stem + ".ini");
             if (!ini.empty()) {
                 const formats::MissionIni mi = formats::loadMissionIni(ini);
                 if (!mi.modsFolder.empty() || !mi.textUib.empty() || !mi.coloursFile.empty() || !mi.playersFile.empty()) {
@@ -336,10 +338,10 @@ void EditorScreen::listBrowser() {
             const formats::MissionFiles f = formats::findBuiltinMission(dataDir_, builtinMissionDirs(), e.stem);
             e.map = f.map, e.mis = f.mis, e.ini = f.ini;
         } else {
-            e.map = formats::findFileNoCase(missions, e.stem + ".MAP");
-            e.mis = formats::findFileNoCase(missions, "_" + e.stem + ".MIS");
-            if (e.mis.empty()) e.mis = formats::findFileNoCase(missions, e.stem + ".MIS");
-            e.ini = formats::findFileNoCase(missions, e.stem + ".ini");
+            e.map = formats::findGameFile(missions, e.stem + ".MAP");
+            e.mis = formats::findGameFile(missions, "_" + e.stem + ".MIS");
+            if (e.mis.empty()) e.mis = formats::findGameFile(missions, e.stem + ".MIS");
+            e.ini = formats::findGameFile(missions, e.stem + ".ini");
         }
         if (e.map.empty()) return;
         if (!m.modsFolder.empty() || !e.ini.empty()) {
@@ -358,18 +360,18 @@ void EditorScreen::listBrowser() {
         BrowserEntry e;
         e.stem = upper(m.stem);
         e.label = m.name.empty() ? m.stem : m.name + "  (" + m.stem + ")";
-        e.map = formats::findFileNoCase(maps, m.file.empty() ? m.stem + ".MAP" : m.file);
+        e.map = formats::findGameFile(maps, m.file.empty() ? m.stem + ".MAP" : m.file);
         e.group = 1, e.where = "Skirmish map";
         if (e.map.empty()) continue;
         listed.insert(e.stem);
         add(std::move(e));
     }
     {
-        std::error_code ec;
         std::vector<std::string> extra;
-        for (const auto& f : fs::directory_iterator(maps, ec))
+        formats::forEachGameEntry(maps, [&](const fs::directory_entry& f) {
             if (upper(f.path().extension().string()) == ".MAP" && !listed.count(upper(f.path().stem().string())))
                 extra.push_back(f.path().string());
+        });
         std::sort(extra.begin(), extra.end());
         for (const std::string& f : extra) {
             BrowserEntry e;
@@ -672,6 +674,20 @@ void EditorScreen::handleRequests() {
         core_.revalidate(true);
         core_.showShare(measureShare());
         break;
+    case editor::EditorRequest::Workshop: {
+        core_.revalidate(true);
+        if (!measureShare().shareable()) {
+            core_.showError(render::tr("This map cannot be shared yet."));
+            break;
+        }
+        // Snapshot the clean document the author can see. A file replaced externally after
+        // opening the map must never be substituted for what the player agreed to share.
+        editor::workshop::Package p;
+        const auto f = editor::exportClassic(core_.document(), view_.specials());
+        if (!editor::workshop::fromEditor(f, p, err)) core_.showError(render::tr(err.c_str()));
+        else upload_ = std::make_unique<WorkshopScreen>(SDL_GetRenderWindow(r_), ui_, settings_, dataDir_, std::move(p));
+        break;
+    }
     case editor::EditorRequest::Export:
         if (!q.title.empty()) {
             std::string out;
@@ -708,7 +724,7 @@ void EditorScreen::handleRequests() {
             }
             int starts = 0;
             for (const formats::MapCell& c : m.cells) starts += c.special == 23;
-            const std::string tsPath = formats::findFileNoCase(dataDir_, ts + ".R16");
+            const std::string tsPath = formats::findGameFile(dataDir_, ts + ".R16");
             if (!tsPath.empty()) view_.setMapPicture(editor::kPicBrowserPreview, m, tsPath);
             lines.push_back(render::trf("%d x %d, %s", int(m.width), int(m.height), ts.c_str()));
             if (starts) lines.push_back(render::trf("%d start positions", starts));
@@ -766,6 +782,10 @@ void EditorScreen::pointerAt(float x, float y, editor::PointerEvent::Phase ph, i
 
 void EditorScreen::handleEvent(const SDL_Event& e) {
     if (fake_) return;
+    if (upload_) {
+        upload_->event(e);
+        return;
+    }
     if (aiDialog_) {  // the AI assistant dialog is modal (the Ui toolkit already has the event for its buttons)
         if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) aiDialog_ = false;
         return;
@@ -867,6 +887,25 @@ EditorScreen::Result EditorScreen::frame(int outW, int outH) {
         for (float gy = vp.y; gy < vp.y + vp.h; gy += 32) ui_.fill({vp.x, gy, vp.w, 1}, {0, 0, 0, 40});
         chrome_.draw(fakeModel_, view_, {0, 0, 30, 20});
         chrome_.takeActions();
+        return Result::None;
+    }
+    if (upload_) {
+        // The upload dialog owns all input. Do not edit the document behind the preview.
+        Ui::ModernScope modern(ui_);
+        ui_.fill({0,0,float(outW),float(outH)}, {20,14,9,255});
+        const float scale = std::min(outW / 640.0f, outH / 400.0f);
+        const float oldText = ui_.textScale, oldBody = ui_.bodyScale, oldRow = ui_.minRowH;
+        ui_.textScale = Ui::labelScaleFor(outW,outH);
+        ui_.minRowH = 0;
+        upload_->draw((outW-640*scale)*.5f, (outH-400*scale)*.5f, scale, Ui::bodyScaleFor(outW,outH));
+        ui_.textScale = oldText;
+        ui_.bodyScale = oldBody;
+        ui_.minRowH = oldRow;
+        if (upload_->leaving()) {
+            if (upload_->published()) core_.setMessage(render::tr("Published in the workshop."));
+            upload_.reset();
+            ui_.resetFocus();
+        }
         return Result::None;
     }
     // The camera keys: arrows (the editor's own; rebinding is later).

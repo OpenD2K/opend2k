@@ -4,9 +4,11 @@
 #include "formats/tar_reader.hpp"
 #include "formats/utf8_bom.hpp"
 #include "formats/zip_reader.hpp"
+#include "launcher/launcher_place.hpp"
 #include "platform/http_client.hpp"
 #include "platform/pack_update.hpp"
 #include "platform/safe_fs.hpp"
+#include "platform/user_dir_choice.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -95,7 +97,7 @@ std::string zipTopFolder(const std::string& zipPath) {
 }  // namespace
 
 Updater::Updater(Config cfg) : cfg_(std::move(cfg)) {
-    st_.installed = currentDir().empty() ? std::string() : readStateFile().current;
+    st_.installed = installedVersion();
 }
 
 Updater::~Updater() {
@@ -124,7 +126,13 @@ bool Updater::writeStateFile(const InstallState& s, std::string& error) const {
     return !ec;
 }
 
+std::string Updater::installedVersion() const {
+    if (cfg_.inPlace) return buildVersion(cfg_.root, cfg_.platform.os);
+    return currentDir().empty() ? std::string() : readStateFile().current;
+}
+
 std::string Updater::currentDir() const {
+    if (cfg_.inPlace) return holdsGame(cfg_.root, cfg_.platform.os) ? cfg_.root : std::string();
     const InstallState s = readStateFile();
     if (s.current.empty()) return {};
     const fs::path dir = safefs::u8(cfg_.root) / "versions" / s.current;
@@ -213,7 +221,7 @@ bool Updater::fetchRelease() {
     st_.release = info;
     st_.latest = info.version;
     st_.choice = chooseAssets(info, cfg_.platform);
-    st_.installed = currentDir().empty() ? std::string() : readStateFile().current;
+    st_.installed = installedVersion();
     st_.action = decide(st_.installed, st_.latest);
     st_.notes = notesLines(info.notes);
     st_.state = State::Checked;
@@ -247,7 +255,7 @@ void Updater::work(bool doUpdate) {
     std::lock_guard l(m_);
     st_.state = State::Done;
     st_.phase = Phase::None;
-    st_.installed = readStateFile().current;
+    st_.installed = installedVersion();
     st_.action = decide(st_.installed, st_.latest);
 }
 
@@ -330,10 +338,16 @@ bool Updater::updateBuild(const Status& s) {
     }
     const formats::ReleaseAsset& asset = s.release.assets[std::size_t(s.choice.build)];
     const fs::path root = safefs::u8(cfg_.root);
-    const fs::path dl = root / ".download", newDir = root / "versions" / (".new-" + v), finalDir = root / "versions" / v;
+    const fs::path work = cfg_.inPlace ? root / kUpdateDir : root;
+    const fs::path dl = work / ".download", newDir = cfg_.inPlace ? work / "new" : root / "versions" / (".new-" + v),
+                   finalDir = root / "versions" / v;
     std::error_code ec;
-    if (!safefs::ensureDir(dl) || !safefs::ensureDir(root / "versions")) {
-        fail("cannot create " + safefs::toUtf8(dl));
+    if (!platform::user_data_detail::writableDir(root) || !safefs::ensureDir(dl) || !safefs::ensureDir(newDir.parent_path())) {
+        fail("cannot write to " + safefs::toUtf8(root));
+        return false;
+    }
+    if (cfg_.inPlace && safefs::isDir(root / "OpenD2K.app" / "Contents" / "Resources" / "portable")) {
+        fail("this OpenD2K.app carries its own game data, so the launcher leaves it as it is");
         return false;
     }
     setPhase(Phase::Plan);
@@ -378,8 +392,22 @@ bool Updater::updateBuild(const Status& s) {
         formats::LocalFiles have;
         std::string err;
         setPhase(Phase::Plan);
-        if (pu::scanTree(cur, haveCached ? &cached : nullptr, {pu::kInstalledList}, have,
-                         [this](std::uint64_t d, std::uint64_t t) { return progress(d, t); }, err)) {
+        auto scan = [&] {
+            if (!cfg_.inPlace)
+                return pu::scanTree(cur, haveCached ? &cached : nullptr, {pu::kInstalledList}, have,
+                                    [this](std::uint64_t d, std::uint64_t t) { return progress(d, t); }, err);
+            // A portable folder also holds the player's files: only the build's own files are looked at.
+            std::uint64_t n = 0;
+            for (const auto& f : list.files) {
+                if (!progress(n++, list.files.size())) return false;
+                const fs::path p = safefs::u8(cur) / safefs::u8(f.path);
+                std::uintmax_t size = 0;
+                if (!safefs::isFile(p) || !safefs::fileSize(p, size) || size != f.size) continue;
+                have[f.path] = {size, pu::hashFile(safefs::toUtf8(p))};
+            }
+            return true;
+        };
+        if (scan()) {
             const formats::UpdatePlan plan = formats::planUpdate(list, have, {pu::kInstalledList});
             const auto ranges = formats::coalesceRanges(list, plan.fetch);
             if (formats::deltaWorthwhile(plan, ranges, list.archiveSize)) {
@@ -452,7 +480,7 @@ bool Updater::updateBuild(const Status& s) {
             fail(cancel_.load() ? "cancelled" : "the new build is incomplete: " + err);
             return false;
         }
-        pu::writeInstalledList(safefs::toUtf8(newDir), list);
+        if (!cfg_.inPlace) pu::writeInstalledList(safefs::toUtf8(newDir), list);
     }
     if (!fs::exists(safefs::u8(gameCommand(safefs::toUtf8(newDir), cfg_.platform.os).checkPath), ec)) {
         fs::remove_all(newDir, ec);
@@ -460,6 +488,20 @@ bool Updater::updateBuild(const Status& s) {
         return false;
     }
     std::string err;
+    if (cfg_.inPlace) {
+        setPhase(Phase::Install);
+        const bool ok = installOver(safefs::toUtf8(newDir), cfg_.root, safefs::toUtf8(work / "previous"), err,
+                                    [this](std::uint64_t d, std::uint64_t t) { return progress(d, t); });
+        fs::remove_all(newDir, ec);
+        if (!ok) {
+            fail(err);
+            return false;
+        }
+        fs::remove(safefs::u8(part), ec);
+        std::lock_guard l(m_);
+        st_.installed = v;
+        return true;
+    }
     if (!swapIn(newDir, finalDir, err)) {
         fs::remove_all(newDir, ec);
         fail(err);
@@ -495,7 +537,7 @@ bool Updater::updatePacks(const Status& s) {
     if (!http::getText(murl, body, 256 * 1024, cancel_).ok || !formats::parseArtPackManifest(body, murl, m, err)) return true;  // optional
     std::vector<const formats::ArtPackManifest*> items{&m};
     for (const auto& e : m.extras) items.push_back(&e);
-    const std::string engine = readStateFile().current;
+    const std::string engine = installedVersion();
     for (const formats::ArtPackManifest* it : items) {
         const char* set = formats::aiVoicesSet(it->install);
         const fs::path dest = set ? safefs::u8(cfg_.prefDir) / "Voices" / set : safefs::u8(cfg_.prefDir) / "artpacks" / it->name;
@@ -628,7 +670,7 @@ bool Updater::updatePack(const formats::ArtPackManifest& item, const std::string
 
 int Updater::runBlocking(bool doUpdate, const std::function<void(const std::string&)>& log) {
     log("Release info: " + cfg_.releaseUrl + " (HTTP backend " + http::backendName() + ")");
-    log("Launcher folder: " + cfg_.root + (cfg_.prefDir.empty() ? std::string() : ", game data folder: " + cfg_.prefDir));
+    log((cfg_.inPlace ? "Portable game folder: " : "Launcher folder: ") + cfg_.root + (cfg_.prefDir.empty() ? std::string() : ", game data folder: " + cfg_.prefDir));
     start(doUpdate);
     Phase last = Phase::None;
     int lastPct = -1;

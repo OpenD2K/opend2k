@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string_view>
 
 namespace d2k::game {
 
@@ -871,7 +872,9 @@ void World::updateInfiltrating(Unit& u) {
         if (unitTemplate(u).specialBehavior == behaviour::kEngineer) {
             const int btype = b->type;
             (void)btype;
+            const bool enemy = diplomacy(side, es) == 1;
             if (captureBuilding(es, side, u.enemyIndex)) {
+                if (enemy) battleEvents_[side].capture = true;
                 ++sides_[es].buildingsLost;
                 ++sides_[side].buildingsKilled;
                 ++sides_[side].buildingsBuilt;  // +0x24784 (a capture counts as built)
@@ -881,6 +884,7 @@ void World::updateInfiltrating(Unit& u) {
                 if (es != side) mentat(es, "BUILDINGLOST", true);  // + message "BuildingEngineered"
             }
         } else {
+            if (diplomacy(side, es) == 1) battleEvents_[side].sabotage = true;
             ++sides_[es].buildingsLost;
             ++sides_[side].buildingsKilled;
             if (diplomacy(es, side) == 2) breakAlliance(es, side);
@@ -1011,6 +1015,13 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
             if (!amount(ut.armorType, px - px16(u.posX), py - px16(u.posY), udmg)) continue;
             if (u.experience) udmg = veterancy::adjust(udmg, -veteranBonuses(u).armour);
             const std::int32_t dmg = static_cast<std::int32_t>(udmg);
+            // A wandering worm goes back to sleep below half health.
+            // Count only the hit crossing that line, even on an overkill.
+            const int retreat = int(ut.hitPoints >> 1);
+            if (!notWorm && attacker >= 0 && attacker < kMaxSides && w != spiceWeapon && dmg > 0 &&
+                u.health >= retreat && dmg > u.health - retreat)
+                battleEvents_[attacker].worm = true;
+            const bool hostileGas = deviate && attacker >= 0 && attacker < kMaxSides && diplomacy(attacker, vs) == 1;
             u.flags = uf | kAttacked;
             if (dmg < u.health) {
                 u.health -= dmg;
@@ -1037,6 +1048,12 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
                         if (Unit* n = changeUnitOwner(vs, sideByte, u.index, false)) {
                             n->byte2E = 0xf0;
                             n->flags |= kDeviated;
+                            if (hostileGas) {
+                                const auto& id = T.unitNames[n->type];
+                                const std::string_view name(id, std::find(id, id + sizeof id, '\0') - id);
+                                if (name.ends_with(" TANK") || name == "DEVASTATOR" || name == "DEVIATOR")
+                                    battleEvents_[attacker].deviation = true;
+                            }
                         }
                     }
                 }

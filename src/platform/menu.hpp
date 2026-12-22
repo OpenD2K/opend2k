@@ -12,10 +12,16 @@
 #include "platform/colour_picker.hpp"
 #include "platform/community_menu.hpp"
 #include "platform/game_data.hpp"
+#include "platform/achievements.hpp"
+#include "platform/subtitle_tracks.hpp"
+#ifdef D2K_SUBTITLE_TOOLS
+#include "platform/subtitle_generator.hpp"
+#endif
 #include "platform/downloads_watch.hpp"
 #include "platform/installer_import.hpp"
 #include "platform/key_bindings_page.hpp"
 #include "platform/mp_files.hpp"
+#include "platform/mod_options.hpp"
 #include "platform/original_menus.hpp"
 #include "platform/saves.hpp"
 #include "render/image.hpp"
@@ -26,6 +32,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -54,6 +61,7 @@ struct Received;
 class Movies;
 class GraphicsPreviews;
 struct Settings;
+class WorkshopScreen;
 
 // Original: the original front-end pages (platform/original_menus.hpp). Menu style
 // selects the pages used for Main / Skirmish / Options / Load, independently of the battlefield.
@@ -66,7 +74,8 @@ struct Settings;
 // 3D) and the art pack offer; shown once per install after the game data is set up.
 enum class MenuPage { Main, Campaign, Missions, Briefing, Custom, Skirmish, Options, DataDir, Load, Original, Community,
                       CommunityCampaign, Movies, Graphics, ArtPack, Updates, Welcome, Setup, Multiplayer, Lobby, MpResult, Difficulty, Keys,
-                      WifiReceive, WifiSend };
+                      WifiReceive, WifiSend, Workshop, Achievements, Subtitles, SplitScreen };
+// SplitScreen: the Skirmish page with split screen on (docs/split-screen.md 4.1), opened from Multiplayer in both menu styles.
 // WifiReceive: "Receive files over Wi-Fi" (menu_wifi.cpp, platform/wifi_receive.hpp, docs/wifi-receive.md), reached from
 // the data page; works without game data like DataDir.
 // WifiSend: "Send to another device" (menu_wifi_send.cpp, platform/wifi_send.hpp): reads the receiving device's QR code
@@ -80,7 +89,7 @@ struct MenuResult {
     GameStart start;      // Start
     int slot = -1;        // Load: save slot (platform/saves.hpp)
     std::string dataDir;  // DataDirChosen
-    std::string path;     // WatchReplay
+    std::string path;     // WatchReplay, or Editor with a copied user-map stem
 };
 
 // MenuPage::Campaign is the original campaign flow (platform/campaign_screens.hpp: house
@@ -98,6 +107,7 @@ public:
     void setData(const std::string& dataDir);
     void userMapsFolder(const std::string& path) { userMapsDir_ = path; }
     void refreshUserMaps();
+    void workshopEvent(const SDL_Event& event);
     void resolveUserMap(GameStart& start) const;
     // Cutscenes (platform/movies.hpp), shared with the campaign and original page stacks.
     void setMovies(Movies* m);
@@ -112,6 +122,8 @@ public:
     // Other games: skirmish lobby / custom missions / main menu.
     // `net`: a finished network match's connection (its lockstep ended, the socket kept) for "Back to lobby".
     void returnFromGame(const GameStart& start, bool won, const game::ScoreInput* score = nullptr, std::shared_ptr<NetGame> net = {});
+    // A split screen game: the common result page, then the page it was started from. score null: left before the end.
+    void returnFromSplit(const GameStart& start, SplitOutcome outcome, const game::ScoreInput* score);
     // A campaign-map save was loaded: its territory map (house, MissionNumber, difficulty).
     void openCampaignSave(const game::SaveMeta& m);
     // The campaign's territory map is on screen (no dialog): `--save N` writes a campaign-map save.
@@ -123,9 +135,12 @@ public:
     std::vector<MenuSound> takeSounds();
     void setSpeechBusy(bool b);
     void setPersistent(bool p);  // false: screenshot runs (no high-score file)
+    std::function<std::vector<PadInfo>()> connectedPads;  // every gamepad (the App's Gamepad); D2K_SPLIT_PADS=N: made-up ones
     void setPreviews(GraphicsPreviews* p) { previews_ = p; }  // Options -> Graphics previews
     // Draws one frame of the current page and handles its input.
     MenuResult frame();
+    bool editingMods() const;
+    int awardEmperorMission(const GameStart& start) const;
 
     // Problems to show on the data-folder screen.
     std::vector<std::string> triedDataDirs;
@@ -165,6 +180,10 @@ private:
     SDL_FRect safeArea() const;  // the window's safe area (out of the notch / home bar) in output pixels
 public:
     bool phoneText() const;  // phoneUi() with the Enhanced menus: the larger text and the wide stage (GitHub #109)
+    // The same for the pages that lay themselves out on a 640 x 400 grid of `k` pixels (Achievements, Subtitles): how much
+    // larger their text gets on a phone, as far as their rows have room. 1 anywhere else.
+    float phoneGrowth(float k) const;
+    float phoneLabel_ = 1, phoneBody_ = 1;  // 0.0.7's label and body size on this phone (backdrop): the least any page uses
     float dp() const;        // rawDp() times the UI scale (Settings::phoneMenuScale; Enhanced menus only)
     // Screenshot / test runs on a desktop (--phone-menus D): phoneUi() on, D output pixels per dp.
     static void forcePhoneUi(float dpPixels, const std::array<float, 4>& safeInsetsPt);
@@ -182,13 +201,24 @@ private:
     bool userMapList(const SDL_FRect& panel, const std::vector<ListRow>& rows, float h, float gap, bool phone);
     MenuResult pageSkirmish();
     MenuResult pageOptions();
+    MenuResult pageRestoreDefaults();  // the question over it (menu_restore.cpp)
     MenuResult pageGraphics();  // Options -> Graphics (preset tabs + Custom)
     MenuResult pageKeys();      // Options -> Controls -> Key bindings (platform/key_bindings_page.hpp)
     MenuResult pageDataDir();
     MenuResult pageLoad();
     MenuResult pageOriginal();
+    MenuResult pageWorkshop();
+    MenuResult pageAchievements();
+    void openAchievements(bool fromOptions);
+    awards::Book awards_;
+    int awardPick_ = 0;
+    bool awardReadFailed_ = false, awardsFromOptions_ = false;
+    void openWorkshop(bool campaign, bool local = false);
+    bool returnToWorkshop(const GameStart& start, bool won);
+    std::shared_ptr<WorkshopScreen> workshop_;
     MenuResult pageCommunity();          // tabs: Campaigns / Maps & missions
     MenuResult pageCommunityCampaign();  // one campaign's missions with progress
+    MenuResult pageSubtitles(const std::string& movieTitle);
     MenuResult pageMovies();             // rewatch the cutscenes (Enhanced main menu)
     // Multiplayer (menu_multiplayer.cpp): host / join (LAN list) and the lobby.
     MenuResult pageMultiplayer();
@@ -270,6 +300,7 @@ private:
     std::unique_ptr<net::LanScanner> scanner_;
     bool mpHostInternet_ = false;  // the Host a game tab was opened from the Internet tab ("Choose map..."): its button returns there
     int mpTab_ = 3;          // (shown order: internet, host on LAN, join on LAN, replays) 0 host, 1 join, 2 replays, 3 internet (menu_internet.cpp)
+    MenuPage splitFrom_ = MenuPage::Skirmish;  // where the split screen game was started
     bool mpFromOriginal_ = false;  // opened from the original MULTIPLAYERTYPE page: Back returns there
     int replaySel_ = 0;
     float replayScroll_ = 0;
@@ -284,6 +315,7 @@ private:
         bool won = false, ended = false;
         game::ScoreInput score;
         std::shared_ptr<NetGame> net;  // the match's connection, kept for "Back to lobby" (null: none)
+        SplitOutcome split = SplitOutcome::None;  // a split screen game's outcome (None: a network game)
         bool fakeReturn = false;       // --menu-page mp-result-lobby: the button without a connection
     } mpResult_;
     int mpMapSel_ = 0, mpMissionSel_ = 0, lanSel_ = 0;
@@ -443,6 +475,7 @@ private:
     // SDL file dialog for the original CD (platform/cd_import.hpp): an .iso / .cue / .bin image or the
     // CD's SETUP.EXE (a mounted CD); "Choose folder..." takes a CD folder too.
     void requestCd();
+    void beginModelImport();  // shared by 3D Classic and the setup guide
     void requestPs1Image();   // SDL file dialog for a PS1 disc image (.cue / .bin)
     // Installer import shared by the data-folder and welcome pages: starts the import of a picked
     // installer (call with folderMutex_ held) / takes the finished import's result.
@@ -457,6 +490,8 @@ private:
     void refreshPreview();
     // iPad: the data-folder page lists what the player copied into the app's Documents
     // (platform/data_dir.hpp scanDocuments, rescanned every few seconds) instead of file dialogs.
+    void refreshDocuments();
+    void documentDiscs(float& y, float cx, float wide, float s, float bh);  // caller holds folderMutex_
     void documentsSection(float& y, float cx, float w, float s, float bw, float bh);
     DocumentsScan docScan_;
     Uint64 docScanAt_ = 0;
@@ -476,10 +511,24 @@ private:
     std::unique_ptr<CampaignScreens> campaign_;
     std::unique_ptr<OriginalMenus> original_;
     Movies* movies_ = nullptr;
+    bool moviesFromOptions_ = false;
     int movieSel_ = 0;
     float movieScroll_ = 0;
+    captions::Source subtitleSource_;
+    std::string subtitleId_, subtitleFile_;
+    std::uint64_t subtitleRefresh_ = 0;
+    bool subtitleExists_ = false, subtitleReady_ = false;
+#ifdef D2K_SUBTITLE_TOOLS
+    captions::Generator subtitleJob_;
+    captions::Tools subtitleTools_;
+    std::uint64_t subtitleSpeechMissing_ = 0, subtitleAllMissing_ = 0;
+    bool subtitleJobVisible_ = false, subtitleWasBusy_ = false;
+#endif
     int musicPreview_ = 0;   // menu theme, off, then local track index + 2. Only on the General tab.
-    int optionsTab_ = 0;       // Options tab: 0 General, 1 Controls, 2 Game rules (3 Graphics is its own page)
+    int optionsTab_ = 0;  // OptionsTab, Graphics is its own page
+    bool restoreAsk_ = false;       // "Restore default settings": the question is on the screen
+    std::uint64_t restoredAt_ = 0;  // SDL_GetTicks when it was done (the button says so for a moment)
+    ModOptions modOptions_;
     float optionsScroll_ = 0;  // Options page content (stage pixels * scale)
     // The data page scrolls when it is taller than the screen (Tempgame, Discord 2026-12-16: on a 2400x1080 phone the
     // last rows, Copy log and Back, were cut off); its content height is measured on the previous frame.
@@ -490,6 +539,7 @@ private:
     float graphicsScroll_ = 0;
     KeyEditorState keyEditor_;  // Options -> Controls -> Key bindings
     float optionsListH_ = 0;   // the Options page rows as last drawn (page units): its scroll height (the estimate ran short)
+    float classicCardH_ = 0;  // 3D Classic preview and translated disc controls as last drawn
     float graphicsListH_ = 0;  // the Custom tab's rows as last drawn (page units): the scroll area's height
     GraphicsPreviews* previews_ = nullptr;  // the App's (platform/preset_previews.hpp)
     std::string forcedProbe_;               // --menu-page graphics-custom-N: the row compared
@@ -519,6 +569,21 @@ private:
     std::string skirmishPinMap_;
     StartPicks skirmishPicks_;
     void skirmishTable(const SDL_FRect& area, float rowHeight, float scale, bool phone);
+    // Split screen in the lobby (docs/split-screen.md 4.2). lobbySplit_: the table has player 2.
+    bool lobbySplit_ = false;
+    SplitRole lobbyRole_ = SplitRole::Ally;  // the choice, or what the map allows
+    bool splitSwapped_ = false;              // Swap gamepads: for the next start
+    SplitSeats lobbySeats_;
+    std::uint64_t lobbySeatsAt_ = 0;
+    const char* splitReason();               // refreshes lobbySeats_; why a split screen game cannot start, nullptr = it can
+    std::string splitDevice(int player) const;
+    std::vector<PadInfo> lobbyPads_;
+    int lobbyComputers() const;
+    std::vector<int> lobbyAiTeams() const;
+    int lobbyPick(int row) const {  // the row's place in skirmishPicks_, -1: a shared base has no second one
+        if (!lobbySplit_ || lobbyRole_ != SplitRole::Shared) return row;
+        return row == 0 ? 0 : row == 1 ? -1 : row - 1;
+    }
     void skirmishRules(const SDL_FRect& area, float rowHeight, float gap, bool phone);
 
     std::vector<SaveSlot> slots_;  // Load page (read when the page opens)
@@ -536,6 +601,7 @@ private:
     bool pickedIsCd_ = false;  // pickedInstaller_ is the original CD (requestCd; Android: a content:// URI)
     std::string pickedPs1_;
     bool ps1Picked_ = false;
+    bool classicImport_ = false, classicPickFailed_ = false;  // 3D Classic disc picker / device import
     std::string pickedTranslation_;
     bool translationPicked_ = false;
     std::unique_ptr<InstallerImportTask> import_;
@@ -566,6 +632,7 @@ private:
     bool openWifiPreview(const std::string& name);  // --menu-page wifi[-receiving|-unpacking|-done|-error|-noaddress]
     std::unique_ptr<wifi::Server> wifi_;
     std::string wifiError_, wifiAddress_, wifiMessage_, wifiPendingCue_;
+    bool wifiFromSubtitles_ = false;
     bool wifiMessageOk_ = true;
     Uint64 wifiAddressAt_ = 0;
     int wifiImportId_ = 0;                      // the upload whose installer / CD import_ unpacks (0 = none)

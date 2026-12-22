@@ -102,10 +102,16 @@ std::vector<MpSaveEntry> listMpSaves() {
     return out;
 }
 
-std::string findMpSave(std::uint64_t contentHash) {
+std::string findMpSave(std::uint64_t contentHash, std::string& modBlock) {
+    modBlock.clear();
     if (contentHash == 0) return {};
-    for (const MpSaveEntry& e : listMpSaves())
-        if (e.valid && e.contentHash == contentHash) return e.path;
+    for (const MpSaveEntry& e : listMpSaves()) {
+        if (!e.valid || e.contentHash != contentHash) continue;
+        const auto mods = saveModNotice(e.meta);
+        if (mods.blocked) { modBlock = mods.text; continue; }
+        modBlock.clear();
+        return e.path;
+    }
     return {};
 }
 
@@ -119,12 +125,16 @@ std::string writeMpSave(const game::MpStart& resume, const std::vector<std::uint
     return writeFileAtomic(path, game::encodeMpSave(resume, saveFile), error) ? path : std::string();
 }
 
-bool loadMpSaveWorld(game::World& w, const std::string& path, std::vector<std::uint8_t>& section, std::uint32_t& version, std::string& error) {
+bool loadMpSaveWorld(game::World& w, const std::string& path, std::vector<std::uint8_t>& section, std::uint32_t& version, std::string& error,
+                     std::string* warning) {
     try {
         if (path.empty()) throw std::runtime_error("this computer does not have the saved game");
         const game::MpSave sv = game::decodeMpSave(formats::readFile(path));
         std::span<const std::uint8_t> sec;
         const game::SaveMeta meta = game::readSaveFile(sv.file, sec);
+        const auto mods = saveModNotice(meta);
+        if (mods.blocked) { error = mods.text; return false; }
+        if (warning && !mods.text.empty()) *warning = mods.text;
         game::loadWorldState(w, sec, meta.version);
         section.assign(sec.begin(), sec.end());
         version = meta.version;

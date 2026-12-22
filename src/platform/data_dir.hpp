@@ -32,8 +32,8 @@ std::string portableMoviesDir();
 // directory. D2K_CAMPAIGNS_DIR overrides it ("-" = none; tests). "" when there is none.
 std::string builtinCampaignsDir();
 // Its campaign folders (campaigns/<name>: <stem>.ini + <stem>.MIS per mission, no maps -
-// formats::findBuiltinMission), sorted; looked up once per run.
-const std::vector<std::string>& builtinMissionDirs();
+// formats::findBuiltinMission), sorted. Enabled user campaign folders come first.
+std::vector<std::string> builtinMissionDirs();
 // The folder name of the Emperor campaign (the house-selection page's Emperor button).
 constexpr const char* kEmperorCampaignFolder = "emperor";
 

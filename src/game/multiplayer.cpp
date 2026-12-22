@@ -32,8 +32,12 @@ void World::setHumanSides(std::uint8_t mask, bool revealNow) {
     }
 }
 
-void World::setMpRules(std::uint32_t rules) {
+void World::setMpRules(std::uint32_t rules, std::uint32_t rules2) {
     mp_.rules = rules;
+    pushInfantry_ = (rules2 & mp_rules2::kPushInfantry) != 0;  // (a World without a Session too: checks of a replay)
+    repairAirlift_ = (rules2 & mp_rules2::kRepairAirlift) != 0;
+    smarterHarvesters_ = (rules2 & mp_rules2::kSmarterHarvesters) != 0;
+    wallLines_ = (rules2 & mp_rules2::kWallLines) != 0;
     applyMpRules();
 }
 
@@ -86,6 +90,7 @@ bool World::orderAllowed(const Order& o) const {
         return (mp_.rules & mp_rules::kAttackMove) != 0 || ((mp_.rules & mp_rules::kModernAi) && !isHuman(o.side));
     case Order::SetRallyPoint: return (mp_.rules & mp_rules::kRallyPoints) != 0;
     case Order::GiveUnits: return mp_rules::transfersOf(mp_.rules) >= mp_rules::kTransfersUnits;  // "Transfers to allies"
+    case Order::AskAlly: return canAskAlly(o.side, o.targetSide);
     case Order::SendCredits: return mp_rules::transfersOf(mp_.rules) == mp_rules::kTransfersAll;
     default: return true;
     }

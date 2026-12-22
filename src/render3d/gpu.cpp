@@ -1,5 +1,6 @@
 #include "render3d/gpu.hpp"
 
+#include "render/frame_probe.hpp"
 #include "render3d/shader_blobs.hpp"
 
 #include <atomic>
@@ -328,6 +329,26 @@ SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what) {
     return f;
 }
 
+int gpuTimingLevel() {
+    static const int level = [] {
+        const char* e = std::getenv("D2K_GPU_TIMING");
+        return e ? std::atoi(e) : 0;
+    }();
+    return level;
+}
+
+bool gpuTimingMark(SDL_GPUDevice* dev, SDL_GPUCommandBuffer*& cmd, const char* part) {
+    if (gpuTimingLevel() < 2 || !cmd) return cmd != nullptr;
+    const Uint64 t0 = SDL_GetTicksNS();
+    if (SDL_GPUFence* fence = gpuSubmitWithFence(cmd, part)) {
+        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        SDL_ReleaseGPUFence(dev, fence);
+    }
+    if (render::FrameProbe::get().on) render::FrameProbe::get().add(part, SDL_GetTicksNS() - t0);
+    cmd = gpuAcquire(dev, part);
+    return cmd != nullptr;
+}
+
 namespace {
 bool gSync3dFence = false;
 }
@@ -425,6 +446,89 @@ SDL_GPUDevice* gpuDeviceOf(SDL_Renderer* r) {
 SDL_GPUTexture* gpuTextureOf(SDL_Texture* t) {
     if (!t) return nullptr;
     return static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(SDL_GetTextureProperties(t), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
+}
+
+constexpr const char* kPictureDevice = "opend2k.picture.device";
+
+SDL_Texture* PictureBatch::add(const void* data, int w, int h, TexFormat format) {
+    if (!dev_ || !data || w <= 0 || h <= 0) return nullptr;
+    SDL_GPUTextureCreateInfo ci{};
+    ci.type = SDL_GPU_TEXTURETYPE_2D;
+    ci.format = format == TexFormat::BC1   ? SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM
+                : format == TexFormat::BC3 ? SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM
+                                           : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ci.width = Uint32(w);
+    ci.height = Uint32(h);
+    ci.layer_count_or_depth = ci.num_levels = 1;
+    SDL_GPUTexture* g = SDL_CreateGPUTexture(dev_, &ci);
+    if (!g) return nullptr;
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetPointerProperty(p, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, g);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);  // (what the shaders read)
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+    SDL_Texture* t = SDL_CreateTextureWithProperties(r_, p);
+    SDL_DestroyProperties(p);
+    if (!t) {
+        SDL_ReleaseGPUTexture(dev_, g);
+        return nullptr;
+    }
+    SDL_SetPointerProperty(SDL_GetTextureProperties(t), kPictureDevice, dev_);
+    const std::size_t blocks = std::size_t((w + 3) / 4) * std::size_t((h + 3) / 4);
+    const std::size_t bytes = format == TexFormat::BC1 ? blocks * 8 : format == TexFormat::BC3 ? blocks * 16 : std::size_t(w) * std::size_t(h) * 4;
+    items_.push_back({g, data, Uint32(bytes), w, h});
+    return t;
+}
+
+bool PictureBatch::send() {
+    if (items_.empty()) return true;
+    const auto align = [](Uint32 x) { return (x + 511u) & ~511u; };  // (D3D12's placement alignment)
+    Uint32 size = 0;
+    for (const Item& i : items_) size = align(size) + i.bytes;
+    SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev_, &ti);
+    SDL_GPUCommandBuffer* cmd = tb ? gpuAcquire(dev_, "Pictures") : nullptr;
+    auto* p = cmd ? static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(dev_, tb, false)) : nullptr;
+    bool ok = p != nullptr;
+    if (p) {
+        Uint32 off = 0;
+        for (const Item& i : items_) off = align(off), std::memcpy(p + off, i.data, i.bytes), off += i.bytes;
+        SDL_UnmapGPUTransferBuffer(dev_, tb);
+        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+        off = 0;
+        for (const Item& i : items_) {
+            off = align(off);
+            SDL_GPUTextureTransferInfo src{tb, off, 0, 0};
+            SDL_GPUTextureRegion reg{};
+            reg.texture = i.tex;
+            reg.w = Uint32(i.w);
+            reg.h = Uint32(i.h);
+            reg.d = 1;
+            SDL_UploadToGPUTexture(cp, &src, &reg, false);
+            off += i.bytes;
+        }
+        SDL_EndGPUCopyPass(cp);
+        ok = gpuSubmit(cmd, "Pictures");
+    } else if (cmd) {
+        SDL_CancelGPUCommandBuffer(cmd);
+    }
+    if (tb) SDL_ReleaseGPUTransferBuffer(dev_, tb);
+    items_.clear();
+    return ok;
+}
+
+bool isBatchPicture(SDL_Texture* t) {
+    return t && SDL_GetPointerProperty(SDL_GetTextureProperties(t), kPictureDevice, nullptr);
+}
+
+void destroyPicture(SDL_Texture* t) {
+    if (!t) return;
+    auto* dev = static_cast<SDL_GPUDevice*>(SDL_GetPointerProperty(SDL_GetTextureProperties(t), kPictureDevice, nullptr));
+    SDL_GPUTexture* g = dev ? gpuTextureOf(t) : nullptr;
+    SDL_DestroyTexture(t);  // (draws the renderer has queued with it go first)
+    if (g) SDL_ReleaseGPUTexture(dev, g);
 }
 
 void submitRendererWork(SDL_Renderer* r) {

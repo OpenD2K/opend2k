@@ -28,6 +28,26 @@ struct Layout {
     bool twoRows() const { return width < 24 * 2 + 150 * 4 + 10 * 3; }
 };
 
+// Keep the logical size of a normal window separate from the layout of
+// maximised, minimised or snapped frames. Defer a display change until
+// the desktop gives the normal window back to the application.
+struct NormalWindow {
+    float width = 760, height = 540;
+    bool refit = false;
+
+    bool takeRefit(bool managed) {
+        if (managed || !refit) return false;
+        refit = false;
+        return true;
+    }
+    void remember(const Layout& l, bool managed) {
+        if (!managed) {
+            width = l.width;
+            height = l.height;
+        }
+    }
+};
+
 // Called for a drawable window only. On a small work area, fit the minimum layout
 // into the available pixels instead of cutting off the bottom row.
 inline Layout layout(int pixelW, int pixelH, int windowW, int windowH, float displayScale) {

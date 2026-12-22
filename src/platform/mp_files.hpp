@@ -27,7 +27,7 @@ struct MpSaveEntry {
 // Newest first.
 std::vector<MpSaveEntry> listMpSaves();
 // The save with that content hash in saves/mp ("" when there is none).
-std::string findMpSave(std::uint64_t contentHash);
+std::string findMpSave(std::uint64_t contentHash, std::string& modBlock);
 MpSaveEntry readMpSave(const std::string& path);
 // The same name on every peer: the map, the game's seed and the tick.
 std::string mpSaveFileName(const game::MpStart& resume);
@@ -52,7 +52,8 @@ game::Replay readReplayFile(const std::string& path);
 
 // Loads a multiplayer save's world over `w` (built from its start as for a new game): the world section and its
 // format version are returned too (a replay of the resumed game starts from them). False + `error`.
-bool loadMpSaveWorld(game::World& w, const std::string& path, std::vector<std::uint8_t>& section, std::uint32_t& version, std::string& error);
+bool loadMpSaveWorld(game::World& w, const std::string& path, std::vector<std::uint8_t>& section, std::uint32_t& version, std::string& error,
+                     std::string* warning = nullptr);
 
 // Writes bytes atomically (temporary file + rename).
 bool writeFileAtomic(const std::string& path, const std::vector<std::uint8_t>& bytes, std::string& error);

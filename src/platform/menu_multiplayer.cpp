@@ -4,8 +4,10 @@
 // everyone, chat, ready / start). The connection is a NetConnect (platform/net_game.hpp); when its
 // game starts the App takes it (MenuResult::NetStart, Menu::takeNet).
 
-#include "platform/wifi_receive.hpp"  // ~Menu: the Wi-Fi receiver
+#include "platform/wifi_receive.hpp"
+#include "formats/mod_layer.hpp"  // ~Menu: the Wi-Fi receiver
 #include "platform/menu.hpp"
+#include "editor/workshop_store.hpp"
 #include "platform/map_labels.hpp"
 #include "platform/menu_starts.hpp"
 #include "game/start_kit.hpp"
@@ -124,14 +126,15 @@ int indexOf(const std::vector<int>& v, int value, int fallback) {
 }
 
 // The lobby rules a game was played with (docs/multiplayer.md "Lobby rules"), as label / value rows (translated).
-std::vector<std::pair<std::string, std::string>> mpRulesRows(const game::MpStart& m) {
+// network false: a split screen game, without the rows only network games have (pauses, leaver, delay, day / night sync).
+std::vector<std::pair<std::string, std::string>> mpRulesRows(const game::MpStart& m, bool network = true) {
     namespace r = game::mp_rules;
     std::vector<std::pair<std::string, std::string>> out;
     auto onOff = [&](const char* label, std::uint32_t bit, const char* off, const char* on) {
         out.emplace_back(tr(label), tr((m.rules & bit) ? on : off));
     };
     const bool coop = !m.campaign() && m.humanSideCount() < m.humanCount();
-    out.emplace_back(tr("Mode"), tr(m.campaign() ? "Co-op mission" : coop ? "Co-op skirmish" : "Versus"));
+    out.emplace_back(tr("Mode"), tr(!network ? "Split screen" : m.campaign() ? "Co-op mission" : coop ? "Co-op skirmish" : "Versus"));
     out.emplace_back(tr(m.campaign() ? "Mission" : "Map"), m.campaign() ? m.mission : m.map);
     if (m.campaign()) {
         out.emplace_back(tr("Difficulty"), tr(m.difficulty == 0 ? "Easy" : m.difficulty == 2 ? "Hard" : "Normal"));
@@ -170,6 +173,7 @@ std::vector<std::pair<std::string, std::string>> mpRulesRows(const game::MpStart
     onOff("Concrete", r::kNoBuildingDecay, "Original", "Not needed");
     onOff("Firing on the move", r::kFireOnTheMove, "Original", "On");
     out.emplace_back(tr("Building placement"), tr((m.rules2 & game::mp_rules2::kPushInfantry) ? "Push infantry" : "Original"));
+    out.emplace_back(tr("Wall placement"), tr((m.rules2 & game::mp_rules2::kWallLines) ? "Line" : "Original"));
     if (m.campaign() || coop) {  // (co-op only: versus never scales the computer players)
         static const char* const kStrength[] = {"Normal", "Co-op (scaled)", "Hard co-op"};
         out.emplace_back(tr("Enemy strength"), tr(kStrength[r::enemyStrengthOf(m.rules)]));
@@ -178,11 +182,15 @@ std::vector<std::pair<std::string, std::string>> mpRulesRows(const game::MpStart
         static const char* const kTransfers[] = {"Off", "Units", "Units + credits"};
         out.emplace_back(tr("Transfers to allies"), tr(kTransfers[r::transfersOf(m.rules)]));
     }
+    if (!m.campaign()) out.emplace_back(tr("Imperial Guard tank"), tr((m.rules2 & game::mp_rules2::kImperialGuard) ? "On" : "Off"));
+    out.emplace_back(tr("Smarter harvesters"), tr((m.rules2 & game::mp_rules2::kSmarterHarvesters) ? "On" : "Off"));
     onOff("Rally points", r::kRallyPoints, "Off", "On");
+    out.emplace_back(tr("Repair Pad airlift"), tr((m.rules2 & game::mp_rules2::kRepairAirlift) ? "On" : "Off"));
     onOff("Extended queue", r::kExtendedQueue, "Off", "On");
     onOff("Attack-move", r::kAttackMove, "Off", "On");
     onOff("Unit limit", r::kUnlimitedUnits, "Original", "Unlimited");
     onOff("Tactical pause", r::kTacticalPause, "Off", "On");
+    if (!network) return out;
     out.emplace_back(tr("Pauses per player"), m.unlimitedPauses() ? std::string(tr("Unlimited")) : std::to_string(m.pausesPerPlayer));
     if (m.tacticalPause()) {
         out.emplace_back(tr("Who may pause"), tr(m.pauseWho == game::PauseWho::Consent ? "With consent" : "Anyone"));
@@ -213,8 +221,14 @@ MenuResult Menu::pageMpResult() {
         return res;
     }
     const game::MpStart& m = *R.start.mp;
-    title(!R.ended ? tr("You left the game") : R.won ? tr("Victory") : tr("Defeat"), 30, 18);
-    if (phoneText()) ts_ = std::min(ts_, .9f * st_.s);  // (the rules' rows are 13 units)
+    const bool split = R.split != SplitOutcome::None;
+    if (split) title(R.split == SplitOutcome::Player1Wins   ? trf("%s wins", trf("Player %d", 1).c_str())
+                     : R.split == SplitOutcome::Player2Wins ? trf("%s wins", trf("Player %d", 2).c_str())
+                     : R.split == SplitOutcome::Victory     ? std::string(tr("Victory"))
+                                                            : std::string(tr("Defeat")),
+                     30, 18);
+    else title(!R.ended ? tr("You left the game") : R.won ? tr("Victory") : tr("Defeat"), 30, 18);
+    if (phoneText()) ts_ = std::min(ts_, std::max(.9f * st_.s, phoneBody_));  // (the rules' rows are 13 units)
     const float s = ui_.textScale;
     // The players (one row per player; co-op partners share their side's numbers).
     const SDL_FRect pp = st_.r(20, 52, 390, 300);
@@ -235,7 +249,7 @@ MenuResult Menu::pageMpResult() {
         const game::MpPlayer& pl = m.players[static_cast<std::size_t>(p)];
         const int side = m.sideOf(p);
         const game::ScoreSide& sc = R.score.sides[static_cast<std::size_t>(side)];
-        const bool me = side == R.score.mySide && pl.human;
+        const bool me = side == R.score.mySide && pl.human && !split;
         if (me) ui_.fill(st_.r(22, y - 2, 386, 18), Colour{255, 200, 120, 26});
         const SDL_FRect sw = st_.r(cols[0], y + 2, 8, 8);  // inside the panel (its left edge is x = 20)
         ui_.fill(sw, colourSwatch(sc.colour));
@@ -257,7 +271,7 @@ MenuResult Menu::pageMpResult() {
         ui_.text(tr("Rules of this game"), h.x, h.y, theme::kTitle, ts_);
         // The list (30+ rows since 0.0.6) is longer than the panel: it scrolls inside it (wheel / drag / bar) instead
         // of running out under the buttons (owner, 0.0.6 video stills).
-        const auto rows = mpRulesRows(m);
+        const auto rows = mpRulesRows(m, !split);
         const float pitch = 13;
         const SDL_FRect view = st_.r(428, 72, 186, 276);  // (the bar goes in the 4 units right of it, inside the panel)
         float ry = (ui_.beginScroll(view, mpResultRulesScroll_, rows.size() * pitch * st_.s, 4 * st_.s) - st_.y) / st_.s;
@@ -293,6 +307,17 @@ MenuResult Menu::pageMpResult() {
     // won co-op campaign mission), Enter, gamepad A and Esc all go back; leaving takes the separate "Leave the room".
     // When going back is not possible (the host closed the room) Continue opens the multiplayer page as before.
     const std::string goLabel = nextMission ? tr("Next mission") : tr("Continue"), leaveLabel = tr("Leave the room");
+    if (split) {  // Continue first: it has the focus
+        const std::string again = tr("Play again");
+        const bool leave = ui_.button(continueR, goLabel, ButtonStyle::Primary, true, fit(goLabel, continueR));
+        if (ui_.button(lobbyR, again, ButtonStyle::Normal, true, fit(again, lobbyR))) {  // a new seed: App::prepareSplit
+            res.kind = MenuResult::Start;
+            res.start = R.start;
+        } else if (leave || ui_.takeActivate() || ui_.takeBack()) {
+            open(splitFrom_);
+        }
+        return res;
+    }
     if (canReturn) {
         if (ui_.button(lobbyR, goLabel, ButtonStyle::Primary, true, fit(goLabel, lobbyR)) || ui_.takeActivate() || ui_.takeBack()) {
             mpBackToLobby();
@@ -589,11 +614,10 @@ const std::vector<Menu::MpMap>& Menu::mpMaps() {
         for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return v;
     };
-    std::error_code ec;
     // Maps in maps/ the ini does not list (named <n>PLAY*.MAP or with start positions).
-    if (std::filesystem::is_directory(mapsDir, ec)) {
+    {
         std::vector<std::string> extra;
-        formats::forEachDirEntry(mapsDir, [&](const std::filesystem::directory_entry& e) {
+        formats::forEachGameEntry(mapsDir, [&](const std::filesystem::directory_entry& e) {
             const std::string f = e.path().filename().string();
             if (lowerOf(e.path().extension().string()) != ".map" || have.count(lowerOf(f))) return;
             if (formats::mapStartPositions(e.path().string()) >= 2) extra.push_back(f);
@@ -606,7 +630,7 @@ const std::vector<Menu::MpMap>& Menu::mpMaps() {
             x.name = x.stem;
             x.community = true;
             x.group = tr("Community maps");
-            x.info = formats::inspectMap((std::filesystem::path(mapsDir) / f).string());
+            x.info = formats::inspectMap(formats::findGameFile(mapsDir, f));
             if (mapClass(x.info) != game::MapClass::Original) x.detail = mapDimensions(x.info.width, x.info.height);
             x.maxPlayers = std::clamp(x.info.starts, 2, 8);
             have.insert(lowerOf(f));
@@ -751,21 +775,21 @@ void Menu::mpPreview(const std::string& file, bool mission, const std::string& o
     try {
         const auto& root = overlay.empty() ? dataDir_ : formats::overlayDataDir(overlay);
         const std::string mapsDir = formats::dataSubdir(root, "maps"), missionsDir = formats::missionsDir(root);
-        std::string path = formats::findFileNoCase(mapsDir, file);
-        if (path.empty() && !missionsDir.empty()) path = formats::findFileNoCase(missionsDir, file);
+        std::string path = formats::findGameFile(mapsDir, file);
+        if (path.empty() && !missionsDir.empty()) path = formats::findGameFile(missionsDir, file);
         if (path.empty()) return;
         mpPreviewInfo_ = formats::inspectMap(path, false);
         if (!mpPreviewInfo_.complete || std::max(mpPreviewInfo_.width, mpPreviewInfo_.height) > game::kFlatMapMax) return;
-        std::string tiles = formats::findFileNoCase(dataDir_, "BLOXBGBS.R16");
+        std::string tiles = formats::findGameFile(dataDir_, "BLOXBGBS.R16");
         if (mission || !overlay.empty()) {
             const std::string stem = std::filesystem::path(file).stem().string();
-            std::string mis = formats::findFileNoCase(mapsDir, "_" + stem + ".MIS");
-            if (mis.empty() && !missionsDir.empty()) mis = formats::findFileNoCase(missionsDir, stem + ".MIS");
-            if (mis.empty() && !missionsDir.empty()) mis = formats::findFileNoCase(missionsDir, "_" + stem + ".MIS");
+            std::string mis = formats::findGameFile(mapsDir, "_" + stem + ".MIS");
+            if (mis.empty() && !missionsDir.empty()) mis = formats::findGameFile(missionsDir, stem + ".MIS");
+            if (mis.empty() && !missionsDir.empty()) mis = formats::findGameFile(missionsDir, "_" + stem + ".MIS");
             if (!mis.empty()) {
                 const auto m = formats::loadMis(mis);
-                auto t = formats::findFileNoCase(dataDir_, m.tileset + ".R16");
-                if (t.empty()) t = formats::findFileNoCase(dataDir_, m.tileset + ".R8");
+                auto t = formats::findGameFile(dataDir_, m.tileset + ".R16");
+                if (t.empty()) t = formats::findGameFile(dataDir_, m.tileset + ".R8");
                 if (!t.empty()) tiles = t;
             }
         }
@@ -1040,20 +1064,33 @@ MenuResult Menu::pageMultiplayer() {
         // Internet first (tab id 3), then the LAN host / join tabs and the replays.
         static const int ids[4] = {3, 0, 1, 2};
         const char* names[4] = {"Host on LAN", "Join on LAN", "Replays", "Internet"};
+        // A fifth button beside the tabs: split screen (not on phones).
+        const bool split = !phoneUi();
+        const float pitch = split ? 117 : 146, width = split ? 112 : 140;
+        const auto fit = [&](const char* label) {
+            const float w = ui_.textWidth(label, ui_.textScale), room = (width - 6) * st_.s;
+            return split && w > room ? room / w : 1.0f;
+        };
         for (int k = 0; k < 4; ++k) {
             const int i = ids[k];
             Ui::BoldScope bold(ui_, i == mpTab_);
-            if (ui_.button(st_.r(28 + k * 146, 50, 140, 20), tr(names[i]), i == mpTab_ ? ButtonStyle::Primary : ButtonStyle::Normal, !connecting)) {
+            if (ui_.button(st_.r(28 + k * pitch, 50, width, 20), tr(names[i]), i == mpTab_ ? ButtonStyle::Primary : ButtonStyle::Normal, !connecting, fit(tr(names[i])))) {
                 mpTab_ = i;
                 mpHostInternet_ = false;
                 replaysRead_ = false;
                 stopTextInput();
             }
         }
+        if (split && ui_.button(st_.r(28 + 4 * pitch, 50, width, 20), tr("Split screen"), ButtonStyle::Normal, !connecting, fit(tr("Split screen")))) {
+            stopTextInput();
+            skirmishTab_ = 1;
+            open(MenuPage::SplitScreen);
+            return res;
+        }
     }
     if (mpTab_ == 3 && phoneText()) {  // a dense page: 10-16 unit rows
-        ts_ = std::min(ts_, .85f * st_.s);
-        ui_.textScale = std::min(ui_.textScale, 1.05f * st_.s);
+        ts_ = std::min(ts_, std::max(.85f * st_.s, phoneBody_));
+        ui_.textScale = std::min(ui_.textScale, std::max(1.05f * st_.s, phoneLabel_));
     }
     if (mpTab_ == 3) return pageMultiplayerInternet();  // menu_internet.cpp
     const float s = ui_.textScale;
@@ -1206,7 +1243,7 @@ MenuResult Menu::pageMultiplayer() {
             net::LobbyPlayer me;
             if (mpHostSettings(set, me)) {
                 std::string err;
-                net_ = NetConnect::host(set, me, static_cast<std::uint16_t>(settings_.mpPort), mpRulesHash(dataDir_), err);
+                net_ = NetConnect::host(set, me, static_cast<std::uint16_t>(settings_.mpPort), mpRulesInfo(dataDir_), err);
                 if (!net_) showNotice(trf("Could not host on UDP port %d: %s", settings_.mpPort, uiUtf8(trNet(err)).c_str()));
                 else {
                     net_->attachContent(dataDir_, library_.hosted());
@@ -1227,7 +1264,12 @@ MenuResult Menu::pageMultiplayer() {
         std::string detail = std::string(tr(modeName(g.mode))) + "  " + std::to_string(g.players) + "/" + std::to_string(g.maxPlayers) + "  " + g.address;
         rows.push_back({text, detail, g.protocol == net::kNetProtocol});
     }
-    const SDL_FRect listR = st_.r(28, 76, 400, 256);
+    SDL_FRect listR = st_.r(28, 76, 400, 256);
+    // A phone's larger text: the heading needs a line of its own between the tabs (down to 70) and the list.
+    if (const float top = st_.r(0, 71, 0, 0).y + ui_.textHeight(ts_) + 4 * ts_; phoneText() && top > listR.y) {
+        listR.h -= top - listR.y;
+        listR.y = top;
+    }
     ui_.text(tr("Games on this network"), listR.x, listR.y - ui_.textHeight(ts_) - 2 * ts_, theme::kDim, ts_);
     lanSel_ = std::clamp(lanSel_, 0, std::max(0, static_cast<int>(rows.size()) - 1));
     int activated = -1;
@@ -1247,7 +1289,11 @@ MenuResult Menu::pageMultiplayer() {
         ui_.mouseY() < listR.y + listR.h && lanSel_ < static_cast<int>(games.size()))
         settings_.mpLastIp = games[static_cast<std::size_t>(lanSel_)].game.address;
     const bool typedEnter = textField(st_.r(440, 100, 172, 20), tr("Address"), settings_.mpLastIp, 3, 64);
-    ui_.wrapped(tr("Pick a game on the left, or type the host's address (IP, or IP:port)."), st_.r(440, 126, 172, 60), theme::kDim, ts_);
+    {
+        const std::string help = tr("Pick a game on the left, or type the host's address (IP, or IP:port).");
+        const SDL_FRect helpR = st_.r(440, 126, 172, phoneText() ? 68 : 60);
+        ui_.wrapped(help, helpR, theme::kDim, phoneText() ? ui_.fitScale(help, helpR, {ts_, .9f * ts_, .8f * ts_, .7f * ts_, .6f * ts_}) : ts_);
+    }
     if (connecting) {
         ui_.wrapped(trf("Connecting to %s...", net_->address().c_str()), st_.r(440, 196, 172, 60), theme::kAccent, ts_);
         if (ui_.button(st_.r(470, 367, 142, 22), tr("Cancel"))) {
@@ -1261,7 +1307,7 @@ MenuResult Menu::pageMultiplayer() {
             if (settings_.playerName.empty()) settings_.playerName = "Player";
             wantSave = true;
             std::string err;
-            net_ = NetConnect::join(settings_.mpLastIp, localFieldText(1, settings_.playerName), mpRulesHash(dataDir_), SDL_GetTicks(), err);
+            net_ = NetConnect::join(settings_.mpLastIp, localFieldText(1, settings_.playerName), mpRulesInfo(dataDir_), SDL_GetTicks(), err);
             if (!net_) showNotice(trNet(err));
             else net_->attachContent(dataDir_);
         }
@@ -1403,7 +1449,13 @@ void Menu::resolveUserMap(GameStart& start) const {
     // an editor test) and installed names always have priority over a package.
     if (!start.mapFile.empty() || !start.contentOverlay.empty()) return;
     const auto* package = library_.package(start.map, !start.skirmish);
-    if (!package) return;
+    if (!package) {
+        if (start.mp || userMapsDir_.empty() || !start.map.starts_with("W")) return;
+        const editor::workshop::Store store(userMapsDir_);
+        const auto found = store.identify(start.map);
+        if (found.chapter >= 0) start.contentOverlay = store.directory(found.id, found.chapter);
+        return;
+    }
     if (start.mp && start.mp->dataHash &&
         mpContent(dataDir_, !start.skirmish, start.map, start.mp->campaignId, package->dir).lobbyHash() != start.mp->dataHash)
         return;
@@ -2101,7 +2153,9 @@ MenuResult Menu::pageLobby() {
         // This machine has no copy of the saved game the host loaded: get it from the host (crc4430, GitHub #67).
         const NetConnect::Transfer xt = net_->transfer();
         const SDL_FRect area = st_.r(26, 190, 388, 32);
-        if (xt.state == net::XferState::Running) {
+        if (!net_->saveModBlock().empty()) {
+            ui_.wrapped(net_->saveModBlock(), area, theme::kBad, ts_);
+        } else if (xt.state == net::XferState::Running) {
             const SDL_FRect bar = st_.r(26, 192, 388, 10);
             ui_.fill(bar, Colour{0, 0, 0, 170});
             ui_.fill(SDL_FRect{bar.x, bar.y, bar.w * std::clamp(xt.progress, 0.0f, 1.0f), bar.h}, theme::kAccent);
@@ -2205,7 +2259,7 @@ MenuResult Menu::pageLobby() {
     }
     {
         const SDL_FRect view = st_.r(432, rulesY, 186, 354 - rulesY);
-        const int rowsN = (campaign ? 13 : 17) + 10 + (campaign ? 2 : 4);  // (+2 veterancy / factory queues, +2 Slon's "Concrete" / "Firing on the move", 0.0.7: +2 / +4)
+        const int rowsN = (campaign ? 13 : 17) + 12 + (campaign ? 3 : 6);  // (+2 veterancy / factory queues, +2 Slon's "Concrete" / "Firing on the move", 0.0.7: +2 / +4, wall placement +1)
         const float contentH = std::max(rowsN * 18.0f, lobbyRulesH_);
         float y = (ui_.beginScroll(view, lobbyRulesScroll_, contentH * st_.s, 4 * st_.s) - st_.y) / st_.s;
         const float y0 = y;
@@ -2250,7 +2304,7 @@ MenuResult Menu::pageLobby() {
             if (ui_.choice(r, tr("Game"), pick, games) && pick != gsel) {
                 std::string err;
                 if (pick == 0) net_->hostLoad("", err);
-                else if (!mpSaves_[static_cast<std::size_t>(pick - 1)].valid || !net_->hostLoad(mpSaves_[static_cast<std::size_t>(pick - 1)].path, err))
+                else if (!net_->hostLoad(mpSaves_[static_cast<std::size_t>(pick - 1)].path, err))
                     showNotice(trf("Cannot load that saved game: %s", uiUtf8(err).c_str()));
                 gameChanged = true;
             }
@@ -2448,6 +2502,11 @@ MenuResult Menu::pageLobby() {
             row("Building placement", pi, {tr("Original"), tr("Push infantry")});
             edit.rules2 = pi ? (edit.rules2 | game::mp_rules2::kPushInfantry) : (edit.rules2 & ~game::mp_rules2::kPushInfantry);
         }
+        {   // (TheVekToR and CTLN7, Discord)
+            int wl = (edit.rules2 & game::mp_rules2::kWallLines) ? 1 : 0;
+            row("Wall placement", wl, {tr("Original"), tr("Line")});
+            edit.rules2 = wl ? (edit.rules2 | game::mp_rules2::kWallLines) : (edit.rules2 & ~game::mp_rules2::kWallLines);
+        }
         {
             int bs = buildSpeedIndex(game::mp_rules::buildSpeedOf(edit.rules));  // (DaveKing12345, GitHub #86)
             row("Build speed", bs, buildSpeedNames());
@@ -2466,7 +2525,25 @@ MenuResult Menu::pageLobby() {
             row("Transfers to allies", tf, {tr("Off"), tr("Units"), tr("Units + credits")});
             edit.rules = game::mp_rules::withTransfers(edit.rules, tf);
         }
+        if (!campaign) {
+            constexpr auto mask = game::mp_rules2::kImperialGuard;
+            int guard = (edit.rules2 & mask) ? 1 : 0;
+            row("Imperial Guard tank", guard, {tr("Off"), tr("On")});
+            edit.rules2 = guard ? (edit.rules2 | mask) : (edit.rules2 & ~mask);
+        }
+        {
+            constexpr auto mask = game::mp_rules2::kSmarterHarvesters;
+            int smart = (edit.rules2 & mask) ? 1 : 0;
+            row("Smarter harvesters", smart, {tr("Off"), tr("On")});
+            edit.rules2 = smart ? (edit.rules2 | mask) : (edit.rules2 & ~mask);
+        }
         flag("Rally points", game::mp_rules::kRallyPoints, "Off", "On");
+        {
+            constexpr auto mask = game::mp_rules2::kRepairAirlift;
+            int lift = (edit.rules2 & mask) ? 1 : 0;
+            row("Repair Pad airlift", lift, {tr("Off"), tr("On")});
+            edit.rules2 = lift ? (edit.rules2 | mask) : (edit.rules2 & ~mask);
+        }
         flag("Extended queue", game::mp_rules::kExtendedQueue, "Off", "On");
         flag("Attack-move", game::mp_rules::kAttackMove, "Off", "On");
         flag("Unit limit", game::mp_rules::kUnlimitedUnits, "Original", "Unlimited");
@@ -2656,14 +2733,14 @@ MenuResult Menu::pageLobby() {
 bool Menu::openMultiplayerPreview(const std::string& name) {
     if (name == "lobby-returning") {  // a joiner back from the match, waiting for the host's lobby (nobody answers here)
         std::string err;
-        auto c = NetConnect::join("127.0.0.1:47191", "Sandrider", mpRulesHash(dataDir_), SDL_GetTicks(), err);
+        auto c = NetConnect::join("127.0.0.1:47191", "Sandrider", mpRulesInfo(dataDir_), SDL_GetTicks(), err);
         if (!c || !c->lobbyClient()) return false;
         c->lobbyClient()->returning(1);
         net_ = std::move(c);
         open(MenuPage::Lobby);
         return true;
     }
-    if (name == "mp-result" || name == "mp-result-lobby") {  // the result page of a made-up 3-player game (-lobby: with "Back to lobby")
+    if (name == "mp-result" || name == "mp-result-lobby" || name == "split-result") {  // the result page of a made-up 3-player game (-lobby: with "Back to lobby")
         game::MpStart m;
         m.map = "4PLAY1.MAP";
         m.players = {{"Desert Fox", true, 0, 0, 0, 0, -1, 0}, {"Sandrider", true, 1, 1, 1, 0, -1, 1}, {"Computer", false, -1, 2, 2, 0, -1, -1}};
@@ -2685,6 +2762,13 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
             sc.buildingsKilled = 9 - 3 * i;
             sc.buildingsLost = 2 + 3 * i;
             sc.spiceHarvested = 21000 - 5500 * i;
+        }
+        if (name == "split-result") {  // a split screen game of rivals
+            game::MpStart& two = *mpResult_.start.mp;
+            two.players[0].name = trf("Player %d", 1);
+            two.players[1].name = trf("Player %d", 2);
+            two.players[2].name = "Computer 1";
+            mpResult_.split = SplitOutcome::Player1Wins;
         }
         page_ = MenuPage::MpResult;
         return true;
@@ -2772,7 +2856,7 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
     me.color = 0;
     if (!missionPage) me.house = settings_.skirmishHouse;
     std::string err;
-    const std::uint64_t rules = mpRulesHash(dataDir_);
+    const auto rules = mpRulesInfo(dataDir_);
     auto hostConn = NetConnect::host(set, me, 47190, rules, err);
     if (!hostConn) {
         SDL_Log("lobby preview: %s", err.c_str());

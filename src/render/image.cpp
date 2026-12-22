@@ -1,4 +1,5 @@
 #include "render/image.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "formats/tga.hpp"
@@ -62,7 +63,7 @@ void setHue(std::uint8_t* px, std::size_t count, float deg) {
 Texture Texture::load(SDL_Renderer* r, const std::string& dir, const std::string& name, bool linear, bool magentaKey,
                       float hueDegrees) {
     Texture t;
-    const std::string path = formats::findFileNoCase(dir, name);
+    const std::string path = formats::findGameFile(dir, name);
     if (path.empty()) {
         SDL_Log("UI image %s not found", name.c_str());
         return t;

@@ -6,9 +6,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     set(CMAKE_CONFIGURATION_TYPES "RelWithDebInfo;Release;Debug" CACHE STRING "Xcode configurations (first = default)" FORCE)
 endif()
 project(d2k VERSION 0.0.8 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
-# Test builds only (never in a release): shown in the menu, the log and the User-Agent. A pre-release of 0.0.8: newer than
-# 0.0.7, older than 0.0.8 for the update check (formats::compareSemver).
-set(D2K_VERSION_SUFFIX "-test3")
+# Shown in the menu, the logs and the User-Agent; a pre-release of 0.0.8 for the update check (formats::compareSemver:
+# newer than 0.0.7, older than 0.0.8). Empty for the release (docs/release.md).
+set(D2K_VERSION_SUFFIX "-test4")
 # Apple: Objective-C++ (platform/http_client_apple.mm) enabled here, before the fetched SDL3 subdirectory is added:
 # enabled only further down, the generate step fails with D2K_FETCH_SDL=ON ("CMAKE_OBJCXX_COMPILE_OBJECT" not set).
 if(APPLE)
@@ -97,9 +97,12 @@ add_library(d2k_core STATIC
     src/formats/vqa.cpp
     src/formats/ps1_disc.cpp
     src/formats/ps1_str.cpp
+    src/formats/subtitles.cpp
+    src/formats/caption_timing.cpp
     src/formats/ps1_sound.cpp
     src/formats/ps1_models.cpp
     src/formats/mission_ini.cpp
+    src/formats/mod_layer.cpp
     src/formats/content_manifest.cpp
     src/formats/content_transfer.cpp
     src/formats/compress.cpp
@@ -114,6 +117,7 @@ add_library(d2k_core STATIC
     src/formats/release_info.cpp
     src/game/scenario.cpp
     src/game/world.cpp
+    src/render/icon_scale.cpp  # pure CPU scaling and local production icon cache
     src/render/lighting.cpp  # pure (no SDL): the time of day model, tested by game_test
     src/render/camera_smooth.cpp  # pure (no SDL): Smooth camera motion model, tested by game_test
     src/render/scroll_input.cpp  # pure (no SDL): scroll wheel vs trackpad classifier, tested by game_test
@@ -139,6 +143,7 @@ add_library(d2k_core STATIC
     src/game/buildings.cpp
     src/game/economy.cpp
     src/game/production.cpp
+    src/game/wall_line.cpp
     src/game/factory_queues.cpp
     src/game/cheats.cpp
     src/game/rally.cpp
@@ -153,6 +158,7 @@ add_library(d2k_core STATIC
     src/game/mission_ext.cpp
     src/game/ai.cpp
     src/game/ai_modern.cpp
+    src/game/ally_orders.cpp
     src/game/sound_system.cpp
     src/game/savegame.cpp
     src/game/save_check.cpp
@@ -177,6 +183,9 @@ add_library(d2k_core STATIC
     src/editor/validate.cpp
     src/editor/package.cpp
     src/editor/share_rule.cpp
+    src/editor/workshop.cpp
+    src/editor/workshop_codec.cpp
+    src/editor/workshop_store.cpp
     src/editor/mission_basic.cpp
     src/editor/mission_script.cpp
     src/editor/editor_mission.cpp
@@ -210,6 +219,7 @@ add_library(d2k_net STATIC
     src/net/udp.cpp
     src/net/protocol.cpp
     src/net/net_session.cpp
+    src/net/local_pair.cpp
     src/net/handshake.cpp
     src/net/lobby.cpp
     src/net/lobby_memory.cpp
@@ -238,6 +248,12 @@ if(NOT MSVC)
     target_compile_options(d2k_blast PRIVATE -O2)
 endif()
 target_link_libraries(d2k_core PRIVATE d2k_blast)
+# Ogg Vorbis in user mods. Same bundled decoder on every platform, memory input only.
+add_library(d2k_vorbis STATIC third_party/stb/stb_vorbis.c)
+target_include_directories(d2k_vorbis PUBLIC third_party/stb)
+target_compile_definitions(d2k_vorbis PUBLIC STB_VORBIS_NO_STDIO STB_VORBIS_NO_PUSHDATA_API STB_VORBIS_NO_COMMENTS
+                                             STB_VORBIS_MAX_CHANNELS=2)
+set_target_properties(d2k_vorbis PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Optional zlib for deflate-compressed NSIS installers (Gruntmods uses LZMA).
 if(D2K_IOS)
     # iOS: the SDK's libz by name (an absolute .tbd path would pin the device SDK in Simulator builds).
@@ -267,6 +283,7 @@ set(D2K_APP_SOURCES
     src/platform/artpack_download.cpp
     src/platform/app_update.cpp
     src/platform/http_client.cpp
+    src/platform/workshop_client.cpp
     src/platform/pack_update.cpp
     src/platform/pack_update_http.cpp
     src/platform/audio.cpp
@@ -274,6 +291,14 @@ set(D2K_APP_SOURCES
     src/platform/catalog.cpp
     src/platform/community_menu.cpp
     src/platform/menu_community.cpp
+    src/platform/menu_workshop.cpp
+    src/platform/achievements.cpp
+    src/platform/award_icon.cpp
+    src/platform/menu_achievements.cpp
+    src/platform/menu_subtitles.cpp
+    src/platform/session_achievements.cpp
+    src/platform/workshop_screen.cpp
+    src/platform/workshop_campaign.cpp
     src/platform/menu_multiplayer.cpp
     src/platform/colour_picker.cpp
     src/platform/mp_files.cpp
@@ -281,6 +306,7 @@ set(D2K_APP_SOURCES
     src/platform/menu_internet.cpp
     src/platform/menu_artpack.cpp
     src/platform/menu_update.cpp
+    src/platform/menu_restore.cpp
     src/platform/menu_warn3d.cpp
     src/platform/menu_wifi.cpp
     src/platform/menu_wifi_send.cpp
@@ -297,6 +323,7 @@ set(D2K_APP_SOURCES
     src/platform/game_data.cpp
     src/platform/map_labels.cpp
     src/platform/game_options.cpp
+    src/platform/mod_options.cpp
     src/platform/menu.cpp
     src/platform/menu_starts.cpp
     src/platform/menu_setup.cpp
@@ -311,7 +338,10 @@ set(D2K_APP_SOURCES
     src/platform/mcp_main.cpp
     src/platform/editor_symbols.cpp
     src/platform/music.cpp
+    src/platform/mod_audio.cpp
     src/platform/movie_player.cpp
+    src/platform/subtitle_tracks.cpp
+    src/platform/subtitle_overlay.cpp
     src/platform/movies.cpp
     src/platform/options.cpp
     src/platform/session.cpp
@@ -319,6 +349,7 @@ set(D2K_APP_SOURCES
     src/platform/gamepad_bindings.cpp
     src/platform/gamepad_logic.cpp
     src/platform/gamepad.cpp
+    src/platform/pad_script.cpp
     src/platform/pad_glyphs.cpp
     src/platform/key_bindings_page.cpp
     src/platform/input_check.cpp
@@ -331,8 +362,14 @@ set(D2K_APP_SOURCES
     src/platform/net_game.cpp
     src/platform/net_online.cpp
     src/platform/session_net.cpp
+    src/platform/session_split.cpp
+    src/platform/split_screen.cpp
+    src/platform/split_check.cpp
+    src/platform/app_split.cpp
     src/platform/session_coop.cpp
+    src/platform/session_walls.cpp
     src/platform/session_ping.cpp
+    src/platform/session_ally.cpp
     src/platform/session_radar.cpp
     src/platform/session_replay.cpp
     src/platform/settings.cpp
@@ -351,6 +388,7 @@ set(D2K_APP_SOURCES
     src/render/tileset.cpp
     src/render/sprites.cpp
     src/render/art_pack.cpp
+    src/render/guard_sprites.cpp
     src/render/decor_assets.cpp
     src/render/decor_sprites.cpp
     src/render/mod_art.cpp
@@ -375,6 +413,8 @@ set(D2K_APP_SOURCES
     src/render/scene_lights.cpp
     src/render/weld_fx.cpp
     src/render/buildup_fx.cpp
+    src/render/site_crane.cpp
+    src/render/site_crane_2d.cpp
     src/render/building_dropin.cpp
     src/render/effects_dropin.cpp
     src/render/effects_assemble.cpp
@@ -407,6 +447,7 @@ set(D2K_APP_SOURCES
     src/render3d/gpu_probe.cpp
     src/render3d/camera3d.cpp
     src/render3d/terrain.cpp
+    src/render3d/bridge_mesh.cpp
     src/render3d/surround.cpp
     src/render3d/terrain_v2.cpp
     src/render3d/ground_clutter.cpp
@@ -472,7 +513,11 @@ if(NOT MSVC)
 endif()
 # Compiled once, linked into the command-line binary and the macOS app bundle.
 add_library(d2k_frontend OBJECT ${D2K_APP_SOURCES})
-target_link_libraries(d2k_frontend PUBLIC d2k_core d2k_net d2k_qrcodegen d2k_quirc SDL3::SDL3)
+if(NOT D2K_IOS AND NOT ANDROID)
+    target_sources(d2k_frontend PRIVATE src/platform/subtitle_generator.cpp src/platform/subtitle_models.cpp)
+    target_compile_definitions(d2k_frontend PUBLIC D2K_SUBTITLE_TOOLS=1)
+endif()
+target_link_libraries(d2k_frontend PUBLIC d2k_core d2k_net d2k_qrcodegen d2k_quirc d2k_vorbis SDL3::SDL3)
 # HTTPS for the in-app art pack download (platform/http_client.hpp): the platform's own stack.
 # Apple: NSURLSession (ARC); Windows: WinHTTP; Android: HttpURLConnection (JNI); elsewhere libcurl loaded at run time (dlopen; no
 # build dependency). macOS also builds the libcurl backend (D2K_HTTP_BACKEND=curl tests it).
@@ -511,6 +556,16 @@ set(D2K_APP_NAME "Dune 2000" CACHE STRING "Desktop app name (macOS bundle, windo
 target_compile_definitions(d2k_frontend PRIVATE "D2K_APP_TITLE=\"${D2K_APP_NAME}\"")
 # cgltf (MIT, Johannes Kuhlmann) for glTF model packs (src/render3d/model_gltf.cpp).
 target_include_directories(d2k_frontend PRIVATE third_party/cgltf)
+# The Imperial skirmish unit must also work in Original with no art pack installed.
+set(_guard_png "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/imperial-guard.png")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_guard_png}")
+file(READ "${_guard_png}" _guard_hex HEX)
+# Keep each generated line small for the Windows compiler.
+string(REPEAT "[0-9a-f]" 32 _guard_line)
+string(REGEX REPLACE "(${_guard_line})" "\\1\n" _guard_hex "${_guard_hex}")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _guard_bytes "${_guard_hex}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/guard_atlas.inc" CONTENT "@_guard_bytes@\n" @ONLY)
+target_include_directories(d2k_frontend PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # 3D shaders: MSL (in the sources) + SPIR-V (src/render3d/shaders_spirv.inc, checked in) always;
 # DXIL for Direct3D 12 when dxc is available (Windows SDK / Vulkan SDK; cmake/CompileShadersDXIL.cmake).
 include(cmake/CompileShadersDXIL.cmake)
@@ -674,13 +729,14 @@ endif()
 # (+ the key bindings table: pure apart from SDL's scancode names; testKeyBindings; + the 3D camera's maths for
 #  testStereoCamera: no SDL, not part of d2k_core)
 add_executable(game_test tests/game_test.cpp src/platform/keybindings.cpp src/platform/gamepad_bindings.cpp
+               src/platform/mp_start.cpp
                src/platform/gamepad_logic.cpp src/platform/wifi_receive.cpp src/platform/wifi_send.cpp
                src/platform/qr_scan.cpp src/render3d/camera3d.cpp
                src/render3d/model_anim.cpp src/render3d/infantry_motion.cpp src/render3d/sandworm.cpp src/render/worm_sand.cpp
                src/render3d/sandworm_mesh.cpp src/render3d/sandworm_fx.cpp
                src/platform/touch_logic.cpp src/platform/rally_ui.cpp src/platform/pack_update.cpp
-               src/launcher/launcher_core.cpp)
-target_link_libraries(game_test PRIVATE d2k_core d2k_net d2k_qrcodegen d2k_quirc SDL3::SDL3)
+               src/launcher/launcher_core.cpp src/launcher/launcher_place.cpp)
+target_link_libraries(game_test PRIVATE d2k_core d2k_net d2k_qrcodegen d2k_quirc d2k_vorbis SDL3::SDL3)
 if(TARGET opend2k_server_core)  # testOnlineMesh: internet games against an in-process online server
     target_link_libraries(game_test PRIVATE opend2k_server_core)
     target_compile_definitions(game_test PRIVATE D2K_HAVE_SERVER_CORE=1)
@@ -694,6 +750,12 @@ if(MSVC)
 endif()
 add_test(NAME game_test COMMAND game_test)
 
+foreach(t d2k_core d2k_net d2k_frontend d2k game_test formats_test opend2k_server_core)
+    if(TARGET ${t})
+        d2k_sanitize(${t})
+    endif()
+endforeach()
+
 # The map editor's core (docs/map-editor.md): round trip of the player's own map files (in memory), writers, history,
 # symmetry, validation, the write gate and the share rule.
 add_executable(editor_test tests/editor_test.cpp)
@@ -701,6 +763,21 @@ target_link_libraries(editor_test PRIVATE d2k_core)
 d2k_project_options(editor_test)
 target_compile_definitions(editor_test PRIVATE D2K_GAME_DATA_DIR="${D2K_TEST_DATA_DIR_FWD}")
 add_test(NAME editor_test COMMAND editor_test)
+
+add_executable(workshop_test tests/workshop_test.cpp)
+target_link_libraries(workshop_test PRIVATE d2k_core)
+d2k_project_options(workshop_test)
+add_test(NAME workshop_test COMMAND workshop_test)
+
+add_executable(workshop_client_test tests/workshop_client_test.cpp src/platform/workshop_client.cpp)
+target_link_libraries(workshop_client_test PRIVATE d2k_core)
+d2k_project_options(workshop_client_test)
+add_test(NAME workshop_client_test COMMAND workshop_client_test)
+
+add_executable(workshop_screen_test tests/workshop_screen_test.cpp)
+target_link_libraries(workshop_screen_test PRIVATE d2k_frontend)
+d2k_project_options(workshop_screen_test)
+add_test(NAME workshop_screen_test COMMAND workshop_screen_test)
 
 # The editor's MCP server for AI assistants (docs/editor-mcp.md): protocol, tools, IP rule, the live link over
 # 127.0.0.1 and (with game data) the owner's Harkonnen-against-the-Emperor scenario played headless.
@@ -717,6 +794,43 @@ target_link_libraries(editor_ui_test PRIVATE d2k_core)
 d2k_project_options(editor_ui_test)
 add_test(NAME editor_ui_test COMMAND editor_ui_test)
 
+add_executable(guard_sprites_test tests/guard_sprites_test.cpp)
+target_link_libraries(guard_sprites_test PRIVATE d2k_frontend)
+d2k_project_options(guard_sprites_test)
+add_test(NAME guard_sprites_test COMMAND guard_sprites_test)
+
+add_executable(achievements_test tests/achievements_test.cpp src/platform/achievements.cpp)
+target_include_directories(achievements_test PRIVATE src)
+d2k_project_options(achievements_test)
+add_test(NAME achievements_test COMMAND achievements_test)
+
+add_executable(subtitles_test tests/subtitles_test.cpp)
+target_link_libraries(subtitles_test PRIVATE d2k_core)
+d2k_project_options(subtitles_test)
+add_test(NAME subtitles_test COMMAND subtitles_test)
+
+add_executable(subtitle_store_test tests/subtitle_store_test.cpp src/platform/subtitle_tracks.cpp)
+target_link_libraries(subtitle_store_test PRIVATE d2k_core)
+d2k_project_options(subtitle_store_test)
+add_test(NAME subtitle_store_test COMMAND subtitle_store_test)
+
+add_executable(subtitle_overlay_test tests/subtitle_overlay_test.cpp)
+target_link_libraries(subtitle_overlay_test PRIVATE d2k_frontend)
+d2k_project_options(subtitle_overlay_test)
+add_test(NAME subtitle_overlay_test COMMAND subtitle_overlay_test)
+
+if(NOT ANDROID)
+    add_executable(subtitle_generator_test tests/subtitle_generator_test.cpp)
+    target_link_libraries(subtitle_generator_test PRIVATE d2k_frontend)
+    d2k_project_options(subtitle_generator_test)
+    add_test(NAME subtitle_generator_test COMMAND subtitle_generator_test)
+endif()
+
+add_executable(site_crane_test tests/site_crane_test.cpp src/render/site_crane.cpp)
+target_include_directories(site_crane_test PRIVATE src)
+d2k_project_options(site_crane_test)
+add_test(NAME site_crane_test COMMAND site_crane_test)
+
 add_executable(factory_floor_test tests/factory_floor_test.cpp src/render3d/factory_floor.cpp
                                   src/render3d/repair_service.cpp)
 target_include_directories(factory_floor_test PRIVATE src)
@@ -728,6 +842,10 @@ target_include_directories(terrain_cache_test PRIVATE src)
 d2k_project_options(terrain_cache_test)
 add_test(NAME terrain_cache_test COMMAND terrain_cache_test)
 
+add_executable(bridge_mesh_test tests/bridge_mesh_test.cpp src/render3d/bridge_mesh.cpp src/render/crossings.cpp)
+target_include_directories(bridge_mesh_test PRIVATE src)
+d2k_project_options(bridge_mesh_test)
+add_test(NAME bridge_mesh_test COMMAND bridge_mesh_test)
 foreach(t formats_test game_test)
     d2k_project_options(${t})
     # OpenD2K's own missions (campaigns/: text + compiled mission scripts, no maps; docs/emperor-campaign.md).
@@ -805,6 +923,73 @@ if(Python3_Interpreter_FOUND)
                              ENVIRONMENT "D2K_INPUT_CHECK=mcv"
                              PASS_REGULAR_EXPRESSION "INPUT_CHECK RESULT: PASS"
                              FAIL_REGULAR_EXPRESSION "AddressSanitizer|The game stopped|INPUT_CHECK RESULT: FAIL")
+        # Two scripted gamepads (platform/pad_script.hpp): both reach the game.
+        add_test(NAME pad_scripts_check
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map A1V1.MAP --graphics-preset original
+                         --window 960x540 --frames 40 --record-fps 60 --mute --smoke
+                         --gamepad-script tests/split/pad_a.txt --gamepad-script tests/split/pad_b.txt)
+        set_tests_properties(pad_scripts_check PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             ENVIRONMENT "D2K_PAD_LOG=1"
+                             PASS_REGULAR_EXPRESSION "Gamepad: A down"
+                             FAIL_REGULAR_EXPRESSION "cannot read|no virtual joystick|AddressSanitizer")
+        # Split screen scenarios (platform/split_check.cpp): Original graphics, a hidden window, no picture written.
+        # script ON: both sides get scripted orders. Further arguments go to the game.
+        function(d2k_split_check name script)
+            set(env "D2K_SPLIT_CHECK=${name}")
+            if(script)
+                list(APPEND env "D2K_MP_SCRIPT=1")
+            endif()
+            add_test(NAME split_${name}
+                     COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map 4PLAY1.MAP --skirmish --skirmish-ai 1 --seed 4242 --split-screen side
+                             --graphics-preset original --window 960x540 --frames 1000 --record-fps 20 --mute --smoke ${ARGN})
+            set_tests_properties(split_${name} PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                                 ENVIRONMENT "${env}" PASS_REGULAR_EXPRESSION "SPLIT RESULT: PASS"
+                                 FAIL_REGULAR_EXPRESSION "SPLIT RESULT: FAIL|AddressSanitizer|stopped:")
+        endfunction()
+        d2k_split_check(play ON)
+        d2k_split_check(shared ON --split-role shared)
+        d2k_split_check(input OFF --gamepad-script tests/split/pad1_scroll.txt --gamepad-script tests/split/pad2_scroll.txt)
+        d2k_split_check(layout OFF)
+        d2k_split_check(pause ON --gamepad-script tests/split/pad1_pause.txt --gamepad-script tests/split/pad2_pause.txt)
+        d2k_split_check(tactical OFF --tactical-pause)
+        d2k_split_check(end OFF --split-role rival --skirmish-ai 0 --gamepad-script tests/split/pad1_end.txt
+                        --gamepad-script tests/split/pad2_scroll.txt)
+        d2k_split_check(spectator OFF --split-role rival --gamepad-script tests/split/pad1_watch.txt --gamepad-script tests/split/pad2_scroll.txt)
+        d2k_split_check(restart ON)
+        # The same without --seed: a restart draws another seed, the same one for both halves.
+        add_test(NAME split_restart_fresh
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map 4PLAY1.MAP --skirmish --skirmish-ai 1 --split-screen side
+                         --graphics-preset original --window 960x540 --frames 1000 --record-fps 20 --mute --smoke)
+        set_tests_properties(split_restart_fresh PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             ENVIRONMENT "D2K_SPLIT_CHECK=restart;D2K_MP_SCRIPT=1" PASS_REGULAR_EXPRESSION "SPLIT RESULT: PASS"
+                             FAIL_REGULAR_EXPRESSION "SPLIT RESULT: FAIL|AddressSanitizer|stopped:")
+        d2k_split_check(lost ON --gamepad-script tests/split/pad1_idle.txt --gamepad-script tests/split/pad2_lost.txt)
+        d2k_split_check(join OFF --gamepad-script tests/split/pad1_join.txt --gamepad-script tests/split/pad1_idle.txt)
+        d2k_split_check(focus OFF --gamepad-script tests/split/pad1_idle.txt --gamepad-script tests/split/pad2_hold.txt)
+        d2k_split_check(3d ON --graphics-preset 3d --frames 200)
+        set_property(TEST split_3d APPEND PROPERTY ENVIRONMENT "D2K_SPLIT_3D=1")
+        # A normal game before and after a split screen game: the same picture (App::splitAfterCheck).
+        foreach(look original enhanced)
+            add_test(NAME split_after_${look}
+                     COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map 4PLAY1.MAP --skirmish --skirmish-ai 1 --seed 4242
+                             --graphics-preset ${look} --window 960x540 --frames 400 --record-fps 20 --mute --smoke)
+            set_tests_properties(split_after_${look} PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                                 ENVIRONMENT "D2K_SPLIT_CHECK=after" PASS_REGULAR_EXPRESSION "SPLIT RESULT: PASS"
+                                 FAIL_REGULAR_EXPRESSION "SPLIT RESULT: FAIL|AddressSanitizer|stopped:")
+        endforeach()
+        add_test(NAME split_after_pad
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --map 4PLAY1.MAP --skirmish --skirmish-ai 1 --seed 4242 --graphics-preset original
+                         --window 960x540 --frames 400 --record-fps 20 --mute --smoke --gamepad-script tests/split/pad_held.txt)
+        set_tests_properties(split_after_pad PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             ENVIRONMENT "D2K_SPLIT_CHECK=after-pad" PASS_REGULAR_EXPRESSION "SPLIT RESULT: PASS"
+                             FAIL_REGULAR_EXPRESSION "SPLIT RESULT: FAIL|AddressSanitizer|stopped:")
+        # From the lobby into the game with the first gamepad (Up: the Start button, A).
+        add_test(NAME split_lobby
+                 COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --menu-page split-screen2 --graphics-preset original --window 960x540 --frames 80
+                         --record-fps 20 --mute --smoke --gamepad-script tests/split/pad1_lobby.txt --gamepad-script tests/split/pad1_idle.txt)
+        set_tests_properties(split_lobby PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                             PASS_REGULAR_EXPRESSION "Split screen: side, 480x540 and 480x540 of 960x540, player 1: OpenD2K script gamepad, player 2: OpenD2K script gamepad"
+                             FAIL_REGULAR_EXPRESSION "AddressSanitizer|stopped:|Failed to start|Unknown menu page")
         # The co-op table (assets/coop/missions.ini): deterministic and still what the analysis gives.
         add_test(NAME coop_table
                  COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/mission/coop_table_check.py" $<TARGET_FILE:d2k>
@@ -869,7 +1054,7 @@ add_test(NAME large_radar_test COMMAND large_radar_test)
 # Large maps (docs/large-maps.md): groups of tests/large_maps_test.cpp, run by game_test.
 target_sources(game_test PRIVATE tests/large_maps_test.cpp)
 # Map generator (docs/map-generator.md): tests/mapgen_test.cpp, run by game_test.
-target_sources(game_test PRIVATE tests/mapgen_test.cpp)
+target_sources(game_test PRIVATE tests/mapgen_test.cpp tests/mod_layer_test.cpp src/platform/mod_audio.cpp)
 
 # Large maps: phones, tablets and TVs play maps up to 1024 x 1024 (game/map_policy.hpp kBuildMapCap).
 if(D2K_IOS OR D2K_TVOS OR ANDROID)

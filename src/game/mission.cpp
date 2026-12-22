@@ -9,6 +9,7 @@
 #include "game/world.hpp"
 #include "game/your_house.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace d2k::game {
@@ -415,11 +416,9 @@ void World::executeEvent(const MisEvent& e) {
 
 // --- Play as any side (not original; docs/play-as.md) -------------------------------------
 
-// Mission setup when the human plays `mySide_` in a mission written for `scriptSide_`: the
-// chosen side has no computer player; the mission's side gets one from its own .MIS AI block
-// (the editors store a full parameter set for every side, with the enabled byte 0 for the
-// player), or the InitAI defaults when that block is empty. Credits, tech level, houses and
-// diplomacy stay as the mission defines them.
+// The human takes over an existing side. Use the mission author's former
+// player slot as a computer opponent (or ally). An editor's default human
+// block has rebuilding disabled and cannot start its own economy.
 void World::setupPlayAs(const formats::MisFile& mission) {
     ai_[mySide_ & 7].b(1) = 0;
     const int s = scriptSide_ & 7;
@@ -427,8 +426,72 @@ void World::setupPlayAs(const formats::MisFile& mission) {
     if (s < static_cast<int>(mission.aiSegments.size()))
         for (const std::uint8_t v : mission.aiSegments[static_cast<std::size_t>(s)]) used += v != 0;
     if (used < 64) aiDefaults(s);
-    ai_[s].b(0) = static_cast<std::uint8_t>(s);
-    ai_[s].b(1) = 1;
+    auto& a = ai_[s];
+    a.b(0) = static_cast<std::uint8_t>(s);
+    a.b(1) = 1;
+    playAsCommander_ = true;
+    if (!a.b(3) || !a.b(0x1d45)) {
+        // Use the ordinary build and placement queues. Fixed-site rebuilds
+        // alone cannot add a wind trap or refinery to a lone yard.
+        a.b(3) = a.b(4) = a.b(5) = a.b(0x1d45) = 1;
+        a.b(0xf3d) = 40;
+        a.set<std::uint32_t>(0x1d2c, 120);
+        a.set<std::uint32_t>(0x1068, 400);   // allow buildings on a small starting budget
+        a.set<std::uint32_t>(0x106c, 900);   // leave cash for the yard before training troops
+        if (rules_.templates) {
+            const auto& t = rules_.templates->bin;
+            // Group numbers can differ in campaign mods. Use the actual templates.
+            for (int i = 0; i < std::min<int>(t.buildingCount, formats::kMaxBuildingTypes); ++i) {
+                const auto& b = t.buildings[i];
+                const int g = b.buildingGroup;
+                if (g >= 100) continue;
+                float weight = 1.0f;
+                int cap = 1;
+                using namespace building_behaviour;
+                if (b.powerConsumption < 0) { weight = 8.0f; cap = 10; }
+                else if (b.specialBehavior == kRefinery) { weight = 6.0f; cap = 2; }
+                else if (g == t.groupIds[group_ids::kBarracksQueue]) weight = 4.5f;
+                else if (b.specialBehavior == kHeavyFactory) weight = 3.8f;
+                else if (b.specialBehavior == kLightFactory) weight = 3.3f;
+                else if (b.specialBehavior == kOutpost) weight = 2.9f;
+                else if (b.specialBehavior == kTurret) { weight = 2.4f; cap = 3; }
+                else if (b.specialBehavior == kSilo) { weight = 2.0f; cap = 3; }
+                else if (b.specialBehavior == kWall) cap = 0;
+                a.set<float>(0x16cc + g * 4, weight);
+                a.set<std::uint32_t>(0x185c + g * 4, cap);
+            }
+        }
+    }
+
+    // One adjustment, at scenario creation. Only credits, order intervals
+    // and attack commitment change. Scripted gifts and later AI events stand.
+    Side& side = sides_[s];
+    const int q = difficulty + 1;
+    const auto bonus = std::max<std::int64_t>(0, side.cash) * q / 4;
+    // A credit quota can itself end the mission. In the first six map
+    // variants a full starting bonus would do that on tick one. Leave at
+    // least one credit to earn. An extended script can compute a threshold
+    // at run time, so preserve its opening balance if the operands vary.
+    auto cash = std::min<std::int64_t>(INT32_MAX, side.cash + bonus);
+    for (const auto& c : mission.extended ? mission.extConditions : mission.conditions) {
+        if (c[25] != 8) continue;  // Spice Harvested / CT_CREDITS
+        if (mission.extended) {
+            if (c[15] & 0x27) { cash = side.cash; break; }  // args 0,1,2 or 5 variable
+            if (c[27] && (c[24] & 7) != s) continue;
+            if (c[26] != 0 && c[26] != 2) continue;
+        }
+        const std::int64_t quota = rd32(&c[8]);
+        if (quota > side.cash && quota <= cash) cash = quota - 1;
+    }
+    side.cash = static_cast<std::int32_t>(cash);
+    for (auto off : {0x1d2c, 0xf28}) {
+        const auto v = a.get<std::uint32_t>(off);
+        const int div = difficulty == 0 ? 5 : difficulty == 1 ? 3 : 2;
+        a.set<std::uint32_t>(off, std::max(1u, v - v / div));
+    }
+    const int pct = difficulty == 0 ? 15 : difficulty == 1 ? 25 : 30;
+    const int strength = a.b(0xf3d);
+    a.b(0xf3d) = static_cast<std::uint8_t>(std::min(100, strength + strength * pct / 100));
 }
 
 // --- Your house (not original; docs/play-as.md "Your house", your_house.hpp) ---------------------
@@ -453,32 +516,27 @@ void World::setupYourHouse(int house) {
     // too (owner 2026-12-11). O6V1 as the Harkonnen: "the player has an Ordos starport" -> the Harkonnen starport the
     // map now gives it (it failed at once); A5V1 as the Harkonnen: "the player has captured a Harkonnen barracks" ->
     // an Atreides one (the enemy's new house), not the player's own. A type of any other house stays.
-    if (rules_.templates) {
+    if (rules_.templates && ownBefore >= 0 && ownBefore < 8) {
         const auto& T = *rules_.templates;
-        const int mine = mySide_ & 7, own = ownBefore, chosen = sides_[mine].house;
-        auto trade = [&](std::uint8_t owners, int type, auto versionFor) {
-            const bool o = (owners >> own) & 1, c = (owners >> chosen) & 1;
-            return o && !c ? versionFor(type, chosen) : c && !o ? versionFor(type, own) : type;
-        };
+        const auto pair = static_cast<std::uint8_t>((1u << ownBefore) | (1u << house));
+        if (ext_.active) ext_.housePair = pair;
         for (MisCondition& c : conditions_) {
             if (!((houseSwapped_ >> (c.side & 7)) & 1)) continue;
-            if (c.type == 0 && c.arg1 < std::min<int>(T.bin.buildingCount, formats::kMaxBuildingTypes))
-                c.arg1 = static_cast<decltype(c.arg1)>(trade(T.bin.buildings[c.arg1].ownerHouse, c.arg1,
-                                                             [&](int t, int h) { return yourHouseBuildingType(T, t, h); }));
-            else if (c.type == 1 && c.arg2 < std::min<int>(T.bin.unitCount, formats::kMaxUnitTypes))
-                c.arg2 = static_cast<decltype(c.arg2)>(trade(T.bin.units[c.arg2].ownerHouse, c.arg2,
-                                                             [&](int t, int h) { return yourHouseUnitType(T, t, h); }));
+            if (c.type == 0) c.arg1 = tradedHouseId(T, pair, HouseFilter::Building, c.arg1);
+            else if (c.type == 1) c.arg2 = tradedHouseId(T, pair, HouseFilter::Unit, c.arg2);
         }
     }
 }
 
 int World::yourHouseUnit(int side, int type) const {
     if (!((houseSwapped_ >> (side & 7)) & 1) || !rules_.templates) return type;
+    if (ext_.housePair) return tradedHouseId(*rules_.templates, ext_.housePair, HouseFilter::Unit, type);
     return yourHouseUnitType(*rules_.templates, type, sides_[side & 7].house);
 }
 
 int World::yourHouseBuilding(int side, int type) const {
     if (!((houseSwapped_ >> (side & 7)) & 1) || !rules_.templates) return type;
+    if (ext_.housePair) return tradedHouseId(*rules_.templates, ext_.housePair, HouseFilter::Building, type);
     return yourHouseBuildingType(*rules_.templates, type, sides_[side & 7].house);
 }
 

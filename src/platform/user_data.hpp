@@ -335,6 +335,11 @@ inline std::string fileUrl(const std::string& path) {
 #endif
 }
 
+inline std::string userModsFolder() {
+    const auto pref = prefPath();
+    return pref.empty() ? std::string() : pref + "mods";
+}
+
 // Shows the per-user data folder (prefPath: settings.ini, saves, GameData...; portable builds: the
 // "OpenD2K Data" folder) in Finder / Explorer / the file manager. Desktop only (the menus hide the
 // button on iOS / Android). Returns false when there is no folder or the system refused.

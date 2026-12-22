@@ -32,8 +32,13 @@ struct InfantrySheet : ModelSheet {
         const bool eagle = name == "ATREIDES BARRACKS", ram = name == "HARKONNEN BARRACKS";
         if (!eagle && !ram && name != "ORDOS BARRACKS") return {};
         const float distance = y - (centre - 2);
+        // At the eagle gate the feet reach the front step six pixels
+        // into the walk. Ease the clip above the helmet as it passes
+        // in front of the arch, including at the largest infantry size.
+        const float out = eagle ? std::clamp((distance - 6.f) / 6.f, 0.f, 1.f) : 0.f;
+        const float lift = 16.f * out * out * (3.f - 2.f * out);
         return {(eagle ? .75f : 1.f) * std::clamp(1.f - distance / 16.f, 0.f, 1.f),
-                centre - (eagle ? 3.8f : ram ? 11.f : 12.f)};
+                centre - (eagle ? 3.8f : ram ? 11.f : 12.f) - lift};
     }
     static Door leaving(std::uint32_t ticks, float phase) {
         const float age = float(ticks) + std::clamp(phase, 0.f, 1.f);

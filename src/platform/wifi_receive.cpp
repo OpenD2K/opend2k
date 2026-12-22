@@ -1,6 +1,7 @@
 // "Receive files over Wi-Fi" server (platform/wifi_receive.hpp, docs/wifi-receive.md).
 
 #include "platform/wifi_receive.hpp"
+#include "formats/subtitles.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -244,6 +245,7 @@ FileKind kindOf(std::string_view name) {
     if (equalsNoCase(ext, "cue")) return FileKind::CueSheet;
     if (equalsNoCase(ext, "bin")) return FileKind::DiscBin;
     if (equalsNoCase(ext, "vqa")) return FileKind::Movie;
+    if (equalsNoCase(ext, "srt")) return FileKind::Subtitle;
     if (equalsNoCase(ext, "sav")) return FileKind::Save;
     return FileKind::None;
 }
@@ -290,6 +292,7 @@ const char* kindName(FileKind k) {
     case FileKind::CueSheet: return "cue";
     case FileKind::DiscBin: return "bin";
     case FileKind::Movie: return "movie";
+    case FileKind::Subtitle: return "subtitle";
     case FileKind::Save: return "save";
     case FileKind::DataFolder: return "data-folder";
     case FileKind::None: break;
@@ -510,7 +513,7 @@ const char* const kPageBody = R"HTML(<h1>@TITLE@</h1>
 
 const char* const kPageScript = R"HTML(<script>
 "use strict";
-const T=@STRINGS@,MAX=@MAX@,EXT=["exe","iso","cue","bin","vqa","sav"];
+const T=@STRINGS@,MAX=@MAX@,EXT=["exe","iso","cue","bin","vqa","sav","srt"];
 const $=i=>document.getElementById(i),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=(s,a)=>s.replace("%s",a);
 let busy=false;
@@ -684,6 +687,7 @@ std::string Server::url(const std::string& ip) const {
 bool Server::start(const Config& cfg, std::string& error) {
     stop();
     cfg_ = cfg;
+    discDir_.clear();
     if (cfg_.token.empty()) cfg_.token = makeToken();
     if (!startNetworking()) {
         error = "network start-up failed (WSAStartup)";
@@ -1198,7 +1202,7 @@ void Server::serve(std::intptr_t sockValue) {
         replyJsonError(400, "empty", notAccepted());
         return;
     }
-    if (length > cfg_.maxBytes) {
+    if (length > cfg_.maxBytes || (kind == FileKind::Subtitle && length > formats::subtitles::kMaxFile)) {
         replyJsonError(413, "size", text.tooLarge);
         return;
     }
@@ -1232,19 +1236,32 @@ void Server::serve(std::intptr_t sockValue) {
         const std::string c = "HTTP/1.1 100 Continue\r\n\r\n";
         sendAll(s, c.data(), c.size(), stop_);
     }
-    const fs::path dir = safefs::u8(cfg_.receivedDir);
+    fs::path dir = safefs::u8(cfg_.receivedDir);
+    std::error_code ec;
+    // The main thread can only validate a disc after receiving its tracks. Give it a new
+    // folder on the first file or a repeated name. A BIN sent before its CUE still works.
+    // uploading_ stays set until this worker finishes, so no other upload can change discDir_.
+    const bool preserve = cfg_.preserveDiscs && (kind == FileKind::CueSheet || kind == FileKind::DiscBin);
+    if (preserve) {
+        const auto previous = safefs::u8(discDir_);
+        if (previous.empty() || !fs::is_directory(previous, ec) || fs::exists(previous / name, ec) || ec) {
+            const fs::path fresh = dir / ("PS1-" + makeToken(10));
+            if (fs::create_directory(fresh, ec)) discDir_ = safefs::toUtf8(fresh);
+            else discDir_.clear();
+        }
+        dir = safefs::u8(discDir_);
+    }
     const fs::path part = dir / (name + ".part"), dest = dir / name;
     std::string failure = text.lost;
-    bool ok = receiveBody(part, length, failure);
-    std::error_code ec;
+    bool ok = !dir.empty() && receiveBody(part, length, failure);
     if (ok) {
-        fs::remove(dest, ec);
+        if (!preserve) fs::remove(dest, ec);
         fs::rename(part, dest, ec);
         ok = !ec;
         if (ec) failure = "cannot rename " + safefs::toUtf8(part);
     }
     if (!ok) {
-        fs::remove(part, ec);
+        if (!dir.empty()) fs::remove(part, ec);
         {
             std::lock_guard lock(mutex_);
             uploading_ = false;
@@ -1440,6 +1457,7 @@ int runSelfTest() {
     Server srv;
     Server::Config cfg;
     cfg.receivedDir = safefs::toUtf8(root / "Received");
+    cfg.preserveDiscs = true;
     cfg.savesDir = safefs::toUtf8(root / "saves");
     cfg.bindAddress = "127.0.0.1";
     cfg.ports = {18765, 18766, 18767};
@@ -1496,6 +1514,29 @@ int runSelfTest() {
     check(r.status == 200 && r.body.find("\"state\":\"done\"") != std::string::npos &&
               r.body.find("Saved game added") != std::string::npos,
           "status: " + r.body);
+
+    // A disc replacement can have the same name as the one in use. CUE and BIN must
+    // arrive together, but a rejected later upload must leave the working pair intact.
+    auto receivePart = [&](const std::string& file, const std::string& bytes) {
+        const auto upload = request(port, "PUT", "/t/" + tok + "/upload?name=" + file, bytes);
+        Received item;
+        check(upload.status == 200 && srv.takeReceived(item), "received " + file);
+        return item;
+    };
+    const auto subtitle = receivePart("pc-sample-0123456789abcdefabcd.en.srt", "1\n00:00:00,500 --> 00:00:01,300\nReady\n");
+    check(subtitle.kind == FileKind::Subtitle && subtitle.fileName == "pc-sample-0123456789abcdefabcd.en.srt",
+          "receive an explicitly selected local SRT");
+    srv.setResult(subtitle.id, true, "subtitle saved");
+    const auto cue = receivePart("disc.cue", "FILE \"disc.bin\" BINARY\n");
+    srv.setResult(cue.id, true, "waiting for track");
+    const auto bin = receivePart("disc.bin", "working track");
+    check(safefs::u8(cue.path).parent_path() == safefs::u8(bin.path).parent_path(), "disc files share a folder");
+    srv.setResult(bin.id, true, "disc accepted");
+    const auto bad = receivePart("disc.bin", "bad");
+    srv.setResult(bad.id, false, "disc rejected");
+    std::vector<std::uint8_t> track;
+    check(bad.path != bin.path && safefs::readAll(safefs::u8(bin.path), track, nullptr) &&
+              std::string(track.begin(), track.end()) == "working track", "a bad disc replacement preserves the previous track");
 
     // Save download: listed names only.
     {

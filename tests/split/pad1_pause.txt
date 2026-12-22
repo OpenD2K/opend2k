@@ -1,0 +1,6 @@
+130 A 1
+133 A 0
+200 Start 1
+203 Start 0
+330 Start 1
+333 Start 0

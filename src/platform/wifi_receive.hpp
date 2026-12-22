@@ -48,8 +48,8 @@ bool urlDecode(std::string_view in, std::string& out);
 // One value of a query string ("name=a%20b&x=1", "name" -> "a b"); "" when absent.
 std::string queryValue(std::string_view query, std::string_view key);
 
-enum class FileKind { None, Installer, CdImage, CueSheet, DiscBin, Movie, Save, DataFolder };
-// By extension (any case): .exe Installer, .iso CdImage, .cue CueSheet, .bin DiscBin, .vqa Movie, .sav Save.
+enum class FileKind { None, Installer, CdImage, CueSheet, DiscBin, Movie, Save, DataFolder, Subtitle };
+// By extension (any case): .exe Installer, .iso CdImage, .cue CueSheet, .bin DiscBin, .vqa Movie, .sav Save, .srt Subtitle.
 // DataFolder is never an extension: the "data-done" of a sent data folder (Received::path = its staging folder).
 FileKind kindOf(std::string_view fileName);
 const char* kindName(FileKind k);
@@ -89,7 +89,7 @@ struct PageText {
     std::string title = "Send files to OpenD2K";
     std::string intro = "Choose files from your own copy of Dune 2000. They go straight to OpenD2K on your device over your Wi-Fi.";
     std::string accepted = "Accepted: game or cutscene installer (.exe), original CD image (.iso), PS1 disc (.cue + .bin), "
-                           "cutscenes (.vqa), saved games (.sav).";
+                           "cutscenes (.vqa), saved games (.sav), subtitles (.srt).";
     std::string choose = "Choose files";
     std::string send = "Send";
     std::string sending = "Sending %s";
@@ -141,6 +141,7 @@ class Server {
 public:
     struct Config {
         std::string receivedDir;            // where uploads land (created)
+        bool preserveDiscs = false;         // 3D Classic: keep .cue/.bin pairs together, never overwrite a mounted image
         std::string savesDir;               // where save downloads are read from
         std::string bindAddress;            // "" = every IPv4 interface; "127.0.0.1" for the self-test
         std::vector<std::uint16_t> ports{8080, 8081, 8000, 8888, 18080, 28080};  // tried in order, then any free port
@@ -202,6 +203,7 @@ private:
     std::deque<Received> queue_;
     bool handling_ = false;  // a received file is queued / being imported
     bool uploading_ = false;
+    std::string discDir_;  // used only by the single uploading worker
     int nextId_ = 1;
 };
 

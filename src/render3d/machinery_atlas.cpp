@@ -12,7 +12,7 @@ namespace d2k::render3d {
 std::unique_ptr<MachineryAtlas> MachineryAtlas::create(SDL_Renderer* renderer, const formats::Templates& t,
                                                         const formats::HouseColours& colours, const render::ModArt& mod,
                                                         const std::string& pack, const std::string& overlay, int samples,
-                                                        const std::string& previous) {
+                                                        const std::string& previous, float zoom) {
     auto* dev = gpuDeviceOf(renderer);
     if (!dev || !deviceHasShaders(dev) || overlay.empty()) return {};
     std::unique_ptr<MachineryAtlas> atlas(new MachineryAtlas(renderer, dev, t, colours));
@@ -27,6 +27,7 @@ std::unique_ptr<MachineryAtlas> MachineryAtlas::create(SDL_Renderer* renderer, c
     models.setOverlayPack(overlay);
     models.setPreviousPack(previous);
     models.setTextureCaps(modelTextureCaps(dev));
+    models.setTextureZoom(zoom);
     models.setWanted({});  // read only models that actually enter the game
     if (!models.load(ModelRenderer::Source::Pack, {}, pack)) return {};
     SDL_Log("Enhanced vehicles and workshops ready (sheet up to %dx%d)", 2 * atlas->limit_, atlas->limit_);
@@ -56,13 +57,19 @@ const render::MachinerySheet* MachineryAtlas::prepare(const game::World& world, 
     models_.setVehicleMotion(motion);
     models_.setSmoothDrive(drive);
     models_.setEffects(fx);
-    models_.loadPending(world, nullptr);
-    if (models_.models_.empty()) return nullptr;
-    if (gpuDeviceLost() || !models_.ensurePipelines(dev_, f) || !models_.upload(dev_)) {
+    // What is there at the start is read at once (the game waits anyway), the rest in the background.
+    if (!models_.streaming_) models_.loadPending(world, nullptr, shroud);
+    if (gpuDeviceLost() || !models_.ensurePipelines(dev_, f) || (!models_.models_.empty() && !models_.upload(dev_))) {
         SDL_Log("Enhanced vehicles: model upload unavailable, using pack frames");
         failed_ = true;
         return nullptr;
     }
+    if (streaming_) {
+        models_.setStreaming(true);
+        models_.stream(world, nullptr, shroud);
+        models_.sharpen(f);
+    }
+    if (models_.models_.empty()) return nullptr;
     if (!gather(f)) {
         if (sparks_ && sparks_->count()) sparks_->reset();
         return nullptr;
@@ -74,9 +81,9 @@ bool MachineryAtlas::gather(const ModelFrame& f) {
     auto& m = models_;
     const auto& world = *f.world;
     m.draws_.clear();
-    m.paletteData_.clear();
-    m.frameSlots_.clear();
+    m.beginPalettes();
     m.collect(f);
+    m.noteTextureNeed(f);
 
     // All parts emitted by factoryDraw precede their workshop, in one
     // contiguous group. Reserve tiles for the buildings before the units.

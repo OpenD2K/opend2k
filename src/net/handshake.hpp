@@ -6,6 +6,7 @@
 
 #include "game/lockstep.hpp"
 #include "net/net_session.hpp"
+#include "net/protocol.hpp"
 #include "net/transport.hpp"
 
 #include <cstdint>
@@ -17,9 +18,9 @@ namespace d2k::net {
 class HostWait {
 public:
     // `start`: the full game start; players[0] = the host, the other human players are the slots
-    // (filled in join order; their names are replaced by the joiners'). `rulesHash`: this
+    // (filled in join order; their names are replaced by the joiners'). `rules`: this
     // machine's bin/ fingerprint (start.dataHash also covers the map).
-    HostWait(Transport& t, game::MpStart start, std::uint64_t rulesHash);
+    HostWait(Transport& t, game::MpStart start, RulesInfo rules);
     void poll(std::uint64_t nowMs);
     bool ready() const { return started_; }  // every slot filled, START sent
     int joined() const;                      // humans present incl. the host
@@ -32,7 +33,7 @@ public:
 private:
     Transport& t_;
     game::MpStart start_;
-    std::uint64_t rulesHash_;
+    RulesInfo rules_;
     struct Slot {
         int peer = -1;
         std::vector<std::uint8_t> startMsg;
@@ -45,7 +46,7 @@ private:
 class JoinWait {
 public:
     enum class State { Connecting, Waiting, Started, Rejected, TimedOut };
-    JoinWait(Transport& t, int hostPeer, std::string name, std::uint64_t rulesHash, std::uint64_t nowMs,
+    JoinWait(Transport& t, int hostPeer, std::string name, RulesInfo rules, std::uint64_t nowMs,
              std::uint32_t timeoutMs = 30000);
     void poll(std::uint64_t nowMs);
     State state() const { return state_; }
@@ -63,7 +64,7 @@ private:
     Transport& t_;
     int host_;
     std::string name_;
-    std::uint64_t rulesHash_;
+    RulesInfo rules_;
     std::uint64_t begin_, lastHello_ = 0;
     std::uint32_t timeout_;
     State state_ = State::Connecting;

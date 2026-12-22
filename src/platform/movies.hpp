@@ -22,6 +22,7 @@
 #include "formats/ps1_disc.hpp"
 #include "formats/uib.hpp"
 #include "platform/movie_player.hpp"
+#include "platform/subtitle_tracks.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -32,6 +33,7 @@
 namespace d2k::platform {
 
 class Audio;
+class Ui;
 struct Settings;
 
 // The cutscenes are not in the Gruntmods Edition game installer: they come as separate installers
@@ -73,10 +75,12 @@ public:
     bool active() const { return player_.active() || !queue_.empty(); }
     void stop() {
         queue_.clear();
+        track_.clear();
         player_.stop();
     }
     void handleEvent(const SDL_Event& e) { player_.handleEvent(e); }
-    void render();
+    void render(Ui& ui);
+    static std::filesystem::path subtitleFolder();
 
     // The movies offered on the Movies page, in story order.
     struct Entry {
@@ -93,6 +97,8 @@ private:
     std::string baseStemFor(const std::string& name, int house) const;  // as Text.UIB names it
     std::unique_ptr<MovieDecoder> open(const std::string& where, std::string* error) const;
 
+    bool start(const std::string& where, std::unique_ptr<MovieDecoder> movie);
+    formats::subtitles::Track track_;
     Settings& settings_;
     Audio* audio_ = nullptr;
     MoviePlayer player_;

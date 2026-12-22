@@ -20,6 +20,12 @@ constexpr int kSaveSlots = 10;
 constexpr int kAutoSaveSlots = 3;
 inline bool isAutoSaveSlot(int slot) { return slot >= kSaveSlots && slot < kSaveSlots + kAutoSaveSlots; }
 
+struct SaveModNotice {
+    bool blocked = false;
+    std::string text;
+};
+SaveModNotice saveModNotice(const game::SaveMeta& meta);
+
 struct SaveSlot {
     int index = 0;
     bool used = false;     // a file exists

@@ -55,8 +55,7 @@ bool InfantryAtlas::gather(const ModelFrame& f, const render::Camera& cam, int w
     const auto& w = *f.world;
     m.ageFacings();
     m.draws_.clear();
-    m.paletteData_.clear();
-    m.frameSlots_.clear();
+    m.beginPalettes();
     constexpr float span = render::InfantrySheet::span;
     const float margin = span * m.infantryScale_;
     const float farX = cam.x + width / cam.zoom + margin, farY = cam.y + height / cam.zoom + margin;

@@ -3,6 +3,7 @@
 #include "formats/io.hpp"
 #include "formats/map.hpp"
 #include "formats/mission_ini.hpp"
+#include "formats/mod_layer.hpp"
 #include "formats/rules106.hpp"
 #include <atomic>
 
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 
 namespace d2k::formats {
 
@@ -47,12 +49,19 @@ bool fileHash(const std::string& path, std::uint64_t& size, std::uint64_t& hash)
     };
     static std::mutex mu;
     static std::map<std::string, Entry> cache;
+    static std::weak_ptr<const ModLayer> cachedLayer;
+    const auto layer = userMods();
     std::error_code ec;
     const std::uint64_t sz = fs::file_size(path, ec);
     if (ec) return false;
     const std::int64_t mt = static_cast<std::int64_t>(fs::last_write_time(path, ec).time_since_epoch().count());
     {
         std::lock_guard<std::mutex> lk(mu);
+        // A refresh publishes a new layer even when filenames, sizes and timestamps stayed the same.
+        if (cachedLayer.lock() != layer) {
+            cache.clear();
+            cachedLayer = layer;
+        }
         const auto it = cache.find(path);
         if (it != cache.end() && it->second.size == sz && it->second.mtime == mt) {
             size = sz;
@@ -70,10 +79,11 @@ bool fileHash(const std::string& path, std::uint64_t& size, std::uint64_t& hash)
         if (n <= 0) break;
         hashBytes(h, buf.data(), static_cast<std::size_t>(n));
     }
+    if (in.bad()) return false;
     size = sz;
     hash = h;
     std::lock_guard<std::mutex> lk(mu);
-    cache[path] = {sz, h, mt};
+    if (cachedLayer.lock() == layer) cache[path] = {sz, h, mt};
     return true;
 }
 
@@ -96,7 +106,7 @@ void addDataFile(ContentManifest& m, const std::string& name, const std::string&
     if (path.empty()) return add(m, name, path);
     const std::string fn = fileNameOf(path);
     if (isOriginalGameFileName(fn)) return add(m, name, path, ContentOrigin::Original);
-    const bool inMaps = !mapsDir.empty() && fs::path(path).parent_path() == fs::path(mapsDir);
+    const bool inMaps = !mapsDir.empty() && (fs::path(path).parent_path() == fs::path(mapsDir) || findGameFile(mapsDir, fn) == path);
     add(m, name, path, ContentOrigin::Community, std::string(inMaps ? "data/maps/" : "data/Missions/") + fn);
 }
 
@@ -108,9 +118,7 @@ void addValue(ContentManifest& m, const std::string& name, std::uint64_t hash) {
 }
 
 std::string find(const std::string& dir, const std::string& name) {
-    std::error_code ec;
-    if (dir.empty() || name.empty() || !fs::is_directory(dir, ec)) return {};
-    return findFileNoCase(dir, name);
+    return dir.empty() || name.empty() ? std::string() : findGameFile(dir, name);
 }
 
 std::string gameFolderOf(const std::string& dataDir) {
@@ -132,10 +140,31 @@ void addTree(ContentManifest& m, const std::string& prefix, const std::string& r
         bool operator<(const Item& o) const { return lowerRel < o.lowerRel; }
     };
     std::vector<Item> files;
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
-        const std::string rel = fs::relative(it->path(), root, ec).generic_string();
-        files.push_back({lower(rel), rel, it->path().string()});
+    const auto layer = userMods();
+    if (!layer->fromMod(root)) {
+        const auto opts = fs::directory_options::skip_permission_denied;
+        for (fs::recursive_directory_iterator it(root, opts, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || it->is_symlink(ec)) continue;
+            const std::string rel = fs::relative(it->path(), root, ec).generic_string();
+            if (!ec) files.push_back({lower(rel), rel, it->path().string()});
+        }
+    }
+    // A mod may provide a whole campaign or fill gaps in an installed one. Match
+    // the loader's priority, never enumerate arbitrary files from the mod for transfer.
+    const auto base = layer->relativeDir(root) + "/";
+    if (base.starts_with("customcampaigndata/")) {
+        std::set<std::string> seen;
+        for (const auto& f : files) seen.insert(f.lowerRel);
+        for (const auto& mod : layer->mods()) {
+            for (const auto& [key, file] : mod.files) {
+                if (!key.starts_with(base) || layer->replacement(key) != file) continue;
+                // Keep the actual encoding on disk. A WAV must not be sent as an AUD.
+                auto rel = fs::path(key.substr(base.size()));
+                rel.replace_filename(fs::path(file).filename());
+                const auto name = lower(rel.generic_string());
+                if (seen.insert(name).second) files.push_back({name, rel.generic_string(), file});
+            }
+        }
     }
     std::sort(files.begin(), files.end());
     for (const Item& f : files) add(m, prefix + "/" + f.lowerRel, f.path, ContentOrigin::Community, destPrefix + f.rel);
@@ -252,6 +281,10 @@ std::uint64_t rulesFingerprint(const std::string& dataDir) {
             hashBytes(h, &size, sizeof size);
             hashBytes(h, &fh, sizeof fh);
         }
+    }
+    if (const auto mods = userMods(); mods->appliesTo(dataDir) && !mods->rulesDigest().empty()) {
+        const auto& digest = mods->rulesDigest();
+        hashBytes(h, digest.data(), digest.size());
     }
     return h;
 }

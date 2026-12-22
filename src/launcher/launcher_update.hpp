@@ -28,7 +28,8 @@
 namespace d2k::launcher {
 
 struct Config {
-    std::string root;        // the launcher's folder (versions/, state.ini)
+    std::string root;        // the launcher's folder (versions/, state.ini), or with inPlace the game's own folder
+    bool inPlace = false;    // a portable game folder, updated in place (launcher_place.hpp)
     std::string releaseUrl;  // GitHub API latest release (or a local test JSON)
     std::string prefDir;     // the game's per-user folder (artpacks/, Voices/); "" = do not update packs
     formats::PlatformId platform;
@@ -86,6 +87,7 @@ private:
     bool progress(std::uint64_t done, std::uint64_t total);
     void fail(const std::string& error);
     InstallState readStateFile() const;
+    std::string installedVersion() const;  // "" = none, "?" = a game folder that doesn't tell
     bool writeStateFile(const InstallState& s, std::string& error) const;
 
     Config cfg_;

@@ -1,4 +1,5 @@
 #include "formats/community.hpp"
+#include "formats/mod_layer.hpp"
 #include "formats/utf8_bom.hpp"
 
 #include "formats/io.hpp"
@@ -189,8 +190,8 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
         if (!m.campaignFolder.empty()) folders.insert(m.campaignFolder);
     for (const std::string& folder : folders) {
         const std::string dir = customCampaignDir(dataDir, folder);
-        const std::string splash = dir.empty() ? std::string() : findFileNoCase(dir, "SplashArtData");
-        const std::string cfgPath = splash.empty() ? std::string() : findFileNoCase(splash, "config.ini");
+        const std::string splash = dir.empty() ? std::string() : findGameFile(dir, "SplashArtData");
+        const std::string cfgPath = splash.empty() ? std::string() : findGameFile(splash, "config.ini");
         if (cfgPath.empty()) continue;
         const IniFile cfg = readIni(cfgPath);
         const int arcs = std::atoi(iniGet(cfg, "Misc", "Arcs").c_str());
@@ -204,7 +205,7 @@ std::vector<CommunityCampaign> buildCommunityCampaigns(const std::vector<Communi
         std::vector<int> sides;
         std::map<int, int> stepOfIndex;  // config Index -> step
         for (int arc = 1; arc <= std::max(arcs, 0); ++arc) {
-            const std::string arcPath = findFileNoCase(splash, "arc" + std::to_string(arc) + ".txt");
+            const std::string arcPath = findGameFile(splash, "arc" + std::to_string(arc) + ".txt");
             if (arcPath.empty()) continue;
             std::ifstream in(arcPath);
             skipUtf8Bom(in);

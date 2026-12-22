@@ -32,6 +32,29 @@ SDL_GPUTexture* gpuTextureOf(SDL_Texture* t);
 // were created since the last call (first frames, new sprite frames, a rebuilt atlas).
 void submitRendererWork(SDL_Renderer* r);
 
+// Pictures for the SDL_Renderer sent to the GPU in a command buffer of our own, all of one batch together: the 3D frame can
+// sample them at once, where a texture of SDL's own only arrives with the renderer's next submission (submitRendererWork
+// waits for the whole GPU). They can also be block-compressed. The pixels must stay until send().
+class PictureBatch {
+public:
+    explicit PictureBatch(SDL_Renderer* r) : r_(r), dev_(gpuDeviceOf(r)) {}
+    ~PictureBatch() { send(); }
+    PictureBatch(const PictureBatch&) = delete;
+    PictureBatch& operator=(const PictureBatch&) = delete;
+    bool available() const { return dev_ != nullptr; }
+    SDL_Texture* add(const void* data, int w, int h, TexFormat format);  // nullptr = failed (SDL_GetError)
+    bool send();
+
+private:
+    struct Item { SDL_GPUTexture* tex; const void* data; Uint32 bytes; int w, h; };
+    SDL_Renderer* r_;
+    SDL_GPUDevice* dev_;
+    std::vector<Item> items_;
+};
+// Is it one of those? And the way to free any texture, theirs included.
+bool isBatchPicture(SDL_Texture* t);
+void destroyPicture(SDL_Texture* t);
+
 // Optional SDL_gpu device features. SDL's GPU renderer turns them off unless asked, and with them
 // off a pipeline must clip depth and a sampler must not be anisotropic (SDL_RENDER_GPU_DEBUG=1
 // asserts; Vulkan / D3D12 get an invalid pipeline or sampler). createWindowAndRenderer asks for
@@ -78,6 +101,13 @@ SDL_GPUGraphicsPipeline* createPipeline(SDL_GPUDevice* dev, const SDL_GPUGraphic
 SDL_GPUCommandBuffer* gpuAcquire(SDL_GPUDevice* dev, const char* what);
 bool gpuSubmit(SDL_GPUCommandBuffer* cmd, const char* what);
 SDL_GPUFence* gpuSubmitWithFence(SDL_GPUCommandBuffer* cmd, const char* what);
+// Measuring (docs/performance.md; the CPU waits for the GPU, so never use the frame times of such a run).
+// D2K_GPU_TIMING=1: the 3D frame's GPU time ("gpu:3D") and the 2D drawing's ("gpu:2D", platform/app.cpp presentFrame).
+// D2K_GPU_TIMING=2: also the 3D frame's parts. SDL_gpu has no timestamps, so gpuTimingMark() submits what was recorded,
+// waits for it, adds the time to the frame log as "gpu:<part>" and goes on in a new command buffer. Below 2 it does nothing.
+// False: there is no command buffer any more (the device was lost).
+int gpuTimingLevel();
+bool gpuTimingMark(SDL_GPUDevice* dev, SDL_GPUCommandBuffer*& cmd, const char* part);
 // AMD test build 3: the 3D command buffer is submitted with a fence and waited on before SDL's renderer composites the
 // 3D image (Settings::gpuSync3d auto | off | fence, D2K_3D_SYNC wins; auto = fence on Windows + AMD + Direct3D 12).
 // gpuResolveSync3d is called once the device exists and logs the mode; gpuSync3dFence() says which one runs.

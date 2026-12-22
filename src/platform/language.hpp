@@ -61,7 +61,7 @@ std::string uiTextLanguage(const Settings& settings);
 formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath = {},
                                   int outputCodepage = 0);
 // FONT.FNT (col = false) / FONTCOL.FNT (col = true) with the language's character map.
-formats::Font loadGameFont(const std::string& dataDir, bool col);
+formats::Font loadGameFont(const std::string& dataDir, bool col, const std::string& missionData = {});
 // UI_ENG.R16 or the language's ui_<lng>.r16.
 std::string uiR16Path(const std::string& dataDir);
 // The language's UI_GFX folder searched before data/UI_GFX ("" = none).

@@ -143,23 +143,6 @@ inline FrameMap frameMapOfEye(SDL_Window* win, int e) {
     return FrameMap{r.x, r.y, float(l.x) / r.w, float(l.y) / r.h};
 }
 inline bool stereoPointer() { return logicalFrameOverride().x > 0 && stereoLayoutOverride() != StereoLayout::Off; }
-// The mouse maps the whole window onto the frame instead of one eye's picture (stereo_layout.hpp stereoMouseWholeWindow;
-// set by App::beginStereo). Off while the last pointer event was a touch: a finger hits what the eye picture under it shows.
-inline bool& stereoWholeWindow() {
-    static bool v = false;
-    return v;
-}
-inline bool& stereoTouchLast() {
-    static bool v = false;
-    return v;
-}
-inline bool stereoMouseWhole() { return stereoPointer() && stereoWholeWindow() && !stereoTouchLast(); }
-inline FrameMap frameMapWhole(SDL_Window* win) {
-    int ww = 0, wh = 0;
-    SDL_GetWindowSize(win, &ww, &wh);
-    const SDL_Point& l = logicalFrameOverride();
-    return FrameMap{0, 0, float(l.x) / float(std::max(1, ww)), float(l.y) / float(std::max(1, wh))};
-}
 // Settings::mouseConfine in effect (set by App::updateMouseConfine): the pointer is held in the window / one eye picture.
 inline bool& mouseConfined() {
     static bool v = false;
@@ -171,7 +154,6 @@ inline FrameMap frameMapAt(SDL_Window* win, float wx, float wy) {
         const float k = windowToPixels(win);
         return FrameMap{0, 0, k, k};
     }
-    if (stereoMouseWhole()) return frameMapWhole(win);
     return frameMapOfEye(win, stereoEyeAt(win, wx, wy));
 }
 inline void windowPointToFrame(SDL_Window* win, float& x, float& y) {
@@ -186,7 +168,7 @@ inline void framePointToWindow(SDL_Window* win, float& x, float& y) {
     if (stereoPointer() && win) {
         float mx = 0, my = 0;
         SDL_GetMouseState(&mx, &my);
-        m = frameMapAt(win, mx, my);
+        m = frameMapOfEye(win, stereoEyeAt(win, mx, my));
     }
     x = x / m.kx + m.ox;
     y = y / m.ky + m.oy;
@@ -194,7 +176,7 @@ inline void framePointToWindow(SDL_Window* win, float& x, float& y) {
 inline void framePointToWindow(SDL_Renderer* r, float& x, float& y) { framePointToWindow(r ? SDL_GetRenderWindow(r) : nullptr, x, y); }
 // The scale alone (motion deltas, wheel / scroll units, sizes): frame pixels per window coordinate, per axis.
 inline SDL_FPoint windowToFrame(SDL_Window* win) {
-    const FrameMap m = win && stereoMouseWhole() ? frameMapWhole(win) : stereoPointer() && win ? frameMapOfEye(win, 0) : FrameMap{0, 0, windowToPixels(win), windowToPixels(win)};
+    const FrameMap m = stereoPointer() && win ? frameMapOfEye(win, 0) : FrameMap{0, 0, windowToPixels(win), windowToPixels(win)};
     return SDL_FPoint{m.kx, m.ky};
 }
 inline SDL_FPoint windowToFrame(SDL_Renderer* r) { return r ? windowToFrame(SDL_GetRenderWindow(r)) : SDL_FPoint{1.0f, 1.0f}; }
@@ -228,8 +210,6 @@ inline void eventToFrame(SDL_Event& e, SDL_Window* win) {
         eventToPixels(e, windowToPixels(win));
         return;
     }
-    if (e.type == SDL_EVENT_MOUSE_MOTION) stereoTouchLast() = e.motion.which == SDL_TOUCH_MOUSEID;
-    else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) stereoTouchLast() = e.button.which == SDL_TOUCH_MOUSEID;
     auto point = [&](float& x, float& y) { windowPointToFrame(win, x, y); };
     switch (e.type) {
     case SDL_EVENT_MOUSE_MOTION: {
@@ -246,6 +226,13 @@ inline void eventToFrame(SDL_Event& e, SDL_Window* win) {
     }
 }
 
+// Split screen (docs/split-screen.md section 5): player 1's half in window coordinates, where the pointer belongs while
+// the game runs. w 0 = no split game or the pointer is free (a menu is open). Set by SplitScreen.
+inline SDL_FRect& halfPointerRect() {
+    static SDL_FRect r{0, 0, 0, 0};
+    return r;
+}
+
 // Edge scrolling against the DISPLAY edges (fullscreen): a pointer at or beyond the content
 // edge, including inside the notch / menu-bar band above it, scrolls that way. The scroll zone
 // starts at the visible content edge (SDL_GetWindowSafeArea). Needs the keyboard focus (the game
@@ -253,13 +240,30 @@ inline void eventToFrame(SDL_Event& e, SDL_Window* win) {
 struct ScreenEdges {
     bool left = false, right = false, up = false, down = false;
 };
+// The edges of one half: 3 points inside each edge scroll (the seam too), beyond them nothing does.
+inline bool halfEdges(const SDL_FRect& half, float x, float y, ScreenEdges& e) {
+    e = {};
+    if (x < half.x || y < half.y || x >= half.x + half.w || y >= half.y + half.h) return false;
+    constexpr float kBand = 3.0f;
+    e.left = x < half.x + kBand;
+    e.right = x >= half.x + half.w - kBand;
+    e.up = y < half.y + kBand;
+    e.down = y >= half.y + half.h - kBand;
+    return true;
+}
 // Windowed (not fullscreen): the pointer must be inside the window (it has the mouse) and within a few
 // points of its inner edge; leaving the window stops the scroll (issue #7).
 inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true) {
     e = {};
+    if (const SDL_FRect& half = halfPointerRect(); half.w > 0) {
+        if (kDevicePlatform || !win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
+        float mx = 0, my = 0;
+        SDL_GetMouseState(&mx, &my);
+        return halfEdges(half, mx, my, e);
+    }
     // Stereo with the pointer confined to one eye picture (App::updateMouseConfine): that picture's edges scroll (the
     // pointer cannot reach the window's other edges).
-    if (stereoPointer() && !stereoMouseWhole() && mouseConfined() && !kDevicePlatform) {
+    if (stereoPointer() && mouseConfined() && !kDevicePlatform) {
         if (!win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
         float mx = 0, my = 0;
         SDL_GetMouseState(&mx, &my);

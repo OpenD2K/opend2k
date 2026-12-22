@@ -73,24 +73,46 @@ bool available(std::string* why) {
 #endif
 }
 
-Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel) {
+static Response perform(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb,
+                        const std::atomic<bool>& cancel) {
+    if (cancel.load()) {
+        Response r;
+        r.cancelled = true;
+        r.error = "cancelled";
+        return r;
+    }
     if (!urlAllowed(req.url)) {
         Response r;
         r.error = "refused: not an https:// URL";
         return r;
     }
 #if defined(D2K_HTTP_HAVE_CURL)
-    if (backend() == Backend::Curl) return curl::get(req, cb, cancel);
+    if (backend() == Backend::Curl) return curl::perform(req, body, cb, cancel);
 #endif
 #if defined(D2K_HTTP_HAVE_NATIVE)
-    return native::get(req, cb, cancel);
+    return native::perform(req, body, cb, cancel);
 #else
+    (void)body;
     (void)cb;
     (void)cancel;
     Response r;
     r.error = "no HTTPS support in this build";
     return r;
 #endif
+}
+
+Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel) {
+    return perform(req, {}, cb, cancel);
+}
+
+Response postBinary(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb,
+                    const std::atomic<bool>& cancel) {
+    if (body.empty() || body.size() > 16 * 1024 * 1024 || req.rangeEnd >= 0 || req.resumeFrom != 0) {
+        Response r;
+        r.error = "invalid upload";
+        return r;
+    }
+    return perform(req, body, cb, cancel);
 }
 
 Response getText(const std::string& url, std::string& body, std::size_t maxBytes, const std::atomic<bool>& cancel) {

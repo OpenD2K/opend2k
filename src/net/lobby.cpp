@@ -638,8 +638,8 @@ std::string lobbyBlocker(const LobbyState& s) {
 
 // --- host ----------------------------------------------------------------------------------
 
-LobbyHost::LobbyHost(Transport& t, LobbySettings set, LobbyPlayer host, std::uint64_t rulesHash)
-    : t_(t), rulesHash_(rulesHash) {
+LobbyHost::LobbyHost(Transport& t, LobbySettings set, LobbyPlayer host, RulesInfo rules)
+    : t_(t), rules_(std::move(rules)) {
     state_.set = std::move(set);
     host.human = true;
     host.ready = true;
@@ -650,7 +650,7 @@ LobbyHost::LobbyHost(Transport& t, LobbySettings set, LobbyPlayer host, std::uin
     log_.push_back({LogEntry::Kind::Hosting, {}, {}});
 }
 
-LobbyHost::LobbyHost(Transport& t, const LobbyReturn& back, std::uint64_t rulesHash) : t_(t), rulesHash_(rulesHash) {
+LobbyHost::LobbyHost(Transport& t, const LobbyReturn& back, RulesInfo rules) : t_(t), rules_(std::move(rules)) {
     const LobbyState& p = back.previous;
     state_.set = p.set;
     state_.chat = p.chat;
@@ -829,12 +829,9 @@ void LobbyHost::poll(std::uint64_t now) {
                     if (h.protocol != kNetProtocol)
                         why = "version mismatch: the host runs network protocol " + std::to_string(kNetProtocol) + ", you run " +
                               std::to_string(h.protocol) + " (use the same OpenD2K build)";
-                    else if (h.rulesHash != rulesHash_) {
-                        char b[96];
-                        std::snprintf(b, sizeof b, " (host %016llx, you %016llx)", static_cast<unsigned long long>(rulesHash_),
-                                      static_cast<unsigned long long>(h.rulesHash));
-                        why = std::string("game data mismatch: the rules files (data/bin: Templates.bin, VARS.BIN, ...) differ") + b;
-                    } else if (started_)
+                    else if (h.rulesHash != rules_.hash)
+                        why = rulesMismatch(rules_, h);
+                    else if (started_)
                         why = "the game has already started";
                     else if (std::find(kicked_.begin(), kicked_.end(), peer) != kicked_.end())
                         why = "the host removed you from the game";
@@ -1105,9 +1102,9 @@ std::vector<std::uint8_t> LobbyHost::beacon(std::uint16_t port) const {
 
 // --- client --------------------------------------------------------------------------------
 
-LobbyClient::LobbyClient(Transport& t, int hostPeer, std::string name, std::uint64_t rulesHash, std::uint64_t nowMs,
+LobbyClient::LobbyClient(Transport& t, int hostPeer, std::string name, RulesInfo rules, std::uint64_t nowMs,
                          std::uint32_t timeoutMs)
-    : t_(t), host_(hostPeer), rulesHash_(rulesHash), begin_(nowMs), timeout_(timeoutMs) {
+    : t_(t), host_(hostPeer), rules_(std::move(rules)), begin_(nowMs), timeout_(timeoutMs) {
     mine_.name = clip(std::move(name), 32);
 }
 
@@ -1214,7 +1211,8 @@ void LobbyClient::poll(std::uint64_t now) {
     }
     if (state_ == State::Connecting) {
         if (lastSent_ == 0 || now - lastSent_ >= 250) {
-            const auto h = rejoin_ ? encodeRejoin({{kNetProtocol, rulesHash_, mine_.name}, round_}) : encodeHello({kNetProtocol, rulesHash_, mine_.name});
+            const HelloMsg hello{kNetProtocol, rules_.hash, mine_.name, rules_.mods};
+            const auto h = rejoin_ ? encodeRejoin({hello, round_}) : encodeHello(hello);
             t_.send(host_, h);
             lastSent_ = now;
         }

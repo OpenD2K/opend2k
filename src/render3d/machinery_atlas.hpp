@@ -14,13 +14,18 @@ public:
     static std::unique_ptr<MachineryAtlas> create(SDL_Renderer* renderer, const formats::Templates& t,
                                                   const formats::HouseColours& colours, const render::ModArt& mod,
                                                   const std::string& pack, const std::string& overlay, int samples,
-                                                  const std::string& previous = {});  // ModelRenderer::setPreviousPack
+                                                  const std::string& previous = {},  // ModelRenderer::setPreviousPack
+                                                  float zoom = 0);  // ModelRenderer::setTextureZoom
     const render::MachinerySheet* prepare(const game::World& world, const render::Camera& cam, int width, int height,
                                           int playerSide, float phase, float dt, float lamps, bool shroud, bool paused,
                                           const render::SpriteShadowWarp& shadows, const render::VehicleMotion* motion,
                                           const render::SmoothDrive* drive, const render::Effects* fx,
                                           const render::EffectAnchors* fallback);
-    bool drawsUnit(int type) const { return models_.hasUnitModel(type); }
+    bool drawsUnit(int type) const { return models_.hasUnitModel(type) || models_.modelComing(false, type); }
+    // Vehicles that appear later are read in the background; their frames from the pack are drawn until then.
+    void setStreaming(bool on) { streaming_ = on; }
+    // Only the opt-in look replaces the normal sheet's rise.
+    void setOnSite(bool on) { models_.setAssemble(false, on); }
     void reset() {
         models_.settle();
         if (sparks_) sparks_->reset();
@@ -53,6 +58,7 @@ private:
     CinematicFx::WorkshopTiles shifts_;
     std::unique_ptr<CinematicFx> sparks_;
     bool triedSparks_ = false;
+    bool streaming_ = false;
     CinematicFx::Frame camera_;
     std::vector<GridLight> workLights_;
     LightGrid grid_;

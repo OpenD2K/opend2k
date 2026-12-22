@@ -42,11 +42,12 @@ public:
         if (!(outputShare > 0.0f) || outputShare >= 1.0f) return kMin;
         return std::min(1.0f, std::ceil(kMin / outputShare / kStep - 1e-3f) * kStep);
     }
-    // The highest scale Auto uses for a view of w x h pixels.
-    static float cap(int w, int h, int msaa, float outputShare = 1.0f) {
+    // The highest scale Auto uses for a view of w x h pixels. budgetShare: this view's part of the pixel budget (split
+    // screen: one half each).
+    static float cap(int w, int h, int msaa, float outputShare = 1.0f, float budgetShare = 1.0f) {
         const float mp = float(w) * float(h) / 1.0e6f;
         if (mp <= 0) return 1.0f;
-        const float c = std::sqrt(budgetMp(msaa) / mp);
+        const float c = std::sqrt(budgetMp(msaa) * budgetShare / mp);
         return c >= 1.0f ? 1.0f : std::max(floorFor(outputShare), std::floor(c / kStep) * kStep);
     }
 
@@ -56,12 +57,12 @@ public:
     // pause of the measuring (loading) - the scale stays at the cap / as it is. outputShare: see
     // floorFor (a fixed percentage is the player's choice and is used as it is).
     float update(int fixedPercent, int w, int h, int msaa, double frameMs, double cpuMs, double targetMs, bool measure,
-                 float outputShare = 1.0f) {
+                 float outputShare = 1.0f, float budgetShare = 1.0f) {
         if (fixedPercent > 0) {
             scale_ = std::clamp(float(fixedPercent) / 100.0f, 0.25f, 1.0f);
             return scale_;
         }
-        const float c = cap(w, h, msaa, outputShare), lo = std::min(c, floorFor(outputShare));
+        const float c = cap(w, h, msaa, outputShare, budgetShare), lo = std::min(c, floorFor(outputShare));
         if (w != w_ || h != h_ || msaa != msaa_ || outputShare != share_ || scale_ <= 0) {  // a new view: start at the cap
             w_ = w;
             h_ = h;

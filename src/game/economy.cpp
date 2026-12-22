@@ -293,6 +293,9 @@ bool World::betterSpiceNearby(int& x, int& y) const {
 void World::updateIdleHarvesters() {
     if ((gameTicks_ % kIdleHarvesterPeriod) != 0) return;
     std::vector<std::uint32_t> seen;
+    // A whole idle fleet can retry together. Check depletion once if a
+    // search failed. The next update will see any new bloom on the map.
+    bool checked = false, depleted = false;
     for (int sideId = 0; sideId < kMaxSides; ++sideId) {
         Side& s = sides_[sideId];
         for (int i = s.firstUnit; i != -1; i = s.nextObject(i)) {
@@ -313,7 +316,12 @@ void World::updateIdleHarvesters() {
                 continue;
             }
             int x = u.blockFromX, y = u.blockFromY;
-            if (findNearestSpice(u, x, y)) {
+            const bool found = !depleted && findNearestSpice(u, x, y);
+            if (smarterHarvesters_ && !found && !checked) {
+                checked = true;
+                depleted = std::none_of(cells_.begin(), cells_.end(), [](const Cell& c) { return c.flags & kSpiceMask; });
+            }
+            if (found) {
                 u.targetX = u.rememberX = x;
                 u.targetY = u.rememberY = y;
                 unitAdjustState(u, UnitState::MovingToHarvest);
@@ -336,10 +344,93 @@ void World::updateIdleHarvesters() {
     }
 }
 
+// The same side's active trips reserve destinations. Depleting a field,
+// cancelling an order or losing a carryall releases a reservation without
+// a second list of state to save, hash or clear on the next game.
+namespace {
+template <class Visit> void eachSpiceTarget(const World& world, const Unit& self, Visit visit) {
+    const auto& s = world.sides()[self.side];
+    for (int i = s.firstUnit; i >= 0; i = s.nextObject(i)) {
+        const auto& u = s.units[static_cast<std::size_t>(i)];
+        if (i == self.index || !u.alive || u.state != UnitState::MovingToHarvest ||
+            world.unitTemplate(u).specialBehavior != behaviour::kHarvester) continue;
+        visit(u.targetX, u.targetY);
+    }
+    for (int i = 0; i < s.pickupCount; ++i) {
+        const auto& e = s.pickup[i];
+        if ((e.state == 1 || e.state == 2 || e.state == 4) && e.origState == UnitState::MovingToHarvest &&
+            e.unitIndex != self.index && !e.repairFlight()) visit(e.destX, e.destY);
+    }
+}
+
+bool freeToHarvest(const World& world, const Unit& u, int x, int y) {
+    const auto f = world.cell(x, y).flags;
+    if (!(f & kDriveOn) || (f & (kOccupied | kWall))) return false;
+    bool available = true;
+    eachSpiceTarget(world, u, [&](int tx, int ty) {
+        if (tx == x && ty == y) available = false;
+    });
+    return available;
+}
+}  // namespace
+
+// Optional post-unload dispatch. Count drivable steps out of the dock
+// instead of measuring a straight line through a cliff. Moving traffic
+// can be crossed later, but never assign a tile with a unit already on it.
+// Search one distance at a time, keeping only the current and next rim.
+// Prefer richer spice on a tie, then the lower map index on every peer.
+bool World::findOpenSpice(const Unit& u, int& x, int& y) const {
+    const int sx = u.blockFromX, sy = u.blockFromY;
+    if (!inBounds(sx, sy)) return false;
+    constexpr std::uint8_t visited = 1, reserved = 2;
+    std::vector<std::uint8_t> marks(static_cast<std::size_t>(width_) * height_);
+    auto index = [&](int cx, int cy) { return cy * width_ + cx; };
+    eachSpiceTarget(*this, u, [&](int tx, int ty) {
+        if (inBounds(tx, ty)) marks[index(tx, ty)] |= reserved;
+    });
+    std::vector<int> row{index(sx, sy)}, next;
+    marks[row.front()] |= visited;
+    while (!row.empty()) {
+        int best = -1;
+        std::uint32_t rich = 0;
+        next.clear();
+        for (int at : row) {
+            const int cx = at % width_, cy = at / width_;
+            const auto flags = cell(cx, cy).flags;
+            const auto amount = flags & kSpiceMask;
+            if (amount && !(marks[at] & reserved) && !(flags & (kWall | kBuilding)) &&
+                (!(flags & kAnyUnit) || (cx == sx && cy == sy)) &&
+                (amount > rich || (amount == rich && at < best))) {
+                best = at;
+                rich = amount;
+            }
+            if (best >= 0) continue;
+            constexpr int dx[]{0, -1, 1, 0}, dy[]{-1, 0, 0, 1};
+            for (int k = 0; k < 4; ++k) {
+                const int nx = cx + dx[k], ny = cy + dy[k];
+                if (!inBounds(nx, ny)) continue;
+                const int n = index(nx, ny);
+                if (marks[n] & visited) continue;
+                marks[n] |= visited;
+                const auto f = cell(nx, ny).flags;
+                if ((f & kDriveOn) && !(f & (kBuilding | kWall))) next.push_back(n);
+            }
+        }
+        if (best >= 0) {
+            x = best % width_;
+            y = best / width_;
+            return true;
+        }
+        row.swap(next);
+    }
+    return false;
+}
+
 // FUN_0044d760: the remembered spot if it still has spice, else the spice cell (free of
 // units/buildings) nearest to it; ties go to the one nearest to the refinery. Quirk: the
 // refinery tile comes from PosY, which includes the art height offset.
 bool World::findNearestSpice(const Unit& u, int& ox, int& oy) {
+    if (smarterHarvesters_) return findOpenSpice(u, ox, oy);
     const int rx = coords().t8(u.rememberX), ry = coords().t8(u.rememberY);
     if (inBounds(rx, ry) && (cell(rx, ry).flags & kSpiceMask)) {
         ox = rx;
@@ -488,7 +579,7 @@ void World::updateHarvesting(Unit& u) {
         return;
     }
     int lx = u.blockFromX, ly = u.blockFromY;
-    if (betterSpiceNearby(lx, ly)) {
+    if (betterSpiceNearby(lx, ly) && (!smarterHarvesters_ || freeToHarvest(*this, u, lx, ly))) {
         bool go = canUnitUseSquare(lx, ly, u, u.side, 0);
         if (!go) {
             int vs = 0, vi = 0;
@@ -502,8 +593,9 @@ void World::updateHarvesting(Unit& u) {
         unitAdjustState(u, UnitState::MovingToHarvest);  // blocked by a harvester: target unchanged
         return;
     }
-    u.rememberX = lx;
-    u.rememberY = ly;
+    // A richer but reserved neighbour must not replace the current work tile.
+    u.rememberX = u.blockFromX;
+    u.rememberY = u.blockFromY;
     Cell& c = cell(u.blockFromX, u.blockFromY);
     const std::uint32_t lvl = c.flags & kSpiceMask;
     if (lvl == 0) {
@@ -539,6 +631,7 @@ void World::updateHarvesting(Unit& u) {
     updateSpiceInRegion(u.blockFromX - 1, u.blockFromY - 1, u.blockFromX + 2, u.blockFromY + 2);
     u.animDelay = static_cast<std::uint8_t>(vars().harvestLoadSpiceDelay);
     ++u.byte29;
+    if (u.byte29 == 7) battleEvents_[u.side].fullLoad = true;
     const std::uint8_t dust =
         static_cast<std::uint8_t>(rules_.templates->bin.groupIds[group_ids::kHarvesterDust0 + ((u.facing & 0xff) >> 2)]);
     if (dust < 0x40) addExplosion(u.side, dust, px16(u.posX), px16(u.posY), 0);
@@ -656,12 +749,30 @@ void World::updateLeavingRefinery(Unit& u) {
     }
     int x = 0, y = 0;
     if (findNearestSpice(u, x, y)) {
+        if (smarterHarvesters_) {
+            u.rememberX = x;
+            u.rememberY = y;
+        }
         u.targetX = x;
         u.targetY = y;
         unitAdjustState(u, UnitState::MovingToHarvest);
         return;
     }
-    findDriveOnTileNear(u.side, u.targetX, u.targetY);
+    if (smarterHarvesters_) {
+        // With all patches booked, clear the dock onto bare ground. The
+        // ordinary 3x3 fallback can otherwise select a booked spice tile.
+        const int sx = u.blockFromX, sy = u.blockFromY;
+        u.targetX = sx;
+        u.targetY = sy;
+        for (int cy = sy - 1; cy <= sy + 1; ++cy)
+            for (int cx = sx - 1; cx <= sx + 1; ++cx)
+                if (inBounds(cx, cy) && !(cell(cx, cy).flags & kSpiceMask) && freeToHarvest(*this, u, cx, cy)) {
+                    u.targetX = cx;
+                    u.targetY = cy;
+                }
+    } else {
+        findDriveOnTileNear(u.side, u.targetX, u.targetY);
+    }
     unitAdjustState(u, UnitState::MovingToHarvest);
 }
 
@@ -1147,6 +1258,166 @@ bool World::flyUnit(Unit& u, bool hover) {
     return true;
 }
 
+// Optional return trip for a repaired vehicle. The destination must be one it could
+// have reached itself. Keep the search on known ground, never route through a wall
+// or a fresh enemy position, and don't pick a convenient empty tile across a cliff.
+namespace {
+constexpr int kFlightDistance = 20;
+constexpr int kBaseRadius = 8;
+constexpr int kEnemyRadius = 10;
+constexpr int kHomeRadius = 4;
+constexpr int kDetour = 24;  // a longer detour is a reason to drive
+
+bool clearLanding(const World& w, int side, int x, int y) {
+    if (!w.inBounds(x, y) || w.shroudOf(side, x, y) != 0) return false;
+    const auto flags = w.cell(x, y).flags;
+    return (flags & (kDriveOn | kWall | kOccupied | kExitTile)) == kDriveOn;
+}
+
+// One search on dispatch and again before loading and unloading. Search cost is
+// independent of map area for a short flight on a large map.
+bool knownRoute(const World& w, int side, int x, int y, int tx, int ty) {
+    if (!w.inBounds(x, y) || !w.inBounds(tx, ty)) return false;
+    const int left = std::max(0, std::min(x, tx) - kDetour), top = std::max(0, std::min(y, ty) - kDetour);
+    const int right = std::min(w.width() - 1, std::max(x, tx) + kDetour);
+    const int bottom = std::min(w.height() - 1, std::max(y, ty) + kDetour);
+    const int stride = right - left + 1;
+    auto index = [&](int cx, int cy) { return (cy - top) * stride + cx - left; };
+    std::vector<std::uint8_t> seen(stride * (bottom - top + 1));
+    std::vector<int> queue{index(x, y)};
+    seen[queue.front()] = 1;
+    // Four-way connectivity forbids squeezing through diagonal wall corners.
+    for (std::size_t next = 0; next < queue.size(); ++next) {
+        const int cx = left + queue[next] % stride, cy = top + queue[next] / stride;
+        constexpr int dx[] = {1, 0, -1, 0}, dy[] = {0, 1, 0, -1};
+        for (int d = 0; d < 4; ++d) {
+            const int nx = cx + dx[d], ny = cy + dy[d];
+            if (nx < left || nx > right || ny < top || ny > bottom) continue;
+            const int at = index(nx, ny);
+            if (seen[at]) continue;
+            seen[at] = 1;
+            const auto flags = w.cell(nx, ny).flags;
+            if (!(flags & kDriveOn) || (flags & (kBuilding | kWall)) || w.shroudOf(side, nx, ny) != 0 ||
+                ((flags & kAnyUnit) && w.diplomacy(side, flags & kOwnerMask) != 0))
+                continue;
+            if (nx == tx && ny == ty) return true;
+            queue.push_back(at);
+        }
+    }
+    return false;
+}
+}  // namespace
+
+bool World::safeRepairAirlift(const Unit& v, int x, int y, int tx, int ty) const {
+    const int side = v.side;
+    if (!rallyPointsEnabled || !inBounds(x, y) || !clearLanding(*this, side, tx, ty)) return false;
+    int fx = -1, fy = -1;
+    if (!rallyPoint(side, v.repairPadIndex, fx, fy) || tx != fx || ty != fy) return false;
+    const Building& pad = sides_[side].buildings[v.repairPadIndex];
+    if (buildingTemplate(pad).specialBehavior != building_behaviour::kRepairPad ||
+        pad.health <= 0 || (pad.flags & building_flags::kSelling) || x < pad.tileX || x > pad.maxX ||
+        y < pad.tileY || y > pad.maxY) return false;
+    const int dx = tx - (pad.tileX + buildingTemplate(pad).exitPoint1X);
+    const int dy = ty - (pad.tileY + buildingTemplate(pad).exitPoint1Y);
+    if (dx * dx + dy * dy <= kFlightDistance * kFlightDistance) return false;
+    const Side& s = sides_[side];
+    bool nearBase = false;
+    for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
+        const Building& b = s.buildings[i];
+        const int beh = buildingTemplate(b).specialBehavior;
+        if (b.health <= 0 || (b.flags & building_flags::kSelling) || beh == building_behaviour::kWall ||
+            beh == building_behaviour::kConcrete) continue;
+        const int bx = std::max({0, b.tileX - tx, tx - b.maxX});
+        const int by = std::max({0, b.tileY - ty, ty - b.maxY});
+        if (bx * bx + by * by <= kBaseRadius * kBaseRadius) {
+            nearBase = true;
+            break;
+        }
+    }
+    if (!nearBase) return false;
+    auto enemyNear = [&](int cx, int cy, int r) {
+        for (int j = std::max(0, cy - r); j <= std::min(height_ - 1, cy + r); ++j)
+            for (int i = std::max(0, cx - r); i <= std::min(width_ - 1, cx + r); ++i) {
+                const auto flags = cell(i, j).flags;
+                if ((flags & (kOccupied | kWall)) && diplomacy(side, flags & kOwnerMask) != 0) return true;
+            }
+        return false;
+    };
+    if (enemyNear(tx, ty, kEnemyRadius)) return false;
+    // Do not fly over an enemy line even if there is another route by land.
+    const int steps = std::max(std::abs(tx - x), std::abs(ty - y));
+    for (int i = 0; i < steps; ++i)
+        if (enemyNear(x + (tx - x) * i / steps, y + (ty - y) * i / steps, 2)) return false;
+    return knownRoute(*this, side, x, y, tx, ty);
+}
+
+// No new drop point chosen around an invalid flag. Bring the vehicle back to the
+// pad side of the trip. A temporarily blocked pad gets another pass after climbing.
+void World::divertRepairAirlift(Unit& c, PickupEntry& e, const Unit& v) {
+    if (!inBounds(e.x, e.y)) return;  // malformed save
+    e.priority = PickupEntry::kReturningHome;
+    e.destX = e.x;
+    e.destY = e.y;
+    bool found = false;
+    for (int r = 1; r <= kHomeRadius && !found; ++r)
+        for (int y = e.y - r; y <= e.y + r && !found; ++y)
+            for (int x = e.x - r; x <= e.x + r; ++x) {
+                if (std::max(std::abs(e.x - x), std::abs(e.y - y)) != r ||
+                    !clearLanding(*this, v.side, x, y) || !knownRoute(*this, v.side, e.x, e.y, x, y)) continue;
+                e.destX = x;
+                e.destY = y;
+                found = true;
+                break;
+            }
+    c.targetX = e.destX;
+    c.targetY = e.destY;
+    unitAdjustState(c, UnitState::FlyingUp);
+}
+
+// An idle aircraft is reserved in this tick. Two pads finishing together must
+// not both stop their passengers for the same pickup. The ordinary Move order
+// is already set, so a busy queue or a lost aircraft means driving as usual.
+void World::tryRepairAirlift(Unit& v) {
+    if (!repairAirlift_ || v.repairPadIndex == kNoIndex || v.posSteps || (v.flags & kBlockToMarked) ||
+        (v.state != UnitState::Moving && v.state != UnitState::MovingToHarvest) ||
+        unitTemplate(v).isInfantry || v.health != static_cast<int>(unitTemplate(v).hitPoints)) return;
+    Side& s = sides_[v.side];
+    const int pos = pickupQueuePos(s, v);
+    if (pos == -1) return;
+    Unit* nearest = nullptr;
+    int best = 0;
+    for (int i = s.firstUnit; i != -1; i = s.nextObject(i)) {
+        Unit& c = s.units[i];
+        if (unitTemplate(c).specialBehavior != behaviour::kCarryall || c.state != UnitState::Idle ||
+            c.health <= 0 || (c.flags & (kDelivery | kAssigned | kCarrying | kLeaving)) ||
+            pickupEntryFor(s, c) != -1) continue;
+        const int dx = div32(px16(c.posX)) - v.blockFromX, dy = div32(px16(c.posY)) - v.blockFromY;
+        const int d = dx * dx + dy * dy;
+        if (!nearest || d < best) {
+            nearest = &c;
+            best = d;
+        }
+    }
+    if (!nearest || !safeRepairAirlift(v, v.blockFromX, v.blockFromY, v.targetX, v.targetY) ||
+        !addToPickupQueue(s, v, pos, PickupEntry::kReturnFlight)) return;
+    airliftRequested(v);
+    unitAdjustState(v, UnitState::AwaitingAirlift);
+    assignPickup(*nearest, pos);
+}
+
+void World::assignPickup(Unit& u, int i) {
+    PickupEntry& pe = sides_[u.side].pickup[i];
+    u.targetX = pe.x;
+    u.targetY = pe.y;
+    u.enemyIndex = pe.unitIndex;
+    u.enemySide = static_cast<std::uint8_t>(pe.origState);  // state to give the cargo back
+    u.byte29 = static_cast<std::uint8_t>(i);
+    pe.state = 2;
+    pe.carryallIndex = u.index;
+    unitAdjustState(u, UnitState::Moving);
+    u.flags |= kAssigned;
+}
+
 // UpdateUnit case 0 for carryalls (and frigates): pick up waiting units, carry them, deliver.
 void World::updateCarryallIdle(Unit& u) {
     Side& s = sides_[u.side];
@@ -1160,16 +1431,7 @@ void World::updateCarryallIdle(Unit& u) {
                         u.facingTurret = (u.facingTurret + 1) & 31;
                     flyUnit(u, true);  // circle
                 } else {
-                    PickupEntry& pe = s.pickup[e];
-                    u.targetX = pe.x;
-                    u.targetY = pe.y;
-                    u.enemyIndex = pe.unitIndex;
-                    u.enemySide = static_cast<std::uint8_t>(pe.origState);  // state to give the cargo back
-                    u.byte29 = static_cast<std::uint8_t>(e);
-                    pe.state = 2;
-                    pe.carryallIndex = u.index;
-                    unitAdjustState(u, UnitState::Moving);
-                    u.flags |= kAssigned;
+                    assignPickup(u, e);
                 }
             } else {
                 unitAdjustState(u, UnitState::FlyingDown);
@@ -1266,7 +1528,35 @@ void World::updateFlyingDown(Unit& u) {
         return;
     }
     if (u.enemyIndex == kNoIndex) return;  // DebugFatal "EnemyIndex out of range"
-    if (f & kCarrying) {
+    Unit& v = s.units[static_cast<std::size_t>(u.enemyIndex) % s.units.size()];
+    if (repairAirlift_ && pe.repairFlight()) {
+        // Recheck on contact. Never use carryallFreeTile for these flights.
+        if (f & kCarrying) {
+            const bool home = pe.priority == PickupEntry::kReturningHome;
+            const bool free = clearLanding(*this, v.side, u.targetX, u.targetY);
+            if (!free || (u.posZ <= 0xa0000 &&
+                !(home ? knownRoute(*this, v.side, pe.x, pe.y, u.targetX, u.targetY)
+                       : safeRepairAirlift(v, pe.x, pe.y, u.targetX, u.targetY)))) {
+                divertRepairAirlift(u, pe, v);
+                return;
+            }
+        } else if (pe.state != 2 || pe.carryallIndex != u.index || pe.unitIndex != u.enemyIndex ||
+                   v.state != UnitState::AwaitingAirlift || v.blockFromX != pe.x || v.blockFromY != pe.y ||
+                   (u.posZ <= 0xa0000 && !safeRepairAirlift(v, pe.x, pe.y, pe.destX, pe.destY))) {
+            if (pe.carryallIndex == u.index && pe.unitIndex == u.enemyIndex) {
+                if (v.state == UnitState::AwaitingAirlift) {
+                    int tx = 0, ty = 0;
+                    const bool drive = rallyPointsEnabled && rallyPoint(v.side, v.repairPadIndex, tx, ty) &&
+                                       tx == pe.destX && ty == pe.destY;
+                    unitAdjustState(v, drive ? pe.origState : UnitState::Idle);
+                }
+                pe.state = 0;
+            }
+            u.flags &= ~kAssigned;
+            unitAdjustState(u, UnitState::FlyingUp);
+            return;
+        }
+    } else if (f & kCarrying) {
         if (!canUnitUseSquare(u.targetX, u.targetY, u, u.side, 0)) {
             carryallFreeTile(u.targetX, u.targetY);
             pe.destX = u.targetX;
@@ -1275,7 +1565,6 @@ void World::updateFlyingDown(Unit& u) {
             return;
         }
     }
-    Unit& v = s.units[static_cast<std::size_t>(u.enemyIndex) % s.units.size()];
     if (u.posZ == 0x3c0000 && !(f & kCarrying) && !rotateFlyerBody(u, v.facing)) return;
     if (u.posZ >= 0xa0001) {
         u.posZ -= 0x10000;
@@ -1299,7 +1588,10 @@ void World::updateFlyingDown(Unit& u) {
     }
     v.flags &= ~kCarrying;
     v.posZ = 0;
-    unitAdjustState(v, static_cast<UnitState>(u.enemySide & 0xff));
+    if (repairAirlift_ && pe.priority == PickupEntry::kReturningHome)
+        unitAdjustState(v, UnitState::Idle);
+    else
+        unitAdjustState(v, static_cast<UnitState>(u.enemySide & 0xff));
     std::uint32_t& c = cell(v.blockFromX, v.blockFromY).flags;
     c = (c & ~kOwnerMask) | static_cast<std::uint32_t>(u.side) | kVehicle;
     if (unitTemplate(v).isInfantry) {
@@ -1476,6 +1768,7 @@ void World::starportPurchase(int side) {
         return;
     }
     s.starportFrigateBusy = true;
+    battleEvents_[side].starport = true;
     if (starportPerStarport() && n > 6) splitStarportPurchase(s, i, n);
 }
 

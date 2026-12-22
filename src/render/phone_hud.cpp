@@ -1,4 +1,5 @@
 #include "render/phone_hud.hpp"
+#include "render/shown_timer.hpp"
 #include "render/radar_view.hpp"
 
 #include "render/build_icons.hpp"
@@ -86,7 +87,7 @@ void PhoneHud::layout(const Params& p, const game::World& w, int side) {
     }
     power_ = {x, by, std::round(icon_ * 0.6f + 30 * P), icon_};
     x += power_.w + gap;
-    timerShown_ = w.missionTimer() >= 0;
+    timerShown_ = shownMissionTimer(w) >= 0;
     if (timerShown_) {
         const float ts = icon_ * 0.52f / 10;
         timer_ = {x, by, std::round(skin_.textW("00:00", ts, true) + 4 * P), icon_};
@@ -444,7 +445,7 @@ void PhoneHud::draw(const game::World& w, int side, float alpha, bool extendedQu
         skin_.fill({std::round(bar.x + bar.w / 2), bar.y - P, std::max(1.0f, std::round(P)), bar.h + 2 * P}, Colour{255, 255, 255, 150});
     }
     if (timerShown_) {
-        const int ticks = w.missionTimer();
+        const int ticks = shownMissionTimer(w);
         char buf[16];
         std::snprintf(buf, sizeof buf, "%02d:%02d", ticks / 1500, ticks / 25 % 60);
         const float ts = icon_ * 0.52f / 10;

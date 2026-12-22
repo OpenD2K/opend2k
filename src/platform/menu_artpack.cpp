@@ -187,7 +187,10 @@ void Menu::applyInstalledArtPack() {
     const InstalledArtPack inst = ArtPackDownloader::installed(name);
     if (inst.hasModels) {
         settings_.modelPack = name;
-        settings_.models3d = Settings::Models3D::New;
+        if (settings_.graphicsPreset == Settings::GraphicsPreset::ThreeDClassic)
+            settings_.models3d = settings_.classicModels();
+        else if (settings_.graphicsPreset != Settings::GraphicsPreset::Custom)
+            settings_.models3d = Settings::Models3D::New;
     }
     SDL_Log("Art pack %s selected (art%s)", name.c_str(), inst.hasModels ? " + 3D models" : "");
     // 3D picked on the welcome page: now it can be used.
@@ -577,10 +580,12 @@ MenuResult Menu::pageArtPack() {
     ui_.toggle(st_.r(x, y, w, 20), tr("Check for updates when Options opens"), settings_.artPackUpdateCheck);
     y += 26;
     const std::string dir = render::ArtPack::userDir();
-    y += ui_.wrapped(!hoverDesc.empty() ? hoverDesc
-                                        : std::string(tr("Downloaded from")) + " github.com/OpenD2K/opend2k. " + tr("Installed in") + ": " + uiUtf8(dir),
-                     st_.r(x, y, w, 30), hoverDesc.empty() ? theme::kDim : theme::kText, small * 0.95f) /
-         st_.s;
+    const std::string where = !hoverDesc.empty() ? hoverDesc
+                                                 : std::string(tr("Downloaded from")) + " github.com/OpenD2K/opend2k. " + tr("Installed in") + ": " + uiUtf8(dir);
+    // (above the panel's edge at 372: with larger text or a long folder a smaller size, never into the Back button)
+    const SDL_FRect whereR = st_.r(x, y, w, std::max(10.f, 372 - y));
+    const float ws = ui_.fitScale(where, whereR, {small * 0.95f, small * 0.86f, small * 0.78f, small * 0.7f, small * 0.62f, small * 0.55f});
+    y += ui_.wrapped(where, whereR, hoverDesc.empty() ? theme::kDim : theme::kText, ws) / st_.s;
     if (ui_.button(st_.r(100, 377, 110, 22), tr("Back")) || ui_.takeBack())
         open(artPackBack_ == "graphics"  ? MenuPage::Graphics
              : artPackBack_ == "updates" ? MenuPage::Updates

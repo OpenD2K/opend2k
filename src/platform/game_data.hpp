@@ -19,11 +19,14 @@
 #include "formats/vars.hpp"
 #include "game/scenario.hpp"
 #include "game/world.hpp"
+#include "render/guard_sprites.hpp"
+#include "platform/split_logic.hpp"
 #include "render/mod_art.hpp"
 
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -52,6 +55,13 @@ struct SkirmishOptions {
     int playerSpawn = -1;
 };
 
+// Split screen (docs/split-screen.md): player 2 of a skirmish on this machine.
+struct SplitSecond {
+    SplitRole role = SplitRole::Ally;
+    int house = 1, color = 1, spawn = -1;
+    bool swapped = false;  // player 1 takes the second gamepad (this start only, never saved)
+};
+
 // What to start: a map plus how (campaign mission rules or a skirmish lobby).
 struct GameStart {
     std::string map;      // e.g. "A1V1.MAP" or "4PLAY1.MAP" (searched in maps/ then Missions/)
@@ -60,7 +70,9 @@ struct GameStart {
     game::MapLimits limits;
     std::string tileset;  // --tileset override (empty = from the mission / MP map table)
     bool skirmish = false;
+    bool savedImperialOpponent = false;
     SkirmishOptions sk;
+    std::optional<SplitSecond> split;  // two players on this screen; the rest of the lobby is in `sk`
     std::string title;    // shown in the pause menu
     // Where the menu returns after the game (campaign house 0..2 and mission index, or -1).
     int campaignHouse = -1, missionIndex = -1;
@@ -122,7 +134,8 @@ struct GameStart {
     void takeRulesFromSettings() {
         infantryTurnsRule = factoryQueuesRule = veterancyRule = movement = starportRetryRule = buildTopRowRule = modernAiRule = -1;
         wallRepairRule = starportLimitRule = lastEnemiesRule = thumperRule = freeHarvesterRule = decayRule = fireMoveRule = -1;
-        buildSpeedRule = mpUnitsRule = idleHarvestersRule = -1;
+        buildSpeedRule = mpUnitsRule = idleHarvestersRule = repairAirliftRule = smarterHarvestersRule = imperialGuardRule = -1;
+        wallLinesRule = -1;
     }
     // "Firing on the move" (not original, Slon; World::fireOnTheMove): -1 = from Settings, 0 Original, 1 On. Saved.
     int fireMoveRule = -1;
@@ -142,7 +155,12 @@ struct GameStart {
     bool sharedStarts() const { return sharedStartsRule == 1; }
     // "Building placement" (disorderforever-cmd, GitHub #90; World::pushInfantry): 0 Original, 1 Push infantry.
     int pushInfantryRule = -1;
+    int repairAirliftRule = -1;  // option at start, carried in the world on load
+    int smarterHarvestersRule = -1;
+    int imperialGuardRule = -1;
     bool pushInfantry() const { return pushInfantryRule == 1; }
+    // "Wall placement" (TheVekToR and CTLN7, Discord; World::wallLines): 0 Original, 1 Line. Carried in the world on load.
+    int wallLinesRule = -1;
     // "Ready bases" (not original; docs/map-generator.md, SkirmishSetup::readyBases): 0 none, 1 Outpost, 2 Base, 3 Full base.
     // Chosen by the host for skirmishes. Missions use their own objects.
     int readyBasesRule = 0;
@@ -160,6 +178,11 @@ struct GameStart {
     // Community files received in a multiplayer lobby (platform/mp_downloads.hpp): the download folder of the start's
     // fingerprint; when it holds the map / mission, its community files are read from there ("" = none).
     std::string contentOverlay;
+    // The game's random seed (start positions, AI houses, crates, ...), single player only; multiplayer: mp->seed.
+    // 0 = the fixed seed 1 (tests, one-frame runs). `freshSeed`: it came from the clock (App::startGame), so a restart
+    // draws a new one, as in the original. Not saved: a save holds the state of the random stream itself.
+    std::uint32_t seed = 0;
+    bool freshSeed = false;
     bool replay = false;  // the replay viewer (the menu returns to the replays list)
     // A Test game from the map editor (docs/map-editor.md "Test"): the map is the editor's written test package
     // (`contentOverlay`); the pause menu's Quit reads "Back to editor", saving and autosaves are off, the cheat menu is
@@ -190,6 +213,10 @@ struct GameData {
     formats::R16File tiles;
     formats::R16File sprites;
     formats::Templates templates;
+    // Keep render-only strips separate from the setup used by rulesOf(), save files and lockstep.
+    std::shared_ptr<const formats::Templates> imperialArt;
+    render::GuardFrames guardFrames;
+    const formats::Templates& viewTemplates() const { return imperialArt ? *imperialArt : templates; }
     formats::TileData tileData;
     formats::HouseColours colours;
     formats::SpeedTable speed;
@@ -248,6 +275,8 @@ GameData loadGameData(const std::string& dataDir, const GameStart& start);
 formats::MissionIni loadDownloadedMissionIni(const std::string& dataDir, const std::string& overlay, const std::string& map);
 
 game::Rules rulesOf(const GameData& g);
+// A seed from the clock for a new single player game (never 0; two calls in a row differ).
+std::uint32_t newGameSeed();
 // Applies a [Vars] section (rules.ini or a mission .ini) to the VARS.BIN variables and the
 // patch rules; `missionFile` = the mission's own .ini (InfiniteSpice is only read from it).
 void applyMissionVars(const formats::IniSection& vars, formats::Vars& v, game::RulesExt& ext, bool missionFile);

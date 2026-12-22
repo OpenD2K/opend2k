@@ -53,6 +53,17 @@ void SoundSystem::positionalMix(int tileX, int tileY, const SoundView& view, int
     volume = static_cast<int>((static_cast<long long>(v) * sfxVolume) / 100);
 }
 
+bool SoundSystem::louderMix(int tileX, int tileY, const SoundView& a, const SoundView& b, int mapWidth, int sfxVolume, int& pan,
+                            int& volume) {
+    int panB = 0, volumeB = 0;
+    positionalMix(tileX, tileY, a, mapWidth, sfxVolume, pan, volume);
+    positionalMix(tileX, tileY, b, mapWidth, sfxVolume, panB, volumeB);
+    if (volumeB <= volume) return false;
+    pan = panB;
+    volume = volumeB;
+    return true;
+}
+
 int SoundSystem::playAt(SoundOutput& out, int sample, int tileX, int tileY, const SoundView& view, int mapWidth,
                         int sfxVolume) {
     if (sample < 0) return -1;

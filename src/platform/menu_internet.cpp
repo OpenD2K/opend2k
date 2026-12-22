@@ -193,7 +193,7 @@ MenuResult Menu::pageMultiplayerInternet() {
                 showNotice(trNet(err));
             } else {
                 net_ = NetConnect::joinOnline(server, opend2k::displayRoomCode(regionId, code), onlineJoinPassword_, localFieldText(1, settings_.playerName),
-                                              mpRulesHash(dataDir_), now, err, settings_.mpRelayOnly);
+                                              mpRulesInfo(dataDir_), now, err, settings_.mpRelayOnly);
                 if (!net_) showNotice(trNet(err));
                 else net_->attachContent(dataDir_);
             }
@@ -265,7 +265,7 @@ MenuResult Menu::pageMultiplayerInternet() {
             oh.relayOnly = settings_.mpRelayOnly;
             oh.regions = regionList;
             std::string err;
-            net_ = NetConnect::hostOnline(set, me, oh, mpRulesHash(dataDir_), err);
+            net_ = NetConnect::hostOnline(set, me, oh, mpRulesInfo(dataDir_), err);
             if (!net_) showNotice(trNet(err));
             else {
                 net_->attachContent(dataDir_, library_.hosted());
@@ -354,7 +354,7 @@ bool Menu::openOnlineLobbyPreview() {
     net::LobbyPlayer me;
     me.name = "Desert Fox";
     std::string err;
-    const std::uint64_t rules = mpRulesHash(dataDir_);
+    const auto rules = mpRulesInfo(dataDir_);
     const auto regionList = onlineRegionsOf(settings_);
     NetConnect::OnlineHost oh;
     oh.server = regionList.front().server;

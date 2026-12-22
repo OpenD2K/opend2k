@@ -23,7 +23,7 @@ using d2k::platform::http::Response;
     const std::atomic<bool>* cancel;
     Response* resp;
     dispatch_semaphore_t done;
-    bool writeFailed, aborted, badRedirect;
+    bool writeFailed, aborted, badRedirect, uploading;
 }
 
 - (void)URLSession:(NSURLSession*)session
@@ -32,8 +32,8 @@ using d2k::platform::http::Response;
                     newRequest:(NSURLRequest*)request
              completionHandler:(void (^)(NSURLRequest*))completionHandler {
     const bool https = [[[request.URL scheme] lowercaseString] isEqualToString:@"https"];
-    if (!https) badRedirect = true;
-    completionHandler(https ? request : nil);  // nil: the redirect response becomes the final one
+    if (uploading || !https) badRedirect = true;
+    completionHandler(badRedirect ? nil : request);  // nil: the redirect response becomes the final one
 }
 
 - (void)URLSession:(NSURLSession*)session
@@ -83,7 +83,7 @@ using d2k::platform::http::Response;
     } else if (aborted) {
         resp->error = "aborted";
     } else if (badRedirect) {
-        resp->error = "refused a redirect to a non-https URL";
+        resp->error = uploading ? "refused an upload redirect" : "refused a redirect to a non-https URL";
     } else if (resp->status != 0 && (resp->status < 200 || resp->status >= 300)) {
         resp->error = "HTTP " + std::to_string(resp->status);
     } else if (error) {
@@ -104,7 +104,7 @@ const char* name() { return "NSURLSession"; }
 
 bool available(std::string*) { return true; }
 
-Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel) {
+Response perform(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb, const std::atomic<bool>& cancel) {
     Response r;
     @autoreleasepool {
         NSURL* url = [NSURL URLWithString:[NSString stringWithUTF8String:req.url.c_str()]];
@@ -128,12 +128,17 @@ Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& c
         d->resp = &r;
         d->done = dispatch_semaphore_create(0);
         d->writeFailed = d->aborted = d->badRedirect = false;
+        d->uploading = !body.empty();
         NSOperationQueue* q = [[NSOperationQueue alloc] init];
         q.maxConcurrentOperationCount = 1;
         NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg delegate:d delegateQueue:q];
 
         NSMutableURLRequest* rq = [NSMutableURLRequest requestWithURL:url];
-        rq.HTTPMethod = @"GET";
+        rq.HTTPMethod = body.empty() ? @"GET" : @"POST";
+        if (!body.empty()) {
+            [rq setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+            rq.HTTPBody = [NSData dataWithBytes:body.data() length:body.size()];
+        }
         [rq setValue:[NSString stringWithUTF8String:userAgent().c_str()] forHTTPHeaderField:@"User-Agent"];
         [rq setValue:@"*/*" forHTTPHeaderField:@"Accept"];
         if (req.rangeEnd >= 0)

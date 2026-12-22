@@ -991,6 +991,8 @@ void Sidebar::drawRingIcon(const SDL_FRect& rc, const BuildRingItem& r, const ga
 // The names the original's tooltips show (FUN_0044b5c0): Text.UIB entry of the template's group
 // name (_UnitGroupTextIds / _BuildingGroupTextIds, GetTextID is case-insensitive).
 std::string unitDisplayName(const game::World& w, const formats::StringTable* strings, int type) {
+    if (type >= 0 && type == w.imperialGuardType())
+        return formats::lang::toCodepage(tr("Imperial Guard tank"), formats::lang::activeCodepage());
     const auto& T = *w.rules().templates;
     if (strings)
         if (const std::string* t = strings->findNoCase(T.bin.unitGroupNames[T.bin.units[type].unitGroup])) return *t;
@@ -1024,6 +1026,7 @@ std::string Sidebar::buildCostLine(const game::World& w, int side, int type, boo
 }
 
 std::string Sidebar::unitName(const game::World& w, int type) const {
+    if (type >= 0 && type == w.imperialGuardType()) return tr("Imperial Guard tank");
     if (w.rules().templates->bin.units[type].specialBehavior == game::behaviour::kSardaukarDrop) return tr("Sardaukar drop");
     return formats::lang::toUtf8(unitDisplayName(w, strings_, type), formats::lang::activeCodepage());
 }

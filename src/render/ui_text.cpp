@@ -154,6 +154,7 @@ constexpr Row kRows[] = {
 #include "render/ui_text_wifi.inc"
 #include "render/ui_text_messages.inc"
 #include "render/ui_text_launcher.inc"
+#include "render/ui_text_workshop.inc"
 #include "render/ui_text_editor_core.inc"
 #include "render/ui_text_editor.inc"
 };

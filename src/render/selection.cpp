@@ -5,6 +5,12 @@
 
 namespace d2k::render {
 
+BuildingOverlay buildingOverlay(int roof, float zoom, float oy, float uiScale) {
+    const float top = std::round(roof * zoom - oy);
+    const float height = std::round(3 * uiScale);
+    return {top, height, top + height + std::round(uiScale)};
+}
+
 UnitOverlay unitOverlay(float x, float y, int size, bool infantry, float infantryScale, float zoom, float uiScale) {
     const int height = kSelectionBoxHeight[std::clamp(size, 0, 5)];
     const float foot = infantry ? kSoldierFoot : 0;

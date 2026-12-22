@@ -33,6 +33,72 @@ bool isImperialPalaceTemplate(const formats::BuildingTemplate& t) {
     return t.ownerHouse == (1u << 3) && t.techLevelBuild < 0 && t.prereq1BuildingGroup != -1 && t.prereq2BuildingGroup != -1 &&
            t.prereq2OwnerHouse == (1u << 3) && t.specialBehavior == 0;
 }
+
+// The Guard has no old template or palette entry. Use the local heavy tank for its track and crew rules,
+// and the same research requirement as the other houses' special tanks. Missing slots or dependencies in
+// a custom ruleset leave that ruleset alone. In particular, never turn a different unit into a Guard.
+int appendImperialGuard(formats::Templates& t) {
+    auto& b = t.bin;
+    const int idx = b.unitCount, group = b.unitGroupCount, gun = b.weaponCount, hull = b.unitArtCount;
+    if (idx >= formats::kMaxUnitTypes || group >= formats::kMaxUnitTypes || gun < 1 || gun >= formats::kMaxWeapons ||
+        hull < 1 || hull > formats::kMaxUnitArt - 2 || static_cast<int>(t.unitArtFirstFrame.size()) <= hull + 1)
+        return -1;
+    constexpr unsigned emperor = 1u << kSkirmishEmperor;
+    int tank = -1, factory = -1, lab = -1;
+    for (int i = 0; i < idx; ++i) {
+        const auto& u = b.units[i];
+        if ((u.ownerHouse & emperor) && u.unitGroup < group && !u.isInfantry &&
+            std::strncmp(b.unitGroupNames[u.unitGroup], "COMBAT_TANK", sizeof b.unitGroupNames[0]) == 0) tank = i;
+    }
+    for (int i = 0; i < b.buildingCount; ++i) {
+        const auto& v = b.buildings[i];
+        if (!(v.ownerHouse & emperor) || v.buildingGroup >= formats::kMaxBuildingTypes) continue;
+        if (std::strncmp(b.buildingNames[i], "IMPERIAL HEAVY FACTORY", sizeof b.buildingNames[0]) == 0) factory = v.buildingGroup;
+        if (std::strncmp(b.buildingNames[i], "HARKONNEN RESEARCH CENTRE", sizeof b.buildingNames[0]) == 0) lab = v.buildingGroup;
+    }
+    if (tank < 0 || lab < 0 || factory < 0) return -1;
+    const int standard = b.units[tank].primaryWeapon;
+    if (standard < 0 || standard >= gun) return -1;
+    auto& u = b.units[idx];
+    u = b.units[tank];
+    u.ownerHouse = emperor;
+    u.unitGroup = static_cast<std::uint8_t>(group);
+    u.prereq1OwnerHouse = emperor;
+    u.prereq1BuildingGroup = factory;
+    u.prereq1UpgradesNeeded = 0;
+    u.prereq2BuildingGroup = lab;
+    u.techLevel = 6;
+    u.cost = 1050;
+    u.buildSpeed = 18;
+    u.availableInStarport = 0;
+    u.multiplayerOnly = 0;  // independent skirmish rule
+    u.hitPoints = 4200;
+    u.speed = 65536;
+    u.primaryWeapon = static_cast<std::int8_t>(gun);
+    u.secondaryWeapon = -1;
+    u.primaryWeaponLongDelay = 62;
+    b.weapons[gun] = b.weapons[standard];
+    b.weapons[gun].damage = 450;
+    u.unitArt = hull;
+    u.barrelArt = hull + 1;
+    for (int i = 0; i < 32; ++i) u.directionFrames[i] = static_cast<std::uint8_t>(i);
+    for (int i = hull; i <= hull + 1; ++i) {
+        b.unitArtAnimationFrames[i] = 1;
+        b.unitArtDirectionFrames[i] = 32;
+        // A renderer assigns its own two new strips. The simulation needs no image data.
+        t.unitArtFirstFrame[i] = -1;
+    }
+    // Effects recognises "MM GUN" as a cannon, including the flash at the turret muzzle.
+    std::snprintf(b.weaponNames[gun], sizeof b.weaponNames[gun], "130MM GUN");
+    std::snprintf(b.unitNames[idx], sizeof b.unitNames[idx], "IMPERIAL GUARD TANK");
+    std::snprintf(b.unitGroupNames[group], sizeof b.unitGroupNames[group], "IMPERIAL_GUARD_TANK");
+    for (auto& h : t.unitHouseVersion[group]) h = idx;
+    ++b.unitCount;
+    ++b.unitGroupCount;
+    ++b.weaponCount;
+    b.unitArtCount += 2;
+    return idx;
+}
 }  // namespace
 
 // =======================================================================================
@@ -42,19 +108,20 @@ bool isImperialPalaceTemplate(const formats::BuildingTemplate& t) {
 // world's own copy of the templates (the Sardaukar's art and icon, its own unit group, needs the Imperial palace, costs
 // nothing, charges at kSardaukarDropBuildSpeed). Nothing changes when the data has no free unit / group slot, no
 // Sardaukar or no Imperial palace.
-void World::addSardaukarDropTemplate() {
-    const formats::Templates& base = *rules_.templates;
+std::shared_ptr<ImperialRoster> makeImperialRoster(const formats::Templates& base, bool withGuard) {
     const auto& B = base.bin;
-    if (B.unitCount >= formats::kMaxUnitTypes || B.unitGroupCount >= formats::kMaxUnitTypes) return;
+    if (B.unitCount >= formats::kMaxUnitTypes || B.unitGroupCount >= formats::kMaxUnitTypes) return {};
     int sard = -1, palaceGroup = -1;
     for (int i = 0; i < B.unitCount; ++i)
         if (B.units[i].specialBehavior == behaviour::kSardaukar && (B.units[i].ownerHouse & (1u << kSkirmishEmperor)) && !B.units[i].multiplayerOnly)
             sard = i;
     for (int i = 0; i < B.buildingCount; ++i)
         if (isImperialPalaceTemplate(B.buildings[i])) palaceGroup = B.buildings[i].buildingGroup;
-    if (sard < 0 || palaceGroup < 0) return;
-    auto t = std::make_shared<formats::Templates>(base);
-    auto& T = t->bin;
+    if (sard < 0 || palaceGroup < 0) return {};
+    auto roster = std::make_shared<ImperialRoster>();
+    roster->base = &base;
+    roster->data = base;
+    auto& T = roster->data.bin;
     const int idx = T.unitCount, group = T.unitGroupCount;
     formats::UnitTemplate& u = T.units[idx];
     u = T.units[sard];
@@ -76,11 +143,20 @@ void World::addSardaukarDropTemplate() {
     std::snprintf(T.unitGroupNames[group], sizeof T.unitGroupNames[group], "SARDAUKAR_DROP");
     T.unitCount = static_cast<std::uint8_t>(idx + 1);
     T.unitGroupCount = static_cast<std::uint8_t>(group + 1);
-    for (auto& h : t->unitHouseVersion[group]) h = idx;
-    ownTemplates_ = t;
-    rules_.templates = ownTemplates_.get();
-    sardaukarDropType_ = idx;
-    sardaukarIconType_ = sard;
+    for (auto& h : roster->data.unitHouseVersion[group]) h = idx;
+    roster->drop = idx;
+    roster->soldier = sard;
+    if (withGuard) roster->guard = appendImperialGuard(roster->data);
+    return roster;
+}
+
+void World::configureImperialRoster(bool withGuard) {
+    const auto* base = ownTemplates_ ? ownTemplates_->base : rules_.templates;
+    if (!base) return;
+    ownTemplates_ = makeImperialRoster(*base, withGuard);
+    rules_.templates = ownTemplates_ ? &ownTemplates_->data : base;
+    sardaukarDropType_ = ownTemplates_ ? ownTemplates_->drop : -1;
+    sardaukarIconType_ = ownTemplates_ ? ownTemplates_->soldier : -1;
 }
 
 // =======================================================================================
@@ -305,7 +381,9 @@ void World::updateIcons(int side) {
         }
         if (t.prereq2BuildingGroup != -1 && housesOf(t.prereq2BuildingGroup) == 0) ok = false;
         if (tech < static_cast<std::uint8_t>(t.techLevel)) ok = false;
-        if (t.specialBehavior == behaviour::kSardaukarDrop && (s.house != kSkirmishEmperor || !skirmish)) ok = false;  // (a captured palace: not)
+        // Capturing an Imperial palace or factory alone does not grant the Emperor's special orders.
+        if ((t.specialBehavior == behaviour::kSardaukarDrop || i == imperialGuardType()) &&
+            (s.house != kSkirmishEmperor || !skirmish)) ok = false;
         if (t.multiplayerOnly) {
             // UpdateIcons 0x46c0b0: the flag only disables the unit in the campaign (!NetworkGame && GameType != 1);
             // the Thumper (special behaviour 14) additionally needs sandworms on (gNetWorms).
@@ -507,7 +585,7 @@ void World::unitCancel(int side, int type, FactoryQueue* line) {
 // one-unit-per-group rule of w_CanUnitBeBuilt) the first run feeds the group's ProductionSlot whenever
 // it is free. The toggle replaces every run of a type with one infinite run. An Alt-click
 // adds one recurring turn instead, so two clicks on one type and one on another give 2:1.
-// Recurring turns rotate after production, including when a player adds to a busy line. Removing one
+// Counted runs go before repeating ones (0.0.8; Slon, Discord). Recurring turns rotate after production, including when a player adds to a busy line. Removing one
 // unit takes it from the type's LAST run. Starting a slot is free; the cost is paid progressively by
 // updateProduction as in the original, which stalls while the side cannot pay. The AI never queues
 // these orders.
@@ -660,15 +738,24 @@ void World::updateAutoQueue(int side, FactoryQueue* line) {
             std::rotate(it, it + 1, s.autoQueue.end());
         } else ++it;
     }
+    // Single orders first (Slon, Discord): a free line takes the next counted run, wherever it stands, before any
+    // repeating one. Those keep their places, so the cycle goes on where it was. Whatever is in production is
+    // finished first; without a mix of both kinds this is the plain click order.
     std::vector<AutoBuildEntry> keep, back;
     keep.reserve(s.autoQueue.size());
-    for (AutoBuildEntry e : s.autoQueue) {
+    std::vector<std::uint8_t> gone(s.autoQueue.size());
+    for (const bool repeating : {false, true})
+    for (std::size_t i = 0; i < s.autoQueue.size(); ++i) {
+        AutoBuildEntry& e = s.autoQueue[i];
+        if (e.repeating() != repeating || gone[i]) continue;
         int sx = 0, sy = 0, tx = 0, ty = 0;
         if (e.type < 0 || e.type >= formats::kMaxUnitTypes || isSpecialWeapon(T.units[e.type].specialBehavior) ||
             std::find(sides_[side].unitIcons.begin(), sides_[side].unitIcons.end(), e.type) == sides_[side].unitIcons.end() ||
             (!findUnitExitBuilding(e.type, side, sx, sy, tx, ty, false, line ? line->factory : kNoIndex) &&
-             unitOverride(side, e.type) != BuildOverride::Allowed))
+             unitOverride(side, e.type) != BuildOverride::Allowed)) {
+            gone[i] = 1;
             continue;
+        }
         if (line || canUnitBeBuilt(side, e.type, false)) {
             auto it = std::find_if(s.unitQueue.begin(), s.unitQueue.end(), [](const ProductionSlot& q) { return q.type == -1; });
             if (it != s.unitQueue.end()) {
@@ -676,14 +763,17 @@ void World::updateAutoQueue(int side, FactoryQueue* line) {
                 it->type = e.type;
                 if (e.remaining == kAutoInfinite) {
                     back.push_back(e);
-                    continue;
+                    gone[i] = 1;
+                } else if (e.remaining == kAutoCycle) {
+                    e.remaining = kAutoServing;
+                } else if (--e.remaining <= 0) {
+                    gone[i] = 1;
                 }
-                if (e.remaining == kAutoCycle) e.remaining = kAutoServing;
-                else if (--e.remaining <= 0) continue;
             }
         }
-        keep.push_back(e);
     }
+    for (std::size_t i = 0; i < s.autoQueue.size(); ++i)
+        if (!gone[i]) keep.push_back(s.autoQueue[i]);
     keep.insert(keep.end(), back.begin(), back.end());
     autoMergeRuns(keep);
     s.autoQueue = std::move(keep);
@@ -839,8 +929,10 @@ void World::placeBuilding(int side, int type, int x, int y) {
         playNamedFor(side, "S_BUILDCONC", 0, x, y);
     } else if (footprintFree(type, x, y)) {
         s.buildingQueue.type = -1;
-        addBuilding(side, type, x, y, false, false, false);
+        const int placed = addBuilding(side, type, x, y, false, false, false);
+        if (placed >= 0) battleEvents_[side].placed(t.specialBehavior == building_behaviour::kWall);
         playNamedFor(side, "S_BUILDUP", 0, x, y);
+        if (wallLines_ && placed >= 0) startWallLines(side, type, x, y);  // not original (wall_line.cpp)
     } else if (startPush(side, type, x, y)) {
         // "Building placement: Push infantry" (not original): own soldiers on the spot walk off; the building goes up
         // once they have left (updatePendingPlacements).
@@ -1006,6 +1098,7 @@ void World::updateProduction() {
             const int beh = T.units[q.type].specialBehavior;
             auto leaveFactory = [&](const Building& exit) {
                 const int idx = addUnit(side, q.type, sx, sy, tx, ty, 0, 0);
+                if (idx >= 0) ++battleEvents_[side].produced;
                 if (beh == behaviour::kSardaukar) grantImperialRank(side, idx);
                 rallyUnitLeft(side, idx, exit);
                 unitReadyMentat(side, q.type, factory);
@@ -1450,8 +1543,11 @@ void World::updatePendingPlacements() {
             p = {};
             if (canPlaceBuilding(si, q.type, q.x, q.y)) {  // (else e.g. the base next to it is gone: stays ready)
                 s.buildingQueue.type = -1;
-                addBuilding(si, q.type, q.x, q.y, false, false, false);
+                const int placed = addBuilding(si, q.type, q.x, q.y, false, false, false);
+                if (placed >= 0)
+                    battleEvents_[si].placed(rules_.templates->bin.buildings[q.type].specialBehavior == building_behaviour::kWall);
                 playNamedFor(si, "S_BUILDUP", 0, q.x, q.y);
+                if (wallLines_ && placed >= 0) startWallLines(si, q.type, q.x, q.y);
             }
             continue;
         }
@@ -1578,8 +1674,11 @@ AutoQueueState World::autoQueueFor(int side, int unitType, int factory) const {
     const bool running = line ? line->head.type == unitType : slotOfType(s, unitType) != nullptr;
     const int g = T.units[unitType].prereq1BuildingGroup;
     // The icon's totals over all runs of the type; position = its first run among its factory's runs.
+    // In the order they are built: the turn in production, single orders, repeating ones.
     int pos = 0;
+    for (int pass = 0; pass < 3; ++pass)
     for (const auto& e : line ? line->runs : s.autoQueue) {
+        if ((e.remaining == kAutoServing ? 0 : e.repeating() ? 2 : 1) != pass) continue;
         if (e.type == unitType) {
             if (st.position < 0) st.position = pos;
             if (e.repeating()) {

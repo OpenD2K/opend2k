@@ -65,6 +65,7 @@ public:
     // The movie ends (active() turns false) after its last frame and its sound.
     void render(bool smooth);
     bool skipped() const { return skipped_; }
+    int playbackMs() const;  // played audio samples, or the silent playback clock
 
 private:
     struct Frame {

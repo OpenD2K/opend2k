@@ -465,6 +465,17 @@ bool InfantryRig::load(const formats::Model3D& model) {
         mat4Mul(sk.place, &rest[std::size_t(n) * 16], m);
         return Vec3{m[12], m[13], m[14]};
     };
+    links_.clear();
+    if (rotor_ >= 0) {
+        for (int i = 0; i < 16; ++i) {
+            const int n = find("feed" + std::to_string(i / 10) + std::to_string(i % 10), root);
+            if (n < 0) {
+                links_.clear();
+                break;
+            }
+            links_.push_back({n, origin(n)});
+        }
+    }
     // Optional child bones of the field heads. Older uniforms keep their exact
     // motion. Measure in the bind pose so each model's fitted head size works.
     face_ = {};
@@ -721,7 +732,10 @@ void InfantryRig::crawl(const InfantryMotion& motion, const Ground& ground, std:
     const Vec3 waist = point(pelvis, waist_);
     const Vec3 lowWaist = point(rest(chest_), waist_);
     const Vec3 a = limbs_[0].lowElbow - lowWaist, b = limbs_[1].lowElbow - lowWaist;
-    const float bank = std::clamp(std::atan2(a.y - b.y, b.x - a.x), -0.285f, 0.285f) + 0.125f * press;
+    // The top grip is offset from the line of sight. Ease out the shoulder
+    // swing on stopping so the last crawl step cannot steer the next burst.
+    const float swing = links_.empty() ? 1.f : motion.weight_;
+    const float bank = std::clamp(std::atan2(a.y - b.y, b.x - a.x), -0.285f, 0.285f) + 0.125f * press * swing;
     auto support = [&](Vec3 elbow) {
         const float h = elbow.y * std::cos(bank) + elbow.x * std::sin(bank);
         const float r = std::max(0.35f * L, std::hypot(h, elbow.z));
@@ -729,7 +743,7 @@ void InfantryRig::crawl(const InfantryMotion& motion, const Ground& ground, std:
         return angle - std::atan2(h, -elbow.z);
     };
     const float pitch = std::clamp(std::max(support(a), support(b)), -0.43f, 0.12f);
-    const Mat4 reach = joint(lowWaist, waist, -0.22f * draw + 0.21f * motion.turn_, pitch, bank);
+    const Mat4 reach = joint(lowWaist, waist, -0.22f * draw * swing + 0.21f * motion.turn_, pitch, bank);
     put(chest_, reach * rest(chest_));
     const Vec3 neck = point(reach, point(rest(chest_), neck_));
     put(head_, joint(neck, neck, 0.16f * draw + 0.19f * motion.turn_, -0.75f * pitch, -0.65f * bank) * reach * rest(head_));
@@ -1152,6 +1166,52 @@ void InfantryRig::gesture(const InfantryMotion& motion, float* palette) const {
     }
 }
 
+// Final hand and torso transforms differ from the keyed action during a
+// transition. Rebuild the flexible feed between those two sockets now so it
+// also follows the procedural walk. See infantry_actor.sling for the bake.
+void InfantryRig::feed(float* palette, float motion) const {
+    auto socket = [&](int n, Vec3 pin) {
+        Mat4 m;
+        std::copy_n(&palette[16 * n], 16, m.m);
+        return point(m, pin);
+    };
+    const Vec3 a = socket(carry_, links_.front().pin), b = socket(chest_, links_.back().pin);
+    const float px = leg_ / 8.415f;
+    const float low = std::clamp((9.6f - std::min(a.y, b.y) / px) / 6.7f, 0.f, 1.f);
+    // The crawling elbow sweeps farther out than in the held pose.
+    const float sweep = 2.17f + low * (3.62f - 1.49f * low + .22f * motion);
+    const Vec3 bow = Vec3{sweep, -3.88f + 3.24f * low, -.84f + .33f * low} * px;
+    const Vec3 normal = normalize(cross(b - a, bow));
+    // A short arc-length table keeps the links equally spaced through the bend.
+    constexpr int steps = 32;
+    Vec3 curve[steps + 1]{a};
+    float dist[steps + 1]{};
+    for (int i = 1; i <= steps; ++i) {
+        const float t = float(i) / steps;
+        curve[i] = a + (b - a) * t + bow * (4 * t * (1 - t));
+        dist[i] = dist[i - 1] + length(curve[i] - curve[i - 1]);
+    }
+    Vec3 p = a, step{};
+    int j = 1;
+    for (std::size_t i = 0; i < links_.size(); ++i) {
+        if (i + 1 < links_.size()) {
+            const float s = dist[steps] * float(i + 1) / float(links_.size() - 1);
+            while (j < steps && dist[j] < s) ++j;
+            const float t = (s - dist[j - 1]) / std::max(dist[j] - dist[j - 1], 1e-6f);
+            step = curve[j - 1] + (curve[j] - curve[j - 1]) * t - p;
+        }
+        // At bind the long axis is -Z and the broad face points up. Only
+        // stretch along the link, keeping the cross section fixed.
+        const Vec3 side = normalize(cross(step, normal)), back = step * (-1 / (.63f * px));
+        const Vec3 pivot = links_[i].pin;
+        const Vec3 d = p - side * pivot.x - normal * pivot.y - back * pivot.z;
+        const float m[16] = {side.x, side.y, side.z, 0, normal.x, normal.y, normal.z, 0,
+                             back.x, back.y, back.z, 0, d.x, d.y, d.z, 1};
+        std::copy_n(m, 16, &palette[16 * links_[i].node]);
+        p = p + step;
+    }
+}
+
 // Interpolating two valid poses independently can peel a glove away from a
 // moving prop. Take the wrist from the prop, then solve the arm back to the
 // shoulder. Preserve the existing sleeve roll by rotating from the drawn pose.
@@ -1393,6 +1453,7 @@ int InfantryRig::transition(InfantryMotion& motion, int base, std::vector<float>
         }
         const Mat4 turn = joint(tip_, tip_, 0, 0, -2 * kPi * motion.rotorPhase_);
         mat4Mul(matrix(carry_), turn.m, matrix(rotor_));
+        if (paired && !links_.empty()) feed(matrix(0), motion.weight_);
     }
     return base;
 }

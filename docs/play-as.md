@@ -22,16 +22,28 @@ cannot do: pick the side at start, swap the computer player, and give the missio
 events a sensible meaning for the new side.
 
 ## Rules
-Setup (`World(map, mis, ..., mySide, scriptSide)`, `World::setupPlayAs`, mission.cpp):
-- The chosen side is the human player: its computer player is switched off (CAI +1 = 0).
-- The mission's own side (`scriptSide()`, the .ini SideId) gets a computer player from its own
-  .MIS AI block (every shipped .MIS stores a full parameter set for all 8 sides; only the
-  "enabled" byte is 0 for the player), or the InitAI defaults when that block is empty. It is
-  activated with the other computer players (ActivateAI, same RNG order).
-- Houses, credits, tech levels, starting units, diplomacy, events, reinforcements, messages,
-  timers: as the mission defines them. Map objects of the chosen side start Idle, those of the
-  former player side Guard (the original's rule for non-player sides in single player).
-- Difficulty (costs / build speed) applies to the human side, as for MySideID.
+When you choose another side at the start of a single-player mission, your side comes
+under human control. The original player's side gets its own Modern AI commander. Other
+computer players keep the selected AI setting. Choosing the intended player keeps the
+normal campaign unchanged.
+
+The commander uses the mission's starting force, tech level, diplomacy and scripts. It
+can deploy its MCV, build a base from a lone yard, and send the starting troops out.
+Where the authored computer settings already allow a full base, the commander keeps
+them. Where building was disabled or restricted to replacing lost structures, it
+prioritises power and a working refinery. It gets no extra units or revealed terrain.
+
+| Difficulty | Starting credits | Unit order rate | Attack strength target |
+| --- | ---: | ---: | ---: |
+| Easy | ×1.25 | ×1.25 | +15% |
+| Normal | ×1.5 | ×1.5 | +25% |
+| Hard | ×1.75 | ×2 | +30% |
+
+The rate controls how often the AI tries to order a unit. Factories still require money,
+time, power and prerequisites. Attacks scale to the mission tech level. Starting cash
+stays below any unmet credit objective. If an extended script computes the threshold
+at run time the commander keeps the mission's opening balance. In the opening missions
+it saves for the objective once it has enough storage and a working harvester.
 
 Outcome (`World::missionOutcome`, `World::checkPlayAsEnd`):
 1. Mission Win / Mission Fail events (vanilla 10/11, extended ET_WIN/ET_LOSE) are the mission's
@@ -81,13 +93,19 @@ reinforcement events is not offered. Missions with one side show no choice. Open
 - `--map A9V1.MAP --play-as 3` starts a mission straight away as that side.
 
 ## Saving
-World: `scriptSide_` and `playAsHostiles_`; SaveMeta / GameStart: `playAsSide` (save version 6).
-A loaded game recreates the World for the same start, then overwrites it.
+The save records the chosen side and the mission's side. The optional PLAY record
+keeps the commander's army when the other AIs use the original behaviour. Older saves
+keep their existing AI. Loading a game never adds a second bonus.
+
+An extended mission with a changed house also saves the two houses in an optional HFLT
+record. A save without the record continues to interpret extended filters as before.
 
 ## Tests
-game_test `testPlayAs`: A9V1 played as the Sardaukar (side 3) — AI swapped, the Atreides AI
-builds/moves within 6000 ticks, outcome remap and elimination rules, save/load round trip
-identical; a normal start with scriptSide == mySide hashes equal to the plain constructor.
+
+Run `D2K_TEST_PLAY_AS_ONLY=1 ./build/game_test` to check the three difficulty levels,
+an empty AI block, cash objectives, the human side and save loading. With local game
+data the checks also cover the first refinery and income on A1V1, the mission outcome
+as the Sardaukar on A9V1 and an identical continuation after saving mid-mission.
 
 ## Your house (0.0.6)
 Requested by Luca (Discord #suggestions "faction choice versions", 2026-12-06; TAK02 commented there). Play a
@@ -108,7 +126,14 @@ player picks it, and no game file is written: everything is applied when the mis
   when they run). The vanilla Building Exists / Unit Exists conditions of a changed side trade the two houses'
   versions (the player's house <-> the chosen one; other houses' types stay): O6V1 as the Harkonnen checks the
   Harkonnen starport the map now gives it, A5V1's "captured a Harkonnen barracks" becomes an Atreides one (game_test
-  testYourHouseAllMissions: every campaign mission with each other house). Cheat reinforcements, starport purchases and production are not touched (they already use the
+  testYourHouseAllMissions: every campaign mission with each other house).
+- Extended missions apply the same trade to literal unit and building IDs in existence checks,
+  conditions, scripted deliveries and spawns, event filters and map tiles. This includes
+  explicit extended-map objects and group-based placement. A unit group such as a trike can become its
+  counterpart, a raider. A filter that examines an attacker looks at the attacker's side.
+  IDs read from variables and numerical thresholds keep their live values. See
+  [extended event filters](extended-events.md#4-object-filters-objectfilterstruct-24-bytes).
+- Cheat reinforcements, starport purchases and production are not touched (they already use the
   side's own house).
 - Only the three great houses are offered, and only for a side that is one of them: the Emperor / Fremen / smuggler
   ... sides have no full building set, sidebar art or announcer of their own, so they keep their house (Play as

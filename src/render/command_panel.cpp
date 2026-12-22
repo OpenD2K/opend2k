@@ -1,4 +1,5 @@
 #include "render/command_panel.hpp"
+#include "render/shown_timer.hpp"
 
 #include "render/compact_hud.hpp"
 #include "render/compact_style.hpp"
@@ -203,7 +204,7 @@ void CommandPanel::drawBlock(const game::World& w, int side, int cursorMode, boo
 }
 
 void CommandPanel::drawTopBar(const game::World& w, int side, float mouseX, float mouseY) {
-    timerShown_ = w.missionTimer() >= 0;  // (before the OPTIONS button: its place depends on it)
+    timerShown_ = shownMissionTimer(w) >= 0;  // (before the OPTIONS button: its place depends on it)
     const int hot = hit(mouseX, mouseY);
     const auto state = pressed_ == kOptions ? State::Pressed : hot == kOptions ? State::Hot : State::Normal;
     if (compact_) compact::button(skin_, buttonRect(kOptions), Icon::Options, state);
@@ -264,7 +265,7 @@ void CommandPanel::drawTopBar(const game::World& w, int side, float mouseX, floa
         const SDL_FRect t = timerRect();
         if (compact_) compact::plate(skin_, t);
         else skin_.well(t);
-        const int ticks = w.missionTimer();
+        const int ticks = shownMissionTimer(w);
         char buf[16];
         std::snprintf(buf, sizeof buf, "%02d:%02d", ticks / 1500, ticks / 25 % 60);
         const float ts = compact_ ? compact::fit(skin_, buf, skin_.ts() * 1.3f, t.w - skin_.px(3)) : skin_.ts() * 1.1f;
@@ -335,7 +336,9 @@ std::vector<UiSkin::TipLine> CommandPanel::tooltipAt(float x, float y, const gam
     case kOptions: return {{tr("Options"), UiSkin::kGold}, {tr("Pause menu (Esc)"), hint}};
     case kGive:
         return {{trf("Give units to %s", coopPartner_.c_str()), UiSkin::kGold},
-                {on ? tr("The selected units change sides (not aircraft or the MCV)") : tr("Select your ground units first"), hint}};
+                {!on ? tr("Select your ground units first")
+                     : w.skirmish ? tr("Give ground units, including MCVs")
+                                  : tr("The selected units change sides (not aircraft or the MCV)"), hint}};
     case kCr500:
     case kCr1000:
     case kCr5000:

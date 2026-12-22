@@ -132,7 +132,9 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
             else
                 placeCrate(gx, gy, 0x7fffffffu, type, image, 0);
         } else if (v & 0x4000) {  // unit
-            const int type = static_cast<int>(v & 63), side = static_cast<int>((v >> 6) & 7);
+            // Explicit map objects and literal filters name the same authored IDs.
+            const int side = static_cast<int>((v >> 6) & 7);
+            const int type = ext_.housePair ? yourHouseUnit(side, v & 63) : int(v & 63);
             const int dir = static_cast<int>(((v >> 9) & 7) << 2);
             if (Unit* u = unit(side, addUnit(side, type, gx, gy, gx, gy, 0, 0))) {
                 u->facing = u->facingTurret = u->facingTurretTarget = dir;
@@ -140,7 +142,8 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
                 if (v & 0x2000) u->tag = 1;
             }
         } else {  // building
-            const int type = static_cast<int>(v & 127), side = static_cast<int>((v >> 7) & 7);
+            const int side = static_cast<int>((v >> 7) & 7);
+            const int type = ext_.housePair ? yourHouseBuilding(side, v & 127) : int(v & 127);
             const bool noHarv = (v & 1024) != 0, primary = (v & 2048) != 0, tagged = (v & 4096) != 0;
             const int idx = addBuilding(side, type, gx, gy, true, noHarv, false);
             if (Building* b = building(side, idx)) {
@@ -282,7 +285,12 @@ void World::spawnMapObjects(const formats::MapFile& map, const formats::TileAtr&
         const int house = sides_[side].house;
         // "Your house" (not original): a changed side's house-only objects become its new house's.
         if ((houseSwapped_ >> side) & 1) {
-            if (!(q.data & 0x80000000u)) group = yourHouseUnitGroup(T, group, house);
+            // A custom mission may start with a captured building (e.g.
+            // the other house's palace) referenced by an objective.
+            if (ext_.housePair) {
+                const auto kind = q.data & 0x80000000u ? HouseFilter::BuildingGroup : HouseFilter::UnitGroup;
+                group = tradedHouseId(T, ext_.housePair, kind, group);
+            } else if (!(q.data & 0x80000000u)) group = yourHouseUnitGroup(T, group, house);
             else if (group < 200 || group > 202) group = yourHouseBuildingGroup(T, group, house);
         }
         if (!(q.data & 0x80000000u)) {
@@ -465,7 +473,7 @@ int World::addUnit(int side, int type, int x, int y, int tx, int ty, int pxOffX,
     if ((x == tx && y == ty) || beh == behaviour::kDeathHand || beh == behaviour::kCarryall) {
         if (beh == behaviour::kHarvester) {
             st = UnitState::Harvesting;
-        } else if (side == mySide_ || mp_.active /* NetworkGame */ || beh == behaviour::kCarryall ||
+        } else if (side == mySide_ || mp_.active || (gameTicks_ == 0 && playAsCommander(side)) || beh == behaviour::kCarryall ||
                    beh == behaviour::kFrigate || beh == behaviour::kDeathHand) {
             adjust = false;  // stays Idle
         } else {

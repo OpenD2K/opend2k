@@ -1,4 +1,6 @@
 #include "platform/language.hpp"
+#include "formats/mod_layer.hpp"
+#include "formats/mission_ini.hpp"
 
 #include "formats/cyrillic_font.hpp"
 #include "formats/io.hpp"
@@ -69,9 +71,9 @@ struct StockInfo {
 StockInfo detectStock(const std::string& dataDir) {
     StockInfo info;
     if (dataDir.empty()) return info;
-    using formats::findFileNoCase;
-    const std::string text = findFileNoCase(findFileNoCase(dataDir, "UI_DATA"), "Text.UIB");
-    const std::string bin = findFileNoCase(findFileNoCase(dataDir, "bin"), "FONT.BIN");
+    using formats::findGameFile;
+    const std::string text = findGameFile(findGameFile(dataDir, "UI_DATA"), "Text.UIB");
+    const std::string bin = findGameFile(findGameFile(dataDir, "bin"), "FONT.BIN");
     auto stamp = [](const std::string& p) {
         std::error_code ec;
         if (p.empty()) return std::string();
@@ -314,9 +316,9 @@ std::string uiTextLanguage(const Settings& settings) {
 }
 
 formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath, int outputCodepage) {
-    using formats::findFileNoCase;
-    const std::string ui = findFileNoCase(dataDir, "UI_DATA");
-    const std::string textPath = ui.empty() ? std::string() : findFileNoCase(ui, "Text.UIB");
+    using formats::findGameFile;
+    const std::string ui = findGameFile(dataDir, "UI_DATA");
+    const std::string textPath = ui.empty() ? std::string() : findGameFile(ui, "Text.UIB");
     formats::StringTable base;
     const std::string bp = basePath.empty() ? textPath : basePath;
     if (!bp.empty()) base = formats::loadUib(bp);
@@ -360,13 +362,15 @@ formats::StringTable loadGameText(const std::string& dataDir, const std::string&
     }
 }
 
-formats::Font loadGameFont(const std::string& dataDir, bool col) {
-    using formats::findFileNoCase;
+formats::Font loadGameFont(const std::string& dataDir, bool col, const std::string& missionData) {
+    using formats::findGameFile;
     const lang::Resolved& r = gResolved;
-    std::string fnt = col ? r.fontColFnt : r.fontFnt;
-    if (fnt.empty()) fnt = findFileNoCase(dataDir, col ? "FONTCOL.FNT" : "FONT.FNT");
-    std::string bin = r.fontBin;
-    if (bin.empty()) bin = findFileNoCase(findFileNoCase(dataDir, "bin"), "FONT.BIN");
+    std::string fnt = formats::findOverlayFile(missionData, {}, "", col ? "FONTCOL.FNT" : "FONT.FNT");
+    if (fnt.empty()) fnt = col ? r.fontColFnt : r.fontFnt;
+    if (fnt.empty()) fnt = findGameFile(dataDir, col ? "FONTCOL.FNT" : "FONT.FNT");
+    std::string bin = formats::findOverlayFile(missionData, {}, "bin", "FONT.BIN");
+    if (bin.empty()) bin = r.fontBin;
+    if (bin.empty()) bin = findGameFile(findGameFile(dataDir, "bin"), "FONT.BIN");
     if (fnt.empty()) throw std::runtime_error(col ? "FONTCOL.FNT not found" : "FONT.FNT not found");
     formats::Font f = formats::loadFont(fnt, bin);
     // The Russian map draws 0x92 (CP1251 right quote, used as an apostrophe in the text) as a
@@ -379,7 +383,7 @@ formats::Font loadGameFont(const std::string& dataDir, bool col) {
 
 std::string uiR16Path(const std::string& dataDir) {
     if (!gResolved.uiR16.empty()) return gResolved.uiR16;
-    return formats::findFileNoCase(dataDir, "UI_ENG.R16");
+    return formats::findGameFile(dataDir, "UI_ENG.R16");
 }
 
 const std::string& uiGfxOverlayDir() { return gResolved.uiGfxDir; }

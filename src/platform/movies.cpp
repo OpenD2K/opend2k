@@ -1,10 +1,14 @@
 #include "platform/movies.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "platform/audio.hpp"
 #include "platform/data_dir.hpp"
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
+#include "platform/subtitle_overlay.hpp"
+#include "platform/safe_fs.hpp"
+#include "platform/user_data.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -55,7 +59,7 @@ void Movies::setData(const std::string& dataDir) {
     dataDir_ = dataDir;
     text_ = {};
     if (dataDir.empty()) return;
-    if (auto p = formats::findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB"); !p.empty()) {
+    if (auto p = formats::findGameFile(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB"); !p.empty()) {
         try {
             text_ = formats::loadUib(p);
         } catch (const std::exception& e) {
@@ -97,7 +101,7 @@ std::vector<std::string> Movies::searchFolders() const {
     if (!dataDir_.empty()) {
         // Gruntmods: "Dune 2000/movies"; the original CD install: "MOVIES" (any case: Linux file systems).
         out.push_back(formats::dataSubdir(fs::path(dataDir_).parent_path().string(), "movies"));
-        if (const std::string in = formats::findFileNoCase(dataDir_, "movies"); !in.empty()) out.push_back(in);
+        if (const std::string in = formats::findGameFile(dataDir_, "movies"); !in.empty()) out.push_back(in);
     }
     const std::string app = appDirOverride_.empty() ? appMoviesDir() : appDirOverride_;
     if (!app.empty()) out.push_back(app);
@@ -120,13 +124,17 @@ std::string Movies::locate(const std::string& stem) const {
         }
         return {};
     };
+    if (auto layer = formats::userMods(); layer->appliesTo(dataDir_)) {
+        const auto path = layer->preferred({"movies/" + want, "data/movies/" + want});
+        if (!path.empty() && fs::file_size(path, ec) > 0 && !ec) return path;
+    }
     // Russian (PS1): the disc's dubbed movies before any PC file.
     if (!activeLanguage().ps1Movies.empty() && activeLanguage().ps1Movies == ps1Image())
         if (std::string p = fromDisc(); !p.empty()) return p;
     for (const std::string& dir : searchFolders()) {
         std::string alt, altE;
         std::string exact;
-        formats::forEachDirEntry(dir, [&](const fs::directory_entry& e) {
+        formats::forEachGameEntry(dir, [&](const fs::directory_entry& e) {
             if (!e.is_regular_file(ec) || e.file_size(ec) == 0) return false;  // 0-byte placeholders
             const std::string n = lower(e.path().filename().string());
             if (n == want) {
@@ -206,7 +214,7 @@ bool Movies::play(const std::string& name, int house, bool always) {
         return false;
     }
     SDL_Log("Movie %s: %s (%dx%d, %d frames)", name.c_str(), where.c_str(), m->width(), m->height(), m->frameCount());
-    return player_.start(std::move(m), audio_, std::clamp(std::max(settings_.soundVolume, settings_.musicVolume), 0.f, 1.f));
+    return start(where, std::move(m));
 }
 
 bool Movies::playFile(const std::string& path) {
@@ -216,16 +224,38 @@ bool Movies::playFile(const std::string& path) {
         SDL_Log("Movie %s: %s", path.c_str(), err.c_str());
         return false;
     }
-    return player_.start(std::move(m), audio_, std::clamp(std::max(settings_.soundVolume, settings_.musicVolume), 0.f, 1.f));
+    return start(path, std::move(m));
 }
 
-void Movies::render() {
+std::filesystem::path Movies::subtitleFolder() {
+    // Files on iOS, the app's external files on Android. Apple TV and
+    // desktop use the settings directory. The receiver writes here too.
+    if (const auto docs = documentsDir(); !docs.empty()) return safefs::u8(docs) / "Subtitles";
+    const auto pref = prefPath();
+    if (pref.empty()) return {};
+    return safefs::u8(pref) / "Subtitles";
+}
+
+bool Movies::start(const std::string& where, std::unique_ptr<MovieDecoder> movie) {
+    track_.clear();
+    if (formats::subtitles::supportedLanguage(settings_.subtitleLanguage)) {
+        const auto id = captions::key({where, ps1Image()});
+        track_ = captions::load(subtitleFolder(), id, settings_.subtitleLanguage);
+    }
+    return player_.start(std::move(movie), audio_, std::clamp(std::max(settings_.soundVolume, settings_.musicVolume), 0.f, 1.f));
+}
+
+void Movies::render(Ui& ui) {
     while (!player_.active() && !queue_.empty()) {
         const Entry e = queue_.front();
         queue_.erase(queue_.begin());
         play(e.name, e.house);
     }
     player_.render(settings_.enhanced());
+    if (!player_.active()) track_.clear();
+    else if (!track_.empty()) {
+        if (const auto* cue = formats::subtitles::active(track_, player_.playbackMs())) captions::draw(ui, cue->text);
+    }
 }
 
 const std::vector<Movies::Entry>& Movies::gallery() {

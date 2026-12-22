@@ -1,4 +1,5 @@
 #include "platform/campaign_screens.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "formats/language.hpp"
@@ -83,8 +84,8 @@ void CampaignScreens::setData(const std::string& dataDir, const Catalog* catalog
     playPagesBuilt_ = {};
     table_ = {};
     if (dataDir.empty()) return;
-    const std::string ui = formats::findFileNoCase(dataDir, "UI_DATA");
-    const std::string path = ui.empty() ? std::string() : formats::findFileNoCase(ui, "campaign.uib");
+    const std::string ui = formats::findGameFile(dataDir, "UI_DATA");
+    const std::string path = ui.empty() ? std::string() : formats::findGameFile(ui, "campaign.uib");
     try {
         if (!path.empty()) table_ = game::CampaignTable::parse(formats::readFile(path));
     } catch (const std::exception& e) {
@@ -93,8 +94,8 @@ void CampaignScreens::setData(const std::string& dataDir, const Catalog* catalog
     emperorBriefingBuilt_ = false;
     // OpenD2K's Emperor campaign (not original): its territory table from campaigns/emperor/campaign.ini.
     if (const std::string camp = builtinCampaignsDir(); !camp.empty()) {
-        const std::string dir = formats::findFileNoCase(camp, kEmperorCampaignFolder);
-        const std::string ini = dir.empty() ? std::string() : formats::findFileNoCase(dir, "campaign.ini");
+        const std::string dir = formats::findGameFile(camp, kEmperorCampaignFolder);
+        const std::string ini = dir.empty() ? std::string() : formats::findGameFile(dir, "campaign.ini");
         if (!ini.empty()) {
             try {
                 const auto bytes = formats::readFile(ini);
@@ -711,6 +712,11 @@ CampaignAction CampaignScreens::drawDialog() {
     CampaignAction out;
     switch (a.kind) {
     case InGameAction::Load:
+        if (!a.loadBlock.empty()) {
+            out.kind = CampaignAction::Error;
+            out.message = a.loadBlock;
+            break;
+        }
         dialogOpen_ = false;
         out.kind = CampaignAction::LoadSlot;
         out.slot = a.slot;

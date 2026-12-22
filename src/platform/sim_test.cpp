@@ -2932,6 +2932,16 @@ int runMpSelfTest(const GameData& g) {
             std::stringstream hint;
             shown.write(hint);
             layoutOk &= Settings::read(hint).fieldOrdersHintShown;
+            auto split = fresh;  // split screen (docs/split-screen.md section 10)
+            split.splitScreen = true;
+            split.splitLayout = SplitLayout::Stacked;
+            split.splitRole = SplitRole::Shared;
+            split.splitHouse = 3, split.splitColour = 6, split.splitOpponents = 5;
+            std::stringstream splitText;
+            split.write(splitText);
+            const auto two = Settings::read(splitText);
+            layoutOk &= two.splitScreen && two.splitLayout == SplitLayout::Stacked && two.splitRole == SplitRole::Shared &&
+                        two.splitHouse == 3 && two.splitColour == 6 && two.splitOpponents == 5;
         }
         // A missing preference follows the battlefield like older versions.
         // Explicit front ends survive a preset change and a settings round trip.
@@ -2949,6 +2959,34 @@ int runMpSelfTest(const GameData& g) {
                 auto back = Settings::read(config);
                 layoutOk &= back.menuStyle == style && back.enhancedMenus() == modern && back.graphics == pref.graphics;
             }
+        }
+        // Classic follows the disc probe. The Custom model switch must survive a restart and
+        // changes to the disc. Reimagined always starts with the installed models.
+        {
+            using Models = Settings::Models3D;
+            Settings classic;
+            classic.applyPreset(Preset::ThreeDClassic);
+            layoutOk &= classic.models3d == Models::New && classic.activePreset() == Preset::ThreeDClassic;
+            classic.setPs1ModelsReady(true);  // the probe succeeded (no game data needed for this test)
+            layoutOk &= classic.models3d == Models::Ps1 && classic.activePreset() == Preset::ThreeDClassic;
+            layoutOk &= classic.terrain3d == Settings::Terrain3D::Tiles && !classic.reimagined;
+            std::stringstream config;
+            classic.write(config);
+            auto copy = Settings::read(config);
+            copy.setPs1ModelsReady(false);
+            layoutOk &= copy.activePreset() == Preset::ThreeDClassic && copy.models3d == Models::New;
+            copy.setPs1ModelsReady(true);
+            layoutOk &= copy.activePreset() == Preset::ThreeDClassic && copy.models3d == Models::Ps1;
+            const auto before = copy.presetValues();
+            copy.models3d = Models::New;
+            copy.noteGraphicsEdit(before);
+            copy.setPs1ModelsReady(false);
+            copy.setPs1ModelsReady(true);
+            layoutOk &= copy.activePreset() == Preset::Custom && copy.models3d == Models::New;
+            copy.applyPreset(Preset::ThreeDClassic);
+            layoutOk &= copy.activePreset() == Preset::ThreeDClassic && copy.models3d == Models::Ps1;
+            copy.applyPreset(Preset::ThreeD);
+            layoutOk &= copy.activePreset() == Preset::ThreeD && copy.models3d == Models::New;
         }
         layoutOk &= layout.menuStyle == Style::Auto && layout.enhancedMenus();
         layoutOk &= !layout.repairButtons;
@@ -3022,6 +3060,47 @@ int runMpSelfTest(const GameData& g) {
             layout.setSidebarLayout("columns");
         }
         SDL_Log("mp-selftest: personal sidebar layout and legacy compact preference: %s", layoutOk ? "ok" : "FAILED");
+        {   // "Restore default settings": back to a new player's settings, the player's own things kept.
+            Settings mine;
+            mine.applyPreset(Settings::GraphicsPreset::Original);
+            mine.dataDir = "/data";
+            mine.ps1Image = "/disc.cue";
+            mine.enabledMods = {"mod"};
+            mine.playerName = "Paul";
+            mine.language = "fr";
+            mine.gameSpeed = 10;
+            mine.wallLines = mine.fullscreen = true;
+            mine.smarterHarvesters = mine.imperialGuard = mine.repairAirlift = true;
+            mine.skirmishTimer = !mine.skirmishTimer;
+            mine.iconStyle = Settings::IconStyle::Pixel;
+            mine.buildingPlacement = Settings::BuildingPlacement::Site;
+            mine.subtitleLanguage = "de";
+            mine.achievementNotices = 2;
+            mine.splitScreen = true;
+            mine.splitLayout = SplitLayout::Stacked;
+            mine.splitRole = SplitRole::Rival;
+            mine.splitHouse = mine.splitColour = mine.splitOpponents = 3;
+            mine.mpLobbyVersus = "x";
+            std::istringstream bindings("keys.base=wasd\npad.preset=ps1\n");
+            const Settings bound = Settings::read(bindings);
+            mine.keys = bound.keys;
+            mine.pad = bound.pad;
+            const Settings fresh = Settings::newPlayer(), back = mine.restoredDefaults();
+            Settings want = fresh;  // the same text as a new player's file but for what is kept
+            want.dataDir = mine.dataDir;
+            want.ps1Image = mine.ps1Image;
+            want.enabledMods = mine.enabledMods;
+            want.playerName = mine.playerName;
+            want.language = mine.language;
+            want.firstRunArtPackAsked = want.controlsChosen = want.speedFromFile = true;
+            std::ostringstream a, b, c;
+            back.write(a);
+            want.write(b);
+            mine.write(c);
+            const bool restored = a.str() == b.str() && a.str() != c.str();
+            layoutOk &= restored;
+            SDL_Log("mp-selftest: restored default settings: %s", restored ? "ok" : "FAILED");
+        }
         {  // A weak phone's settings (Settings::moveToBasicProfile): a preset moves once, the player's own choices never.
             using S = Settings;
             const auto light = [](const S& s) {
@@ -3050,9 +3129,9 @@ int runMpSelfTest(const GameData& g) {
             S classic;
             classic.applyPreset(S::GraphicsPreset::Original);
             ok &= !classic.moveToBasicProfile() && classic.graphics == S::Graphics::Original;
-            // The presets chosen later are the light ones too.
+            // The presets chosen later, and the restored defaults, are the light ones too.
             classic.applyPreset(S::GraphicsPreset::Enhanced);
-            ok &= light(classic);
+            ok &= light(classic) && light(own.restoredDefaults());
             SDL_Log("mp-selftest: settings of a weak phone: %s", ok ? "ok" : "FAILED");
             layoutOk &= ok;
         }

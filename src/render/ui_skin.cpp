@@ -887,7 +887,7 @@ void UiSkin::sprite(const Sprite* s, const SDL_FRect& dst, Uint8 alpha) {
     if (!s || !s->texture) return;
     SDL_ScaleMode prev = SDL_SCALEMODE_NEAREST;
     SDL_GetTextureScaleMode(s->texture, &prev);
-    SDL_SetTextureScaleMode(s->texture, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureScaleMode(s->texture, s->pixelIcon ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
     SDL_SetTextureAlphaMod(s->texture, al(alpha));
     SDL_RenderTexture(r_, s->texture, nullptr, &dst);
     SDL_SetTextureAlphaMod(s->texture, 255);
@@ -918,7 +918,7 @@ void UiSkin::clock(const Sprite* bright, const Sprite* grey, const SDL_FRect& ds
     for (int i = 1; i + 1 < int(v.size()); ++i) idx.insert(idx.end(), {0, i, i + 1});
     SDL_ScaleMode prev = SDL_SCALEMODE_NEAREST;
     SDL_GetTextureScaleMode(bright->texture, &prev);
-    SDL_SetTextureScaleMode(bright->texture, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureScaleMode(bright->texture, bright->pixelIcon ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
     SDL_RenderGeometry(r_, bright->texture, v.data(), int(v.size()), idx.data(), int(idx.size()));
     SDL_SetTextureScaleMode(bright->texture, prev);
 }

@@ -1,4 +1,5 @@
 #include "platform/original_menus.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "formats/language.hpp"
@@ -69,10 +70,12 @@ void OriginalMenus::setData(const std::string& dataDir, const Catalog* catalog) 
     credits_.clear();
     if (dataDir.empty()) return;
     // The shared Options screen can preview the locally installed tracks.
-    if (const std::string dir = formats::findFileNoCase(dataDir, "MUSIC"); !dir.empty()) {
+    if (const std::string dir = formats::findGameFile(dataDir, "MUSIC"); !dir.empty()) {
         std::error_code ec;
-        formats::forEachDirEntry(dir, [&](const std::filesystem::directory_entry& e) {
-            if (lower(e.path().extension().string()) == ".aud") tracks_.push_back(lower(e.path().stem().string()));
+        formats::forEachGameEntry(dir, [&](const std::filesystem::directory_entry& e) {
+            const auto ext = lower(e.path().extension().string());
+            if (ext == ".aud" || ((ext == ".wav" || ext == ".ogg") && formats::userMods()->fromMod(e.path().string())))
+                tracks_.push_back(lower(e.path().stem().string()));
         });
         std::sort(tracks_.begin(), tracks_.end());
     }

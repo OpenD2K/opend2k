@@ -11,6 +11,7 @@
 #include "net/loopback.hpp"
 #include "game/savegame.hpp"
 #include "render/flyer_fade.hpp"
+#include "render/death_hand_flight.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -417,6 +418,68 @@ int buildingType(const char* name) {
     return -1;
 }
 
+// The palace animation and the flying missile meet at the hatch. The template's
+// exit is on the bottom edge of the foundation. The artwork can sit farther in.
+void checkLaunch(const World& w, const Unit& u, int origin) {
+    using namespace d2k::render;
+    struct Hatch final : EffectAnchors {
+        int building = -1;
+        EffectAnchor pos{};
+        bool buildingAnchors(const World&, int side, int index, std::string_view prefix, std::vector<EffectAnchor>& out) const override {
+            if (index != building || side != 0 || prefix != "fx_launch_hatch") return false;
+            out.push_back(pos);
+            return true;
+        }
+        bool unitAnchors(const World&, int, int, std::string_view, std::vector<EffectAnchor>&) const override { return false; }
+    } hatch;
+    const float x = float(fixToPixel(u.posX)), y = float(fixToPixel(u.posY)), z = float(fixToPixel(u.posZ));
+    hatch.pos = {x + 1.f, y - 22.f, 22.f};
+    DeathHandLeg leg;
+    CHECK(deathHandLeg(w, u, leg, &hatch));
+    float xx = 0, yy = 0, hh = 0;
+    deathHandPoint(leg, x, y, z, xx, yy, hh);
+    CHECK(xx == x && yy == y && hh == z);  // older packs and missing markers
+    hatch.building = origin;
+    CHECK(deathHandLeg(w, u, leg, &hatch));
+    deathHandPoint(leg, x, y, z, xx, yy, hh);
+    CHECK(xx == hatch.pos.x && yy == hatch.pos.y && std::abs(hh - 63.79f) < .02f);
+    const float release = hh;
+    for (float phase : {0.f, .25f, .5f, .75f, 1.f}) {
+        deathHandPoint(leg, x, y, z, xx, yy, hh, phase);
+        CHECK(std::abs(hh - (59.02f + phase * 4.77f)) < .02f);
+    }
+    CHECK(std::abs(std::cos(deathHandPitch(leg, y))) < .001f);
+    CHECK(deathHandTrailPoint(w, 0, x, y, z, xx, yy, hh, &hatch));
+    CHECK(xx == hatch.pos.x && yy == hatch.pos.y && hh < release - 20 && hh > release - 25);
+    for (int step = 1; step <= 40; ++step) {
+        const float h0 = step == 1 ? release : hh;
+        const float y0 = step == 1 ? hatch.pos.y : yy;
+        deathHandPoint(leg, x, y - 7.5f * step, z, xx, yy, hh);
+        CHECK(hh > h0 && hh < h0 + 8. && yy <= y0 && yy > y0 - 4.);
+    }
+    CHECK(xx == x && yy == y - 300.f * kDeathHandLean && hh == z + 300.f);
+    // A fitted palace releases the missile from a lower point. In Enhanced
+    // the anchor height and position already include the camera projection.
+    hatch.pos = {x, y - 21.f, 19.95f, .9f};
+    CHECK(deathHandLeg(w, u, leg, &hatch));
+    deathHandPoint(leg, x, y, z, xx, yy, hh);
+    CHECK(std::abs(hh - 57.56f) < .02f && std::abs(deathHandScale(leg, y) - .9f) < .001f);
+    hatch.pos = {x, y - 21.f, 15.68f, 1.f};
+    CHECK(deathHandLeg(w, u, leg, &hatch));
+    auto sprite = deathHandSprite(leg, x, y, z);
+    CHECK(std::abs(sprite.heightScale - .7071f) < .001f && std::abs(sprite.y - (y - 66.23f)) < .02f);
+    sprite = deathHandSprite(leg, x, y - 110.f, z);
+    CHECK(sprite.heightScale == 1.f && sprite.y == y - 110.f - z);
+    CHECK(deathHandTrailPoint(w, 0, x, y, z, xx, yy, hh, &hatch, true));
+    CHECK(std::abs((yy - hh) - (y - 50.32f)) < .1f);
+    Unit dive = u;
+    dive.facing = 16;
+    CHECK(deathHandLeg(w, dive, leg, &hatch));
+    deathHandPoint(leg, x, leg.refY, z, xx, yy, hh);
+    CHECK(!leg.climb && xx == x && yy == leg.refY && hh == z);
+    CHECK(deathHandPitch(leg, leg.refY) < 0);
+}
+
 // group flights: on maps above 255 the ornithopter strike enters ~40 cells from its target (three craft apart) and leaves
 // on the map; the Death Hand comes down from 40 rows north of its target; FlyerFade (render only) fades a delivery in and
 // out (a ghost after the removal) and does nothing on an original-size map.
@@ -472,6 +535,16 @@ void testLargeFlights() {
                 if (!m) {
                     exploded = t;
                     break;
+                }
+                if (t < 21) CHECK(m->flags & unit_flags::kNotDrawn);
+                if (t == 21) {
+                    CHECK(!(m->flags & unit_flags::kNotDrawn));
+                    auto& primary = w.sides()[0].primaryBuilding[9];
+                    const auto fired = primary;
+                    checkLaunch(w, *m, fired);
+                    primary = kNoIndex;  // the primary palace changed while the missile was hidden
+                    checkLaunch(w, *m, fired);
+                    primary = fired;
                 }
                 const int row = (m->posY / 65536) / 32;
                 if ((m->facing & 0xff) == 0) minRow = std::min(minRow, row);

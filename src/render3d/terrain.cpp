@@ -1,5 +1,7 @@
 #include "render3d/terrain.hpp"
 
+#include "render3d/flight.hpp"
+
 #include "game/world.hpp"
 #include <SDL3/SDL_log.h>
 #include "render/crossings.hpp"
@@ -12,6 +14,12 @@
 #include <iterator>
 
 namespace d2k::render3d {
+
+FlightState& Terrain::flight() const {
+    if (!flight_) flight_ = std::make_shared<FlightState>();
+    return *flight_;
+}
+FlightCeiling& flightCeilingOf(const Terrain& t) { return t.flight().ceiling; }
 
 namespace {
 
@@ -68,6 +76,8 @@ void Terrain::build(const game::World& w, const std::vector<float>& tileRgb, boo
     cw_ = w.width();
     ch_ = w.height();
     const int n = cw_ * ch_;
+    std::vector<std::uint8_t> drive;
+    if (guide_ && !guide_->crossings().empty()) drive.resize(n);
     kind_.assign(std::size_t(n), kSandCell);
     auto& kind = kind_;
     level_.assign(std::size_t(n), 0.0f);
@@ -78,6 +88,7 @@ void Terrain::build(const game::World& w, const std::vector<float>& tileRgb, boo
         for (int x = 0; x < cw_; ++x) {
             const game::Cell& c = w.cell(x, y);
             const std::size_t i = std::size_t(y) * cw_ + x;
+            if (!drive.empty()) drive[i] = (c.flags & cf::kDriveOn) != 0;
             const bool passable = (c.flags & (cf::kDriveOn | cf::kWalkOn)) != 0;
             const bool sand = (c.flags & cf::kSand) != 0;
             // Buildings sit on rock (their cells lose the pass bits): rock, not cliff.
@@ -211,6 +222,7 @@ void Terrain::build(const game::World& w, const std::vector<float>& tileRgb, boo
     gw_ = cw_ * sub_ + 1;
     gh_ = ch_ * sub_ + 1;
     h_.assign(std::size_t(gw_) * gh_, 0.0f);
+    bridges_ = {};
     verts_.assign(std::size_t(gw_) * gh_, TerrainVertex{});
     idx_.clear();
     nearCount_ = 0;
@@ -245,9 +257,12 @@ void Terrain::build(const game::World& w, const std::vector<float>& tileRgb, boo
     foundCell_.assign(std::size_t(n), -1);
     foundNear_.assign(std::size_t(n), 0);
     computeHeights(0, 0, gw_ - 1, gh_ - 1);
+    if (!drive.empty()) render::crossings::fit(guide_->crossings(), cw_, ch_, sub_, hNat_, hBase_, drive, TerrainGuide::kReimRamp);
+    applyFoundations(0, 0, gw_ - 1, gh_ - 1);
     int fx0, fy0, fx1, fy1;
     if (setFoundations(w, fx0, fy0, fx1, fy1)) applyFoundations(0, 0, gw_ - 1, gh_ - 1);
     computeNormalsAndSun(0, 0, gw_ - 1, gh_ - 1);
+    if (sub_ == 8 && guide_) bridges_.build(guide_->crossings(), cw_, ch_, sub_, h_, verts_, drive);
     if (sub_ == 8) buildAdaptiveIndices();
     guide_ = nullptr;
 }
@@ -330,6 +345,7 @@ void Terrain::buildAdaptiveIndices() {
             side(sw, nw, sW, V(x0, y0 + 1));
         }
     // The far range (drawRange): every 8 px quad as 2 triangles, appended after the near one.
+    idx_.insert(idx_.end(), bridges_.close.begin(), bridges_.close.end());
     nearCount_ = std::uint32_t(idx_.size());
     for (int qy = 0; qy < qh; ++qy)
         for (int qx = 0; qx < qw; ++qx) {
@@ -337,6 +353,7 @@ void Terrain::buildAdaptiveIndices() {
             if ((qx + qy) & 1) idx_.insert(idx_.end(), {nw, sw, ne, ne, sw, se});
             else idx_.insert(idx_.end(), {nw, sw, se, nw, se, ne});
         }
+    idx_.insert(idx_.end(), bridges_.distant.begin(), bridges_.distant.end());
 }
 
 // The buildings' footprints now; true (with the cell rectangle that changed) when they differ
@@ -815,6 +832,7 @@ bool Terrain::refreshSpice(const game::World& w) {
     const int hx0 = std::max(0, (x0 - 1) * sub_), hy0 = std::max(0, (y0 - 1) * sub_);
     const int hx1 = std::min(gw_ - 1, (x1 + 2) * sub_), hy1 = std::min(gh_ - 1, (y1 + 2) * sub_);
     computeHeights(hx0, hy0, hx1, hy1);
+    applyFoundations(hx0, hy0, hx1, hy1);
     const int reach = int(std::ceil(float(marchSteps()) * marchStep() / step_)) + 2;  // march steps (computeNormalsAndSun) in vertices
     computeNormalsAndSun(std::max(0, hx0 - 1), std::max(0, hy0 - 1), std::min(gw_ - 1, hx1 + reach),
                          std::min(gh_ - 1, hy1 + reach));
@@ -967,8 +985,6 @@ void Terrain::computeHeights(int gx0, int gy0, int gx1, int gy1) {
             }
             hNat_[std::size_t(gy) * gw_ + gx] = h;
         }
-    if (guide_) render::crossings::fit(guide_->crossings(), cw_, ch_, sub_, hNat_, hBase_);
-    applyFoundations(gx0, gy0, gx1, gy1);
 }
 
 // Reimagined (docs/3d-mode.md "Reimagined", round 2): the faithful relief sculpted into rock -
@@ -1133,6 +1149,7 @@ void Terrain::computeNormalsAndSun(int gx0, int gy0, int gx1, int gy1) {
             }
             v.sun = vis;
         }
+    bridges_.applyBed(verts_);
 }
 
 float Terrain::height(float wx, float wy) const {

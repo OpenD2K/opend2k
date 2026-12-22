@@ -20,6 +20,18 @@ Options parseArgs(int argc, char** argv) {
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         try {
             bool rest = false, rest2 = false;
+            if (a == "--mods" || a == "--no-mods") {
+                auto& mods = o.modOverride.emplace();
+                if (a == "--mods") {
+                    const auto list = next();
+                    for (std::size_t p = 0; p < list.size();) {
+                        const auto end = std::min(list.size(), list.find(',', p));
+                        if (p < end) mods.push_back(list.substr(p, end - p));
+                        p = end + 1;
+                    }
+                }
+                continue;
+            }
             if (a == "--cd-rules") {  // (outside the chain below: MSVC's nesting limit, C1061)
                 const std::string v = next();
                 o.cdRules = v == "1.06" || v == "106" ? 1 : v == "1.00" || v == "100" ? 0 : -1;
@@ -101,6 +113,11 @@ Options parseArgs(int argc, char** argv) {
                 else if (mode == "shared" || mode == "off") o.factoryQueues = 0;
                 else SDL_Log("--factory-queues expects shared or independent, got '%s'", mode.c_str());
             }
+            else if (a == "--imperial-guard") {
+                const auto mode = next();
+                if (mode == "on" || mode == "off") o.imperialGuard = mode == "on" ? 1 : 0;
+                else SDL_Log("--imperial-guard expects on or off, got '%s'", mode.c_str());
+            }
             else if (a == "--veterancy") {
                 const auto mode = next();
                 if (mode == "on" || mode == "off") o.veterancy = mode == "on" ? 1 : 0;
@@ -149,6 +166,8 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--game-speed") o.gameSpeed = std::stoi(next());
             else if (a == "--time-of-day") o.timeOfDay = next();
             else if (a == "--skirmish-ai") o.skirmishAi = std::atoi(next().c_str());
+            else if (a == "--split-screen") o.splitScreen = next();
+            else if (a == "--split-role") o.splitRole = next();
             else if (a == "--skirmish-house") o.skirmishHouse = std::clamp(std::atoi(next().c_str()), 0, 3);
             else if (a == "--mp-local-sides") {
                 const std::string v = next();
@@ -294,6 +313,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--minimap-look") o.minimapLook = next();
             else if (a == "--production-menu") o.productionMenu = next();
             else if (a == "--compact-sidebar") o.compactSidebar = next();
+            else if (a == "--icons") o.iconStyle = next();
             else if (a == "--sidebar-layout") o.sidebarLayout = next();
             else if (a == "--producer-shortcuts") o.producerShortcuts = next();
             else if (a == "--panel-transparency") o.panelTransparency = next();
@@ -377,7 +397,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--resolution") o.resolution = next();
             else if (a == "--ui-scale") o.uiScale = next();
             else if (a == "--phone-layout") o.touchLayout = "phone";
-            else if (a == "--gamepad-script") o.gamepadScript = next();
+            else if (a == "--gamepad-script") o.gamepadScripts.push_back(next());
             else if (a == "--pad-preset") o.padPreset = next();
             else if (a == "--gpu-probe") o.gpuProbe = next();
             else if (a == "--gpu-probe-dump") o.gpuProbeDump = next();
@@ -404,7 +424,7 @@ Options parseArgs(int argc, char** argv) {
     if (!o.mpJoinRoom.empty() && o.mpJoin.empty()) o.mpJoin = o.mpJoinRoom;
     if (!o.mpServer.empty() && o.mpJoinRoom.empty() && !o.mpJoin.empty()) o.mpJoinRoom = o.mpJoin;  // --server S --join CODE
     // Headless and one-frame runs keep the old behaviour of defaulting to a skirmish map.
-    if (o.map.empty() && o.loadSlot < 0 && (o.simtest || (o.smoke && o.menuScreenshot.empty()))) o.map = Options::kDefaultMap;
+    if (o.map.empty() && o.loadSlot < 0 && (o.simtest || (o.smoke && o.menuScreenshot.empty() && o.menuPage.empty()))) o.map = Options::kDefaultMap;
     return o;
 }
 

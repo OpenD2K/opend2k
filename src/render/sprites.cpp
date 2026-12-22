@@ -4,8 +4,12 @@
 #include "render/art_pack.hpp"
 #include "render/building_frames.hpp"
 #include "render/frame_probe.hpp"
+#include "render/mem_stats.hpp"
 #include "render/infantry_frames.hpp"
 #include "render/upscale.hpp"
+#include "render/icon_scale.hpp"
+#include "render3d/gpu.hpp"
+#include "platform/safe_fs.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -81,6 +85,7 @@ struct SpriteCache::Async {
         long long key;
         int frame, house;
         bool grey;
+        float zoom;
     };
     std::mutex m;
     std::condition_variable work, done;
@@ -107,9 +112,7 @@ SpriteCache::~SpriteCache() {
     if (std::getenv("D2K_SPRITE_LOG") && !cache_.empty()) {
         std::size_t bytes = 0;
         for (auto& [key, sp] : cache_)
-            for (auto& l : sp.levels)
-                for (SDL_Texture* t : {l.texture, l.shadow, l.glow})
-                    if (t) bytes += std::size_t(t->w) * std::size_t(t->h) * 4;
+            for (auto& l : sp.levels) bytes += l.bytes;
         SDL_Log("sprite cache: %zu sprites, %.0f MB of textures (peak %.0f MB, budget %s, %llu evicted)", cache_.size(),
                 double(bytes) / (1 << 20), double(peakBytes_) / (1 << 20),
                 budget_ ? (std::to_string(budget_ >> 20) + " MB").c_str() : "none", (unsigned long long)evicted_);
@@ -129,11 +132,10 @@ void SpriteCache::clear() {
     }
     for (auto& [key, s] : cache_)
         for (auto& l : s.levels) {
-            if (l.texture) SDL_DestroyTexture(l.texture);
-            if (l.shadow) SDL_DestroyTexture(l.shadow);
-            if (l.glow) SDL_DestroyTexture(l.glow);
+            for (SDL_Texture* t : {l.texture, l.shadow, l.glow}) render3d::destroyPicture(t);
         }
     cache_.clear();
+    mem::add(mem::Cat::SpriteTextures, -std::int64_t(bytes_));
     bytes_ = 0;
     for (auto& [key, s] : subCache_)
         for (auto& l : s.levels)
@@ -146,6 +148,13 @@ void SpriteCache::setHq(bool hq) {
     if (hq == hq_) return;
     clear();  // rebuilt lazily at the new resolution (first: workers read hq_ / pack_)
     hq_ = hq;
+}
+
+void SpriteCache::setIconFilter(IconFilter filter, const std::string& cacheFolder) {
+    if (filter == iconFilter_ && iconCacheFolder_ == cacheFolder) return;
+    clear();
+    iconFilter_ = filter;
+    iconCacheFolder_ = cacheFolder;
 }
 
 void SpriteCache::setArtPack(const ArtPack* pack) {
@@ -336,19 +345,24 @@ bool SpriteCache::prepareFromPack(Prepared& s, const formats::R16Frame& f, int f
 void SpriteCache::mips(Prepared& p, std::vector<formats::Rgba>& px, std::vector<formats::Rgba>& shadow,
                        std::vector<formats::Rgba>* glow, int tw, int th, float scale, bool linear) {
     p.linear = linear;
+    p.fullScale = scale;
     int w = tw, h = th;
     float sc = scale;
+    const float top = linear ? topScale(scale, p.zoom) : scale;
     while (true) {
-        Prepared::Lvl l;
-        l.w = w;
-        l.h = h;
-        l.scale = sc;
-        l.px = px;
-        l.shadow = shadow;
-        if (glow) l.glow = *glow;
-        p.levels.push_back(std::move(l));
         // Mips only for smoothed textures above 1 texel per world pixel.
-        if (!linear || sc <= 1.01f || w < 4 || h < 4) break;
+        const bool last = !linear || sc <= 1.01f || w < 4 || h < 4;
+        if (last || sc <= top + 1e-3f) {
+            Prepared::Lvl l;
+            l.w = w;
+            l.h = h;
+            l.scale = sc;
+            l.px = px;
+            l.shadow = shadow;
+            if (glow) l.glow = *glow;
+            p.levels.push_back(std::move(l));
+        }
+        if (last) break;
         int nw = 0, nh = 0;
         px = downsample2(px, w, h, nw, nh);
         if (!shadow.empty()) shadow = downsample2(shadow, w, h, nw, nh);
@@ -359,14 +373,29 @@ void SpriteCache::mips(Prepared& p, std::vector<formats::Rgba>& px, std::vector<
     }
 }
 
-SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey) const {
+// The colour (BC3: a quarter of the memory) and the shadow (BC1: an eighth) of large levels in 4 x 4 blocks. Only here, on the workers: it takes a few
+// ms for a building, too long for a frame that waits for its sprite. Sizes must be whole blocks for Direct3D 12.
+void SpriteCache::compress(Prepared& p) {
+    for (Prepared::Lvl& l : p.levels) {
+        if (!p.linear || l.w % 4 || l.h % 4 || l.w * l.h < 64 * 64) continue;
+        render3d::encodeBc3(l.px.data(), l.w, l.h, l.bc);
+        std::vector<formats::Rgba>().swap(l.px);
+        if (l.shadow.empty()) continue;
+        render3d::encodeBc1(l.shadow.data(), l.w, l.h, l.shadowBc);
+        std::vector<formats::Rgba>().swap(l.shadow);
+    }
+}
+
+SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey, float zoom) const {
     Prepared s;
+    s.zoom = zoom;
     const auto& f = frameIndex < frameCount() ? file_.frames[frameIndex] : kPackOnlyFrame;
     if (pack_ && pack_->hasFrame(frameIndex) && prepareFromPack(s, f, frameIndex, house, grey)) {
         s.ok = true;
         return s;
     }
     s = Prepared{};
+    s.zoom = zoom;
     if (!f.empty()) {
         s.width = f.width;
         s.height = f.height;
@@ -398,12 +427,15 @@ SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey)
                 const std::uint32_t v = v5 << 3 | v5 >> 2;
                 c = (c & 0xFF000000u) | v << 16 | v << 8 | v;
             }
-        const int k = hq_ ? 4 : 1;
-        if (hq_) {
-            px = scale4x(px, f.width, f.height);
+        const bool sharp = iconFilter_ == IconFilter::Sharp;
+        const bool upscale = sharp ? canSharpenIcon(f.width, f.height) : hq_ && iconFilter_ != IconFilter::Pixel;
+        const int k = upscale ? 4 : 1;
+        if (upscale) {
+            px = sharp ? sharpIcon4x(px, f.width, f.height, platform::safefs::u8(iconCacheFolder_))
+                       : scale4x(px, f.width, f.height);
             if (!shadow.empty()) shadow = scale4x(shadow, f.width, f.height);
         }
-        mips(s, px, shadow, nullptr, f.width * k, f.height * k, float(k), hq_);
+        mips(s, px, shadow, nullptr, f.width * k, f.height * k, float(k), upscale);
         s.ok = true;
     }
     return s;
@@ -411,6 +443,8 @@ SpriteCache::Prepared SpriteCache::prepare(int frameIndex, int house, bool grey)
 
 const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
     Sprite s;
+    s.index = frameIndex;
+    s.fullScale = p.fullScale;
     s.frame = frameIndex < frameCount() ? &file_.frames[frameIndex] : &kPackOnlyFrame;
     if (p.ok) {
         s.width = p.width;
@@ -418,6 +452,7 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
         s.drawW = p.drawW;
         s.drawH = p.drawH;
         s.fromPack = p.fromPack;
+        s.pixelIcon = iconFilter_ == IconFilter::Pixel && !p.fromPack;
         s.rendered3d = p.rendered3d;
         s.opaqueTop = p.opaqueTop;
         s.opaqueBottom = p.opaqueBottom;
@@ -433,7 +468,20 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
         const SDL_ScaleMode mode = p.linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
         const char* layerName = "colour";
         int levelNo = 0;
-        auto make = [&](const std::vector<formats::Rgba>& data, int w, int h, SDL_BlendMode blend) -> SDL_Texture* {
+        render3d::PictureBatch batch(renderer_);
+        auto make = [&](const std::vector<formats::Rgba>& data, const std::vector<std::uint8_t>& blocks, int w, int h, SDL_BlendMode blend) -> SDL_Texture* {
+            if (batch.available()) {
+                using render3d::TexFormat;
+                SDL_Texture* own = blocks.empty() ? batch.add(data.data(), w, h, TexFormat::RGBA8)
+                                                  : batch.add(blocks.data(), w, h, blocks.size() == std::size_t(w) * std::size_t(h) ? TexFormat::BC3 : TexFormat::BC1);
+                if (own) {
+                    SDL_SetTextureBlendMode(own, blend);
+                    SDL_SetTextureScaleMode(own, mode);
+                    s.bytes += blocks.empty() ? std::size_t(w) * std::size_t(h) * 4 : blocks.size();
+                    return own;
+                }
+            }
+            if (data.empty()) return nullptr;
             SDL_Texture* t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
             if (!t) {  // (logged: the first 30, then every 200th - a D3D11 report of missing large buildings had no error at all)
                 ++failedTextures_;
@@ -453,37 +501,94 @@ const Sprite* SpriteCache::finish(long long key, int frameIndex, Prepared& p) {
             }
             SDL_SetTextureBlendMode(t, blend);
             SDL_SetTextureScaleMode(t, mode);
+            s.bytes += std::size_t(w) * std::size_t(h) * 4;
             return t;
         };
         for (const Prepared::Lvl& lv : p.levels) {
             Sprite::Level l;
             l.scale = lv.scale;
             layerName = "colour";
-            l.texture = make(lv.px, lv.w, lv.h, SDL_BLENDMODE_BLEND);
+            l.texture = make(lv.px, lv.bc, lv.w, lv.h, SDL_BLENDMODE_BLEND);
             if (!l.texture) {  // this level could not be made (too big for the device / out of memory): the next smaller one serves
                 ++levelNo;
                 continue;
             }
             layerName = "shadow";
-            if (!lv.shadow.empty()) l.shadow = make(lv.shadow, lv.w, lv.h, SDL_BLENDMODE_MOD);
+            if (!lv.shadow.empty() || !lv.shadowBc.empty()) l.shadow = make(lv.shadow, lv.shadowBc, lv.w, lv.h, SDL_BLENDMODE_MOD);
             layerName = "glow";
-            if (!lv.glow.empty()) l.glow = make(lv.glow, lv.w, lv.h, SDL_BLENDMODE_ADD);
+            if (!lv.glow.empty()) l.glow = make(lv.glow, {}, lv.w, lv.h, SDL_BLENDMODE_ADD);
+            for (const Sprite::Level& done : s.levels) l.bytes -= done.bytes;
+            l.bytes += s.bytes;
             s.levels.push_back(l);
             ++levelNo;
         }
         if (!s.levels.empty()) {
             s.texture = s.levels.front().texture;
             s.shadow = s.levels.front().shadow;
+            // The sharpest level could not be made: this is all there is (get() does not ask again).
+            if (s.levels.front().scale < p.levels.front().scale) s.fullScale = s.levels.front().scale;
         }
-        for (const Sprite::Level& l : s.levels)
-            for (SDL_Texture* t : {l.texture, l.shadow, l.glow})
-                if (t) s.bytes += std::size_t(t->w) * std::size_t(t->h) * 4;
+        batch.send();
         bytes_ += s.bytes;
+        mem::add(mem::Cat::SpriteTextures, std::int64_t(s.bytes));
         peakBytes_ = std::max(peakBytes_, bytes_);
     }
     s.lastUsed = frame_;
-    auto [it, _] = cache_.emplace(key, std::move(s));
+    auto [it, added] = cache_.try_emplace(key);
+    if (!added) {  // sharper than the one there (setZoom)
+        s.lastUsed = std::max(s.lastUsed, it->second.lastUsed);
+        freeTextures(it->second);
+    }
+    it->second = std::move(s);
     return it->second.texture ? &it->second : nullptr;
+}
+
+void SpriteCache::freeTextures(Sprite& s) {
+    for (auto& l : s.levels)
+        for (SDL_Texture* t : {l.texture, l.shadow, l.glow}) render3d::destroyPicture(t);
+    s.levels.clear();
+    s.texture = s.shadow = nullptr;
+    bytes_ -= s.bytes;
+    mem::add(mem::Cat::SpriteTextures, -std::int64_t(s.bytes));
+    s.bytes = 0;
+}
+
+float SpriteCache::zoomFor(int frameIndex) const {
+    // groupStarts_ are the map's art; what comes before them in the file are icons, cursors, pips.
+    return zoom_ > 0 && !groupStarts_.empty() && frameIndex >= groupStarts_.front() ? zoom_ : 0;
+}
+
+void SpriteCache::setZoom(float zoom) {
+    zoom_ = zoom;
+    if (zoom >= madeZoom_) {
+        madeZoom_ = zoom;
+        farSince_ = 0;
+    } else if (!farSince_) {
+        farSince_ = frame_ + 1;
+    } else if (frame_ > farSince_ + 300) {  // (about five seconds: a look at something close keeps its art)
+        trim();
+        madeZoom_ = zoom;
+        farSince_ = 0;
+    }
+}
+
+// Frees the levels sharper than this zoom needs, with room to come a little closer.
+void SpriteCache::trim() {
+    for (auto& [key, s] : cache_) {
+        const float z = zoomFor(s.index);
+        if (z <= 0 || s.levels.size() < 2) continue;
+        const float top = topScale(s.fullScale, z, 1.5f);
+        while (s.levels.size() > 1 && s.levels.front().scale > top + 1e-3f) {
+            const Sprite::Level& l = s.levels.front();
+            for (SDL_Texture* t : {l.texture, l.shadow, l.glow}) render3d::destroyPicture(t);
+            s.bytes -= l.bytes;
+            bytes_ -= l.bytes;
+            mem::add(mem::Cat::SpriteTextures, -std::int64_t(l.bytes));
+            s.levels.erase(s.levels.begin());
+            s.texture = s.levels.front().texture;
+            s.shadow = s.levels.front().shadow;
+        }
+    }
 }
 
 void SpriteCache::stopAsync() {
@@ -505,6 +610,7 @@ void SpriteCache::setPrefetchGroups(std::vector<int> groupStarts, std::unordered
     groupStarts.erase(std::unique(groupStarts.begin(), groupStarts.end()), groupStarts.end());
     groupStarts_ = std::move(groupStarts);
     if (groupStarts_.empty() || async_) return;
+    compress_ = render3d::modelTextureCaps(render3d::gpuDeviceOf(renderer_)).bc && !(std::getenv("D2K_SPRITE_BC") && std::getenv("D2K_SPRITE_BC")[0] == '0');
     async_ = std::make_unique<Async>();
     const unsigned hw = std::max(2u, std::thread::hardware_concurrency());
     const unsigned n = std::clamp(hw / 3, 1u, 3u);
@@ -521,7 +627,8 @@ void SpriteCache::setPrefetchGroups(std::vector<int> groupStarts, std::unordered
                 a.running.insert(j.key);
                 const std::uint64_t gen = a.gen;
                 l.unlock();
-                Prepared p = prepare(j.frame, j.house, j.grey);
+                Prepared p = prepare(j.frame, j.house, j.grey, j.zoom);
+                if (compress_) compress(p);
                 l.lock();
                 a.running.erase(j.key);
                 if (gen == a.gen) a.ready.emplace(j.key, std::make_pair(j.frame, std::move(p)));
@@ -545,7 +652,8 @@ void SpriteCache::prefetch(int frameIndex, int house, int radius) {
         for (const int f : {frameIndex - d, frameIndex + d}) {
             if (f < first || f >= end || (d == 0 && f != frameIndex)) continue;
             const long long key = spriteKey(f, house, false);
-            if (cache_.count(key) || async_->running.count(key) || async_->ready.count(key)) continue;
+            if (const auto have = cache_.find(key); have != cache_.end() && sharpEnough(have->second)) continue;
+            if (async_->running.count(key) || async_->ready.count(key)) continue;
             if (file_.frames[std::size_t(f)].empty() && !(pack_ && pack_->hasFrame(f))) continue;
             if (async_->queued.count(key))  // queued already: move it to the front
                 for (auto q = async_->queue.begin(); q != async_->queue.end(); ++q)
@@ -553,7 +661,7 @@ void SpriteCache::prefetch(int frameIndex, int house, int radius) {
                         async_->queue.erase(q);
                         break;
                     }
-            async_->queue.push_front({key, f, house, false});
+            async_->queue.push_front({key, f, house, false, zoomFor(f)});
             async_->queued.insert(key);
             any = true;
         }
@@ -579,10 +687,7 @@ void SpriteCache::evict() {
     for (const auto& [used, key] : old) {
         if (bytes_ <= target) break;
         auto it = cache_.find(key);
-        for (auto& l : it->second.levels)
-            for (SDL_Texture* t : {l.texture, l.shadow, l.glow})
-                if (t) SDL_DestroyTexture(t);
-        bytes_ -= it->second.bytes;
+        freeTextures(it->second);
         cache_.erase(it);
         ++evicted_;
     }
@@ -619,7 +724,10 @@ void SpriteCache::pump(double budgetMs) {
             async_->ready.erase(it);
         }
         const Uint64 f0 = SDL_GetTicksNS();
-        if (!cache_.count(key)) finish(key, item.first, item.second);
+        const auto have = cache_.find(key);
+        if (have == cache_.end() || (!sharpEnough(have->second) && !item.second.levels.empty() &&
+                                     item.second.levels.front().scale > have->second.levels.front().scale))
+            finish(key, item.first, item.second);
         static const bool logLoads = std::getenv("D2K_SPRITE_LOG") != nullptr;
         if (logLoads && SDL_GetTicksNS() - f0 > 2000000)
             SDL_Log("sprite: upload of frame %d (%d levels, %dx%d) took %.2f ms", item.first, int(item.second.levels.size()),
@@ -634,6 +742,18 @@ const Sprite* SpriteCache::get(int frameIndex, int house, bool grey) {
     const long long key = spriteKey(frameIndex, house, grey);
     if (auto it = cache_.find(key); it != cache_.end()) {
         it->second.lastUsed = frame_;
+        if (!sharpEnough(it->second)) {  // the camera came closer: this one, a little soft, until the sharp one is made
+            if (async_) {
+                std::lock_guard<std::mutex> l(async_->m);
+                if (!async_->running.count(key) && !async_->ready.count(key) && async_->queued.insert(key).second) {
+                    async_->queue.push_front({key, frameIndex, house, grey, zoomFor(frameIndex)});
+                    async_->work.notify_one();
+                }
+            } else {
+                Prepared p = prepare(frameIndex, house, grey, zoomFor(frameIndex));
+                return finish(key, frameIndex, p);
+            }
+        }
         return it->second.texture ? &it->second : nullptr;
     }
     FrameProbe::Scope probe("spriteLoad");
@@ -651,7 +771,7 @@ const Sprite* SpriteCache::get(int frameIndex, int house, bool grey) {
                             async_->queue.erase(q);
                             break;
                         }
-                async_->queue.push_front({key, frameIndex, house, grey});
+                async_->queue.push_front({key, frameIndex, house, grey, zoomFor(frameIndex)});
                 async_->queued.insert(key);
                 async_->work.notify_one();
             }
@@ -686,7 +806,7 @@ const Sprite* SpriteCache::get(int frameIndex, int house, bool grey) {
         static const bool logLoads = std::getenv("D2K_SPRITE_LOG") != nullptr;
         if (logLoads) SDL_Log("sprite: sync build of frame %d house %d%s", frameIndex, house, grey ? " grey" : "");
     }
-    Prepared p = prepare(frameIndex, house, grey);
+    Prepared p = prepare(frameIndex, house, grey, zoomFor(frameIndex));
     const Sprite* s = finish(key, frameIndex, p);
     if (!grey) prefetch(frameIndex, house, radius_);
     return s;

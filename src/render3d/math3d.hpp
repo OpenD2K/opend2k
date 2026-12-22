@@ -6,7 +6,9 @@
 // (m[col * 4 + row]) like MSL float4x4 / GLSL mat4, multiplied as M * v. Clip space depth is 0..1
 // (Metal / D3D / Vulkan convention of SDL_gpu).
 
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace d2k::render3d {
 
@@ -88,6 +90,16 @@ inline Mat4 orthoRH(float l, float r, float b, float t, float n, float f) {
     m.at(1, 3) = -(t + b) / (t - b);
     m.at(2, 3) = -n / (f - n);
     return m;
+}
+
+// The nearest half float (16 bits: vertex attributes); overflow = infinity, too small = 0.
+inline std::uint16_t halfFloat(float f) {
+    const std::uint32_t b = std::bit_cast<std::uint32_t>(f), sign = b >> 16 & 0x8000u, a = b & 0x7FFFFFFFu;
+    if (a >= 0x47800000u) return std::uint16_t(sign | (a > 0x7F800000u ? 0x7E00u : 0x7C00u));
+    if (a < 0x38800000u)  // below 2^-14: in steps of 2^-24
+        return std::uint16_t(sign | std::uint32_t(std::lround(std::fabs(f) * 16777216.0f)));
+    const std::uint32_t r = a - 0x38000000u;
+    return std::uint16_t(sign | ((r + 0xFFFu + (r >> 13 & 1u)) >> 13));  // to nearest, ties to even
 }
 
 constexpr float kPi = 3.14159265358979323846f;

@@ -2,6 +2,8 @@
 #include "formats/utf8_bom.hpp"
 
 #include "formats/io.hpp"
+#include "formats/mod_layer.hpp"
+#include "formats/content_transfer.hpp"
 #include "formats/language.hpp"
 
 #include <cctype>
@@ -29,7 +31,7 @@ std::string trim(const std::string& s) {
 // A sub folder / file of `dir` by name, ignoring case; "" if missing.
 std::string child(const std::string& dir, const std::string& name) {
     if (dir.empty() || name.empty()) return {};
-    return findFileNoCase(dir, name);
+    return isSafeFileName(name) ? findGameFile(dir, name) : std::string();
 }
 
 }  // namespace
@@ -172,7 +174,7 @@ IniFile mergeLocalizedIni(const IniFile& baseIn, const IniFile& overlayIn) {
 std::string localizedIniPath(const std::string& path, const std::string& suffix) {
     if (path.empty() || suffix.empty()) return {};
     const std::filesystem::path p(path);
-    return findFileNoCase(p.parent_path().string(), p.stem().string() + "." + suffix + ".ini");
+    return findGameFile(p.parent_path().string(), p.stem().string() + "." + suffix + ".ini");
 }
 
 bool isLocalizedIniName(const std::string& fileName) {
@@ -212,24 +214,31 @@ std::string missionCoopBriefingUtf8(const MissionIni& mission) {
 }
 
 std::string customCampaignDir(const std::string& dataDir, const std::string& campaignFolder) {
-    if (dataDir.empty() || campaignFolder.empty()) return {};
+    if (dataDir.empty() || !isSafeFileName(campaignFolder)) return {};
     std::filesystem::path d(dataDir);
     if (!d.has_filename()) d = d.parent_path();  // "…/data/"
     const std::string root = d.parent_path().string();
-    return child(child(root, "CustomCampaignData"), campaignFolder);
+    // Keep an installed mission's folder as the anchor. A user mod may supplement it.
+    if (auto p = child(child(root, "CustomCampaignData"), campaignFolder); !p.empty()) return p;
+    const auto layer = userMods();
+    return layer->appliesTo(dataDir) ? layer->folder("CustomCampaignData/" + campaignFolder) : std::string();
 }
 
 std::string missionModsDataDir(const std::string& dataDir, const MissionIni& ini) {
-    if (ini.modsFolder.empty()) return {};
+    if (!isSafeFileName(ini.modsFolder)) return {};
     return child(child(customCampaignDir(dataDir, ini.campaignFolder), ini.modsFolder), "data");
 }
 
 std::string findOverlayFile(const std::string& modsData, const std::string& dataDir, const std::string& sub,
                             const std::string& name) {
+    if (const auto layer = userMods(); layer->appliesTo(dataDir)) {
+        if (!isSafeFileName(name) || (!sub.empty() && !isSafeRelativePath(sub))) return {};
+        return layer->resolve("data/" + (sub.empty() ? sub : sub + "/") + name, modsData);
+    }
     auto look = [&](const std::string& root) -> std::string {
         if (root.empty()) return {};
         const std::string dir = sub.empty() ? root : child(root, sub);
-        return dir.empty() ? std::string() : findFileNoCase(dir, name);
+        return dir.empty() || !isSafeFileName(name) ? std::string() : findGameFile(dir, name);
     };
     if (std::string p = look(modsData); !p.empty()) return p;
     return look(dataDir);
@@ -250,8 +259,8 @@ std::array<std::string, 8> loadPlayersFile(const std::string& path) {
 
 std::string findDataMap(const std::string& dataDir, const std::string& name) {
     if (dataDir.empty() || name.empty()) return {};
-    std::string p = findFileNoCase(dataSubdir(dataDir, "maps"), name);
-    if (p.empty()) p = findFileNoCase(missionsDir(dataDir), name);
+    std::string p = findGameFile(dataSubdir(dataDir, "maps"), name);
+    if (p.empty()) p = findGameFile(missionsDir(dataDir), name);
     return p;
 }
 
@@ -280,16 +289,16 @@ MissionFiles findBuiltinMission(const std::string& dataDir, const std::vector<st
     MissionFiles f;
     if (stem.empty()) return f;
     for (const std::string& dir : builtinDirs) {
-        const std::string ini = findFileNoCase(dir, stem + ".ini");
+        const std::string ini = findGameFile(dir, stem + ".ini");
         if (ini.empty()) continue;
         f.dir = dir;
         f.ini = ini;
-        f.mis = findFileNoCase(dir, stem + ".MIS");
+        f.mis = findGameFile(dir, stem + ".MIS");
         f.baseMap = iniGet(readIni(ini), "Basic", "BaseMap");
         // "H5V1" or "H5V1.MAP" - never a path: the map always comes from the player's data folder.
         if (lower(f.baseMap).ends_with(".map")) f.baseMap.resize(f.baseMap.size() - 4);
         // A map of our own next to the .ini (authored with tools/mission/map_tool.py) wins.
-        f.map = findFileNoCase(dir, stem + ".MAP");
+        f.map = findGameFile(dir, stem + ".MAP");
         f.ownMap = !f.map.empty();
         if (!f.ownMap && f.baseMap.find_first_of("/\\") == std::string::npos) f.map = findDataMap(dataDir, f.baseMap + ".MAP");
         return f;

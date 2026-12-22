@@ -2,20 +2,12 @@
 
 #include "net/protocol.hpp"
 
-#include <cstdio>
+#include <utility>
 
 namespace d2k::net {
 
-namespace {
-std::string hex(std::uint64_t v) {
-    char b[24];
-    std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(v));
-    return b;
-}
-}  // namespace
-
-HostWait::HostWait(Transport& t, game::MpStart start, std::uint64_t rulesHash)
-    : t_(t), start_(std::move(start)), rulesHash_(rulesHash) {
+HostWait::HostWait(Transport& t, game::MpStart start, RulesInfo rules)
+    : t_(t), start_(std::move(start)), rules_(std::move(rules)) {
     slots_.resize(start_.players.size());
     for (std::size_t p = 0; p < start_.players.size(); ++p)
         start_.players[p].peer = p == 0 ? 0 : -1;
@@ -46,9 +38,8 @@ void HostWait::poll(std::uint64_t) {
             if (h.protocol != kNetProtocol)
                 why = "version mismatch: the host runs network protocol " + std::to_string(kNetProtocol) + ", you run " +
                       std::to_string(h.protocol) + " (use the same OpenD2K build)";
-            else if (h.rulesHash != rulesHash_)
-                why = "game data mismatch: the rules files (data/bin: Templates.bin, VARS.BIN, ...) differ (host " + hex(rulesHash_) +
-                      ", you " + hex(h.rulesHash) + ")";
+            else if (h.rulesHash != rules_.hash)
+                why = rulesMismatch(rules_, h);
             else if (started_)
                 why = "the game has already started";
             else {
@@ -98,9 +89,9 @@ NetConfig HostWait::config() const {
     return c;
 }
 
-JoinWait::JoinWait(Transport& t, int hostPeer, std::string name, std::uint64_t rulesHash, std::uint64_t nowMs,
+JoinWait::JoinWait(Transport& t, int hostPeer, std::string name, RulesInfo rules, std::uint64_t nowMs,
                    std::uint32_t timeoutMs)
-    : t_(t), host_(hostPeer), name_(std::move(name)), rulesHash_(rulesHash), begin_(nowMs), timeout_(timeoutMs) {}
+    : t_(t), host_(hostPeer), name_(std::move(name)), rules_(std::move(rules)), begin_(nowMs), timeout_(timeoutMs) {}
 
 void JoinWait::poll(std::uint64_t now) {
     if (state_ == State::Started || state_ == State::Rejected || state_ == State::TimedOut) return;
@@ -143,7 +134,7 @@ void JoinWait::poll(std::uint64_t now) {
         return;
     }
     if (lastHello_ == 0 || now - lastHello_ >= 250) {  // also while Waiting: keeps the slot alive, re-asks for a lost START
-        const auto h = encodeHello({kNetProtocol, rulesHash_, name_});
+        const auto h = encodeHello({kNetProtocol, rules_.hash, name_, rules_.mods});
         t_.send(host_, h);
         lastHello_ = now;
     }

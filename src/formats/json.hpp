@@ -5,6 +5,7 @@
 
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace d2k::formats::json {
@@ -17,6 +18,9 @@ struct Value {
     std::vector<Value> arr;
     std::map<std::string, Value> obj;
 };
+
+// A JSON string literal, including the quotes.
+std::string quote(std::string_view s);
 
 // The whole text must be one JSON value (whitespace around it allowed). False + `error` otherwise.
 bool parse(const std::string& text, Value& out, std::string& error);

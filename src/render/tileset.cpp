@@ -15,50 +15,63 @@ namespace d2k::render {
 
 TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool hq, const ArtPack* pack,
                      const std::string& tileset, const std::vector<int>* remap)
-    : tileset_(tileset), count_(static_cast<int>(tiles.frames.size())), scale_(hq ? 4 : 1) {
-    const bool usePack = pack && !tileset.empty() && pack->tileCount(tileset) > 0;
-    if (usePack) scale_ = std::clamp(pack->scale(), 1, 8);
-    const int rows = (count_ + kColumns - 1) / kColumns;
-    const int w = kColumns * kStride, h = rows * kStride;
-    std::vector<formats::Rgba> atlas(static_cast<std::size_t>(w) * h, 0xFF000000u);
+    : tileset_(tileset), renderer_(renderer), tiles_(tiles), pack_(pack), count_(static_cast<int>(tiles.frames.size())), scale_(hq ? 4 : 1) {
+    usePack_ = pack && !tileset.empty() && pack->tileCount(tileset) > 0;
+    if (usePack_) scale_ = std::clamp(pack->scale(), 1, 8);
+    if (remap) remap_ = *remap;
     pixels_.assign(static_cast<std::size_t>(count_) * kTileSize * kTileSize, 0xFF000000u);
-
-    auto src = [&](int i) {
-        if (remap && i < int(remap->size()) && (*remap)[std::size_t(i)] >= 0 && (*remap)[std::size_t(i)] < count_)
-            return (*remap)[std::size_t(i)];
-        return i;
-    };
     for (int i = 0; i < count_; ++i) {
-        const auto& f = tiles.frames[std::size_t(src(i))];
-        // Tiles are opaque terrain: keep colour 0 as black.
-        const auto px = formats::decodeFrame(tiles, f, /*zeroIsTransparent=*/false);
-        const int ox = (i % kColumns) * kStride + kPad, oy = (i / kColumns) * kStride + kPad;
+        const auto& f = tiles.frames[std::size_t(source(i))];
+        const auto px = formats::decodeFrame(tiles, f, /*zeroIsTransparent=*/false);  // opaque terrain: colour 0 is black
         for (int y = 0; y < std::min(f.height, kTileSize); ++y)
             for (int x = 0; x < std::min(f.width, kTileSize); ++x)
                 pixels_[(static_cast<std::size_t>(i) * kTileSize + y) * kTileSize + x] =
                     px[static_cast<std::size_t>(y) * f.width + x];
-        // Write the tile plus a border that repeats its edge pixels (clamped lookup).
-        for (int y = -kPad; y < kTileSize + kPad; ++y) {
-            const int sy = std::clamp(y, 0, std::min(f.height, kTileSize) - 1);
-            for (int x = -kPad; x < kTileSize + kPad; ++x) {
-                const int sx = std::clamp(x, 0, std::min(f.width, kTileSize) - 1);
-                atlas[static_cast<std::size_t>(oy + y) * w + ox + x] =
-                    px[static_cast<std::size_t>(sy) * f.width + sx];
-            }
-        }
     }
+    if (scale_ == 1) build();  // small, and always drawn from
+}
 
-    int tw = w, th = h;
-    if (scale_ > 1 && !usePack) {
-        // The original tiles at 1x, nearest: MapRenderer composes the zoomed-in view from these and
-        // magnifies it as one block (render/terrain_composite.hpp: no 4x4 blocks, no seams).
-        base_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
-        if (base_) {
-            uploadTextureLogged(base_, atlas.data(), w, h, "tile atlas (1x)");
-            SDL_SetTextureScaleMode(base_, SDL_SCALEMODE_NEAREST);
-            SDL_SetTextureBlendMode(base_, SDL_BLENDMODE_NONE);
-        }
+int TileAtlas::source(int i) const {
+    return i < int(remap_.size()) && remap_[std::size_t(i)] >= 0 && remap_[std::size_t(i)] < count_ ? remap_[std::size_t(i)] : i;
+}
+
+std::vector<formats::Rgba> TileAtlas::sheet() const {
+    const int w = kColumns * kStride, h = (count_ + kColumns - 1) / kColumns * kStride;
+    std::vector<formats::Rgba> atlas(static_cast<std::size_t>(w) * h, 0xFF000000u);
+    for (int i = 0; i < count_; ++i) {
+        const auto& f = tiles_.frames[std::size_t(source(i))];
+        const int ox = (i % kColumns) * kStride + kPad, oy = (i / kColumns) * kStride + kPad;
+        // The tile plus a border that repeats its edge pixels (clamped lookup).
+        for (int y = -kPad; y < kTileSize + kPad; ++y)
+            for (int x = -kPad; x < kTileSize + kPad; ++x)
+                atlas[static_cast<std::size_t>(oy + y) * w + ox + x] =
+                    pixel(i, std::clamp(x, 0, std::min(f.width, kTileSize) - 1), std::clamp(y, 0, std::min(f.height, kTileSize) - 1));
     }
+    return atlas;
+}
+
+// The original tiles at 1x, nearest: MapRenderer composes the zoomed-in view from these and magnifies it as one
+// block (render/terrain_composite.hpp: no 4x4 blocks, no seams).
+SDL_Texture* TileAtlas::baseTexture() const {
+    if (base_ || scale_ == 1 || usePack_) return base_;
+    const int w = kColumns * kStride, h = (count_ + kColumns - 1) / kColumns * kStride;
+    const auto atlas = sheet();
+    base_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (base_) {
+        uploadTextureLogged(base_, atlas.data(), w, h, "tile atlas (1x)");
+        SDL_SetTextureScaleMode(base_, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(base_, SDL_BLENDMODE_NONE);
+    }
+    return base_;
+}
+
+void TileAtlas::build() const {
+    if (texture_) return;
+    const Uint64 t0 = SDL_GetTicks();
+    const int w = kColumns * kStride, h = (count_ + kColumns - 1) / kColumns * kStride;
+    std::vector<formats::Rgba> atlas = sheet();
+    packTiles_ = 0;
+    int tw = w, th = h;
     if (scale_ > 1) {
         // Upscale each padded tile block separately so tiles never bleed into each other.
         const int bs = kStride * scale_;
@@ -68,7 +81,7 @@ TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool
             const int bx = (i % kColumns) * kStride, by = (i / kColumns) * kStride;
             std::vector<formats::Rgba> up;
             ArtImage img;
-            if (usePack && pack->loadTile(tileset, src(i), img)) {
+            if (usePack_ && pack_->loadTile(tileset_, source(i), img)) {
                 // Replacement: fit to 32*scale, then extrude the edge texels into the padding.
                 const int ts = kTileSize * scale_, pad = kPad * scale_;
                 std::vector<formats::Rgba> t = (img.w == ts && img.h == ts) ? img.px : resample(img.px, img.w, img.h, ts, ts);
@@ -95,7 +108,7 @@ TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool
         tw = w * scale_;
         th = h * scale_;
     }
-    texture_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, tw, th);
+    texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, tw, th);
     if (!texture_) throw std::runtime_error(std::string("atlas texture: ") + SDL_GetError());
     uploadTextureLogged(texture_, atlas.data(), tw, th, "tile atlas");
     SDL_SetTextureScaleMode(texture_, scale_ > 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
@@ -103,13 +116,22 @@ TileAtlas::TileAtlas(SDL_Renderer* renderer, const formats::R16File& tiles, bool
         // One mip level: zoomed-out views sample a 2x box-filtered copy instead of skipping texels.
         int hw = 0, hh = 0;
         const auto small = downsample2(atlas, tw, th, hw, hh);
-        half_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, hw, hh);
+        half_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, hw, hh);
         if (half_) {
             uploadTextureLogged(half_, small.data(), hw, hh, "tile atlas (half)");
             SDL_SetTextureScaleMode(half_, SDL_SCALEMODE_LINEAR);
         }
     }
-    if (packTiles_) SDL_Log("Art pack: %d %s tiles replaced (atlas scale %d)", packTiles_, tileset.c_str(), scale_);
+    if (packTiles_) SDL_Log("Art pack: %d %s tiles replaced (atlas scale %d)", packTiles_, tileset_.c_str(), scale_);
+    if (scale_ > 1) SDL_Log("Tile sheet: %dx%d made in %llu ms", tw, th, (unsigned long long)(SDL_GetTicks() - t0));
+}
+
+void TileAtlas::releaseTextures() {
+    if (scale_ == 1) return;
+    for (SDL_Texture** t : {&texture_, &half_, &base_}) {
+        if (*t) SDL_DestroyTexture(*t);
+        *t = nullptr;
+    }
 }
 
 TileAtlas::~TileAtlas() {

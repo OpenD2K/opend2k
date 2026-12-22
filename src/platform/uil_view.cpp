@@ -1,4 +1,5 @@
 #include "platform/uil_view.hpp"
+#include "formats/mod_layer.hpp"
 #include "platform/pointer.hpp"
 
 #include "platform/language.hpp"
@@ -65,14 +66,14 @@ void OriginalUi::setData(const std::string& dataDir, const formats::StringTable*
     dataUiDir_.clear();
     text_ = text;
     if (dataDir.empty()) return;
-    gfxDir_ = formats::findFileNoCase(dataDir, "UI_GFX");
-    dataUiDir_ = formats::findFileNoCase(dataDir, "UI_DATA");
+    gfxDir_ = formats::findGameFile(dataDir, "UI_GFX");
+    dataUiDir_ = formats::findGameFile(dataDir, "UI_DATA");
     if (dataUiDir_.empty()) return;
     try {
-        if (auto p = formats::findFileNoCase(dataUiDir_, "menus.uib"); !p.empty()) {
+        if (auto p = formats::findGameFile(dataUiDir_, "menus.uib"); !p.empty()) {
             for (auto& [k, v] : formats::parseMenus(formats::readFile(p))) menus_[upper(k)] = v;
         }
-        if (auto p = formats::findFileNoCase(dataUiDir_, "colours.uib"); !p.empty())
+        if (auto p = formats::findGameFile(dataUiDir_, "colours.uib"); !p.empty())
             colours_ = formats::parseUiColours(formats::readFile(p));
     } catch (const std::exception& e) {
         SDL_Log("UI tables: %s", e.what());
@@ -95,7 +96,7 @@ const render::Texture* OriginalUi::image(const std::string& name, float hue) {
         for (const std::string& dir : {uiGfxOverlayDir(), gfxDir_}) {
             if (dir.empty() || *t) continue;
             for (const char* ext : {".tga", ".bmp"}) {
-                if (formats::findFileNoCase(dir, name + ext).empty()) continue;
+                if (formats::findGameFile(dir, name + ext).empty()) continue;
                 *t = render::Texture::load(r_, dir, name + ext, smooth_, true, hue);
                 if (*t) break;
             }
@@ -111,8 +112,8 @@ const render::Texture* OriginalUi::imageIn(const std::string& sub, const std::st
     auto it = images_.find(key);
     if (it == images_.end()) {
         auto t = std::make_unique<render::Texture>();
-        const std::string dir = formats::findFileNoCase(gfxDir_, sub);
-        if (!dir.empty() && !formats::findFileNoCase(dir, name + ".bmp").empty())
+        const std::string dir = formats::findGameFile(gfxDir_, sub);
+        if (!dir.empty() && !formats::findGameFile(dir, name + ".bmp").empty())
             *t = render::Texture::load(r_, dir, name + ".bmp", smooth_, true, hue);
         it = images_.emplace(key, std::move(t)).first;
     }
@@ -125,7 +126,7 @@ const formats::UilPage* OriginalUi::page(const std::string& file) {
     auto it = pages_.find(key);
     if (it == pages_.end()) {
         std::unique_ptr<formats::UilPage> p;
-        const std::string path = formats::findFileNoCase(dataUiDir_, file + ".uil");
+        const std::string path = formats::findGameFile(dataUiDir_, file + ".uil");
         if (!path.empty()) {
             try {
                 p = std::make_unique<formats::UilPage>(formats::loadUil(path));

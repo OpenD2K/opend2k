@@ -73,6 +73,7 @@ struct ShareInfo {
 struct EditorRequest {
     enum Kind : std::uint8_t { None, New, Open, OpenRow, Save, SaveCopy, Test, Close, Recover, DiscardRecovery,
                                Share,           // measure ShareInfo, then core.showShare(info)
+                               Workshop,        // show the upload review for this saved package
                                Export,          // export the package (title = a folder chosen by the player, "" = ask)
                                StampsChanged,   // write the stamps (core.stamps()) to the user maps folder
                                BrowserPreview,  // the browser's selected row changed: make its preview (row)
@@ -208,7 +209,7 @@ public:
         kBtnNew = 1000, kBtnOpen, kBtnSave, kBtnSaveCopy, kBtnUndo, kBtnRedo, kBtnValidate, kBtnTest, kBtnClose, kBtnGenerate,
         kBtnResize, kBtnShare, kBtnAiAssistant,
         kBtnOk = 1100, kBtnCancel, kBtnDiscard, kBtnSaveFirst, kBtnRecover, kBtnDelete, kBtnStartTest, kBtnExport, kBtnNewSeed,
-        kBtnReplace,
+        kBtnReplace, kBtnWorkshop,
         // The Mission tab (EditorAction::ScriptButton).
         kBtnAddEvent = 1200, kBtnAddCondition, kBtnDeleteRow, kBtnMoveUp, kBtnMoveDown, kBtnDuplicate, kBtnPickPlace,
         kBtnPickArea, kBtnAttachNew, kBtnMakeExtended, kBtnTestMission, kBtnCancelPick, kBtnAddUnit, kBtnAttachCondition,

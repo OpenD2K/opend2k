@@ -180,6 +180,8 @@ void InGamePages::command(const std::string& menu, const std::string& op, const 
         if (l.sel >= 0 && l.sel < int(slots_.size()) && slots_[std::size_t(l.sel)].valid) {
             action_.kind = InGameAction::Load;
             action_.slot = slots_[std::size_t(l.sel)].index;
+            const auto mods = saveModNotice(slots_[std::size_t(l.sel)].meta);
+            if (mods.blocked) action_.loadBlock = mods.text;
         }
     } else if (op == "ParseEditBox") {
         // Save button (UICheckSaveGame): a description is required; a used slot asks first.

@@ -1,4 +1,5 @@
 #include "platform/data_dir.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "platform/platform_info.hpp"
@@ -132,7 +133,7 @@ std::string builtinCampaignsDir() {
     return {};
 }
 
-const std::vector<std::string>& builtinMissionDirs() {
+std::vector<std::string> builtinMissionDirs() {
     static const std::vector<std::string> dirs = [] {
         std::vector<std::string> out;
         const std::string root = builtinCampaignsDir();
@@ -146,7 +147,9 @@ const std::vector<std::string>& builtinMissionDirs() {
         else SDL_Log("Built-in campaigns: %s (%zu)", root.c_str(), out.size());
         return out;
     }();
-    return dirs;
+    auto all = formats::userMods()->campaigns();
+    all.insert(all.end(), dirs.begin(), dirs.end());
+    return all;
 }
 
 std::string documentsDir() {

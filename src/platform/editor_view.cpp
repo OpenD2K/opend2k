@@ -1,4 +1,5 @@
 #include "platform/editor_view.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "formats/mission_ini.hpp"
@@ -21,14 +22,16 @@ namespace {
 std::string anyStockMap(const std::string& dataDir) {
     const std::string maps = formats::dataSubdir(dataDir, "maps");
     for (const char* n : {"2PLAY1.MAP", "4PLAY1.MAP", "8PLAY1.MAP"})
-        if (!formats::findFileNoCase(maps, n).empty()) return n;
-    std::error_code ec;
-    for (const auto& e : std::filesystem::directory_iterator(maps, ec)) {
+        if (!formats::findGameFile(maps, n).empty()) return n;
+    std::string map;
+    formats::forEachGameEntry(maps, [&](const std::filesystem::directory_entry& e) {
         std::string ext = e.path().extension().string();
         for (char& c : ext) c = char(std::toupper((unsigned char)c));
-        if (ext == ".MAP") return e.path().filename().string();
-    }
-    return {};
+        if (ext != ".MAP") return false;
+        map = e.path().filename().string();
+        return true;
+    });
+    return map;
 }
 const Colour kSideColours[8] = {{80, 120, 255, 255}, {230, 60, 60, 255}, {60, 200, 80, 255}, {200, 120, 220, 255},
                                 {120, 200, 200, 255}, {220, 200, 60, 255}, {240, 150, 60, 255}, {180, 180, 180, 255}};

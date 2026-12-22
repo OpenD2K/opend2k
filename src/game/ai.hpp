@@ -31,6 +31,7 @@ struct AiState {
     std::uint8_t b(std::size_t off) const { return raw[off]; }
 
     int side() const { return raw[0x00]; }        // AISide
+    static constexpr std::size_t kNewUnitsGroup = 0x1d3c, kDefendGroup = 0x1d07;
     bool enabled() const { return raw[0x01] != 0; }  // __IsAI ("AI enabled")
 };
 

@@ -8,8 +8,9 @@ sprites" below; without the pack the mode is not offered). The simulation is unt
 
 **Presets** (owner decision 2026-11-18, docs/ROADMAP.md): Options → Graphics offers Original / Enhanced /
 **3D (Reimagined)** / **3D Classic** / Custom. 3D = Faithful terrain (terrain v3) with the Reimagined look; 3D Classic =
-the original 1998 tiles on the heightfield ("3D terrain: Original tiles"), Reimagined off; both use the art pack's models
-and sun shadows. The **Designed** terrain (v2) and plain non-Reimagined **Faithful** are legacy modes, still selectable in
+the original PC tiles on 3D terrain with sun shadows. Since 0.0.8, Classic automatically uses models from a
+configured PS1 disc image when it can read them. Otherwise it uses the installed 3D pack. Both presets
+require the pack. See [the disc picker and manual overrides](3d-models.md). The **Designed** terrain (v2) and plain non-Reimagined **Faithful** are legacy modes, still selectable in
 Custom but frozen: new visual upgrades target Reimagined (and 3D Classic where trivial), not them. The sections below
 describe all terrain modes as they were built.
 
@@ -2708,8 +2709,8 @@ Timeline over the progress p (`render/building_rise.hpp`):
 Not original, render only, Graphics: 3D with building models (the art pack's and, with Reimagined, the
 `models-reimagined` ones). Owner: Drop-in "doesn't look good" - buildings should be built up from the ground
 part by part like in *Defcon Zero* (reference analysis: d2k-compare/building-assemble/README.md (private review notes)).
-Settings "Building placement" Rise from rock / Drop-in / **Assemble** (settings.ini `buildingPlacement`
-rise|dropin|assemble, `--building-placement`); Assemble is the Enhanced / 3D presets' default (Original: Rise;
+Settings "Building placement" Rise from rock / Drop-in / **Assemble** / On site (settings.ini `buildingPlacement`
+rise|dropin|assemble|site, `--building-placement`); Assemble is the Enhanced / 3D presets' default (Original: Rise;
 not part of the preset match). A settings.ini from before that names the Enhanced / 3D preset and still has the
 old preset default `dropin` (no `buildingPlacementRev=2` marker, written since) moves to Assemble.
 
@@ -2751,6 +2752,28 @@ ticks): the duration is exact, the pose a pure function of the counter; selling 
   D2K_BUILDUP_HOUSES=3 ./build/d2k --map H5V1.MAP --graphics 3d --models3d new --effects modern --reveal
   --zoom 2.4 --camera-tilt 50 --at 31 18 --building-placement assemble --record DIR --frames 150`
   (+ `--reimagined on` for the Reimagined models); `D2K_BUILDUP=<p>g` for one pose.
+
+### On-site construction
+
+Choose **Building animation → On site** under Graphics → 3D, or pass
+`--building-placement site`. With Enhanced 2D the option is in Graphics → Effects
+and needs [redesigned building art](enhanced-graphics.md#build-up).
+
+Two tracked carriers roll in along the edges of the site and deploy four
+temporary steel panels. The panels withdraw as the foundation takes shape.
+Two half beams meet above the site. The trolley lowers its lifting bar,
+then the bridge splits before the masts descend. The crane follows the highest
+accessible roof section that descends within its travel window. If the
+model has no suitable section, the lifting head runs over the roof instead.
+Sales unwind the same pose in reverse. The animation uses the existing
+build counter. Power, construction time, placement, concrete, collision,
+fog and the network rules are unchanged. The crane cannot be targeted.
+
+The crane kit is built locally from `src/render/site_crane.cpp` once the option
+is enabled. Its parts share the building's visibility, shadows and lighting.
+Models still use the Assemble animation. Walls, slabs and buildings with
+no model keep their normal behaviour. Run `site_crane_test` to check the
+counter, retraction, roof travel, 2D sections and mesh limits.
 
 ### Smooth driving in 3D (2026-11-15)
 
@@ -3177,12 +3200,6 @@ adjustment canvas, else 8-bit) as the frame's screen target. With Off, or if a l
   adjustments / the EDR decode to the composed frame; an EDR screenshot composes before it reads the canvas.
 
 ### Input
-
-**The mouse in fullscreen with a half format** (`sbs`, `tb`; `stereoMouseWhole`, GitHub #107) maps the whole window
-onto the logical frame. A VR theatre stretches each half over its whole screen and can draw a pointer of its own at the
-system pointer's place in the whole frame, which the game cannot hide; with this mapping the game's cursor is at that
-place too, and the pointer is held in the window, not in one eye's picture. Everything else, touch always included, is
-eye-relative:
 
 **Eye-relative** (`platform/pointer.hpp` `eventToFrame`, `windowPointToFrame`): a position maps from the eye picture it
 lies in - the left / right half for the side-by-side formats (true aspect: the letterboxed picture in that half), the

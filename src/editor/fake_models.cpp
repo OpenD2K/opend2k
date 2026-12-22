@@ -166,9 +166,9 @@ EditorModel fakeModel(const std::string& name) {
         d.textArgs = {"3", "5"};
         Field orig = field(Field::Info, 0, "Original map", 0, 0, 0);
         orig.text = "4PLAY1.MAP";
-        d.fields = {orig, field(Field::Info, 0, "In a multiplayer lobby, your shareable user maps are sent to the other players automatically.", 0, 0, 0),
-                    field(Field::Info, 0, "Sharing on opend2k.com comes later.", 0, 0, 0)};
+        d.fields = {orig, field(Field::Info, 0, "In a multiplayer lobby, your shareable user maps are sent to the other players automatically.", 0, 0, 0)};
         d.buttons.push_back({1107, "Export...", {}, "", false, false});
+        d.buttons.push_back({1110, "Upload...", {}, "", false, false});
         button(1101, "Close");
     } else if (name == "save-copy") {
         d.kind = Dialog::SaveCopy;

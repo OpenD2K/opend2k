@@ -21,6 +21,7 @@
 //   ai.cpp       - the computer player (CAI: InitAI / ActivateAI / DoAI and helpers)
 
 #include "formats/bintables.hpp"
+#include "game/battle_events.hpp"
 #include "formats/map.hpp"
 #include "formats/mis.hpp"
 #include "formats/techpos.hpp"
@@ -441,6 +442,9 @@ struct FactoryQueue {
 struct PickupEntry {
     int x = 0, y = 0;                 // +0x00/+0x01 where the unit waits (its BlockFrom)
     int destX = 0, destY = 0;         // +0x02/+0x03 where it wants to go (its Target)
+    static constexpr int kReturnFlight = 101;  // optional Repair Pad flag. Other requests use 1 or 100
+    static constexpr int kReturningHome = 102; // flag no longer safe
+    bool repairFlight() const { return priority == kReturnFlight || priority == kReturningHome; }
     int priority = 0;                 // +0x04
     int state = 0;                    // +0x05 0 free, 1 waiting, 2 carryall assigned, 3 cancelled, 4 carried
     int unitIndex = kNoIndex;         // +0x06
@@ -643,6 +647,9 @@ struct Rules {
     // mission / skirmish start lays no concrete and its buildings start at full health. Not saved (the World's
     // noBuildingDecay_ is); multiplayer takes the lobby bit instead (setMpRules).
     bool concreteNotNeeded = false;
+    // srand seed of a mission (Game_Init 0x4470a0 seeds the campaign from the clock at every start and restart). The
+    // platform layer gives it; 1 keeps tests and one-frame runs reproducible. A skirmish takes SkirmishSetup::seed.
+    std::uint32_t seed = 1;
 };
 
 // --- Economy / production API types (see production.cpp and re/notes/economy.md) ---
@@ -762,6 +769,7 @@ struct ExtVariable {
 };
 struct ExtMission {
     bool active = false;
+    std::uint8_t housePair = 0;  // the two houses traded at start, for literal object filters (v40)
     std::vector<std::array<std::uint8_t, 72>> events;
     std::vector<std::array<std::uint8_t, 28>> conditions;
     std::vector<std::int32_t> next, elseIndex;     // gEventExtraData (block structure)
@@ -837,7 +845,7 @@ constexpr std::uint32_t withEnemyStrength(std::uint32_t rules, int level) {
 inline constexpr std::uint32_t kFreeHarvester = 1u << 18;
 // "Transfers to allies" (strategyfun and MrChaser, YouTube co-op stream; the owner; World::orderGiveUnits /
 // orderSendCredits, game/transfer.cpp): a 2-bit value in bits 19..20, 0 = Off (no rule word from before it allows
-// a transfer), 1 = Units, 2 = Units + credits. Only between allied human sides.
+// a transfer), 1 = Units, 2 = Units + credits. Human gifts require human allies. A Modern bot may also answer an aid request.
 inline constexpr int kTransfersShift = 19;
 inline constexpr std::uint32_t kTransfersMask = 3u << kTransfersShift;
 inline constexpr int kTransfersOff = 0, kTransfersUnits = 1, kTransfersAll = 2;
@@ -890,13 +898,17 @@ constexpr std::uint32_t knownRules(std::uint32_t rules) { return rules & kKnownR
 }  // namespace mp_rules
 
 // The second rules word (not original; MpStart::rules2, net::LobbySettings::rules2): every bit of the first one is in
-// use. A rule here reaches the simulation through GameStart / the World setter like the 0.0.7 rules (World::setMpRules
-// and MpState never see this word), and is saved by its own world tail.
+// use. Each rule has its own save tail. Repair Pad airlift reaches the World via setMpRules, Push infantry via GameStart.
 namespace mp_rules2 {
 // "Building placement: Push infantry" (disorderforever-cmd, GitHub #90; World::pushInfantry).
 inline constexpr std::uint32_t kPushInfantry = 1u << 0;
-// Every bit this build knows; a word from elsewhere (a remembered lobby, another build) keeps only these.
-inline constexpr std::uint32_t kKnownRules2Mask = kPushInfantry;
+inline constexpr std::uint32_t kRepairAirlift = 1u << 1;
+inline constexpr std::uint32_t kSmarterHarvesters = 1u << 2;
+inline constexpr std::uint32_t kImperialGuard = 1u << 3;
+// "Wall placement: Line" (TheVekToR and CTLN7, Discord; World::wallLines).
+inline constexpr std::uint32_t kWallLines = 1u << 4;
+// Drop bits this build does not know from a remembered lobby or a message.
+inline constexpr std::uint32_t kKnownRules2Mask = kPushInfantry | kRepairAirlift | kSmarterHarvesters | kImperialGuard | kWallLines;
 constexpr std::uint32_t knownRules2(std::uint32_t rules) { return rules & kKnownRules2Mask; }
 }  // namespace mp_rules2
 
@@ -946,7 +958,7 @@ struct SkirmishSetup {
     int playerTeam = 0;
     // Multiplayer lobby rules (mp_rules bits; only with `humans`): they replace the frontend's
     // own settings (Rules::unlimitedObjects, Modern movement, rally points, order limit...).
-    std::uint32_t mpRules = 0;
+    std::uint32_t mpRules = 0, mpRules2 = 0;
     // Co-op skirmish (several humans share side 0 against the computer players; game::skirmishSetupOf): the lobby's
     // "Enemy strength" (mp_rules::enemyStrengthOf(mpRules)) scales the computer players at the start
     // (World::coopScaleEnemies). False = versus / single player: no scaling.
@@ -964,7 +976,24 @@ struct SkirmishSetup {
     // 2 Base, 3 Full base. Every start (human and computer) gets the kit laid out from its start position instead of the MCV;
     // the starting units still arrive. A setup rule: it only changes the spawn (save meta + protocol when the lobby field lands).
     int readyBases = 0;
+    bool imperialGuard = false;  // Solo skirmish. In network matches the host's second rules word wins.
+    bool savedImperialOpponent = false;  // only while resuming a local save without individual AI houses
+    bool hasEmperor() const {
+        if (playerHouse == kSkirmishEmperor || savedImperialOpponent) return true;
+        for (const auto& h : humans) if (h.house == kSkirmishEmperor) return true;
+        for (int h : aiHouses) if (h == kSkirmishEmperor) return true;
+        return false;
+    }
 };
+
+// Derived only in skirmishes with an Imperial player. Art and simulation must agree on indexes even with a
+// custom Templates.bin. The simulation owns its copy and never depends on which art pack the player mounted.
+struct ImperialRoster {
+    const formats::Templates* base = nullptr;
+    formats::Templates data;
+    int soldier = -1, drop = -1, guard = -1;
+};
+std::shared_ptr<ImperialRoster> makeImperialRoster(const formats::Templates& base, bool withGuard);
 
 // --- Cheats (cheats.cpp; not original). Per-side build availability override of one
 // building/unit template: Default = the original rules (prerequisites, tech level, house).
@@ -1027,6 +1056,31 @@ struct QueuedOrder {
     int kind = 0;
     int x = 0, y = 0;
     int targetSide = 0, targetIndex = kNoIndex;
+};
+
+// Modern skirmishes only. A request temporarily assigns one small squad,
+// one production preference, or a one-off gift under the room transfer rule.
+enum class AllyCommand : std::int32_t {
+    None, Defend, GuardBase, Attack, Escort, Follow, Retreat, AntiAir, Tanks, Units, Credits, Cancel
+};
+enum class AllyReply { Ok, Unavailable, TransfersOff, CoolingDown, LowFunds, LowForces, NoHarvester, NoEscort, Busy };
+struct AllyPlan {
+    static constexpr std::uint32_t kDuty = 1800, kTraining = 3000, kAid = 1500;
+    AllyCommand task = AllyCommand::None;
+    std::int32_t by = -1, x = 0, y = 0, group = -1, leader = kNoIndex;
+    std::uint32_t since = 0;
+    AllyCommand training = AllyCommand::None;
+    std::int32_t trainFor = -1, remaining = 0;
+    std::uint32_t trainSince = 0;
+    std::uint32_t lastAid = 0;
+    bool aidSent = false, recalled = false;
+    bool operator==(const AllyPlan&) const = default;
+    void stopTraining() {
+        training = AllyCommand::None;
+        trainFor = -1;
+        remaining = 0;
+        trainSince = 0;
+    }
 };
 
 // "AI: Modern" (not original; ai_modern.cpp, re/notes/ai.md "Modern AI"): the attack army of one computer side.
@@ -1149,6 +1203,7 @@ public:
     // The Sardaukar drop's template index (-1: none in this game) and the unit whose sidebar icon it shows.
     int sardaukarDropType() const { return sardaukarDropType_; }
     int sardaukarIconType() const { return sardaukarIconType_; }
+    int imperialGuardType() const { return ownTemplates_ ? ownTemplates_->guard : -1; }
     // The skirmish / multiplayer Emperor's perks (Sardaukar drop, Guild favour, Imperial tribute): house 3 in a skirmish.
     bool imperialPerks(int side) const { return skirmish && side >= 0 && side < kMaxSides && sides_[side].house == kSkirmishEmperor; }
     std::uint32_t starportDelay(int side) const;  // starportFrigateDelay ("Guild favour": shorter for the skirmish Emperor)
@@ -1211,7 +1266,7 @@ public:
     // They set Modern movement, rally points and the order limit, and processOrder drops orders
     // the rules do not allow (cheats always; extended queue / attack-move / rally points when off).
     // Every tick re-applies them (a frontend writing rallyPointsEnabled cannot change them).
-    void setMpRules(std::uint32_t rules);
+    void setMpRules(std::uint32_t rules, std::uint32_t rules2 = 0);
     std::uint32_t mpRules() const { return mp_.rules; }
     // Phase C stamped events (net/net_session.hpp control records; every peer calls them at the same
     // point of the same tick, before that tick's orders). Not saved as such: what they change is.
@@ -1508,6 +1563,47 @@ public:
     static constexpr std::uint32_t kPushTimeoutTicks = 300;
     bool pushInfantry() const { return pushInfantry_; }
     void setPushInfantry(bool on) { pushInfantry_ = on; }
+
+    // On leaving a refinery, choose reachable spice and spread out the fleet.
+    bool smarterHarvesters() const { return smarterHarvesters_; }
+    void setSmarterHarvesters(bool on) { if (!mp_.active) smarterHarvesters_ = on; }
+    // "Wall placement: Original / Line" (not original; wall_line.cpp; TheVekToR and CTLN7, Discord; on-site building
+    // after X3M and TAK02). With the rule a wall that a human side places, with an own wall at most kWallLineReach free
+    // cells away in the same row or column, plans the straight gap to it: the cells up to the first one that no wall can
+    // stand on. The segments go up one after another from the placed one, one at a time per side: each takes
+    // kWallLineTimePercent of the wall's normal building time (power, difficulty and "Build speed" included, beside the
+    // sidebar's own production) and its price is paid when it goes up; without the money the line waits. Planned cells
+    // occupy nothing. A unit on the cell whose turn it is gets kWallLineWaitTicks to leave, then the cell is skipped, as
+    // is one that can't be built on any more. Without a construction yard the plans are dropped. Computer players keep
+    // the original rule. Off = bit-exact. Multiplayer: mp_rules2::kWallLines. Saved in the WALL world tail.
+    struct WallLine {
+        std::int32_t side = 0, type = -1;
+        std::int32_t x = 0, y = 0;    // the next cell
+        std::int32_t dx = 0, dy = 0;  // the way to the wall it joins
+        std::int32_t left = 0;        // cells still to do, `x, y` included
+        std::uint32_t progress = 0;   // of the next segment, 0..kBuildDone
+        std::uint32_t waited = 0;     // ticks spent on a unit on the next cell
+    };
+    enum class WallCell { Free, Unit, Blocked };
+    static constexpr int kWallLineReach = 5;
+    static constexpr std::uint32_t kWallLineTimePercent = 100;
+    static constexpr std::uint32_t kWallLineWaitTicks = 100;
+    bool wallLines() const { return wallLines_; }
+    void setWallLines(bool on) {
+        if (mp_.active) return;  // (the lobby's rule: setMpRules)
+        wallLines_ = on;
+        if (!on) wallPlans_.clear();
+    }
+    const std::vector<WallLine>& wallPlans() const { return wallPlans_; }
+    // What a wall of `side` placed at x, y would plan (at most one line per direction: up, right, down, left).
+    std::vector<WallLine> wallLinePlan(int side, int type, int x, int y) const;
+    std::uint32_t wallLineCost(int side, int type) const;  // of one segment
+    int wallPlanAt(int side, int x, int y) const;          // index into wallPlans(), -1 = none
+    bool orderCancelWallLine(int side, int x, int y);      // the whole line(s) through that planned cell
+
+    // Optional pickup after a vehicle clears the Repair Pad, off in every preset.
+    bool repairAirlift() const { return repairAirlift_; }
+    void setRepairAirlift(bool on) { if (!mp_.active) repairAirlift_ = on; }
     const PendingPlacement& pendingPlacement(int side) const { return pendingPlacement_[static_cast<std::size_t>(side & 7)]; }
     // The soldiers of `side` on the footprint of `type` at x, y and a cell for each (in slot list order, each to the
     // nearest free cell, ties in ring / row-major order). False when the rule does not apply to the side / type or a
@@ -1573,10 +1669,18 @@ public:
     // a wave size per difficulty, then attack together with attack-move; survivors regroup. Base building, economy
     // and defence stay the original AI. Off = the original AI, bit-exact. Saved in the rules tail (v14).
     bool modernAi() const { return modernAi_; }
+    // A single-player Play as commander can use the army controller even
+    // when the global AI setting leaves the other mission sides alone.
+    bool playAsCommander(int side) const { return playAsCommander_ && side == scriptSide_ && !mp_.active; }
+    bool modernAiFor(int side) const { return modernAi_ || playAsCommander(side); }
     // Maps above 255 (docs/large-maps.md): the Modern AI always plays them.
     void setModernAi(bool on) { modernAi_ = coords().large() || (mp_.active ? (mp_.rules & mp_rules::kModernAi) != 0 : on); }
     const ModernAiArmy& modernArmy(int side) const { return modernArmies_[side & 7]; }
     int modernArmySize(int side) const;  // living units in the side's army group (all its flanks)
+    bool canAskAlly(int side, int ally) const;
+    AllyReply allyReply(int side, int ally, AllyCommand task) const;
+    bool orderAlly(int side, int ally, AllyCommand task, int tileX, int tileY);
+    const AllyPlan& allyPlan(int ally) const { return allyPlans_[ally & 7]; }
     bool modernArmyOwnsGroup(int side, int group) const;  // a CAI group of the side's army (main, flank or raid)
     // "AI: Scale to player" (not original, GitHub #90; needs "AI: Modern"): the waves follow the enemy's strength
     // (armed units, buildings and money) instead of a fixed size per difficulty. Saved with the armies; off in
@@ -1631,6 +1735,7 @@ public:
     const std::vector<SoundEvent>& soundEvents() const { return sounds_; }
     // Bullets created during the last kShotEventTicks ticks (ShotEvent; render only).
     const std::vector<ShotEvent>& shotEvents() const { return shots_; }
+    const std::array<BattleEvents, kMaxSides>& battleEvents() const { return battleEvents_; }
     const std::vector<WormMeal>& wormMeals() const { return wormMeals_; }
     // _ScreenShakes: set to 10 by DestroyBuilding, counted down by the model every tick
     // (FUN_00446690, which draws a random offset: see screenShakeOffset()).
@@ -1974,6 +2079,8 @@ public:
             // Shift-queued orders (not original; order_queue.cpp): appends a step to the unit's order list.
             // unitIndex / x / y / targetSide / targetIndex: the step's; payload[0] = the step's Order::Kind.
             QueueOrder,
+            AskAlly,  // targetSide = computer ally, targetIndex = AllyCommand, x/y = map tile
+            CancelWallLine,  // x, y = a planned cell (not original; wall_line.cpp)
         } kind;
         int side, unitIndex, x, y;
         int targetSide = 0, targetIndex = kNoIndex;
@@ -2017,6 +2124,10 @@ private:
     void updateLeavingBuilding(Unit& u);
     void updateMovingToRepairPad(Unit& u);                 // UpdateUnit case 0x16 (state 24)
     void updateRepairing(Unit& u);                         // case 0x17 (state 25)
+    void tryRepairAirlift(Unit& u);
+    void assignPickup(Unit& u, int i);
+    bool safeRepairAirlift(const Unit& v, int x, int y, int tx, int ty) const;
+    void divertRepairAirlift(Unit& c, PickupEntry& e, const Unit& v);
     void updateLeavingRepairPad(Unit& u);                  // case 0x18 (state 26)
     void updateWormWandering(Unit& u);                     // UpdateUnit case 0x19 (state 27)
     void wormSwallow(Unit& worm, Unit& victim, int victimSide);  // the vehicle meal of state 27 (also "Worms eat thumpers")
@@ -2203,6 +2314,7 @@ private:
     Building* nearestBuildingWithBehaviour(int x, int y, int side, int beh, int& ox, int& oy,
                                            bool operationalOnly = false);  // 0x4a5f80
     bool betterSpiceNearby(int& x, int& y) const;                                 // 0x44d970
+    bool findOpenSpice(const Unit& u, int& x, int& y) const;
     bool findNearestSpice(const Unit& u, int& x, int& y);                         // 0x44d760
     bool findDriveOnTileNear(int side, int& x, int& y) const;                     // 0x49e290
     bool nearestFreeTile(int& x, int& y, int radius) const;                       // GetNearestFreeTileForUnit 0x4a60e0
@@ -2269,6 +2381,13 @@ private:
     bool pushesInfantry(int side) const { return pushInfantry_ && isHuman(side); }
     bool startPush(int side, int type, int x, int y);
     void updatePendingPlacements();
+    // "Wall placement: Line" (wall_line.cpp).
+    bool ownWallAt(int side, int x, int y) const;
+    WallCell wallCell(int x, int y) const;
+    bool wallLineType(int side, int type) const;
+    void startWallLines(int side, int type, int x, int y);
+    void cancelWallLine(int side, int x, int y);
+    void updateWallLines();
     bool attackMoveAcquire(Unit& u, AttackMove& r);
     bool attackMoveFindShooter(const Unit& u, int& oSide, int& oIndex, bool& isBuilding);
     // order_queue.cpp
@@ -2441,11 +2560,10 @@ private:
     std::uint32_t gameTicks_ = 0;
     Random rng_;
     Rules rules_;
-    // Not original: the templates plus the Sardaukar drop's template (a skirmish / multiplayer game with an Emperor side;
-    // rules_.templates then points here). Rebuilt from the setup, not saved.
-    std::shared_ptr<const formats::Templates> ownTemplates_;
+    // Imperial skirmish roster, rebuilt from the setup and optional save tail.
+    std::shared_ptr<const ImperialRoster> ownTemplates_;
     int sardaukarDropType_ = -1, sardaukarIconType_ = -1;  // the drop's template index, the unit whose icon it shows
-    void addSardaukarDropTemplate();
+    void configureImperialRoster(bool withGuard);
     int mySide_ = 0;
     bool unlimitedObjects_ = false;              // saved (v8)
     int orderUnitLimit_ = kOrderUnitsOriginal;   // UI setting, not saved
@@ -2453,6 +2571,7 @@ private:
     PathFinder pathFinder_;
     std::vector<SoundEvent> sounds_;
     std::vector<SoundEvent> uiSounds_;
+    std::array<BattleEvents, kMaxSides> battleEvents_{};   // presentation only, never hashed or saved
     std::vector<WormMeal> wormMeals_;  // presentation only, like shots_
     std::vector<ShotEvent> shots_;  // render-only output (not saved, never read by the model)
     std::vector<TransferEvent> transfers_;  // render-only output of the last tick (transfer.cpp; not saved)
@@ -2559,7 +2678,11 @@ private:
     int buildSpeedPercent_ = 100;            // "Build speed" 100 / 150 / 200 / 300
     bool noMpOnlyUnits_ = false;             // "Multiplayer-only units: Off"
     bool idleHarvesters_ = false;            // "Idle harvesters: Back to work"
+    bool smarterHarvesters_ = false;         // "Smarter harvesters" (SPCE world tail)
+    bool repairAirlift_ = false;             // "Repair Pad airlift" (LIFT world tail)
     bool pushInfantry_ = false;              // "Building placement: Push infantry" (PUSH world tail; fits the padding)
+    bool wallLines_ = false;                 // "Wall placement: Line" (WALL world tail)
+    std::vector<WallLine> wallPlans_;        // the lines still to build, in the order they were placed
     // "Idle harvesters": the idle harvesters seen so far, two words each: side << 16 | slot index, then the tick it was
     // first seen idle (economy.cpp updateIdleHarvesters; ordered by side and slot). Saved with the rule.
     std::vector<std::uint32_t> idleHarvesterSince_;
@@ -2571,7 +2694,14 @@ private:
     int starportOrderLimit_ = 6;             // "Starport order limit": 6 original, 10/15/20, 0 Unlimited; saved from v21
     bool starportRetry_ = false;             // not original (economy.cpp); saved from v13 in its own tail
     bool modernAi_ = false;                  // not original (ai_modern.cpp); saved from v14 in the rules tail
+    bool playAsCommander_ = false;           // new single-player Play as missions (v39)
     std::array<ModernAiArmy, kMaxSides> modernArmies_{};
+    std::array<AllyPlan, kMaxSides> allyPlans_{};
+    void processAllyOrder(const Order& o);
+    int allyLeader(int side, AllyCommand task, int x, int y, int current) const;
+    std::vector<int> spareAllyUnits(int ally) const;
+    void giveUnits(const Order& o);
+    void sendCredits(const Order& o);
     std::vector<std::int32_t> vehicleAt_;    // per cell: (side << 16 | index) + 1 of the vehicle there, 0 = none
     std::uint32_t vehicleAtTick_ = 0xFFFFFFFFu;
     std::vector<std::int32_t> astarG_, astarFrom_;  // A* scratch (per cell)

@@ -39,6 +39,7 @@
 #include "render3d/lights.hpp"
 #include "render3d/surround.hpp"
 #include "render3d/terrain.hpp"
+#include "render3d/terrain_cache.hpp"
 #include "render3d/terrain_v2.hpp"
 #include "render3d/track_marks.hpp"
 #include "render3d/wrecks.hpp"
@@ -167,6 +168,9 @@ public:
     // Keep the ground ring and HUD over the same walk as the rig.
     virtual render::BarracksOffset barracksOffset(const game::World&, const game::Unit&) const { return {}; }
     virtual bool hasBuildingModel(int buildingType) const = 0;
+    // The type has a model that is not on the GPU yet (it is read in the background): drawn as its billboard until then,
+    // as the original sprite when the art pack has no frame for it.
+    virtual bool modelComing(bool /*building*/, int /*type*/) const { return false; }
     // 0 = the type's own model; 1 = a house override drawn for this building instead (an Emperor-owned barracks:
     // EMPEROR_BARRACKS, docs/3d-models.md "Emperor barracks") - per-type caches (life anchors) key on it too.
     virtual int buildingModelVariant(const game::Building& /*b*/) const { return 0; }
@@ -513,6 +517,7 @@ public:
     }
     // A screen-space line / flag helper for overlays: view pixels per world pixel at a ground point.
     float pixelsPerWorld(float wx, float wy) const { return ppwAt(wx, wy, 0); }
+    const Terrain& terrain() const { return terrain_; }
     bool ready() const { return terrainBuilt_; }
     // The designed terrain is drawn (asked for and its assets / pipelines are there).
     bool designedTerrainActive() const { return terrainBuilt_ && terrain_.designed(); }
@@ -758,6 +763,15 @@ private:
     std::vector<TrackContact> trackContacts_;     // per unit type (this frame)
     std::vector<std::uint8_t> trackContactSeen_;
     bool smallTexturesUploaded_ = false;
+    // The rare uploads recorded into this frame's command buffer. They clear their dirty flags while recording, so a
+    // frame that never reaches the GPU (or a missing staging buffer) hands them back: the next frame sends them again.
+    struct RareUploads {
+        bool small = false, terrain = false, surround = false, surroundNew = false, tileMap = false, quads = false;
+        bool complete = true;  // no staging buffer was missing
+    } rare_;
+    void finishUploads(bool submitted);
+    int designedFailures_ = 0;  // frames in a row whose ground textures could not be created / staged
+    LayoutSettle bridges_;      // scripted bridge changes: one rebuild when the script is done
     // The world beyond the map (render3d/surround.*; docs/3d-mode.md): built with the terrain, re-stitched when
     // the map's heights change.
     Surround surround_;

@@ -83,11 +83,16 @@ bool Session::giveSelectedTo(int side) {
     if (!world_ || side < 0 || myEndState() != game::GameEnd::None) return false;
     const std::vector<int> units = selectedTransferable();
     if (units.empty()) {
-        coopNotice(tr("Select your ground units first (not aircraft or the MCV)"), 3000);
+        coopNotice(world_->skirmish ? tr("Select your ground units first")
+                                    : tr("Select your ground units first (not aircraft or the MCV)"), 3000);
         return false;
     }
     const int n = world_->orderGiveUnits(playerSide_, side, units);
-    if (n <= 0) return false;
+    if (n <= 0) {
+        if (world_->skirmish && world_->canGiveUnits(playerSide_, side))
+            coopNotice(tr("Keep at least one ground unit or building"), 3500);
+        return false;
+    }
     coopNotice(trf("%d unit(s) given to %s", n, sideOwnerName(side).c_str()), 4000);
     return true;
 }
@@ -286,7 +291,7 @@ bool Session::coopRadarPoint(float sx, float sy, float& wx, float& wy) const {
 }
 
 void Session::coopPing(float wx, float wy, const net::PingMark& mark) {
-    if (!mapPingsAvailable()) return;
+    if (!humanPingsAvailable()) return;
     auto& ns = *net_->session;
     if (!ns.sendPing(int(wx), int(wy), mark)) {
         if (mark.kind != net::PingKind::Point) coopNotice(render::tr("Wait a moment before calling again"), 1200);

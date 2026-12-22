@@ -59,6 +59,9 @@ public:
     // silent), panned only when off screen horizontally; scaled by sfxVolume / 100.
     static void positionalMix(int tileX, int tileY, const SoundView& view, int mapWidth, int sfxVolume, int& pan,
                               int& volume);
+    // Split screen (not original): the mix of the view that hears the sound louder; true: that is `b` (equal: `a`).
+    static bool louderMix(int tileX, int tileY, const SoundView& a, const SoundView& b, int mapWidth, int sfxVolume, int& pan,
+                          int& volume);
     // PlaySoundAt: mix + startSample(channels 1..5, mode 2). Negative sample ids are ignored.
     static int playAt(SoundOutput& out, int sample, int tileX, int tileY, const SoundView& view, int mapWidth,
                       int sfxVolume);

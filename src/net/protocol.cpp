@@ -3,6 +3,7 @@
 #include "common/utf8.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace d2k::net {
 
@@ -110,11 +111,42 @@ AwareMsg decodeAware(std::span<const std::uint8_t> d) {
     return m;
 }
 
+namespace {
+// A short, single-line display label. Brackets separate the fields in the translated rejection.
+std::string ruleLabels(std::string s) {
+    for (char& c : s) {
+        if (static_cast<unsigned char>(c) < 32 || c == 127) c = ' ';
+        if (c == '[') c = '(';
+        if (c == ']') c = ')';
+    }
+    return s.size() <= 192 ? s : opend2k::clipUtf8(std::move(s), 189) + "...";
+}
+
+void writeRulesMods(SaveWriter& w, const HelloMsg& m) {
+    if (!m.rulesMods.empty()) w.str(ruleLabels(m.rulesMods));
+}
+void readRulesMods(SaveReader& r, HelloMsg& m) {
+    if (m.protocol == kNetProtocol && !r.atEnd()) m.rulesMods = ruleLabels(r.str());
+}
+}  // namespace
+
+std::string rulesMismatch(const RulesInfo& host, const HelloMsg& guest) {
+    if (!host.mods.empty() || !guest.rulesMods.empty()) {
+        auto label = [](const std::string& mods) { return mods.empty() ? std::string("none") : ruleLabels(mods); };
+        return "Game rules differ. Host mods [" + label(host.mods) + "]. Guest mods [" + label(guest.rulesMods) + "].";
+    }
+    char b[96];
+    std::snprintf(b, sizeof b, " (host %016llx, you %016llx)", static_cast<unsigned long long>(host.hash),
+                  static_cast<unsigned long long>(guest.rulesHash));
+    return std::string("game data mismatch: the rules files (data/bin: Templates.bin, VARS.BIN, ...) differ") + b;
+}
+
 std::vector<std::uint8_t> encodeHello(const HelloMsg& m) {
     SaveWriter w = header(MsgType::Hello);
     w.u32(m.protocol);
     w.u64(m.rulesHash);
     w.str(opend2k::clipUtf8(m.name, 32));
+    writeRulesMods(w, m);
     return std::move(w.data());
 }
 
@@ -124,6 +156,7 @@ HelloMsg decodeHello(std::span<const std::uint8_t> d) {
     m.protocol = r.u32();
     m.rulesHash = r.u64();
     m.name = opend2k::clipUtf8(r.str(), 32);
+    readRulesMods(r, m);
     return m;
 }
 
@@ -133,6 +166,7 @@ std::vector<std::uint8_t> encodeRejoin(const RejoinMsg& m) {
     w.u64(m.hello.rulesHash);
     w.str(opend2k::clipUtf8(m.hello.name, 32));
     w.u32(m.round);
+    writeRulesMods(w, m.hello);
     return std::move(w.data());
 }
 
@@ -143,6 +177,7 @@ RejoinMsg decodeRejoin(std::span<const std::uint8_t> d) {
     m.hello.rulesHash = r.u64();
     m.hello.name = opend2k::clipUtf8(r.str(), 32);
     m.round = r.u32();
+    readRulesMods(r, m.hello);
     return m;
 }
 

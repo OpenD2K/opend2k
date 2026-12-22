@@ -1,4 +1,5 @@
 #include "platform/saves.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "platform/community_menu.hpp"
 #include "platform/safe_fs.hpp"
@@ -26,6 +27,33 @@ namespace d2k::platform {
 
 namespace {
 std::string gOverride;
+}
+
+SaveModNotice saveModNotice(const game::SaveMeta& meta) {
+    const auto current = formats::userMods();
+    const auto change = formats::compareMods(meta.mods, current->stamps());
+    if (change == formats::ModChange::None) return {};
+    const bool blocked = change == formats::ModChange::Rules;
+    std::string list;
+    for (const auto& m : meta.mods) {
+        if (m.kind != (blocked ? formats::ModKind::Rules : formats::ModKind::Content)) continue;
+        if (!list.empty()) list += ", ";
+        list += uiUtf8(m.folder);
+        if (!m.version.empty()) list += " " + uiUtf8(m.version);
+        if (list.size() > 200) {
+            std::size_t n = 200;
+            while (n && (list[n] & 0xc0) == 0x80) --n;
+            list.resize(n);
+            list += "...";
+            break;
+        }
+    }
+    if (blocked) {
+        if (list.empty()) return {true, render::tr("This save used no rules mods. Disable them in Options > Mods to load it.")};
+        return {true, render::trf("This save used %s. Match the rules mods, versions and order in Options > Mods.", list.c_str())};
+    }
+    if (list.empty()) return {false, render::tr("This save used no content mods. Some maps or missions may differ.")};
+    return {false, render::trf("This save used %s. Some maps or missions may differ.", list.c_str())};
 }
 
 void setSavesDirOverride(const std::string& dir) { gOverride = dir; }
@@ -143,6 +171,7 @@ std::string slotTitle(const SaveSlot& s, bool translated) {
 }
 
 std::string saveErrorText(const std::string& error) {
+    if (error == game::kTestBuildSaveText) return render::tr(game::kTestBuildSaveText);
     constexpr std::string_view prefix = "unsupported save game version ";
     constexpr std::string_view separator = " (expected ";
     if (error.starts_with(prefix) && error.ends_with(')')) {
@@ -203,6 +232,7 @@ std::string slotKindLabel(const SaveSlot& s, bool translated) {
 game::SaveMeta campaignSaveMeta(int house, int missionNumber, int difficulty, const std::string& name) {
     static const char* const kHouse[4] = {"Atreides", "Harkonnen", "Ordos", "Emperor"};
     game::SaveMeta m;
+    m.mods = formats::userMods()->stamps();
     m.kind = game::SaveKind::CampaignMap;
     m.campaignHouse = house;
     m.missionNumber = missionNumber;
@@ -221,6 +251,7 @@ GameStart gameStartOf(const game::SaveMeta& m) {
     g.map = m.map;
     g.tileset = m.tileset;
     g.skirmish = m.skirmish;
+    g.savedImperialOpponent = m.imperialOpponent;
     g.sk.playerHouse = m.playerHouse;
     g.sk.aiPlayers = m.aiPlayers;
     g.sk.techLevel = m.techLevel;
@@ -258,6 +289,7 @@ GameStart gameStartOf(const game::SaveMeta& m) {
 
 game::SaveMeta saveMetaOf(const GameStart& start, int playerSide) {
     game::SaveMeta m;
+    m.mods = formats::userMods()->stamps();
     m.name = start.title.empty() ? start.map : start.title;
     m.map = start.map;
     m.tileset = start.tileset;

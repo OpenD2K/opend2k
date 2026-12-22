@@ -317,8 +317,11 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
         if constexpr (kAndroid) SDL_GetWindowSizeInPixels(win, &pw, &ph);  // (Android: window coordinates are pixels)
         x = e.tfinger.x * float(pw);
         y = e.tfinger.y * float(ph);
-        stereoTouchLast() = true;
         windowPointToFrame(win, x, y);
+    }
+    if (s.allyOrdersOpen() && fingers_.empty()) {
+        s.allyPanelTouch(e, x, y);
+        return true;
     }
     const Uint64 now = SDL_GetTicks();
     layoutButtons(s, ui);
@@ -666,6 +669,12 @@ void TouchControls::update(Session& s, Ui& ui) {
         }
     } else if (state_ == State::Button && pressedBtn_ >= 0 && !btnLong_) {
         const int k = buttons_[std::size_t(pressedBtn_)].kind;
+        // Holding Guard also works without radar. Aim at the centre of
+        // the battlefield and leave a tap on Guard as the unit command.
+        if (k == 3 && s.allyOrdersAvailable()) {
+            const auto view = s.touchBattlefield();
+            btnLong_ = s.openAllyOrders(view.x + view.w*.5f, view.y + view.h*.5f);
+        }
         if (k > 10) {  // hold a group button: make the selection that group
             s.touchGroup(k - 10, true);
             btnLong_ = true;
@@ -675,6 +684,7 @@ void TouchControls::update(Session& s, Ui& ui) {
 }
 
 void TouchControls::draw(Session& s, Ui& ui) {
+    if (s.allyOrdersOpen()) return;
     layoutButtons(s, ui);
     Ui::ModernScope modern(ui);
     const float ts = unit_ / 48.0f;

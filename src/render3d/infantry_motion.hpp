@@ -104,6 +104,9 @@ private:
     Limb limbs_[2]{};
     int pelvis_ = -1, chest_ = -1, head_ = -1, carry_ = -1, light_ = -1;
     int rotor_ = -1;  // optional spinning cluster, child of the carried prop
+    struct FeedLink { int node; Vec3 pin; };
+    std::vector<FeedLink> links_;
+    void feed(float* palette, float motion) const;
     Vec3 hips_, waist_, neck_, lightPivot_;
     // Pivot between the hands and lateral half-width in the ready pose.
     Vec3 loadCentre_{};

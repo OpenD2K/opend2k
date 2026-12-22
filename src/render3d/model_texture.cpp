@@ -228,6 +228,42 @@ void decodeBc4(const std::uint8_t in[8], std::uint8_t v[16]) {
     for (int i = 0; i < 16; ++i) v[i] = std::uint8_t(p[(bits >> (3 * i)) & 7]);
 }
 
+void encodeBc1(const std::uint32_t* px, int w, int h, std::vector<std::uint8_t>& out) {
+    out.resize(std::size_t(w / 4) * std::size_t(h / 4) * 8);
+    std::uint8_t white[8];
+    std::uint32_t blk[16];
+    std::fill(std::begin(blk), std::end(blk), 0xFFFFFFFFu);
+    encodeBc1(blk, white);
+    std::uint8_t* o = out.data();
+    for (int y = 0; y < h; y += 4)
+        for (int x = 0; x < w; x += 4, o += 8) {
+            std::uint32_t all = 0xFFFFFFu;
+            for (int i = 0; i < 16; ++i) all &= blk[i] = px[std::size_t(y + i / 4) * std::size_t(w) + std::size_t(x + i % 4)];
+            if (all == 0xFFFFFFu) std::memcpy(o, white, 8);  // (most of a shadow layer)
+            else encodeBc1(blk, o);
+        }
+}
+
+void encodeBc3(const std::uint32_t* px, int w, int h, std::vector<std::uint8_t>& out) {
+    const int bw = w / 4, bh = h / 4;
+    out.assign(std::size_t(bw) * std::size_t(bh) * 16, 0);
+    for (int by = 0; by < bh; ++by)
+        for (int bx = 0; bx < bw; ++bx) {
+            std::uint32_t blk[16];
+            std::uint8_t a[16];
+            std::uint32_t any = 0;
+            for (int i = 0; i < 16; ++i) {
+                blk[i] = px[std::size_t(by * 4 + i / 4) * std::size_t(w) + std::size_t(bx * 4 + i % 4)];
+                a[i] = std::uint8_t(blk[i] >> 24);
+                any |= blk[i];
+            }
+            if (!any) continue;  // (empty: all zero already, as most of a building's picture is)
+            std::uint8_t* o = &out[(std::size_t(by) * std::size_t(bw) + std::size_t(bx)) * 16];
+            encodeBc4(a, o);
+            encodeBc1(blk, o + 8);
+        }
+}
+
 std::size_t PreparedTexture::levelBytes(int level) const {
     const int lw = levelW(level), lh = levelH(level);
     if (format == TexFormat::RGBA8) return std::size_t(lw) * std::size_t(lh) * 4;
@@ -249,6 +285,10 @@ PreparedTexture prepareTexture(const std::vector<std::uint32_t>& rgba, int w, in
     for (float d = texelsPerPx; d > 0 && d * 0.5f >= kMaxTexelsPerWorldPx && (w >> (drop + 1)) >= 256 && (h >> (drop + 1)) >= 256;
          d *= 0.5f)
         ++drop;
+    const int always = drop;
+    if (caps.detail > 0 && texelsPerPx > 0)
+        while (texelsPerPx / float(2 << drop) >= caps.detail && (w >> (drop + 1)) >= 64 && (h >> (drop + 1)) >= 64) ++drop;
+    t.fuller = drop > always;
     while (caps.maxDim > 0 && std::max(w >> drop, h >> drop) > caps.maxDim && (w >> (drop + 1)) >= 4 && (h >> (drop + 1)) >= 4) ++drop;
     bool opaque = true;
     if (kind == TexKind::Color)
@@ -262,9 +302,10 @@ PreparedTexture prepareTexture(const std::vector<std::uint32_t>& rgba, int w, in
     t.format = !bc ? TexFormat::RGBA8 : kind == TexKind::Normal ? TexFormat::BC5 : kind == TexKind::Color && opaque ? TexFormat::BC1
                                                                                                                       : TexFormat::BC3;
     t.w = bw, t.h = bh;
+    t.density = texelsPerPx / float(1 << drop);
     // Level count: down to 1x1 (RGBA8), down to the last level of whole 4x4 blocks (BC).
     int levels = 1;
-    for (int lw = bw, lh = bh; (lw > 1 || lh > 1) && (!bc || (lw / 2 >= 4 && lh / 2 >= 4)); lw = std::max(1, lw / 2), lh = std::max(1, lh / 2))
+    for (int lw = bw, lh = bh; (lw > 1 || lh > 1) && (!bc || caps.whole || (lw / 2 >= 4 && lh / 2 >= 4)); lw = std::max(1, lw / 2), lh = std::max(1, lh / 2))
         ++levels;
     t.levels = levels;
     std::size_t total = 0;

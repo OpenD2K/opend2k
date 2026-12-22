@@ -1,6 +1,7 @@
 #include "game/your_house.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 
@@ -86,6 +87,38 @@ int yourHouseBuildingType(const formats::Templates& t, int type, int house) {
     const int g = yourHouseBuildingGroup(t, b.buildingGroup, house);
     const int v = g >= 0 && g < formats::kMaxBuildingTypes ? t.buildingHouseVersion[g][house] : -1;
     return v >= 0 && ((t.bin.buildings[v].ownerHouse >> house) & 1) ? v : type;
+}
+
+// A swap changes the mission's idea of a friendly *and* a captured
+// type. Resolve both directions. Types shared by the two houses and
+// types belonging to neither one keep their original meaning.
+int tradedHouseId(const formats::Templates& t, std::uint8_t pair, HouseFilter kind, int id) {
+    if (!pair || id < 0) return id;
+    const int first = std::countr_zero(unsigned(pair));
+    const int second = std::countr_zero(unsigned(pair & (pair - 1)));
+    if (second >= 8) return id;
+    const auto trade = [&](bool a, bool b, auto version) {
+        return a == b ? id : version(t, id, a ? second : first);
+    };
+    switch (kind) {
+    case HouseFilter::Unit: {
+        if (id >= std::min<int>(t.bin.unitCount, formats::kMaxUnitTypes)) return id;
+        const int owners = t.bin.units[id].ownerHouse;
+        return trade(owners & (1 << first), owners & (1 << second), yourHouseUnitType);
+    }
+    case HouseFilter::Building: {
+        if (id >= std::min<int>(t.bin.buildingCount, formats::kMaxBuildingTypes)) return id;
+        const int owners = t.bin.buildings[id].ownerHouse;
+        return trade(owners & (1 << first), owners & (1 << second), yourHouseBuildingType);
+    }
+    case HouseFilter::Roster:
+        return id == first ? second : id == second ? first : id;
+    case HouseFilter::UnitGroup:
+        return trade(unitGroupOwned(t, id, first), unitGroupOwned(t, id, second), yourHouseUnitGroup);
+    case HouseFilter::BuildingGroup:
+        return trade(buildingGroupOwned(t, id, first), buildingGroupOwned(t, id, second), yourHouseBuildingGroup);
+    }
+    return id;
 }
 
 std::uint8_t swapHouses(std::array<int, 8>& houses, int human, int chosen) {

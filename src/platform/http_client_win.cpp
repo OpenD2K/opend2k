@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <algorithm>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -55,7 +56,7 @@ const char* name() { return "WinHTTP"; }
 
 bool available(std::string*) { return true; }
 
-Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel) {
+Response perform(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb, const std::atomic<bool>& cancel) {
     Response r;
     const std::wstring wurl = widen(req.url);
     URL_COMPONENTS uc{};
@@ -102,22 +103,41 @@ Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& c
         return r;
     }
     Handle request;
-    request.h = WinHttpOpenRequest(connect.h, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+    request.h = WinHttpOpenRequest(connect.h, body.empty() ? L"GET" : L"POST", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                    secure ? WINHTTP_FLAG_SECURE : 0);
     if (!request.h) {
         r.error = lastError("request");
         return r;
     }
     DWORD features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof features);
+    if (!body.empty()) features |= WINHTTP_DISABLE_REDIRECTS;
+    if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof features) && !body.empty()) {
+        r.error = lastError("disable upload redirects");
+        return r;
+    }
     if (req.resumeFrom > 0 || req.rangeEnd >= 0) {
         const std::wstring range = L"Range: bytes=" + std::to_wstring(req.resumeFrom) + L"-" +
                                    (req.rangeEnd >= 0 ? std::to_wstring(req.rangeEnd) : std::wstring());
         WinHttpAddRequestHeaders(request.h, range.c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD);
     }
-    if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+    const wchar_t* headers = body.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : L"Content-Type: application/octet-stream\r\n";
+    if (!WinHttpSendRequest(request.h, headers, headers ? DWORD(-1) : 0, WINHTTP_NO_REQUEST_DATA, 0, DWORD(body.size()), 0)) {
         r.error = lastError("send");
         return r;
+    }
+    for (std::size_t done = 0; done < body.size();) {
+        if (cancel.load()) {
+            r.cancelled = true;
+            r.error = "cancelled";
+            return r;
+        }
+        const DWORD step = DWORD(std::min<std::size_t>(64 * 1024, body.size() - done));
+        DWORD n = 0;
+        if (!WinHttpWriteData(request.h, body.data() + done, step, &n) || n == 0) {
+            r.error = lastError("write upload");
+            return r;
+        }
+        done += n;
     }
     if (!WinHttpReceiveResponse(request.h, nullptr)) {
         r.error = lastError("receive");

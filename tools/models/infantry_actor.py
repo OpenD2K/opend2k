@@ -28,7 +28,7 @@ def grasp(key, s):
         if key == "GRENADIER" and s > 0:
             return "round"
         return "resting" if s > 0 else "loose"
-    if s < 0 and key not in ("TROOPER", "THUMPER"):
+    if s < 0 and key not in ("TROOPER", "THUMPER", "LIGHT_INF"):
         return "cup"
     return "closed"
 
@@ -43,6 +43,10 @@ def socket(key, s):
     if key == "THUMPER":
         basis = K.rot_y(5 if s > 0 else 21) @ K.rot_z(-s*90) @ K.rot_x(90)
         centre = (0, -2.57 if s > 0 else -.12, -.77)
+    elif key == "LIGHT_INF" and s < 0:
+        from infantry_props import CROSS_GRIP, GRIP_ANGLE
+        basis = K.rot_z(-GRIP_ANGLE) @ K.rot_y(180) @ K.rot_x(-10)
+        centre = CROSS_GRIP
     elif grasp(key, s) == "cup":
         basis = K.rot_z(-90) @ K.rot_x(10 if key == "SARDAUKAR" else 22)
         centre = (0, 3.14, .258)
@@ -53,7 +57,52 @@ def socket(key, s):
         basis = K.rot_z(spin) @ K.rot_y(-s * 90) @ K.rot_z(-tilt)
         z = -.51 if key == "TROOPER" else -.801
         centre = (0, -.05 if s > 0 else 2.9, z)
+        if key == "LIGHT_INF":
+            basis = K.rot_z(-27) @ K.rot_y(-90) @ K.rot_z(-6)
+            centre = (0, -.23, -.72)
     return K.translate(centre) @ basis @ K.translate(-contact(key, s))
+
+
+def sling(m, bind=False):
+    """Cable between the underbody and belt. Match InfantryRig::feed after IK."""
+    from infantry_props import FEED_IN, FEED_OUT, LINK_STEP, LINKS
+    prop = m["rifle"]
+    if np.linalg.norm(prop[:3, 0]) < .02:
+        for name in LINKS:
+            m[name] = prop
+        return
+    a = (prop @ [*FEED_IN, 1])[:3]
+    b = (m["chest"] @ [*FEED_OUT, 1])[:3]
+    low = np.clip((9.6 - min(a[2], b[2])) / 6.7, 0., 1.)
+    bow = np.array([2.17 + low * (3.62 - 1.49 * low), .84 - .33 * low, -3.88 + 3.24 * low])
+    if prop[2, 3] < 1.2:
+        # The prop in a fall lands on its side. Leave the loose end curled
+        # on the sand instead of stretching it after the moving body.
+        fwd = K.unit(prop[:3, 1] * [1, 1, 0])
+        side = -K.unit(prop[:3, 2] * [1, 1, 0])
+        b = a - fwd * 7.23 + side * 2.71
+        b[2] = .49
+        bow = side * 3.65
+    elif np.linalg.norm(b-a) > 10.45:
+        b = a + K.unit(b-a)*10.45
+    # Space the links by distance along the curve. Crouching lays the
+    # loop out beside the soldier, away from the floor and the elbows.
+    t = np.linspace(0, 1, 33)[:, None]
+    curve = a + t * (b-a) + (4*t*(1-t)) * bow
+    curve[:, 2] = np.maximum(.49, curve[:, 2])
+    dist = np.r_[0, np.cumsum(np.linalg.norm(np.diff(curve, axis=0), axis=1))]
+    steps = np.linspace(0, dist[-1], len(LINKS))
+    p = np.column_stack([np.interp(steps, dist, xyz) for xyz in curve.T])
+    normal = np.cross(b-a, bow)
+    for i, name in enumerate(LINKS):
+        # The unrotated bind keeps +Y along the link irrespective of stance.
+        if bind:
+            m[name] = K.translate(p[i])
+        else:
+            j = min(i, len(p)-2)
+            v = p[j+1] - p[j]
+            m[name] = K.frame(p[i], v, normal)
+            m[name][:3, 1] = v / LINK_STEP
 
 
 class FieldRig:
@@ -68,6 +117,9 @@ class FieldRig:
         if key == "LIGHT_INF":
             self.bones.append("rotor")
             self.parent["rotor"] = "rifle"
+            from infantry_props import LINKS
+            self.bones.extend(LINKS)
+            self.parent.update(dict.fromkeys(LINKS, "root"))
         self.sockets = {}
         for suffix, s in SIDES:
             self.bones.append("wrist" + suffix)
@@ -75,15 +127,16 @@ class FieldRig:
             if self.paired:
                 self.sockets[s] = socket(key, s)
 
-    def hands(self, m):
+    def hands(self, m, bind=False):
         if self.key == "LIGHT_INF":
             m["rotor"] = m["rifle"]
+            sling(m, bind)
         for suffix, side in SIDES:
             m["wrist" + suffix] = m["forearm" + suffix] @ wrist_bind(side)
         return m
 
     def rest(self):
-        return self.hands(self.base.rest())
+        return self.hands(self.base.rest(), bind=True)
 
     def free(self, pose, clip, n, low):
         # The cases hang outside the legs. Hands at rest follow the seam of
@@ -162,7 +215,11 @@ class FieldRig:
     def frame(self, spec, first=None):
         clip = spec["anim"].split(".")[0]
         if clip.startswith("death"):
-            return self.hands(self.base.solve(spec["pose"]))
+            fall = self.base.solve(spec["pose"])
+            prop = fall["rifle"]
+            if self.key == "LIGHT_INF" and np.linalg.norm(prop[:3, 0]) > .02:
+                prop[2, 3] = max(1.06, prop[2, 3])
+            return self.hands(fall)
         n = spec["index"]
         active = clip in ("fire", "pronefire")
         pose = K.merge({}, spec["pose"])
@@ -215,6 +272,9 @@ class FieldRig:
                 offset, rot = (2.96, 1.48, 1.27), (-7, 1 - 4 * accent, -2)
             else:
                 offset, rot = (1.06, 4.12, .09), (-59, -1, 4)
+            if self.key == "LIGHT_INF":
+                offset, rot = (2.9, 3.19, -.08), (-10, -12.0 if active else -6.5, -51)
+                draw *= .45
             if self.key == "SARDAUKAR":
                 draw += .22
             off = np.array(offset) + [0, draw - (.11 if scout else .31) * accent, .13 * accent]
@@ -228,6 +288,9 @@ class FieldRig:
                 # straightens and the head tips clear through the strong key.
                 pos = (2.72 if active else 2.92, 1.96 - .46 * accent, 5.29 + .09 * accent)
                 rot = (-22 if active else -14, -10 + 3 * accent if active else -14, -3)
+            elif self.key == "LIGHT_INF":
+                pos = (-.12, 4.77 - .55 * accent, 2.03 + .13 * accent) if active else (1.06, 3.70, 1.69)
+                rot = (-45, -8.5 - 2*accent, 2) if active else (-60, 9, 5)
             elif active:
                 pos = (1.22, 3.93 - .36 * accent, 3.59 + .14 * accent)
                 rot = (-51, -7 - 2 * accent, 6)
@@ -239,6 +302,8 @@ class FieldRig:
                 pos = (pos[0] + .12, pos[1] + .21, pos[2])
             if clip == "kneel" and not heavy and not scout:
                 pos = (pos[0], pos[1], pos[2] + .36)
+                if self.key == "LIGHT_INF":
+                    pos = (pos[0]+.43, pos[1]+.14, pos[2]+.16)
             at = chest @ K.translate(pos) @ K.euler(rot)
         m["flash"] = at @ np.linalg.inv(m["rifle"]) @ m["flash"]
         if self.key == "LIGHT_INF":
@@ -256,6 +321,11 @@ class FieldRig:
             else:
                 pole = chest[:3, :3] @ np.array([s * .77, -.28, -1.1])
             pole = pole * (.79 if low else .72) - wrist[:3, 1]
+            if self.key == "LIGHT_INF":
+                if low:
+                    pole = np.array([-1., -.65, -2.35]) if s < 0 else np.array([1., -.28, -1.19])
+                elif s < 0:
+                    pole = chest[:3, :3] @ [-1., .13, -.63]
             if scout and clip == "fire":
                 pole = np.array([.92 * s, -.48, -1.])
             elbow, end, outward = K.ik2_ground(shoulder, wrist[:3, 3], self.base.B["upper_arm"],
@@ -263,4 +333,15 @@ class FieldRig:
             m["upper_arm" + suffix] = K.frame(shoulder, elbow - shoulder, outward)
             m["forearm" + suffix] = K.frame(elbow, end - elbow, outward)
             m["wrist" + suffix] = wrist
+        if self.key == "LIGHT_INF":
+            if low:
+                # The upper hand reaches across the weapon. Square the bore
+                # with the facing by turning the shoulders about the waist.
+                at = chest[:3, 3]
+                aim = K.translate(at) @ K.rot_z(-10) @ K.translate(-at)
+                for name in ("chest", "head", "rifle", "rotor", "flash", "upper_arm.L", "upper_arm.R",
+                             "forearm.L", "forearm.R", "wrist.L", "wrist.R"):
+                    m[name] = aim @ m[name]
+                m["head"] = m["head"] @ K.rot_y(5.)
+            sling(m)
         return m

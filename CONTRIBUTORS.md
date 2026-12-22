@@ -34,19 +34,46 @@ links their profiles (docs: the release checklist, export step).
 
 | Handle | What | Where | Release |
 |---|---|---|---|
+| Tempgame | long press to attack-move on touch screens | Discord | 0.0.8 (in development) |
+| RandyArmy | split screen for two players | YouTube 0.0.6 | 0.0.8 (in development) |
+| kruhol | split screen co-op with two controllers on one big screen | Discord | 0.0.8 (in development) |
 | mmagaszd-byte | reported Android Vulkan failures with Enhanced and 3D graphics | GitHub #73 | 0.0.8 (in development) |
 | Tempgame | supplied Android logs that isolated the Vulkan failure during graphics previews, and tested the graphics settings on a phone with a small graphics chip | Discord | 0.0.8 (in development) |
 | GreenIsNikola | spotted blast marks on the ground after a mission restart | YouTube | 0.0.8 (in development) |
-| PKgamer425 | the Windows cursor apart from the game cursor in Stereo | GitHub #107 | 0.0.8 (in development) |
+| CTLN7 | solo skirmishes that always began at the same start position | Discord #suggestions | 0.0.8 (in development) |
+| TheVekToR and CTLN7 | walls in a line | Discord #general | 0.0.8 (in development) |
+| X3M and TAK02 | walls that are placed first and then built piece by piece | Discord, "Wall repair" thread | 0.0.8 (in development) |
+| mrcalhoun, CTLN7, X3M and feda | the option to hide the skirmish timer, and what it is for | Discord | 0.0.8 (in development) |
+| Slon | single orders before endless ones in the extended production queue | Discord #general-ru | 0.0.8 (in development) |
+| bouldozer | the launcher ignoring portable mode | Discord #general, #suggestions | 0.0.8 (in development) |
+| nithanoz | the button that restores the default settings, and choosing the launcher's install folder | Discord | 0.0.8 (in development) |
 | Noctis4822 | menu, loading and briefing text too small on a wide phone | GitHub #109 | 0.0.8 (in development) |
 | CTLN7 | missed MCV deployment clicks near the edge or just after selection | Discord #bug-reports | 0.0.8 (in development) |
 | CTLN7 | health bar placement in Enhanced 2D | Discord #bug-reports | 0.0.8 (in development) |
-| darthskarr8975 | light infantry carrying a minigun | YouTube 0.0.6 | 0.0.8 (in development) |
+| darthskarr8975 | light infantry carrying a minigun with a top grip and flexible ammunition feed | YouTube 0.0.6 | 0.0.8 (in development) |
 | DaveKing12345 | Imperial Palace picture and Emperor house identity in skirmish and multiplayer | GitHub #87 | 0.0.8 (in development) |
 | darthskarr8975 | a visible starship on the Imperial Palace | YouTube | 0.0.8 (in development) |
 | disorderforever-cmd, Slon, Mihail, ДжекКовальский | checking when tanks fire on the PC and PlayStation versions | GitHub #90, Discord and YouTube | 0.0.8 (in development) |
+| CTLN7 and X3M | Repair Pad rally point, now also used for optional return flights | Discord | 0.0.8 (in development) |
+| MrChaser and strategyfun | a sharper view of the original production icons | YouTube co-op stream, 2026-12-14 | 0.0.8 (in development) |
+| Project owner | online map and mission library, campaign editing with branching routes | project brief | 0.0.8 (in development) |
+| Project owner, Nixon and Slon | setup guide and feedback on making new options easier to find | project brief and Discord | 0.0.8 (in development) |
+| Project owner | Atreides, Harkonnen and Ordos palaces, damage and the Death Hand launch | project brief | 0.0.8 (in development) |
+| The owner | giving an MCV to an ally in a team skirmish | project feedback | 0.0.8 (in development) |
+| A YouTube viewer | dispatch harvesters to nearby spice after unloading, with separate destinations | YouTube via the owner, 2026-12-08 | 0.0.8 (in development) |
+| Project owner | a working economy and active starting forces for the mission's side in Play as | Project discussion, 2026-12-11 | 0.0.8 (in development) |
+| Luca and TAK02 | Extended mission checks for Your house | Discord #suggestions, original idea and feedback | 0.0.8 (in development) |
+| X3M and TAK02 | the discussion about seeing construction in stages, including a separate proposal for walls | Discord, Wall repair | 0.0.8 (in development) |
+| Project owner | local achievements for campaigns, exploration and battles | Project discussion, 2026-12-06 | 0.0.8 (in development) |
+| Project owner | requests for support, production and supplies from computer allies | Project discussion, 2026-12-09 | 0.0.8 (in development) |
+| Project owner | locally generated subtitles for cutscenes, including English | Project discussion, 2026-12-08 | 0.0.8 (in development) |
+| Project owner | Imperial Guard tank and Original-style sprites for new units | project brief | 0.0.8 (in development) |
 | Qbert | walking out through the angled barracks doors | Discord barracks thread | 0.0.8 (in development) |
 | TheVekToR | reported the canyon bridge hidden by ruins and the missing crossings in Enhanced and 3D | Discord #bug-reports | 0.0.8 (in development) |
+| TAK02 and Luca | mod manager with separate folders, switches and priority order | Discord #mods, Mod-Manager | 0.0.8 (in development) |
+| Random Bystander | sound pack support, including loose replacement sounds | Discord #general | 0.0.8 (in development) |
+| The owner | automatic PS1 models and disc import on the 3D Classic tab | Project feedback | 0.0.8 (in development) |
+| The owner | launcher display scaling on Windows | Project feedback | 0.0.8 (in development) |
 | Random Bystander and TAK02 | silhouettes of own units hidden behind buildings | Discord #suggestions | 0.0.7 (in development) |
 | CTLN7 and Module | bolder selection marks and a ground halo for small infantry | Discord #suggestions | 0.0.7 (in development) |
 | DaveKing12345 | unit names when pointing at a unit | GitHub #96 | 0.0.7 (in development) |

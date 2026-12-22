@@ -76,6 +76,7 @@ Cursor pickCursor(const game::World& w, const CursorQuery& q) {
     }
     case 3: {  // sell: any own building
         const Building* b = w.buildingAt(tx, ty, bs, bi);
+        if (!b && w.wallPlanAt(q.side, tx, ty) >= 0) return Cursor::Sell;  // (not original: drops a planned wall line)
         return b && bs == q.side ? Cursor::Sell : Cursor::NoSell;
     }
     case 4: return Cursor::AirStrike;

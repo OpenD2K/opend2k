@@ -1,4 +1,5 @@
 #include "platform/preset_previews.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "formats/json.hpp"
@@ -277,7 +278,10 @@ void GraphicsPreviews::setData(const std::string& dataDir, const std::string& la
     jobs_.clear();
     dataDir_ = dataDir;
     languageKey_ = languageKey;
-    cacheDir_ = cacheDir;
+    // A modded scene cannot reuse a stock preview or overwrite the player's clean cache.
+    const bool modded = formats::userMods()->appliesTo(dataDir);
+    cacheDir_ = modded ? std::string() : cacheDir;
+    if (modded) shippedOn_ = false;
     textLanguage_ = textLanguage.empty() ? "en" : textLanguage;
     if (envLoad_.valid()) envLoad_.wait();
     envLoad_ = {};
@@ -297,8 +301,7 @@ bool GraphicsPreviews::presetSettings(int preset, const Settings& current, Setti
     const auto p = static_cast<Settings::GraphicsPreset>(std::clamp(preset, 0, 3));  // (3 = 3D Classic)
     out.applyPreset(p);
     if (!Settings::isThreeDPreset(p)) return true;
-    // 3D / 3D Classic: the models of the chosen model pack, else the first installed one.
-    out.models3d = Settings::Models3D::New;
+    // Both 3D presets need the pack. Keep the model source selected by the preset.
     if (render3d::ModelRenderer::packPath(out.modelPack).empty()) out.modelPack.clear();
     return !render3d::ModelRenderer::packPath(out.modelPack).empty();
 }
@@ -308,7 +311,8 @@ Settings GraphicsPreviews::standardScene(const Settings& current) {
     d.dataDir = current.dataDir;
     d.artPack = current.artPack;
     d.modelPack = current.modelPack;
-    d.ps1Image = current.ps1Image;
+    d.ps1Image = current.ps1ModelImage();
+    d.ps1ModelsReady = current.ps1ModelsReady;
     d.deviceProfile = current.deviceProfile;
     Settings enhanced, out;
     presetSettings(1, d, enhanced);
@@ -350,7 +354,7 @@ const std::string& GraphicsPreviews::cachedStamp(const std::string& what, bool m
 }
 
 std::string GraphicsPreviews::keyOf(const Settings& s, PreviewShot shot) const {
-    std::string k = "v" + std::to_string(kSceneVersion) + "|" + dataDir_ + "|" + stamp(fs::path(formats::dataSubdir(dataDir_, "maps")) / kMap) +
+    std::string k = "v" + std::to_string(kSceneVersion) + "|" + dataDir_ + "|" + stamp(formats::findGameFile(formats::dataSubdir(dataDir_, "maps"), kMap)) +
                     "|" + languageKey_ + "|" + std::to_string(int(shot)) + "|" + Settings::graphicsName(s.graphics);
     if (!s.enhanced()) return k;
     auto add = [&](const std::string& v) { k += "|" + v; };
@@ -362,7 +366,7 @@ std::string GraphicsPreviews::keyOf(const Settings& s, PreviewShot shot) const {
         add(std::to_string(int(s.terrain3d)) + std::to_string(int(s.shadows3d)) + "m" + std::to_string(s.msaa) + "a" +
             std::to_string(s.aniso));
         add(std::string(Settings::models3dName(s.models3d)) + ":" +
-            (s.models3d == Settings::Models3D::Ps1 ? s.ps1Image
+            (s.models3d == Settings::Models3D::Ps1 ? s.ps1ModelImage()
              : s.models3d == Settings::Models3D::New ? cachedStamp(s.modelPack, true) : std::string()));
     } else {
         add("t" + std::to_string(int(s.terrain2d)));
@@ -681,6 +685,7 @@ bool GraphicsPreviews::ensureSession(const Settings& first, bool block) {
     settings_ = first;
     SessionConfig cfg;
     cfg.presetPreview = true;
+    cfg.waitForModels = true;
     cfg.outputW = kW;
     cfg.outputH = kH;
     cfg.ticks = kSceneTicks;
@@ -1105,9 +1110,9 @@ bool GraphicsPreviews::envReady(bool block) {
             e.generation = gen;
             // The scene's map and its mission file (tileset, houses), found as loadGameData finds them.
             const std::string maps = formats::dataSubdir(dataDir, "maps"), missions = formats::dataSubdir(dataDir, "Missions");
-            std::string map = formats::findFileNoCase(maps, kMap);
-            if (map.empty()) map = formats::findFileNoCase(missions, kMap);
-            const std::string mis = formats::findFileNoCase(maps, kMis);
+            std::string map = formats::findGameFile(maps, kMap);
+            if (map.empty()) map = formats::findGameFile(missions, kMap);
+            const std::string mis = formats::findGameFile(maps, kMis);
             e.mapHash = map.empty() ? "none" : hex64(fnv1a(readFile(map) + "|" + (mis.empty() ? std::string() : readFile(mis))));
             // Every installed pack, from the folder the game uses for that name (the first search dir).
             for (const auto& d : render::ArtPack::searchDirs()) {
@@ -1151,8 +1156,7 @@ std::string GraphicsPreviews::shippedKeyOf(const Settings& s, PreviewShot shot) 
         add("t3d" + std::to_string(int(s.terrain3d)) + (s.terrain3d != Settings::Terrain3D::Tiles ? assets : "") + "sh" +
             std::to_string(int(s.shadows3d)) + "m" + std::to_string(s.msaa) + "a" + std::to_string(s.aniso));
         if (s.models3d == Settings::Models3D::Ps1) {
-            std::error_code ec;
-            add(std::string("ps1:") + (!s.ps1Image.empty() && fs::exists(s.ps1Image, ec) ? "disc" : "none"));
+            add(std::string("ps1:") + (s.ps1ModelsReady ? "disc" : "none"));
         } else {
             const std::string dir = render3d::ModelRenderer::packPath(s.modelPack);
             const std::string name = dir.empty() ? std::string() : fs::path(dir).filename().string();

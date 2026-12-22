@@ -19,6 +19,7 @@ namespace d2k::platform {
 struct InGameAction {
     enum Kind { None, Resume, Load, Abort, Restart, Options, Cheats } kind = None;  // Cheats: not original
     int slot = -1;
+    std::string loadBlock;
 };
 
 class InGamePages : public UilPageStack {

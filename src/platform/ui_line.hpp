@@ -71,7 +71,7 @@ struct LineEdit {
         value.erase(first, std::max(caret, anchor) - first);
         caret = anchor = first;
     }
-    void insert(std::string_view text) {
+    void insert(std::string_view text, bool allowBreaks = false) {
         const auto first = std::min(caret, anchor);
         const auto toReplace = std::max(caret, anchor) - first;
         const auto keep = value.size() - toReplace;
@@ -80,7 +80,7 @@ struct LineEdit {
             const auto begin = i++;
             while (i < text.size() && continuation(text[i])) ++i;
             const auto c = static_cast<unsigned char>(text[begin]);
-            if (c < 32 || c == 127) continue;
+            if ((c < 32 && !(allowBreaks && c == '\n')) || c == 127) continue;
             if (keep + clean.size() + (i - begin) > limit) break;
             clean.append(text.substr(begin, i - begin));
         }

@@ -1,4 +1,5 @@
 #include "platform/mapgen_tool.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "formats/io.hpp"
 #include "formats/map.hpp"
@@ -15,7 +16,7 @@ namespace {
 
 bool loadAtr(const std::string& dataDir, mapgen::Tileset ts, formats::TileAtr& out) {
     if (dataDir.empty()) return false;
-    const std::string p = formats::findFileNoCase(formats::dataSubdir(dataDir, "bin"), std::string(mapgen::tilesetAttributes(ts)) + ".BIN");
+    const std::string p = formats::findGameFile(formats::dataSubdir(dataDir, "bin"), std::string(mapgen::tilesetAttributes(ts)) + ".BIN");
     if (p.empty()) return false;
     out = formats::loadTileAtr(p);
     return true;

@@ -36,15 +36,6 @@ inline StereoRect stereoEyeRect(StereoLayout layout, int e, int outW, int outH) 
     }
 }
 
-// The half formats in fullscreen: the viewer (SteamVR Theater, a 3D display) stretches each half back over the whole
-// screen and may draw its own pointer there, at the system pointer's place in the WHOLE frame. The mouse then maps the
-// whole window onto the logical frame, so the game's cursor is drawn at that same place (GitHub #107); mapping the eye
-// picture under the pointer instead put the two apart. The full formats keep the eye mapping (whole-window would halve
-// the mouse speed along the split axis), and so does the true aspect one (free viewing on a monitor).
-inline bool stereoMouseWholeWindow(StereoLayout layout, bool fullscreen) {
-    return fullscreen && (layout == StereoLayout::HalfSbs || layout == StereoLayout::HalfTb);
-}
-
 inline const char* stereoLayoutName(StereoLayout layout) {
     switch (layout) {
     case StereoLayout::FullSbs: return "Full SBS";

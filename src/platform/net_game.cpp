@@ -1,6 +1,7 @@
 // Networked multiplayer, platform side (platform/net_game.hpp, docs/multiplayer.md Phase B).
 
 #include "platform/net_game.hpp"
+#include "formats/mod_layer.hpp"
 #include "platform/safe_fs.hpp"
 
 #include <cstdlib>
@@ -51,7 +52,10 @@ std::string hex(std::uint64_t v) {
 
 }  // namespace
 
-std::uint64_t mpRulesHash(const std::string& dataDir) { return formats::rulesFingerprint(dataDir); }
+net::RulesInfo mpRulesInfo(const std::string& dataDir) {
+    auto layer = formats::userMods();
+    return {formats::rulesFingerprint(dataDir), layer->appliesTo(dataDir) ? layer->rulesLabel() : std::string()};
+}
 
 formats::ContentManifest mpContent(const std::string& dataDir, bool mission, const std::string& file, const std::string& campaignId,
                                    const std::string& overlay) {
@@ -121,7 +125,7 @@ std::uint32_t parseMpRules(const std::string& list) {
         else if (k == "idle-harvesters") v |= r::kIdleHarvesters;
         else if (k == "shared-starts") v |= r::kSharedStarts;
         else if (k == "fog") v |= r::kFogOfWar;
-        else if (k == "push-infantry") {}  // (the second rules word: parseMpRules2)
+        else if (k == "push-infantry" || k == "repair-airlift" || k == "smarter-harvesters" || k == "imperial-guard" || k == "wall-lines") {}  // (the second rules word: parseMpRules2)
         else if (k.rfind("build-speed=", 0) == 0) v = r::withBuildSpeed(v, std::atoi(k.c_str() + 12));  // 100 / 150 / 200 / 300
         else if (k.rfind("transfers=", 0) == 0) {  // transfers=off|units|all ("Transfers to allies")
             const std::string n = k.substr(10);
@@ -149,6 +153,10 @@ std::uint32_t parseMpRules2(const std::string& list) {
     while (p <= list.size()) {
         const std::size_t q = std::min(list.find(',', p), list.size());
         if (list.compare(p, q - p, "push-infantry") == 0) v |= game::mp_rules2::kPushInfantry;
+        if (list.compare(p, q - p, "imperial-guard") == 0) v |= game::mp_rules2::kImperialGuard;
+        if (list.compare(p, q - p, "smarter-harvesters") == 0) v |= game::mp_rules2::kSmarterHarvesters;
+        if (list.compare(p, q - p, "repair-airlift") == 0) v |= game::mp_rules2::kRepairAirlift;
+        if (list.compare(p, q - p, "wall-lines") == 0) v |= game::mp_rules2::kWallLines;
         p = q + 1;
     }
     return v;
@@ -187,6 +195,10 @@ GameStart gameStartOf(const game::MpStart& m) {
     g.mpUnitsRule = (m.rules & game::mp_rules::kNoMpOnlyUnits) ? 1 : 0;
     g.idleHarvestersRule = (m.rules & game::mp_rules::kIdleHarvesters) ? 1 : 0;
     g.sharedStartsRule = (m.rules & game::mp_rules::kSharedStarts) ? 1 : 0;
+    g.repairAirliftRule = (m.rules2 & game::mp_rules2::kRepairAirlift) ? 1 : 0;
+    g.imperialGuardRule = (m.rules2 & game::mp_rules2::kImperialGuard) ? 1 : 0;
+    g.smarterHarvestersRule = (m.rules2 & game::mp_rules2::kSmarterHarvesters) ? 1 : 0;
+    g.wallLinesRule = (m.rules2 & game::mp_rules2::kWallLines) ? 1 : 0;
     g.pushInfantryRule = (m.rules2 & game::mp_rules2::kPushInfantry) ? 1 : 0;
     // The 1998 CD's data: the rules the fingerprint was made of (formats::rulesFingerprint; equal on every peer).
     g.cdRules106Rule = formats::installedDataIsCd() && formats::cdRules106() ? 1 : 0;
@@ -260,12 +272,12 @@ std::vector<std::string> coopTableMissions(const std::string& dataDir) {
         for (int n = 1; n <= 9; ++n)
             for (int v = 1; v <= 3; ++v) {
                 const std::string file = std::string(1, h) + std::to_string(n) + "V" + std::to_string(v) + ".MAP";
-                if (!formats::findFileNoCase(mapsDir, file).empty() || (!missionsDir.empty() && !formats::findFileNoCase(missionsDir, file).empty()))
+                if (!formats::findGameFile(mapsDir, file).empty() || (!missionsDir.empty() && !formats::findGameFile(missionsDir, file).empty()))
                     out.push_back(file);
             }
     for (const std::string& dir : builtinMissionDirs()) {
         std::vector<std::string> stems;
-        formats::forEachDirEntry(dir, [&](const std::filesystem::directory_entry& e) {
+        formats::forEachGameEntry(dir, [&](const std::filesystem::directory_entry& e) {
             std::string ext = e.path().extension().string(), name = e.path().filename().string();
             for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -489,7 +501,7 @@ std::string multiplayerWireText(const std::string& text, std::size_t maxBytes) {
 }
 
 std::unique_ptr<NetConnect> NetConnect::host(const net::LobbySettings& set, const net::LobbyPlayer& me, std::uint16_t port,
-                                             std::uint64_t rulesHash, std::string& error) {
+                                             const net::RulesInfo& rulesInfo, std::string& error) {
     auto c = std::make_unique<NetConnect>();
     auto udp = std::make_unique<net::UdpTransport>();
     if (!udp->open(port ? port : net::kDefaultPort, error)) return nullptr;
@@ -498,13 +510,13 @@ std::unique_ptr<NetConnect> NetConnect::host(const net::LobbySettings& set, cons
     c->t_ = std::move(udp);
     net::LobbyPlayer host = me;
     host.name = multiplayerWireText(me.name, 32);
-    c->rulesHash_ = rulesHash;
-    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, std::move(host), rulesHash);
+    c->rulesInfo_ = rulesInfo;
+    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, std::move(host), rulesInfo);
     c->beacon_ = std::make_unique<net::LanBeacon>();
     return c;
 }
 
-std::unique_ptr<NetConnect> NetConnect::join(const std::string& address, const std::string& name, std::uint64_t rulesHash,
+std::unique_ptr<NetConnect> NetConnect::join(const std::string& address, const std::string& name, const net::RulesInfo& rulesInfo,
                                              std::uint64_t nowMs, std::string& error) {
     std::string host;
     std::uint16_t port = 0;
@@ -520,8 +532,8 @@ std::unique_ptr<NetConnect> NetConnect::join(const std::string& address, const s
     net::UdpTransport* t = udp.get();
     c->t_ = std::move(udp);
     c->address_ = c->t_->peerName(peer);
-    c->rulesHash_ = rulesHash;
-    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, peer, multiplayerWireText(name, 32), rulesHash, nowMs);
+    c->rulesInfo_ = rulesInfo;
+    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, peer, multiplayerWireText(name, 32), rulesInfo, nowMs);
     // The mesh: a link to every other player's machine, at the address the host knows it by. A machine the host
     // sees as loopback (127.x) runs on the host's computer: that is the host's address from here.
     std::string hostIp;
@@ -556,7 +568,7 @@ void NetConnect::poll(std::uint64_t nowMs) {
         const std::uint64_t want = join_->lobby().set.saveHash;
         if (join_->state() == net::LobbyClient::State::InLobby && want != checkedSave_ && join_->you() >= 0) {
             checkedSave_ = want;
-            savePath_ = want ? findMpSave(want) : std::string();
+            savePath_ = findMpSave(want, saveModBlock_);
             join_->mine().haveSave = !savePath_.empty();
             join_->changed();
         }
@@ -617,7 +629,7 @@ std::uint64_t transferKey(const net::LobbySettings& set) { return set.loading() 
 bool NetConnect::needsTransfer() const {
     if (!join_ || join_->you() < 0) return false;
     const net::LobbySettings& set = join_->lobby().set;
-    if (set.loading()) return checkedSave_ == set.saveHash && !join_->mine().haveSave;  // this machine looked and has no copy
+    if (set.loading()) return checkedSave_ == set.saveHash && saveModBlock_.empty() && !join_->mine().haveSave;  // this machine looked and has no copy
     return filesDiffer(join_->mine(), set);
 }
 
@@ -918,6 +930,8 @@ bool NetConnect::hostLoad(const std::string& path, std::string& error) {
         error = e.error;
         return false;
     }
+    const auto mods = saveModNotice(e.meta);
+    if (mods.blocked) { error = mods.text; return false; }
     if (!beforeLoad_) beforeLoad_ = st.set;
     const game::MpStart& m = e.start;
     net::LobbySettings& t = st.set;
@@ -1036,7 +1050,7 @@ std::unique_ptr<NetGame> NetConnect::takeGame(std::uint64_t nowMs) {
     back.address = address_;
     back.port = port_;
     back.regions = regions_;
-    back.rulesHash = rulesHash_;
+    back.rulesInfo = rulesInfo_;
     if (join_) back.name = join_->mine().name;
     g->back = std::move(back);
     g->transport = std::move(t_);
@@ -1057,21 +1071,21 @@ std::unique_ptr<NetConnect> NetConnect::backToLobby(NetGame& game, std::uint64_t
     c->regions_ = b.regions;
     c->address_ = b.address;
     c->port_ = b.port;
-    c->rulesHash_ = b.rulesHash;
+    c->rulesInfo_ = b.rulesInfo;
     c->t_ = std::move(game.transport);
     game.online = nullptr;
     if (b.host) {
         net::LobbyReturn ret;
         ret.previous = b.lobby;
         ret.nowMs = nowMs;
-        c->host_ = std::make_unique<net::LobbyHost>(*c->t_, ret, b.rulesHash);
+        c->host_ = std::make_unique<net::LobbyHost>(*c->t_, ret, b.rulesInfo);
         if (auto* udp = dynamic_cast<net::UdpTransport*>(c->t_.get())) {
             udp->acceptNewPeers(true);
             c->beacon_ = std::make_unique<net::LanBeacon>();
         }
         return c;
     }
-    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, b.hostPeer, b.name, b.rulesHash, nowMs, static_cast<std::uint32_t>(net::kReturnWaitMs));
+    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, b.hostPeer, b.name, b.rulesInfo, nowMs, static_cast<std::uint32_t>(net::kReturnWaitMs));
     c->join_->returning(b.lobby.round);
     if (c->online_) {
         c->join_->setPeerResolver(c->online_->meshResolver());
@@ -1102,7 +1116,7 @@ int runMpHeadless(const Options& o, const Settings& s, const std::string& dataDi
     const bool isHost = o.mpHost;
     const std::uint32_t ticks = o.ticks > 0 ? static_cast<std::uint32_t>(o.ticks) : 3000;
     const std::uint64_t timeoutMs = std::uint64_t(o.mpTimeout > 0 ? o.mpTimeout : 120) * 1000;
-    const std::uint64_t rulesHash = mpRulesHash(dataDir);
+    const auto rulesInfo = mpRulesInfo(dataDir);
     const char* role = isHost ? "host" : "join";
     auto fail = [&](const std::string& why) {
         std::printf("MP-RESULT role=%s status=error error=\"%s\"\n", role, why.c_str());
@@ -1122,7 +1136,7 @@ int runMpHeadless(const Options& o, const Settings& s, const std::string& dataDi
         me.house = s.skirmishHouse;
         me.color = s.skirmishColour & 7;
         me.customRgb = std::uint32_t(s.customColour);
-        conn = hostFromOptions(o, s, set, me, rulesHash, err);
+        conn = hostFromOptions(o, s, set, me, rulesInfo, err);
         if (!conn) return fail(err);
         conn->attachContent(dataDir);
         net::LobbyHost& lh = *conn->lobbyHost();
@@ -1133,7 +1147,7 @@ int runMpHeadless(const Options& o, const Settings& s, const std::string& dataDi
         lh.autoDataHash = mpDataHash(dataDir, net::startFromLobby(lh.state(), 1));
         for (const std::string& l : conn->statusLines()) SDL_Log("mp: %s", l.c_str());
     } else {
-        conn = joinFromOptions(o, s, o.mpName.empty() ? "Joiner" : o.mpName, rulesHash, t0, err);
+        conn = joinFromOptions(o, s, o.mpName.empty() ? "Joiner" : o.mpName, rulesInfo, t0, err);
         if (!conn) return fail(err);
         conn->attachContent(dataDir);
         conn->lobbyClient()->autoReady = true;

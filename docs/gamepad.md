@@ -38,11 +38,15 @@ click; B deselects.
 
 Hold LB, point the right stick (or the left stick / D-pad) at a slice, let go:
 Guard, Scatter, Attack-move, Stop, Deploy, Force fire, Force move, Repeat build. Attack-move, Force fire and Force move
-then wait for your next A on the map (B cancels). With nothing selected only Repeat build works (the rest is greyed).
+then wait for your next A on the map (B cancels). With nothing selected you can repeat a build and use any available repair or team actions.
 With exactly one own factory selected and no units (*Factory rally points* on) the Attack-move slice reads **Rally
 point**: the next A on the ground sets that factory's rally point, A on the factory itself clears it (B cancels;
 "Rally point" shows next to the cursor while armed). Attack-move was already on the ring; the rally point was new in
 0.0.6 (foxtrot2novmbr, ModDB).
+
+In a skirmish with a Modern computer ally, hold the command ring and press **Confirm** at the cursor
+(default LB + A). With a human ally too, confirm the centre of the ping wheel. Choose an [ally order](ally-orders.md)
+with the D-pad and Confirm. Go up from the first row to switch computer allies. Cancel closes the panel.
 
 ## Build ring (RB)
 
@@ -128,6 +132,20 @@ next page (Options tabs). The left stick shows a cursor: A then clicks where it 
 the campaign map and briefings). Text fields use the system's on-screen keyboard where there is one (Android, iOS,
 Steam Deck); every name has a default, so nothing needs typing.
 
+## Split screen (two players)
+
+Skirmish > Players > *Split screen*, or Multiplayer > *Split screen* (docs/split-screen.md has the details).
+
+- **Who gets which gamepad:** with one gamepad on a computer, player 1 has the mouse and keyboard and player 2 the gamepad. With two
+  gamepads the one that was connected first is player 1's (left or top half); the mouse and keyboard stay with player 1 too.
+  On a TV both players need a gamepad; a TV remote does not count as one.
+- **Swap gamepads** in the lobby or in the pause menu exchanges them until the game ends.
+- All buttons work as in this document, for both players at the same time, each in their own half. Both use the same bindings.
+- **A lost gamepad** stops the game for both. Connect it again, or press a button on another gamepad. On a computer player 1
+  can also click or press a key to go on with the mouse and keyboard.
+- **Pause:** Start opens the menu in your half and stops the game for both; Start on the other gamepad closes it again, except out of
+  Options. Start held is the tactical pause, when that rule is on. The game also pauses when its window loses the focus.
+
 ## Rebinding
 
 Options -> Controls -> Key bindings has a **Gamepad** column next to the two keys of every action, and a Gamepad section
@@ -158,4 +176,6 @@ bindings). The app shows up on the Android TV home screen with its own banner.
 `d2k --map A1V1.MAP --frames 40 --gamepad-script FILE --screenshot out.bmp` drives a virtual gamepad: lines
 `<frame> <input> <value>`, inputs by the settings.ini names (`A B X Y LB RB Start Back L3 R3 Up Down Left Right`), axes
 `leftx lefty rightx righty` (-1..1) and `lt rt` (0..1). `--pad-preset default|ps1` picks the layout for the run.
-`D2K_PAD_LOG=1` logs every button (and the build ring's pages and clicks).
+`D2K_PAD_LOG=1` logs every button (and the build ring's pages and clicks). `--gamepad-script` may be given
+again for a second gamepad (the first script is the one connected first). `<frame> unplug 1` takes the script's gamepad
+away, `<frame> plug 1` connects it again with a new id, as a real one.

@@ -135,12 +135,34 @@ desktops; no build dependency); without it the page shows the manual download li
 | `D2K_FETCH_ZLIB` | `OFF` | Build zlib 1.3.1 when none is installed (deflate NSIS installers only). |
 | `D2K_DXIL` | `AUTO` | DXIL shaders via dxc: `AUTO` = on Windows when dxc is found, `ON` = required, `OFF`. |
 | `D2K_DXC` | (search) | Path of `dxc` (else PATH, the Windows SDK, `%VULKAN_SDK%`). |
+| `D2K_SANITIZE` | empty | Set `ub` to check the simulation for undefined behaviour. |
 | `D2K_TEST_DATA_DIR` | `game/Dune 2000/data` | Original data for `formats_test` / `game_test`; the data tests are skipped when it is missing (CI). |
 | `D2K_APP_BUNDLE` | `ON` on macOS | Build `Dune 2000.app`. |
 | `D2K_APP_NAME` | `Dune 2000` | App name: the macOS bundle (`<name>.app`) and the window title. Release packages use `OpenD2K`. |
 | `D2K_MACOS_BUNDLE_ID` | `com.d2kmac.dune2000` | macOS bundle identifier (release packages: `com.opend2k.app`). |
 
 Warnings are never errors (`cmake/CompilerOptions.cmake`).
+
+## Undefined behaviour checks
+
+The manual build workflow has a separate macOS job for the simulation and format tests. It uses
+UndefinedBehaviorSanitizer (UBSan) and stops on the first diagnostic. It leaves out the vptr check.
+The job uses synthetic test data and never packages its binaries. The ordinary builds have no sanitizer.
+
+To run the same check locally with Clang or GCC, use a separate build directory.
+
+```sh
+cmake -S . -B build-ubsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DD2K_SANITIZE=ub -DD2K_APP_BUNDLE=OFF -DD2K_LAUNCHER_BUNDLE=OFF \
+  -DD2K_TEST_DATA_DIR="$PWD/no-game-data"
+cmake --build build-ubsan -j 4 --target formats_test game_test
+UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  ctest --test-dir build-ubsan --no-tests=error --output-on-failure -R '^(formats_test|game_test)$'
+```
+
+With a local copy of the game, set `D2K_TEST_DATA_DIR` to its data folder at configure time.
+Build the `d2k` target in that directory for `--simtest`, `--mp-selftest` and replay checks.
+Keep the same `UBSAN_OPTIONS` when running those commands.
 
 ## The 3D shaders
 

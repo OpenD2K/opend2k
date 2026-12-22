@@ -52,7 +52,10 @@ int optionsTabStrip(Ui& ui, int current, const std::function<SDL_FRect(int)>& re
     int tapped = -1;
     for (int i = 0; i < kOptionsTabCount; ++i) {
         Ui::BoldScope bold(ui, i == current);
-        if (ui.button(rect(i), tr(optionsTabName(i)), i == current ? ButtonStyle::Primary : ButtonStyle::Normal, true, 0.9f)) tapped = i;
+        const auto r = rect(i);
+        const auto* label = tr(optionsTabName(i));
+        const float size = std::min(.9f, .92f * r.w / std::max(1.f, ui.textWidth(label, ui.textScale)));
+        if (ui.button(r, label, i == current ? ButtonStyle::Primary : ButtonStyle::Normal, true, size)) tapped = i;
     }
     return tapped;
 }
@@ -78,7 +81,7 @@ void models3dChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     // What draws units / buildings (docs/3d-models.md): the 3D art pack's models or the PS1 disc's (the types
     // the disc lacks: the original sprites, as in 2D Original).
     int m = static_cast<int>(s.models3d);
-    if (ui.choice(r, tr("3D models"), m, trList({"New (art pack)", s.ps1Image.empty() ? "PS1 (no disc)" : "PS1 (disc)"})))
+    if (ui.choice(r, tr("3D models"), m, trList({"New (art pack)", s.ps1ModelsReady ? "PS1 (disc)" : "PS1 (no disc)"})))
         s.models3d = static_cast<Settings::Models3D>(m);
 }
 
@@ -304,6 +307,12 @@ void productionMenuChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
         s.productionMenu = static_cast<Settings::ProductionPopup>(index);
 }
 
+void iconStyleChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int index = static_cast<int>(s.iconStyle);
+    if (ui.choice(r, tr("Icons"), index, trList({"Redesign", "Original, sharp", "Original, pixel"})))
+        s.iconStyle = static_cast<Settings::IconStyle>(index);
+}
+
 void minimapLookChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int index = s.detailedMinimap ? 1 : 0;
     if (ui.choice(r, tr("Minimap look"), index, trList({"Original", "Detailed"})))
@@ -476,6 +485,7 @@ void announcerChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 // The running game's rules (set by the pause menu only; null in the main menu): rows whose value differs from it get a
 // "next game" tag, since a game's rules are fixed when it starts.
 const Settings* g_ruleRef = nullptr;
+bool g_ruleSplit = false;  // the running game is a split screen game
 SDL_FRect ruleRow(Ui& ui, const SDL_FRect& r, bool differs) {
     if (!differs) return r;
     const float ts = ui.textScale * 0.75f;
@@ -535,6 +545,21 @@ void ruleToggles(Ui& ui, Settings& s, const SDL_FRect& r0, const SDL_FRect& r1) 
 
 }  // namespace
 
+bool chooseSubtitles(Ui& ui, const SDL_FRect& row, std::string& code) {
+    namespace lang = formats::lang;
+    std::vector<std::string> labels{tr("Off")}, codes{""};
+    int selected = 0;
+    for (auto id : lang::kAll) {
+        if (id == lang::Id::RussianPs1 || id == lang::Id::RussianPc) continue;
+        if (code == lang::code(id)) selected = int(labels.size());
+        codes.emplace_back(lang::code(id));
+        labels.emplace_back(lang::nativeName(id));
+    }
+    if (!ui.choice(row, tr("Subtitles"), selected, labels)) return false;
+    code = codes[selected];
+    return true;
+}
+
 // Shared by Options and Setup. No campaign or current game state is changed here.
 int soundOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row) {
     int i = 0;
@@ -552,10 +577,14 @@ int soundOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
         if (ui.choice(row(i++), tr("Skirmish music"), shuffle, {tr("Original (one track)"), tr("Shuffle")})) s.musicShuffle = shuffle == 1;
     }
     ui.slider(row(i++), tr("Sound volume"), s.soundVolume);
+    chooseSubtitles(ui, row(i++), s.subtitleLanguage);
     return i;
 }
 
-void setRunningRules(const Settings* running) { g_ruleRef = running; }
+void setRunningRules(const Settings* running, bool splitScreen) {
+    g_ruleRef = running;
+    g_ruleSplit = running && splitScreen;
+}
 
 // Options -> General (the game rows; the page adds language, volumes, folders): game speed, announcer | frame time.
 int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row) {
@@ -679,7 +708,9 @@ int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             if (ui.choice(row(15), tr("Target lines"), tl, trList({"Off", "Brief", "Always"}))) s.targetLines = static_cast<Settings::TargetLines>(tl);
         }
     }
-    ui.toggle(row(16), tr("Group repair buttons"), s.repairButtons);
+    ui.toggle(leftHalf(row(16)), tr("Group repair buttons"), s.repairButtons);
+    // Not original (mrcalhoun, CTLN7 and X3M, Discord; render/shown_timer.hpp): the countdown of a skirmish.
+    ui.toggle(rightHalf(row(16)), tr("Skirmish timer"), s.skirmishTimer);
     // Not original: the key rebinding page (GitHub #41; platform/key_bindings_page.hpp).
     if (openKeys) {
         const KeyPreset kp = activeKeyPreset(s.keys);
@@ -729,8 +760,20 @@ int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     int ai = s.modernAi ? 1 : 0;
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.modernAi != g_ruleRef->modernAi), tr("AI (new games)"), ai, trList({"Original", "Modern"}))) s.modernAi = ai == 1;
     // Not original (GitHub #90; World::setModernAiScaling, with "AI: Modern" only): waves sized to the enemy's strength.
-    int as = s.aiScaleToPlayer ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.aiScaleToPlayer != g_ruleRef->aiScaleToPlayer), tr("AI strength"), as, trList({"Fixed", "Scale to player"}))) s.aiScaleToPlayer = as == 1;
+    // Not in split screen games: no rule of the common game start carries it (World::setModernAiScaling).
+    if (const SDL_FRect r = row(next++); g_ruleSplit) {
+        const float ty = r.y + (r.h - ui.textHeight(ui.textScale)) / 2;
+        ui.text(tr("AI strength"), r.x + 8 * ui.textScale, ty, theme::kDisabled, ui.textScale);
+        ui.text(tr("Not in split screen"), r.x + r.w - 8 * ui.textScale, ty, theme::kDisabled, ui.textScale, Align::Right);
+        ui.describe(r, tr("Split screen games always use the fixed wave size."));
+    } else {
+        int as = s.aiScaleToPlayer ? 1 : 0;
+        if (!g_ruleRef && s.splitScreen && s.aiScaleToPlayer) {  // (the lobby's split screen is on)
+            const float ts = ui.textScale * 0.75f;
+            ui.text(tr("Not in split screen"), r.x + r.w * 0.47f, r.y + (r.h - ui.textHeight(ts)) / 2, theme::kAccent, ts, Align::Right);
+        }
+        if (ui.choice(ruleRow(ui, r, g_ruleRef && s.aiScaleToPlayer != g_ruleRef->aiScaleToPlayer), tr("AI strength"), as, trList({"Fixed", "Scale to player"}))) s.aiScaleToPlayer = as == 1;
+    }
     ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.wallRepair != g_ruleRef->wallRepair), tr("Wall repair"), s.wallRepair);  // not original (Wolfblade / TAK02, Discord; World::wallRepair)
     // Not original (Duke Falcon, forum.dune2k.com; World::starportOrderLimit): units per starport order.
     int sl = starportLimitIndex(s.starportOrderLimit);
@@ -766,6 +809,12 @@ int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     // sends them off and goes up once they have left. New games; a multiplayer game takes the lobby's rule.
     int pi = s.pushInfantry ? 1 : 0;
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.pushInfantry != g_ruleRef->pushInfantry), tr("Building placement"), pi, trList({"Original", "Push infantry"}))) s.pushInfantry = pi == 1;
+    ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.imperialGuard != g_ruleRef->imperialGuard),
+              tr("Imperial Guard tank"), s.imperialGuard);
+    ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.smarterHarvesters != g_ruleRef->smarterHarvesters),
+              tr("Smarter harvesters"), s.smarterHarvesters);
+    ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.repairAirlift != g_ruleRef->repairAirlift),
+              tr("Repair Pad airlift"), s.repairAirlift);
     // The 1998 CD's data only (docs/cd-vs-106.md): its own 1.00 rules or 1.06's (online play with 1.06 / Gruntmods).
     if (formats::installedDataIsCd()) {
         int r = static_cast<int>(s.cdRules);
@@ -778,8 +827,8 @@ int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
 }
 
 int rulesOptionRowCount(const Settings& s) {
-    // (+2: Slon's rules; + kRules007Rows: the 0.0.7 rules; +1: Fog of war; +1: AI strength; +1: Building placement)
-    return 19 + kRules007Rows + (s.graphics == Settings::Graphics::Original ? 0 : 2) + formats::installedDataIsCd();
+    // (+2: Slon's rules; + kRules007Rows: the 0.0.7 rules; +1: Fog of war; +1: AI strength; +1: Building placement, +3: airlift, smarter harvesters and Imperial Guard)
+    return 22 + kRules007Rows + (s.graphics == Settings::Graphics::Original ? 0 : 2) + formats::installedDataIsCd();
 }
 
 // Not original, the 0.0.7 per-game rules: "Build speed" (DaveKing12345, GitHub #86; World::buildSpeedPercent),
@@ -796,6 +845,8 @@ int rules007Choices(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.idleHarvesters != g_ruleRef->idleHarvesters), tr("Idle harvesters"), ih, trList({"Original", "Back to work"}))) s.idleHarvesters = ih == 1;
     int ss = s.sharedStarts ? 1 : 0;
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.sharedStarts != g_ruleRef->sharedStarts), tr("Start positions"), ss, trList({"Original", "Shared"}))) s.sharedStarts = ss == 1;
+    int wl = s.wallLines ? 1 : 0;  // (TheVekToR and CTLN7, Discord; World::wallLines)
+    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.wallLines != g_ruleRef->wallLines), tr("Wall placement"), wl, trList({"Original", "Line"}))) s.wallLines = wl == 1;
     return next - first;
 }
 
@@ -994,9 +1045,10 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             if (s.fieldOrders()) producerDockChoice(ui, s, rightHalf(r));
             else productionMenuChoice(ui, s, rightHalf(r));
         } else minimapLookChoice(ui, s, row(r0++));
+        iconStyleChoice(ui, s, row(r0++));
         // Display adjustments: the battlefield behind the options shows them live.
         displayAdjustRows(ui, s, [&](int i) { return row(r0 + i); });
-        n = s.threeD() ? kInGameGraphicsRows + 1 : kInGameGraphicsRows - 3;  // (2D: no 3D-only rows; the map drawing rows)
+        n = r0 - 10 + kDisplayAdjustRows;  // Same shift as row(). Stereo starts below Reset in both modes.
     }
     // Stereo (platform/stereo.hpp), under every graphics mode (not part of a preset): as the Display group of the main
     // menu's Graphics page, after this mode's rows.
@@ -1091,7 +1143,7 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
 }
 
 float graphicsOptionListHeight(const OptionListLayout& L, const Settings& s) {
-    return 11 * (L.headerH + L.gap) + (30 + int(s.desktopSidebar()) + kDisplayOptionRows + stereoRowCount(s)) * (L.rowH + L.gap);
+    return 11 * (L.headerH + L.gap) + (31 + int(s.desktopSidebar()) + kDisplayOptionRows + stereoRowCount(s)) * (L.rowH + L.gap);
 }
 
 float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window, PictureProbe* probe) {
@@ -1138,6 +1190,12 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
             vehicleAnimationChoice(ui, s, leftHalf(r));
             // Vehicles drive round corners, turrets slew (render/smooth_drive.hpp; not part of the preset match).
             ui.toggle(rightHalf(r), tr("Smooth driving"), s.smoothDriving);
+        });
+        // The redesign pack can show the same travelling crane without a 3D GPU.
+        if (s.graphics == Settings::Graphics::Enhanced) row([&](const SDL_FRect& r) {
+            int look = s.buildingPlacement == Settings::BuildingPlacement::Site ? 1 : 0;
+            if (ui.choice(r, tr("Building animation"), look, trList({"Rise from rock", "On site"})))
+                s.buildingPlacement = look ? Settings::BuildingPlacement::Site : Settings::BuildingPlacement::Rise;
         });
         // Vehicle wrecks (with Modern effects): a destroyed vehicle stays a few seconds as a charred hulk - Enhanced 2D its
         // darkened sprite (docs/enhanced-graphics.md "Vehicle wrecks"), Reimagined 3D its burning model (docs/3d-mode.md
@@ -1190,6 +1248,7 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
                 else productionMenuChoice(ui, s, rightHalf(r));
             });
         row([&](const SDL_FRect& r) { minimapLookChoice(ui, s, r); });
+        row([&](const SDL_FRect& r) { iconStyleChoice(ui, s, r); });
         row([&](const SDL_FRect& r) { pic(PictureOption::Panel, [&] { panelChoice(ui, s, r); }); });
         row([&](const SDL_FRect& r) { pic(PictureOption::HealthBars, [&] { healthChoice(ui, s, r, "Health bars"); }); });
         row([&](const SDL_FRect& r) { groupNumbersChoice(ui, s, r); });
@@ -1265,10 +1324,10 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
             packHint(ui, leftHalf(r), tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
             ui.toggle(rightHalf(r), tr("Ambient occlusion"), s.ambientOcclusion);
         });
-        // How placed building models appear (render/building_dropin.hpp, render/building_assemble.hpp; not part of the preset match).
-        row([&](const SDL_FRect& r) {
+        // Keep the 3D selector on its usual page. The 2D choice is under Effects.
+        if (s.graphics != Settings::Graphics::Enhanced || L.group == GraphicsGroup::ThreeD) row([&](const SDL_FRect& r) {
             int bp = static_cast<int>(s.buildingPlacement);
-            if (ui.choice(r, tr("Building animation"), bp, trList({"Rise from rock", "Drop-in", "Assemble"})))
+            if (ui.choice(r, tr("Building animation"), bp, trList({"Rise from rock", "Drop-in", "Assemble", "On site"})))
                 s.buildingPlacement = static_cast<Settings::BuildingPlacement>(bp);
         });
     }

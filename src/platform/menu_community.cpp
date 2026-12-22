@@ -55,6 +55,14 @@ MenuResult Menu::pageCommunity() {
             listScroll_ = 0;
         }
     }
+    if (ui_.button(st_.r(279, 44, 170, 20), tr("Community workshop"))) {
+        openWorkshop(false);
+        return res;
+    }
+    if (ui_.button(st_.r(454, 44, 166, 20), tr("Campaign editor"))) {
+        openWorkshop(true);
+        return res;
+    }
     const SDL_FRect listR = st_.r(20, 70, 300, 286);
     const SDL_FRect info = st_.r(332, 70, 288, 286);
     float x = info.x + 14 * st_.s, y = info.y + 12 * st_.s;

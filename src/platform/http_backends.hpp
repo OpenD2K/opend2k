@@ -10,12 +10,12 @@ namespace d2k::platform::http {
 namespace native {
 const char* name();
 bool available(std::string* why);
-Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel);
+Response perform(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb, const std::atomic<bool>& cancel);
 }  // namespace native
 
 namespace curl {
 bool available(std::string* why);
-Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel);
+Response perform(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb, const std::atomic<bool>& cancel);
 }  // namespace curl
 
 }  // namespace d2k::platform::http

@@ -94,9 +94,8 @@ struct Proxy {
 
 }  // namespace
 
-int runMcp(const Options& opt, const Settings& settings) {
+int runMcp(const Options& opt, const std::string& dataDir) {
     SDL_SetLogOutputFunction(logToStderr, nullptr);
-    const std::string dataDir = discoverDataDir(opt.dataDir, settings.dataDir);
     if (dataDir.empty()) SDL_Log("--mcp: no Dune 2000 data folder found (use --data DIR); only the live link can work");
     std::string userMaps = userMapsDir(opt.userMapsDir, true);
     const int maxSide = std::min(game::kFlatMapMax, game::playableMaxAt(game::MapLimits{}, game::kEnabledMapMax));

@@ -45,6 +45,11 @@ int yourHouseBuildingGroup(const formats::Templates& t, int group, int house);
 int yourHouseUnitType(const formats::Templates& t, int type, int house);
 int yourHouseBuildingType(const formats::Templates& t, int type, int house);
 
+// Literal IDs in mission tests trade places in both directions. The pair
+// is a mask of the two house numbers, independent of the affected sides.
+enum class HouseFilter { Unit, Building, UnitGroup, BuildingGroup, Roster };
+int tradedHouseId(const formats::Templates& t, std::uint8_t pair, HouseFilter kind, int id);
+
 // The houses after the swap: `houses` = the .MIS houses of the 8 sides, `human` = the human side,
 // `chosen` = the house picked (0..2). Every other side with the chosen house takes the human side's
 // own house. Returns the bit mask of the sides whose house changed (0: nothing to do).

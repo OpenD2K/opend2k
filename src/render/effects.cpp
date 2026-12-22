@@ -1995,8 +1995,9 @@ void Effects::update(const game::World& w, const TileAtlas& atlas, float dt, con
             if (e.type < 0 || e.type >= int(exClass_.size())) continue;
             const ExClass c = exClass_[e.type];
             float x = float(e.posX) / 65536.0f, y = float(e.posY) / 65536.0f, z = float(e.posZ) / 65536.0f;
-            // 3D: the Death Hand's trail puffs follow its drawn arc (render/death_hand_flight.hpp).
-            if (c == ExClass::DhmTrail && cardTilt_ >= 0) deathHandTrailPoint(w, s, x, y, z, x, y, z);
+            // Move the Death Hand trail with the rocket in 3D and with marked hatches in Enhanced.
+            if (c == ExClass::DhmTrail && (cardTilt_ >= 0 || anchors_))
+                deathHandTrailPoint(w, s, x, y, z, x, y, z, anchors_, cardTilt_ < 0);
             // Vehicle hulks (render/effects_hulks.cpp): every new death flash on the ground, in view or not (a
             // hulk is there when the view scrolls to it), not under the shroud.
             if (hulksOn_ && fresh && c == ExClass::Whiten && z < 8 && !(e.flags & game::explosion_flags::kDrift) &&

@@ -1,6 +1,7 @@
 #include "platform/music.hpp"
 
-#include "formats/aud.hpp"
+#include "formats/mod_layer.hpp"
+#include "platform/mod_audio.hpp"
 #include "formats/io.hpp"
 #include "platform/audio.hpp"
 
@@ -21,12 +22,25 @@ std::string lower(std::string s) {
 }  // namespace
 
 MusicPlayer::MusicPlayer(const std::string& dataDir) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    formats::forEachDirEntry(formats::dataSubdir(dataDir, "Music"), [&](const fs::directory_entry& e) {  // MusicResourcePath
-        if (lower(e.path().extension().string()) == ".aud") files_[lower(e.path().filename().string())] = e.path().string();
-    });
+    addTracks(dataDir, false);
+    baseFiles_ = files_;
     seed_ = static_cast<std::uint32_t>(SDL_GetTicks() ^ 0x9E3779B9u);
+}
+
+void MusicPlayer::addTracks(const std::string& dataDir, bool mission) {
+    auto layer = formats::userMods();
+    formats::forEachGameEntry(formats::dataSubdir(dataDir, "Music"), [&](const std::filesystem::directory_entry& e) {
+        const auto ext = lower(e.path().extension().string());
+        if (ext == ".aud" || ((ext == ".wav" || ext == ".ogg") && (mission || layer->fromMod(e.path().string()))))
+            files_[lower(e.path().stem().string()) + ".aud"] = e.path().string();
+    });
+}
+
+void MusicPlayer::setOverlay(const std::string& missionData) {
+    if (missionData == overlay_) return;
+    overlay_ = missionData;
+    files_ = baseFiles_;
+    if (!missionData.empty()) addTracks(missionData, true);
 }
 
 bool MusicPlayer::trackForHouse(int house, const std::string& file) {
@@ -134,8 +148,9 @@ void MusicPlayer::update(Audio& audio, float volume) {
         return;
     }
     try {
-        audio.playMusic(formats::loadAud(it->second), volume);
-        SDL_Log("Music: %s.aud%s", current_.c_str(), house_ >= 0 ? " (then random house tracks)" : " (looped)");
+        audio.playMusic(loadSoundFile(it->second, true), volume);
+        SDL_Log("Music: %s%s", std::filesystem::path(it->second).filename().string().c_str(),
+                house_ >= 0 ? " (then random house tracks)" : " (looped)");
     } catch (const std::exception& ex) {
         SDL_Log("Music: %s", ex.what());
         current_.clear();

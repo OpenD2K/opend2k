@@ -25,9 +25,11 @@
 // level ground everywhere, cliffs rising kCliffHeight on the original's own outline.
 
 #include "render3d/math3d.hpp"
+#include "render3d/bridge_mesh.hpp"
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -38,11 +40,12 @@ class World;
 namespace d2k::render3d {
 
 class TerrainGuide;
+struct FlightState;
 
 struct TerrainVertex {
     float x, y, z;     // world: east, height, south
     float nx, ny, nz;  // normal
-    float sun;         // 0 (shadowed) .. 1 (sunlit)
+    float sun;         // 0 (shadowed) .. 1 (sunlit), or negative for a bridge material
 };
 
 class Terrain {
@@ -68,6 +71,8 @@ public:
         return g * kCliffHeight * (1.6f + 0.8f * t * t * (3.0f - 2.0f * t));
     }
     const Vec3& sun() const { return sun_; }
+    // The flyers' smoothed ground over this terrain (render3d/flight.hpp): one per view, two in a split screen game.
+    FlightState& flight() const;
 
     // Full build from the world (classification, levels, heights, normals, shadows). tileRgb:
     // mean colour of every tileset tile (3 floats each; may be empty): impassable cells whose tile
@@ -217,6 +222,7 @@ private:
     std::vector<int> foundCell_;      // per cell: index into found_, -1 = none
     std::vector<std::uint8_t> foundNear_;  // per cell: 1 = a footprint within kFoundationReach (+ a cell)
     std::vector<float> hNat_;         // per vertex: the natural height (before the foundations)
+    mutable std::shared_ptr<FlightState> flight_;  // made at its first use
     Vec3 sun_ = sunDirection();
     bool designed_ = false;
     bool faithful_ = false;
@@ -238,6 +244,7 @@ private:
     int indexGen_ = 0;
     std::vector<float> h_;            // per vertex height
     std::vector<TerrainVertex> verts_;
+    BridgeMesh bridges_;
     std::vector<std::uint32_t> idx_;
     std::uint32_t nearCount_ = 0;     // Reimagined: indices of the near range (drawRange)
     std::vector<std::uint8_t> fineQuad_;  // Reimagined: per 8 px quad, 1 = drawn fine in the near range (quadFine)

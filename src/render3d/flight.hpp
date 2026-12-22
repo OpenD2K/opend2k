@@ -33,15 +33,20 @@ inline constexpr float kFlightGlide = 0.8f;       // px of climb per px of appro
 inline constexpr float kFlightRelief = 100.0f;    // px: more than any terrain's height range
 inline constexpr float kFlightLattice = 16.0f;    // px: sample spacing (world-fixed)
 
+struct FlightCeiling {
+    float height = 0;
+    std::size_t verts = 0;
+    bool known = false;
+};
+FlightCeiling& flightCeilingOf(const Terrain& t);  // (of its FlightState, terrain.cpp)
+
 // The flight ground at world px (gx, gy) for a flyer `alt` px above it (the carrier's altitude for a
 // carried unit / cargo, so both use the same ground).
 // The map-wide cruising floor: the 98th percentile of the terrain height (cell corners and centres),
 // computed once per built terrain (rebuilt when the terrain object or its vertex count changes).
 inline float flightCeiling(const Terrain& t) {
-    static const Terrain* cachedFor = nullptr;
-    static std::size_t cachedVerts = 0;
-    static float cached = 0;
-    if (cachedFor == &t && cachedVerts == t.vertices().size()) return cached;
+    FlightCeiling& c = flightCeilingOf(t);
+    if (c.known && c.verts == t.vertices().size()) return c.height;
     std::vector<float> hs;
     const int w = t.cellsW(), h = t.cellsH();
     hs.reserve(std::size_t(std::max(0, w * h * 2)));
@@ -56,7 +61,7 @@ inline float flightCeiling(const Terrain& t) {
         std::nth_element(hs.begin(), hs.begin() + std::ptrdiff_t(k), hs.end());
         v = hs[k];
     }
-    cachedFor = &t, cachedVerts = t.vertices().size(), cached = v;
+    c = {v, t.vertices().size(), true};
     return v;
 }
 
@@ -158,10 +163,11 @@ private:
     std::uint32_t frame_ = 0;
     float dt_ = 0;
 };
-inline FlightSmoother& flightSmoother() {
-    static FlightSmoother s;
-    return s;
-}
+// What a terrain keeps for its flyers (Terrain::flight()).
+struct FlightState {
+    FlightCeiling ceiling;
+    FlightSmoother smoother;
+};
 
 // `base`: added to the plain ground under the centre, which a landing flyer comes down to (a building's deck under
 // a delivery's drop cell: the ground a unit is drawn on there).
@@ -170,7 +176,7 @@ inline float flightGround(const Terrain& t, float gx, float gy, float alt, float
     // Blend: plain ground at the sim's touch-down height (10 px) .. the flight ground from 50 px up.
     const float k = std::clamp((alt - 10.0f) / 40.0f, 0.0f, 1.0f), w = k * k * (3 - 2 * k);
     if (w <= 0) return h0;
-    if (cruise) return h0 + w * (std::max(*cruise, h0) - h0);  // the smoothed cruising ground (flightSmoother)
+    if (cruise) return h0 + w * (std::max(*cruise, h0) - h0);  // the smoothed cruising ground (FlightSmoother)
     const float reach = kFlightFootprint + kFlightRelief / kFlightGlide;
     float m = h0;
     const int x0 = int(std::ceil((gx - reach) / kFlightLattice)), x1 = int(std::floor((gx + reach) / kFlightLattice));
@@ -196,7 +202,7 @@ inline float FlightSmoother::oldGround(const Terrain& t, float gx, float gy) { r
 // landing carryall come down in 1 px steps at the tick rate.
 inline float flyerAltitude(const game::Unit& u) { return float(std::uint32_t(u.posZ) & 0xffffffu) / 65536.0f; }
 inline float flyerGround(const Terrain& t, const game::Unit& u, float base = 0) {
-    const float cr = flightSmoother().cruise(t, u);
+    const float cr = t.flight().smoother.cruise(t, u);
     const float gx = float(game::fixToPixel(u.posX)), gy = float(game::fixToPixel(u.posY));
     const float carrier = flyerAltitude(u) + ((u.flags & 0x40) ? 0.0f : 10.0f);
     return flightGround(t, gx, gy, carrier, base, &cr);

@@ -20,6 +20,7 @@ public:
 
     // Starts `track` (file stem, case-insensitive, e.g. "options") from the beginning.
     // house < 0: it loops; house 0..2: when it ends a random track of that house follows.
+    void setOverlay(const std::string& missionData);
     void play(const std::string& track, int house = -1);
     void stop();
     // The "movie playing" guard (App::updateSound calls it every frame while any cutscene is
@@ -48,6 +49,9 @@ public:
 private:
     std::string pickRandom();  // FUN_00481490 (not the game RNG: the original's rand() here is CRT-shared)
 
+    void addTracks(const std::string& dataDir, bool mission);
+    std::map<std::string, std::string> baseFiles_;
+    std::string overlay_;
     std::map<std::string, std::string> files_;  // lowercase file name -> path
     std::string current_;                       // lowercase stem playing ("" = silence)
     int house_ = -1;

@@ -149,6 +149,8 @@ void Menu::startWifiReceive() {
     wifi_ = std::make_unique<wifi::Server>();
     wifi::Server::Config cfg;
     cfg.receivedDir = received;
+    cfg.preserveDiscs = classicImport_;
+    wifiPendingCue_.clear();
     cfg.savesDir = savesDir();
     // Data folder files from another OpenD2K ("Send to another device"): staged here, used on data-done (wifiHandle).
     if (const std::string root = d2k::platform::gameDataRoot(gameDataRoot); !root.empty())
@@ -163,6 +165,7 @@ void Menu::startWifiReceive() {
     t.intro = tvLike() ? tr("Choose files from your own copy of Dune 2000. They go straight to OpenD2K on your TV over your Wi-Fi.")
                        : tr("Choose files from your own copy of Dune 2000. They go straight to OpenD2K on your device over your Wi-Fi.");
     t.accepted = tr("Accepted: game or cutscene installer (.exe), original CD image (.iso), PS1 disc (.cue + .bin), cutscenes (.vqa), saved games (.sav).");
+    t.accepted += std::string(" ") + tr("Subtitles") + " (.srt).";
     t.choose = tr("Choose files");
     t.send = tr("Send");
     t.sending = tr("Sending %s");
@@ -245,8 +248,23 @@ void Menu::wifiHandle(const wifi::Received& f, MenuResult& res) {
     };
     // A disc image (.cue + its files, or a lone .bin): the PS1 disc when it is one, else the original PC CD.
     auto disc = [&](const std::string& image, std::vector<std::string> parts) {
+        if (classicImport_) {
+            const bool ok = settings_.setPs1Image(image, true);
+            if (ok) {
+                wantSave = true;
+                cutscenesAt_ = 0;
+            } else {
+                // Only discard the file just received. A CUE can refer to an earlier, valid BIN.
+                removeFile(f.path);
+                std::error_code ec;
+                fs::remove(dir, ec);  // only succeeds on an empty folder
+            }
+            wifiFinish(f.id, ok, ok ? tr("PS1 models use a fixed camera.")
+                                    : tr("Could not read PS1 models. Choose a valid .cue or .bin file."));
+            return;
+        }
         if (Movies::checkPs1Image(image).empty()) {
-            settings_.ps1Image = image;
+            settings_.setPs1Image(image);
             wantSave = true;
             cutscenesAt_ = 0;
             wifiFinish(f.id, true, ps1DiscIsRussian(image) ? tr("Russian PS1 disc image set: voices and cutscenes for \"Russian (PS1)\"")
@@ -272,6 +290,7 @@ void Menu::wifiHandle(const wifi::Received& f, MenuResult& res) {
         return;
     }
     case K::DiscBin: {
+        if (classicImport_ && safefs::u8(wifiPendingCue_).parent_path() != dir) wifiPendingCue_.clear();
         std::string missing;
         if (!wifiPendingCue_.empty() && cueComplete(wifiPendingCue_, missing)) {
             const std::string cue = wifiPendingCue_;
@@ -286,6 +305,16 @@ void Menu::wifiHandle(const wifi::Received& f, MenuResult& res) {
             return;
         }
         disc(f.path, {f.path});
+        return;
+    }
+    case K::Subtitle: {
+        const auto status=captions::importTrack(Movies::subtitleFolder(),f.fileName,safefs::u8(f.path));
+        removeFile(f.path);
+        using captions::Import;
+        const bool ok=status==Import::Added || status==Import::Kept;
+        const auto message=status==Import::Added ? tr("Ready") : status==Import::Kept ? tr("File already exists") :
+            status==Import::Failed?tr("Cannot write the subtitle file"):tr("Check the SRT file");
+        wifiFinish(f.id,ok,std::string(tr("Subtitles"))+"   "+message);
         return;
     }
     case K::Movie: {
@@ -594,8 +623,8 @@ MenuResult Menu::pageWifiReceive() {
     }
     }
     ty += 4 * s;
-    para(tr("Only files of your own copy of Dune 2000: installers (.exe), CD image (.iso), PS1 disc (.cue + .bin), cutscenes (.vqa), saved games (.sav)."),
-         theme::kDim, s);
+    para(std::string(tr("Only files of your own copy of Dune 2000: installers (.exe), CD image (.iso), PS1 disc (.cue + .bin), cutscenes (.vqa), saved games (.sav).")) +
+             " " + tr("Subtitles") + " (.srt).", theme::kDim, s);
     para(tr("Receiving stops when you leave this page."), theme::kDim, s);
 
     // Back (Cancel while an import runs: the import stops first).
@@ -607,7 +636,7 @@ MenuResult Menu::pageWifiReceive() {
             import_->cancel();
             importCancelled_ = true;
         } else {
-            open(MenuPage::DataDir);
+            open(wifiFromSubtitles_ ? MenuPage::Subtitles : classicImport_ ? MenuPage::Graphics : MenuPage::DataDir);
         }
     }
     return res;

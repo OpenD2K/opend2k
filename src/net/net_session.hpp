@@ -54,6 +54,9 @@ struct NetConfig {
     std::uint32_t startTimeoutMs = 90000;  // before a peer's first packet (it is still loading)
     std::uint32_t waitNoticeMs = 1000;     // "waiting for ..." shows after this long
     std::uint32_t ticksPerSecond = 60;     // the game's tick rate (pacing, the adaptive delay; equal on every peer)
+    // Both peers live in this process and share one clock (split screen, net/local_pair.hpp). The input delay may be 0,
+    // silence never drops a player, nobody is "waited for", leaving is done at once. Never on the wire.
+    bool sameProcess = false;
 };
 
 struct NetEvent {
@@ -110,6 +113,9 @@ public:
     // shared commander that have already reached this client.
     std::vector<int> pendingRepairs(int side, game::RepairGroup group) const;
     bool canTick(const game::World& w) const;
+    // Collects the World's orders and closes this player's batch for tick gameTicks()+1+delay. step() calls it too; a second
+    // call before the tick adds nothing.
+    void closeTick(game::World& w);
     void step(game::World& w);  // only when canTick
     void flush(std::uint64_t nowMs);
 

@@ -1,4 +1,5 @@
 #include "platform/catalog.hpp"
+#include "formats/mod_layer.hpp"
 
 #include "editor/package.hpp"
 #include "editor/share_rule.hpp"
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 
 namespace d2k::platform {
 
@@ -97,7 +99,7 @@ bool isCampaignStem(const std::string& stem) {
 
 Catalog Catalog::load(const std::string& dataDir) {
     Catalog c;
-    using formats::findFileNoCase;
+    using formats::findGameFile;
     // Text.UIB with the active language's values (platform/language.hpp).
     try { c.text = loadGameText(dataDir); } catch (const std::exception& e) { SDL_Log("Text.UIB: %s", e.what()); }
     const int gameCp = formats::lang::activeCodepage();  // c.text (the language's table)
@@ -111,8 +113,8 @@ Catalog Catalog::load(const std::string& dataDir) {
     };
     std::map<std::string, MissionText> uibCache;
     std::error_code ec;
-    formats::forEachDirEntry(missions, [&](const fs::directory_entry& e) { missionFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
-    formats::forEachDirEntry(maps, [&](const fs::directory_entry& e) { mapFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
+    formats::forEachGameEntry(missions, [&](const fs::directory_entry& e) { missionFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
+    formats::forEachGameEntry(maps, [&](const fs::directory_entry& e) { mapFiles[lower(e.path().filename().string())] = e.path().filename().string(); });
 
     for (const auto& [lname, fname] : missionFiles) {
         if (lname.size() < 5 || lname.substr(lname.size() - 4) != ".ini") continue;
@@ -123,7 +125,7 @@ Catalog Catalog::load(const std::string& dataDir) {
         const bool hasMis = missionFiles.count(lstem + ".mis") || missionFiles.count("_" + lstem + ".mis") ||
                             mapFiles.count("_" + lstem + ".mis");
         if (!hasMis) continue;
-        const formats::MissionIni mi = formats::loadMissionIni(missions + "/" + fname);
+        const formats::MissionIni mi = formats::loadMissionIni(findGameFile(missions, fname));
         MissionInfo m;
         m.map = mapIt->second;
         m.stem = stem;
@@ -180,10 +182,10 @@ Catalog Catalog::load(const std::string& dataDir) {
         // Intel entries (MissionLauncher: CustomCampaignData/<folder>/Intel/Entries/<id>_<n>.txt).
         if (!mi.intelId.empty()) {
             const std::string dir = formats::customCampaignDir(dataDir, mi.campaignFolder);
-            const std::string intel = dir.empty() ? std::string() : formats::findFileNoCase(dir, "Intel");
-            const std::string entries = intel.empty() ? std::string() : formats::findFileNoCase(intel, "Entries");
+            const std::string intel = dir.empty() ? std::string() : formats::findGameFile(dir, "Intel");
+            const std::string entries = intel.empty() ? std::string() : formats::findGameFile(intel, "Entries");
             for (int k = 1; k <= 4 && !entries.empty(); ++k) {
-                const std::string p = formats::findFileNoCase(entries, mi.intelId + "_" + std::to_string(k) + ".txt");
+                const std::string p = formats::findGameFile(entries, mi.intelId + "_" + std::to_string(k) + ".txt");
                 if (p.empty()) continue;
                 try {
                     const auto bytes = formats::readFile(p);
@@ -200,10 +202,10 @@ Catalog Catalog::load(const std::string& dataDir) {
             std::string misName = missionFiles.count(lstem + ".mis") ? missionFiles[lstem + ".mis"] : std::string();
             if (misName.empty() && missionFiles.count("_" + lstem + ".mis")) misName = missionFiles["_" + lstem + ".mis"];
             std::error_code fec;
-            const auto size = misName.empty() ? 0 : fs::file_size(fs::path(missions) / misName, fec);
+            const auto size = misName.empty() ? 0 : fs::file_size(findGameFile(missions, misName), fec);
             if (!fec && size >= 68066 + 4) {
                 m.extendedMis = true;
-                std::ifstream in(fs::path(missions) / misName, std::ios::binary);
+                std::ifstream in(findGameFile(missions, misName), std::ios::binary);
                 in.seekg(68066);
                 unsigned char b[2] = {0, 0};
                 in.read(reinterpret_cast<char*>(b), 2);
@@ -262,12 +264,13 @@ Catalog Catalog::load(const std::string& dataDir) {
     // on (BaseMap=). They join the custom list and - by their names, like the community ones - a
     // campaign. campaign.ini [Campaign] AllMissionsOpen=Yes: no mission is locked (play-testing).
     std::map<std::string, bool> allOpen;  // built-in folder name -> AllMissionsOpen
+    std::set<std::string> reserved;
     for (const std::string& dir : builtinMissionDirs()) {
         const std::string folder = fs::path(dir).filename().string();
-        const std::string open = lower(iniGet(readIni(findFileNoCase(dir, "campaign.ini")), "Campaign", "AllMissionsOpen"));
+        const std::string open = lower(iniGet(readIni(findGameFile(dir, "campaign.ini")), "Campaign", "AllMissionsOpen"));
         allOpen[folder] = open == "yes" || open == "true" || open == "1";
         std::vector<std::string> stems;
-        formats::forEachDirEntry(dir, [&](const fs::directory_entry& e) {
+        formats::forEachGameEntry(dir, [&](const fs::directory_entry& e) {
             const std::string name = e.path().filename().string();
             if (lower(e.path().extension().string()) == ".ini" && lower(name) != "campaign.ini" && !formats::isLocalizedIniName(name))
                 stems.push_back(e.path().stem().string());
@@ -281,6 +284,7 @@ Catalog Catalog::load(const std::string& dataDir) {
                         files.baseMap.c_str());
                 continue;
             }
+            if (!reserved.insert(lower(stem)).second) continue;  // A higher-priority campaign supplied this stem.
             // Built-in stems are reserved (loadGameData asks the built-in folders first).
             std::erase_if(c.custom, [&](const MissionInfo& o) { return lower(o.stem) == lower(stem); });
             const formats::MissionIni mi = formats::loadMissionIni(files.ini, campaignTextSuffix());
@@ -326,7 +330,7 @@ Catalog Catalog::load(const std::string& dataDir) {
     // Use the translated Text.UIB label for stock names. An INI can name its maps independently.
     formats::StringTable english;
     {
-        const std::string path = findFileNoCase(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB");
+        const std::string path = findGameFile(formats::dataSubdir(dataDir, "UI_DATA"), "Text.UIB");
         if (!path.empty()) {
             try { english = formats::loadUib(path); } catch (const std::exception& e) { SDL_Log("Text.UIB: %s", e.what()); }
         }
@@ -344,7 +348,7 @@ Catalog Catalog::load(const std::string& dataDir) {
         }
         m.name = name ? formats::lang::sourceToUtf8(*name, formats::lang::detectCodepage(*name)) : m.stem;
     };
-    const auto mp = readIni(findFileNoCase(maps, "MultiplayerMaps.ini"));
+    const auto mp = readIni(findGameFile(maps, "MultiplayerMaps.ini"));
     if (auto it = mp.find("maps"); it != mp.end()) {
         for (const auto& [stem, name] : it->second) {
             auto f = mapFiles.find(lower(stem) + ".map");
@@ -381,9 +385,11 @@ Catalog Catalog::load(const std::string& dataDir) {
     // A standalone large map from the editor needs no entry in the installed
     // map list. Preserve its order and leave the stock map selection unchanged.
     const auto inspect = [&](const std::string& file) {
-        const auto path = (std::filesystem::path(maps) / file).string();
+        const auto path = findGameFile(maps, file);
         auto info = formats::inspectMap(path, false);
-        if (info.complete && game::mapClassOf(info.width, info.height) != game::MapClass::Original)
+        // A mod can add an ordinary-sized map without replacing MultiplayerMaps.ini.
+        if (info.complete && (game::mapClassOf(info.width, info.height) != game::MapClass::Original ||
+                              formats::userMods()->fromMod(path)))
             info = formats::inspectMap(path);
         return info;
     };

@@ -25,7 +25,28 @@ namespace {
 
 bool flyingOrSpecial(int beh) {
     return beh == behaviour::kCarryall || beh == behaviour::kFrigate || beh == behaviour::kOrnithopter ||
-           beh == behaviour::kDeathHand || beh == behaviour::kSandworm || beh == behaviour::kBird || beh == behaviour::kMcv;
+           beh == behaviour::kDeathHand || beh == behaviour::kSandworm || beh == behaviour::kBird;
+}
+
+// A transfer cannot eliminate its sender in a team game. Use the same
+// ground-unit and non-wall rules as evaluateExists, excluding dead records
+// still linked until the end of the tick (including earlier gifts).
+bool canSpare(const World& world, int side, const std::vector<int>& giving) {
+    if (!world.skirmish) return true;
+    const auto& s = world.sides()[side];
+    for (int i = s.firstBuilding; i >= 0; i = s.nextObject(i)) {
+        const auto& b = s.buildings[static_cast<std::size_t>(i)];
+        if (b.alive && b.health > 0 && b.state != 17 &&
+            !(b.flags & (building_flags::kSelling | building_flags::kSold)) &&
+            world.buildingTemplate(b).specialBehavior != building_behaviour::kWall) return true;
+    }
+    for (int i = s.firstUnit; i >= 0; i = s.nextObject(i)) {
+        const auto& u = s.units[static_cast<std::size_t>(i)];
+        if (!u.alive || u.health <= 0 || u.state == UnitState::Dead || (u.flags & kGone)) continue;
+        if (world.countsAsLastUnit(side, u, true) &&
+            std::find(giving.begin(), giving.end(), i) == giving.end()) return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -43,7 +64,9 @@ bool World::unitTransferable(int side, int index) const {
     const Unit* u = const_cast<World*>(this)->unit(side, index);
     if (!u || !u->alive || u->state == UnitState::Dead) return false;
     if (u->flags & (kExcluded | kDeviated | kNotDrawn)) return false;  // carried, flying, gone; a deviated enemy unit
-    if (flyingOrSpecial(unitTemplate(*u).specialBehavior)) return false;  // aircraft and the MCV: not for now
+    const auto beh = unitTemplate(*u).specialBehavior;
+    // Some co-op missions deliberately give a side no way to build a base.
+    if (flyingOrSpecial(beh) || (beh == behaviour::kMcv && !skirmish)) return false;
     switch (u->state) {
     case UnitState::EnteringRefinery:
     case UnitState::UnloadingSpice:
@@ -77,15 +100,17 @@ int World::orderGiveUnits(int side, int toSide, const std::vector<int>& units) {
     if (!canGiveUnits(side, toSide)) return 0;
     Order o{Order::GiveUnits, side, kNoIndex, 0, 0};
     o.targetSide = toSide;
-    int n = 0;
+    std::vector<int> giving;
     for (int i : units) {
-        if (n >= 255 || !unitTransferable(side, i)) continue;
+        if (giving.size() == 255) break;
+        if (!unitTransferable(side, i) || std::find(giving.begin(), giving.end(), i) != giving.end()) continue;
+        giving.push_back(i);
         o.payload.push_back(static_cast<std::uint8_t>(i & 0xff));
         o.payload.push_back(static_cast<std::uint8_t>((i >> 8) & 0xff));
-        ++n;
     }
-    if (n > 0) orders_.push_back(std::move(o));
-    return n;
+    if (giving.empty() || !canSpare(*this, side, giving)) return 0;
+    orders_.push_back(std::move(o));
+    return static_cast<int>(giving.size());
 }
 
 bool World::orderSendCredits(int side, int toSide, int amount) {
@@ -158,6 +183,12 @@ Unit* World::transferUnit(int fromSide, int toSide, int index) {
 
 void World::processGiveUnits(const Order& o) {
     if (!canGiveUnits(o.side, o.targetSide)) return;
+    giveUnits(o);
+}
+
+// Both human gifts and an AI's own limited response use the same occupancy,
+// last-unit and unit pool checks. The caller has already checked permission.
+void World::giveUnits(const Order& o) {
     const Side& F = sides_[o.side];
     std::vector<int> set;
     for (std::size_t k = 0; k + 1 < o.payload.size(); k += 2) {
@@ -196,6 +227,9 @@ void World::processGiveUnits(const Order& o) {
             }
         }
     }
+    // The sender may have lost the yard since ordering, or sent a second gift.
+    // Recheck the surviving group on every peer, including received orders.
+    if (set.empty() || !canSpare(*this, o.side, set)) return;
     int moved = 0;
     for (int i : set)
         if (transferUnit(o.side, o.targetSide, i)) ++moved;
@@ -207,6 +241,10 @@ void World::processGiveUnits(const Order& o) {
 
 void World::processSendCredits(const Order& o) {
     if (!canSendCredits(o.side, o.targetSide) || o.x <= 0) return;
+    sendCredits(o);
+}
+
+void World::sendCredits(const Order& o) {
     Side& F = sides_[o.side];
     const std::int64_t amount = o.x;
     const std::int64_t cash = std::max<std::int64_t>(0, static_cast<std::int64_t>(F.cash) + F.cashDrip);

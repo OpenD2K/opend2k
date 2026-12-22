@@ -37,9 +37,11 @@ struct Sprite {
     // Mip chain (Enhanced): levels[0] = {texture, shadow}; each further level is a premultiplied
     // 2x box downsample, used when the texture would be minified more than 2x on screen.
     // glow: the art pack's emission layer (<frame>.glow.png, additive), nullptr = none.
-    struct Level { SDL_Texture* texture = nullptr; SDL_Texture* shadow = nullptr; float scale = 1; SDL_Texture* glow = nullptr; };
+    struct Level { SDL_Texture* texture = nullptr; SDL_Texture* shadow = nullptr; float scale = 1; SDL_Texture* glow = nullptr;
+                   std::size_t bytes = 0;  /* of its three textures */ };
     std::vector<Level> levels;
     bool fromPack = false;
+    bool pixelIcon = false;  // Keep the 1998 production portrait nearest even in a modern progress wedge.
     // An art-pack frame rendered from a 3D model (its own hotspot): its shadow was cast by that
     // renderer's sun (58 degrees high), not the original art's (render::SpriteShadowWarp::kPack).
     bool rendered3d = false;
@@ -53,6 +55,8 @@ struct Sprite {
     static constexpr int kBaseLineN = 24;
     std::array<float, kBaseLineN + 1> baseLine{};
     bool hasBaseLine = false;
+    int index = -1;               // its frame index
+    float fullScale = 0;          // the scale of its sharpest level, made or not (SpriteCache::setZoom)
     std::size_t bytes = 0;        // its textures (the memory budget)
     std::uint64_t lastUsed = 0;   // SpriteCache frame of the last get()
     // The level to draw at `zoom` screen pixels per world pixel.
@@ -82,6 +86,9 @@ public:
     // (r + g + b) / 6 + 3 in 5-bit units), cached separately.
     // HQ mode: textures are built 4x upscaled (Scale2x twice) and sampled linearly.
     void setHq(bool hq);
+    // Only the dedicated production portrait cache opts into one of these. Never resample map art.
+    enum class IconFilter { Normal, Sharp, Pixel };
+    void setIconFilter(IconFilter filter, const std::string& cacheFolder);
     bool hq() const { return hq_; }
     // Enhanced art pack (replacement images, lazily loaded); nullptr = none. The cache does not
     // own the pack; frames the pack lacks keep the (HQ) original.
@@ -110,6 +117,16 @@ public:
     // frames are freed oldest first down to 90 % (built again when needed): platform/sprite_budget.hpp.
     void setMemoryBudget(std::size_t bytes, int prefetchRadius);
     std::size_t textureBytes() const { return bytes_; }
+    // The closest anything is drawn this frame (screen px per world px; call before pump()). The map art's levels that
+    // no draw at this zoom would pick are not made: the sharpest one is 3/4 of a sprite's memory (docs/performance.md
+    // "Sprites only as sharp as the zoom"). They are made in the background when the camera comes closer, and freed
+    // when it has been far for a while. Without a call every level is made.
+    void setZoom(float zoom);
+    // The sharpest level worth making of one with scales full, full / 2, ... for this zoom (level() picks scale <= 2 x zoom).
+    static float topScale(float full, float zoom, float margin = 1.15f) {
+        while (zoom > 0 && full > 1.01f && full > 2.0f * zoom * margin) full *= 0.5f;
+        return full;
+    }
 
 private:
     // A sprite's pixels, built without the renderer (thread-safe: reads the file, colours, pack).
@@ -118,6 +135,7 @@ private:
             int w = 0, h = 0;
             float scale = 1;
             std::vector<formats::Rgba> px, shadow, glow;
+            std::vector<std::uint8_t> bc, shadowBc;  // px as BC3, shadow as BC1 blocks instead (compress)
         };
         bool ok = false;
         int width = 0, height = 0;
@@ -128,12 +146,16 @@ private:
         bool hasBaseLine = false;
         formats::R16Frame header{};
         bool linear = false;
+        float zoom = 0;       // made for this zoom (0 = every level)
+        float fullScale = 0;
         std::vector<Lvl> levels;
     };
-    Prepared prepare(int frameIndex, int house, bool grey) const;
+    Prepared prepare(int frameIndex, int house, bool grey, float zoom) const;
     bool prepareFromPack(Prepared& p, const formats::R16Frame& f, int frameIndex, int house, bool grey) const;
     static void mips(Prepared& p, std::vector<formats::Rgba>& px, std::vector<formats::Rgba>& shadow, std::vector<formats::Rgba>* glow,
                      int tw, int th, float scale, bool linear);
+    static void compress(Prepared& p);
+    bool compress_ = false;
     const Sprite* finish(long long key, int frameIndex, Prepared& p);
     struct Async;
     std::unique_ptr<Async> async_;
@@ -152,11 +174,20 @@ private:
     // based, so Sprite::frame can point into it.
     std::unordered_map<int, formats::R16Frame> packHeaders_;
     bool hq_ = false;
+    IconFilter iconFilter_ = IconFilter::Normal;
+    std::string iconCacheFolder_;
     const ArtPack* pack_ = nullptr;
     std::size_t budget_ = 0, bytes_ = 0, peakBytes_ = 0;
     std::uint64_t frame_ = 0, evicted_ = 0;
     std::uint64_t lastLogNs_ = 0, failedTextures_ = 0;  // (opend2k.log: the cache total every ~60 s; failed SDL_CreateTexture count)
     int radius_ = kNeighbours;
+    float zoom_ = 0;          // setZoom
+    std::uint64_t farSince_ = 0;  // the first frame at a zoom that needs less than was made for (0 = none)
+    float madeZoom_ = 0;      // the closest zoom since the last trim()
+    float zoomFor(int frameIndex) const;  // zoom_ for the map's art, 0 for the rest (icons, cursors, pips)
+    bool sharpEnough(const Sprite& s) const { return s.levels.empty() || s.levels.front().scale + 1e-3f >= topScale(s.fullScale, zoomFor(s.index)); }
+    void trim();
+    void freeTextures(Sprite& s);
     void evict();
     void clear();
     void upload(Sprite& s, std::vector<formats::Rgba>& px, std::vector<formats::Rgba>& shadow, int tw, int th,

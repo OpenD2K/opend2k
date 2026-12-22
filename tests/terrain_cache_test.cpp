@@ -37,5 +37,34 @@ int main() {
     cache[30].pin(2);
     cache[30].prefetch(2);
     if (cache[30].evictable(2, true) || !cache[30].evictable(3, false)) return 8;
+    // 4K output on Android: 10 x 7 tiles of 1 MiB do not fit into 64 MiB, so the whole view takes the next lower level.
+    constexpr int ppc[] = {64, 96, 128, 192, 256};
+    if (fitDetailLevel(2, ppc, 32, 3840, 2160, 107, 4, mobileDetailBudget(3840, 2160, 107, 128, 4)) != 1) return 9;
+    if (fitDetailLevel(2, ppc, 32, 2400, 1080, 107, 4, mobileDetailBudget(2400, 1080, 107, 128, 4)) != 2) return 10;
+    if (fitDetailLevel(2, ppc, 32, 3200, 1440, 107, 4, mobileDetailBudget(3200, 1440, 107, 128, 4)) != 2) return 11;
+    if (fitDetailLevel(4, ppc, 64, 2560, 1600, 256, 4, 160 * mib) != 4) return 12;  // the desktop budget
+    if (fitDetailLevel(2, ppc, 96, 7680, 4320, 107, 4, 8 * mib) != 2) return 13;    // nothing sharper than the chunks fits
+    if (fitDetailLevel(2, ppc, 32, 30000, 20000, 107, 4, 8 * mib) != 0) return 14;
+    if (fitDetailLevel(-1, ppc, 32, 3840, 2160, 107, 4, mib) != -1) return 15;
+    // A failure pauses the work, longer each time, and one success forgets it.
+    RetryAfter retry;
+    if (retry.failing() || retry.paused(0)) return 16;
+    retry.failed(10);
+    if (!retry.paused(12.9) || retry.paused(13.1) || !retry.failing()) return 17;
+    retry.failed(13.1);
+    if (!retry.paused(19) || retry.paused(19.2)) return 18;
+    for (int i = 0; i < 10; ++i) retry.failed(100);
+    if (!retry.paused(159) || retry.paused(161)) return 19;
+    retry.succeeded();
+    if (retry.failing() || retry.paused(101)) return 20;
+    // A bridge repainted in steps: one rebuild, a second after the last step.
+    LayoutSettle settle;
+    if (settle.ready(0, 0) || settle.ready(7, 1) || settle.ready(7, 1.9) || settle.ready(8, 1.95) || settle.ready(8, 2.9)) return 21;
+    if (!settle.ready(8, 3) || settle.ready(0, 3.25) || settle.ready(8, 10)) return 22;
+    if (settle.ready(0, 10.5) || settle.ready(8, 11) || !settle.ready(8, 12)) return 23;  // back to the old layout: nothing to do
+    bool built = false;  // a layout that never rests is still shown after five seconds
+    LayoutSettle busy;
+    for (int i = 0; i <= 20; ++i) built = busy.ready(std::uint64_t(i) + 1, i * 0.25);
+    if (!built) return 24;
     std::puts("terrain cache tests passed");
 }

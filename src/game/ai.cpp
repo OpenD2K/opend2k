@@ -137,8 +137,8 @@ struct AiController {
     void gSW(int g, int f, int v) { SW(go(g) + f, v); }
 
     std::uint8_t side() const { return static_cast<std::uint8_t>(s); }
-    // The Modern AI's army group (not original; never true with the rule off): MonitorGroups leaves it alone.
-    bool modernArmyGroup(int g) const { return w.modernAi_ && w.modernArmyOwnsGroup(s, g); }
+    // Leave each Modern AI army group to its own controller, including Play as.
+    bool modernArmyGroup(int g) const { return w.modernAiFor(s) && w.modernArmyOwnsGroup(s, g); }
     std::uint32_t credits() const { return static_cast<std::uint32_t>(S.spice + S.cash); }
     std::uint8_t dipl(int other) const { return w.diplomacy_[s & 7][other & 7]; }
     const formats::UnitTemplate& ut(const Unit& u) const { return T.units[u.type]; }
@@ -519,7 +519,8 @@ struct AiController {
 
     // ---------------- production / base ----------------
     bool canBuildUnit(int type);           // 0x41b850
-    int findBestUnitToBuild();             // 0x41b910
+    int allyPreference();
+    int findBestUnitToBuild(bool& requested);             // 0x41b910
     bool shouldIBuildNow();                // 0x41bea0
     bool inIconList(int type);             // 0x422e60
     bool shouldIBuildUnit(int type);       // 0x420350
@@ -539,6 +540,7 @@ struct AiController {
     void pickNextPiece();                  // 0x41f560
     void placeBuiltBuilding();             // CAI_PlaceBuiltBuilding 0x41ef30
     bool expandProduction(int type) const;
+    bool savingForQuota() const;
     int bestBuildingToBuild();             // 0x420d50
     bool needBuilding(int group);          // 0x4218e0
     bool findNewPosition(int& x, int& y, int type);       // 0x421950
@@ -1645,13 +1647,41 @@ bool AiController::shouldIBuildUnit(int type) {
     return true;
 }
 
-int AiController::findBestUnitToBuild() {
+// A preference lasts at most three picks. Respect the ordinary economy,
+// prerequisites, free exits and producer limits. A bot can continue its
+// normal plan while it lacks the requested technology or credits.
+int AiController::allyPreference() {
+    const auto& p = w.allyPlans_[s];
+    if (p.training == AllyCommand::None || p.remaining <= 0 ||
+        w.gameTicks_ - p.trainSince >= AllyPlan::kTraining || !w.canAskAlly(p.trainFor, s)) return -1;
+    auto aa = [&](int weapon) {
+        return weapon >= 0 && weapon < formats::kMaxWeapons && T.weapons[weapon].antiAircraft;
+    };
+    int pick = -1;
+    for (int type : S.unitIcons) {
+        if (type < 0 || type >= formats::kMaxUnitTypes) continue;
+        const auto& t = T.units[type];
+        if (t.primaryWeapon < 0 || t.specialBehavior == behaviour::kMcv || t.specialBehavior == behaviour::kHarvester) continue;
+        if (p.training == AllyCommand::Tanks) {
+            if (t.isInfantry || !t.canCrushInfantry) continue;
+        } else if (!aa(t.primaryWeapon) && !aa(t.secondaryWeapon)) continue;
+        if (!shouldIBuildUnit(type) || !canBuildUnit(type)) continue;
+        if (pick < 0 || t.cost < T.units[pick].cost) pick = type;
+    }
+    return pick;
+}
+
+int AiController::findBestUnitToBuild(bool& requested) {
     const int refineryG = gid(group_ids::kRefinery), mcv = gid(group_ids::kMcv), harv = gid(group_ids::kHarvester);
     SB(0xf54, static_cast<std::uint32_t>(static_cast<std::uint8_t>(S.harvesterCount)) <
                       static_cast<std::uint32_t>(groupCount(refineryG)) * B(0x1d04)
                   ? 1 : 0);
     if (B(0xf54) && canBuildUnit(harv)) return harv;  // (ShouldIBuildHarvester always says yes)
     if (B(3) && primary(0) == -1 && S.unitsExistPerType[mcv] == 0 && (rnd() & 7) == 1) return mcv;
+    if (const int pref = allyPreference(); pref >= 0) {
+        requested = true;
+        return pref;
+    }
     std::array<bool, 60> listed{};
     float totalPri = 0.0f;
     std::uint32_t totalExist = 0;
@@ -1710,13 +1740,20 @@ void AiController::doRepairs() {
 
 void AiController::doBuildUnits() {
     if (!shouldIBuildNow()) return;
-    const int t = findBestUnitToBuild();
+    bool requested = false;
+    const int t = findBestUnitToBuild(requested);
     if (t == -1 || !canBuildUnit(t)) return;
     int a1, a2, a3, a4;
     // For independent lines canBuildUnit already found an open exit.
     // A blocked primary must not veto an idle secondary factory.
-    if ((w.modernAi_ && w.skirmish && w.separateUnit(t)) || w.findUnitExitBuilding(t, s, a1, a2, a3, a4, true))
+    if ((w.modernAi_ && w.skirmish && w.separateUnit(t)) || w.findUnitExitBuilding(t, s, a1, a2, a3, a4, true)) {
+        const auto before = w.orders_.size();
         unitPickOrder(t);
+        if (requested && w.orders_.size() > before) {
+            auto& p = w.allyPlans_[s];
+            if (--p.remaining == 0) p.stopTraining();
+        }
+    }
 }
 
 void AiController::doBuildCarryalls() {
@@ -1754,7 +1791,7 @@ void AiController::doOverrides() {
     if (repairing || credits() >= 400) return;
     // "AI: Modern" (not original): no low-power sale; the Modern AI keeps its base and builds power instead.
     // (protocol 44: a Modern AI behaviour change)
-    if (w.modernAi_) return;
+    if (w.modernAiFor(s)) return;
     Building* pick = nullptr;
     for (int i = S.firstBuilding; i != -1 && !pick; i = S.nextObject(i))
         if (T.buildings[S.buildings[i].type].requireEnoughPower) pick = &S.buildings[i];
@@ -2097,7 +2134,28 @@ bool AiController::expandProduction(int type) const {
     return false;
 }
 
+// A mission won just by reaching a credit goal can stall if the AI spends
+// its last cash on extra buildings. Stop expanding once the refinery and
+// its truck can bank the winning amount. Keep building if either is lost.
+bool AiController::savingForQuota() const {
+    if (!w.playAsCommander(s) || w.ext_.active || !groupCount(gid(group_ids::kRefinery)) ||
+        S.powerDemand > S.powerOutput || !w.harvesterOnItsWay(S)) return false;
+    for (const auto& e : w.events_) {
+        if (e.type != 10) continue;  // Mission Win
+        std::uint32_t goal = 0;
+        for (int i = 0; i < e.numConditions && i < 12; ++i) {
+            if (e.conditionNot[i]) continue;
+            const auto idx = e.conditionIndex[i];
+            if (idx >= w.conditions_.size() || w.conditions_[idx].type != 8) { goal = 0; break; }
+            goal = std::max(goal, w.conditions_[idx].value);
+        }
+        if (goal && std::int64_t(S.cash) + S.maxStorage >= goal) return true;
+    }
+    return false;
+}
+
 int AiController::bestBuildingToBuild() {
+    if (savingForQuota()) return -1;
     int pick = 0xff;
     float best = 100000.0f;
     for (int t : S.buildingIcons) {
@@ -2565,6 +2623,9 @@ void AiController::autoBerserkCheck() {  // FUN_00423850; the community patch's 
     // Summers' Solstice "Razorback": the Harkonnen ally has nothing until its MCV arrives, and the original
     // check would send it berserk at once (selling the construction yard it deploys).
     if (S.unitsBuilt == 0 && S.buildingsBuilt == 0) return;
+    // A force sent in to seize a base has not lost one. Let it gather
+    // and reinforce before attacking instead of hunting on the first tick.
+    if (w.playAsCommander(s) && S.buildingsBuilt == 0) return;
     const bool noRefinery = groupCount(gid(group_ids::kRefinery)) == 0;
     const std::uint8_t harv = static_cast<std::uint8_t>(S.harvesterCount);
     const bool noConyard = primary(0) == -1 && S.unitsExistPerType[gid(group_ids::kMcv)] == 0;
@@ -2606,7 +2667,7 @@ void AiController::activate() {
         const std::int32_t v = rp - static_cast<std::int32_t>(rp * 2 ? r % static_cast<std::uint32_t>(rp * 2) : 0) + 100;
         SD(0xf24, x87Ftol(static_cast<double>(D(0xf1c)) * (static_cast<double>(v) * kF001)));
     }
-    if (w.sideDifficulty(s) == 2) SD(0x1d2c, x87Ftol(static_cast<double>(D(0x1d2c)) * 1.5));
+    if (w.sideDifficulty(s) == 2 && !w.playAsCommander(s)) SD(0x1d2c, x87Ftol(static_cast<double>(D(0x1d2c)) * 1.5));
     getInitialBuildingPositions();
     for (int g = 0; g < 32; ++g) {
         const std::ptrdiff_t o = go(g);
@@ -2623,7 +2684,9 @@ void AiController::activate() {
     const int baseG = firstFreeGroup();
     SB(0x1d3d, baseG);
     gSB(baseG, gTask, kTaskBase);
-    if (!w.skirmish) groupNewUnits(baseG, true);
+    // The usual map garrison belongs to the base group. A Play as army
+    // starts in the mobile pool, as in a skirmish.
+    if (!w.skirmish && !w.playAsCommander(s)) groupNewUnits(baseG, true);
     doUnitFacings();
     const std::uint32_t st = groupStrength(baseG, 1);
     gSD(baseG, gStrength, st);
@@ -2714,10 +2777,10 @@ void AiController::update() {
     if (B(0xf56) != 0) doAttackApproachers();
     if (B(0x1d14) != 0 && B(0x1d46) != 0xff && groupCount(B(0x1d46)) != 0) doRepairUnits(B(0x1d3c), B(0x1d3d));
     // "AI: Modern" (not original, ai_modern.cpp) replaces the attack splits while the side is not berserk.
-    if (w.modernAi_ && B(0x1e) == 0) {
+    if (w.modernAiFor(s) && B(0x1e) == 0) {
         w.modernAiUpdate(s);
     } else {
-        if (w.modernAi_) w.modernAiRelease(s);
+        if (w.modernAiFor(s)) w.modernAiRelease(s);
         doAttackBuildings();
     }
     doProtection();
@@ -2735,7 +2798,7 @@ void AiController::update() {
     if (B(0x1e) == 2 || B(0x1e) == 1) {
         // "AI: Modern" (not original): a berserk side still sends every group hunting, but does not sell its base.
         // (protocol 44: a Modern AI behaviour change)
-        if (!w.modernAi_) forBuildings([&](Building& b) {
+        if (!w.modernAiFor(s)) forBuildings([&](Building& b) {
             if ((b.flags & 0x4000006) == 0 && (rnd() & 0x1f) == 0 &&
                 T.buildings[b.type].specialBehavior != building_behaviour::kWall) {
                 sellOrder(b.index);  // GenerateBuildingSellOrder

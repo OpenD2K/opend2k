@@ -79,6 +79,12 @@ std::string trNet(const std::string& s) {
 namespace {
 std::string trNetPlain(const std::string& s) {
     if (s.empty() || render::uiLanguage() == 0) return s;
+    constexpr const char* rules = "Game rules differ. Host mods [%s]. Guest mods [%s].";
+    std::vector<std::string> a;
+    if (matchPattern(s, rules, a)) {
+        for (auto& arg : a) arg = arg == "none" ? render::tr("none") : uiUtf8(arg);
+        return render::trf(rules, a[0].c_str(), a[1].c_str());
+    }
     if (const char* t = render::tr(s.c_str()); t != s.c_str() && s != t) return t;
     static const char* const kPatterns[] = {
         "Online server not available (%s): %s", "Online server not available (%s)", "Not a room code or invite link: \"%s\" (e.g. EU-K7QZ3M)",
@@ -90,7 +96,6 @@ std::string trNetPlain(const std::string& s) {
         "Missing original game data: install the game data (%s)", "the joiner cancelled: %s",
         "the received files do not match the host's (fingerprint %s, host %s)",
         "%s cannot play this map: that player's game plays maps up to %s x %s."};
-    std::vector<std::string> a;
     for (const char* pat : kPatterns) {
         if (!matchPattern(s, pat, a)) continue;
         for (auto& arg : a) arg = uiUtf8(arg);
@@ -124,7 +129,7 @@ std::vector<net::OnlineRegion> onlineRegionsOf(const Options& o, const Settings&
 }
 
 std::unique_ptr<NetConnect> NetConnect::hostOnline(const net::LobbySettings& set, const net::LobbyPlayer& me, const OnlineHost& online,
-                                                   std::uint64_t rulesHash, std::string& error) {
+                                                   const net::RulesInfo& rulesInfo, std::string& error) {
     auto t = std::make_unique<net::InternetTransport>();
     if (!t->open(online.server, error)) return nullptr;
     if (online.relayOnly) t->setPunchEnabled(false);
@@ -146,13 +151,13 @@ std::unique_ptr<NetConnect> NetConnect::hostOnline(const net::LobbySettings& set
     c->t_ = std::move(t);
     net::LobbyPlayer host = me;
     host.name = multiplayerWireText(me.name, 32);
-    c->rulesHash_ = rulesHash;
-    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, std::move(host), rulesHash);
+    c->rulesInfo_ = rulesInfo;
+    c->host_ = std::make_unique<net::LobbyHost>(*c->t_, set, std::move(host), rulesInfo);
     return c;
 }
 
 std::unique_ptr<NetConnect> NetConnect::joinOnline(const std::string& server, const std::string& code, const std::string& password,
-                                                   const std::string& name, std::uint64_t rulesHash, std::uint64_t nowMs, std::string& error,
+                                                   const std::string& name, const net::RulesInfo& rulesInfo, std::uint64_t nowMs, std::string& error,
                                                    bool relayOnly) {
     auto t = std::make_unique<net::InternetTransport>();
     if (!t->open(server, error)) return nullptr;
@@ -166,8 +171,8 @@ std::unique_ptr<NetConnect> NetConnect::joinOnline(const std::string& server, co
     c->online_ = t.get();
     c->address_ = "room " + t->displayCode();
     c->t_ = std::move(t);
-    c->rulesHash_ = rulesHash;
-    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, /*hostPeer*/ 0, multiplayerWireText(name, 32), rulesHash, nowMs);
+    c->rulesInfo_ = rulesInfo;
+    c->join_ = std::make_unique<net::LobbyClient>(*c->t_, /*hostPeer*/ 0, multiplayerWireText(name, 32), rulesInfo, nowMs);
     // The mesh: the START table names every player's machine by its room member id; each becomes a peer of this
     // transport (direct after a punch, else through the room's relay).
     c->join_->setPeerResolver(c->online_->meshResolver());
@@ -274,8 +279,8 @@ bool pickHostRegion(const Options& o, const Settings& s, const std::vector<net::
 }  // namespace
 
 std::unique_ptr<NetConnect> hostFromOptions(const Options& o, const Settings& s, const net::LobbySettings& set, const net::LobbyPlayer& me,
-                                            std::uint64_t rulesHash, std::string& error) {
-    if (!o.online()) return NetConnect::host(set, me, static_cast<std::uint16_t>(o.mpPort), rulesHash, error);
+                                            const net::RulesInfo& rulesInfo, std::string& error) {
+    if (!o.online()) return NetConnect::host(set, me, static_cast<std::uint16_t>(o.mpPort), rulesInfo, error);
     const auto regions = onlineRegionsOf(o, s);
     net::OnlineRegion region;
     if (!pickHostRegion(o, s, regions, region, error)) return nullptr;
@@ -287,18 +292,18 @@ std::unique_ptr<NetConnect> hostFromOptions(const Options& o, const Settings& s,
     oh.relayOnly = o.mpNoPunch || s.mpRelayOnly;
     oh.regions = regions;
     SDL_Log("mp: hosting on region %s (%s)%s", region.id.c_str(), region.server.c_str(), oh.relayOnly ? ", relay only" : "");
-    return NetConnect::hostOnline(set, me, oh, rulesHash, error);
+    return NetConnect::hostOnline(set, me, oh, rulesInfo, error);
 }
 
-std::unique_ptr<NetConnect> joinFromOptions(const Options& o, const Settings& s, const std::string& name, std::uint64_t rulesHash,
+std::unique_ptr<NetConnect> joinFromOptions(const Options& o, const Settings& s, const std::string& name, const net::RulesInfo& rulesInfo,
                                             std::uint64_t nowMs, std::string& error) {
-    if (!o.online()) return NetConnect::join(o.mpJoin, name, rulesHash, nowMs, error);
+    if (!o.online()) return NetConnect::join(o.mpJoin, name, rulesInfo, nowMs, error);
     const auto regions = onlineRegionsOf(o, s);
     std::string server, code, regionId;
     const std::string fallback = opend2k::normalizeRegion(!o.mpRegion.empty() ? o.mpRegion : s.mpRegion);
     if (!net::resolveRoom(o.mpJoinRoom, regions, fallback, server, code, regionId, error)) return nullptr;
     SDL_Log("mp: joining room %s on %s", opend2k::displayRoomCode(regionId, code).c_str(), server.c_str());
-    return NetConnect::joinOnline(server, code, o.mpRoomPassword, name, rulesHash, nowMs, error, o.mpNoPunch || s.mpRelayOnly);
+    return NetConnect::joinOnline(server, code, o.mpRoomPassword, name, rulesInfo, nowMs, error, o.mpNoPunch || s.mpRelayOnly);
 }
 
 }  // namespace d2k::platform

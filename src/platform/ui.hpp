@@ -125,7 +125,7 @@ public:
     void textField(const SDL_FRect& r, const std::string& label, const std::string& value, bool editing, bool placeholder,
                    LineEdit* edit = nullptr, float scale = 0);
     enum class TextResult { None, Handled, Submit, Cancel };
-    TextResult editLine(LineEdit& edit, const SDL_Event& event);
+    TextResult editLine(LineEdit& edit, const SDL_Event& event, bool allowBreaks = false);
     // Typed text since the last call (SDL text input events) and Backspace presses; only
     // delivered while SDL text input is started (SDL_StartTextInput) by the page.
     std::string takeTextInput(bool utf8 = false);
@@ -158,6 +158,15 @@ public:
         vert_ = held_.vert; horiz_ = held_.horiz; tab_ = held_.tab; page_ = held_.page;
     }
     int vertical() const { return vert_; }
+    // A row of medals is one vertical step. Leave Tab and horizontal
+    // motion alone, including access to the controls beneath the grid.
+    void gridKeys(int columns, int cells) {
+        if (focus_ >= 0 && focus_ < cells && vert_) {
+            const int to = focus_ + (vert_ > 0 ? columns : -columns);
+            focus_ = to < 0 ? (lastCount_ > 0 ? lastCount_ - 1 : 0) : to >= cells ? cells : to;
+            vert_ = 0;
+        }
+    }
     // Touch scrolling for widgets that scroll by themselves (cheat grids, the original pages'
     // list boxes): the finger's vertical travel this frame in window points (positive = finger
     // moved down = content follows it down, so `scroll -= touchScroll(r)`), when the drag (or its
@@ -250,8 +259,10 @@ public:
     float minRowH = 0;    // list rows at least this tall (output pixels; phones: a touch target)
 
     // Integer text scales for a window of w x h pixels (the font is a 14 px bitmap font).
-    static float labelScaleFor(int w, int h);
+    static float labelScaleFor(int w, int h);  // (in a half of a split screen: at least 0.75 of the full window's)
     static float bodyScaleFor(int w, int h);
+    // Split screen: the whole frame's size in pixels while code runs for one half (HalfScope), {0, 0} otherwise.
+    static SDL_Point& fullWindow();
 
     SDL_FRect infoRect(const SDL_FRect& r, const std::string& label) const;  // the (i) mark after the label
 private:

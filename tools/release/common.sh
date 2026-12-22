@@ -3,8 +3,8 @@
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VERSION="$(sed -n 's/^project(d2k VERSION \([0-9][0-9.]*\).*/\1/p' "$REPO/CMakeLists.txt")"
+VERSION="$VERSION$(sed -n 's/^set(D2K_VERSION_SUFFIX "\(.*\)")$/\1/p' "$REPO/CMakeLists.txt")"  # ("" for a release, else -dev, -test1 ...)
 [ -n "$VERSION" ] || { echo "error: no project(d2k VERSION x.y.z) in CMakeLists.txt" >&2; exit 1; }
-VERSION="$VERSION$(sed -n 's/^set(D2K_VERSION_SUFFIX "\(.*\)")$/\1/p' "$REPO/CMakeLists.txt")"  # (test builds: -test1)
 OUT="${D2K_RELEASE_OUT:-$REPO/build-release}"
 JOBS="${JOBS:-3}"
 mkdir -p "$OUT"

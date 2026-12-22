@@ -194,6 +194,7 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
     : width_(checkedMapSide(map.width)), height_(checkedMapSide(map.height)), rules_(rules), mySide_(mySide & 7) {
     difficulty = std::clamp(difficultyLevel, 0, 2);  // gDifficultyLevel, read by ActivateAI (initEconomy)
     noBuildingDecay_ = rules_.concreteNotNeeded;  // "Concrete: Not needed" (not original): before the map objects
+    rng_.reseed(rules_.seed);     // srand 0x4480f0, before Game_Init
     cells_.resize(static_cast<std::size_t>(width_) * height_);
     initSides(&mission);
     aiInit(&mission);             // InitAI per side, then Mission__LoadObjectives copies the AI segments
@@ -220,12 +221,8 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
     noBuildingDecay_ = rules_.concreteNotNeeded;  // "Concrete: Not needed" (not original; multiplayer: the lobby bit below)
     // The Sardaukar drop (not original): an Emperor side in this skirmish / multiplayer game gets the palace power's
     // template (before anything reads the templates; no RNG).
-    {
-        bool emperor = setup.playerHouse == kSkirmishEmperor;
-        for (const auto& h : setup.humans) emperor = emperor || h.house == kSkirmishEmperor;
-        for (int h : setup.aiHouses) emperor = emperor || h == kSkirmishEmperor;
-        if (emperor) addSardaukarDropTemplate();
-    }
+    if (setup.hasEmperor())
+        configureImperialRoster(setup.humans.empty() ? setup.imperialGuard : (setup.mpRules2 & mp_rules2::kImperialGuard) != 0);
     netWorms_ = setup.worms != 0;
     difficulty = setup.difficulty;
     // Game__MainLoopFrame: srand, then the colour loop (draws rand), then Game_Init.
@@ -240,7 +237,7 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
         cells_.resize(static_cast<std::size_t>(width_) * height_);
         setHumanSides(static_cast<std::uint8_t>((1u << humans) - 1u));
         rules_.unlimitedObjects = (setup.mpRules & mp_rules::kUnlimitedUnits) != 0;  // lobby rule, not the caller's
-        setMpRules(setup.mpRules);
+        setMpRules(setup.mpRules, setup.mpRules2);
     }
     // Computer players with a colour chosen in the lobby (not original; none = the original's draws).
     for (std::size_t i = 0; i < setup.aiColors.size(); ++i) {
@@ -592,7 +589,9 @@ void World::processOrder(const Order& o) {
     case Order::AttackMove: processAttackMoveOrder(o); return;  // not original (attack_move.cpp)
     case Order::QueueOrder: processQueueOrder(o); return;      // not original (order_queue.cpp)
     case Order::GiveUnits: processGiveUnits(o); return;        // not original (transfer.cpp)
+    case Order::AskAlly: processAllyOrder(o); return;
     case Order::SendCredits: processSendCredits(o); return;    // not original (transfer.cpp)
+    case Order::CancelWallLine: cancelWallLine(o.side, o.x, o.y); return;  // not original (wall_line.cpp)
     case Order::RecallHarvesters:
     case Order::RetreatArmed: dispatchBaseOrders(o.side, o.kind, true); return;
     default: break;
@@ -795,6 +794,7 @@ void World::tick() {
     updateStorage();         // FUN_0044abe0
     revealUnitsSlice();      // FUN_0044cff0
     updateProduction();      // FUN_004467e0
+    if (!wallPlans_.empty()) updateWallLines();  // not original: "Wall placement: Line"
     Side& s = sides_[gameTicks_ & 7];
     if (s.participates) {
         updatePickupQueue(s);  // FUN_0046d180
@@ -1478,6 +1478,7 @@ void World::wormSwallow(Unit& u, Unit& v, int vs) {
     meal.maw = addExplosion(u.side, static_cast<std::uint8_t>(de), px2, py2, 0);
     addExplosion(u.side, static_cast<std::uint8_t>(de + 1), px2, py2, 0);
     wormMeals_.push_back(meal);
+    if (unitTemplate(v).specialBehavior == behaviour::kHarvester) ++battleEvents_[vs].meals;
     ++u.byte29;  // units eaten
 }
 
@@ -1847,6 +1848,9 @@ void World::specialWeapon(int side, int beh, int tileX, int tileY) {
             found = true;
         }
     if (!found) return;
+    if (beh == behaviour::kDeathHand || beh == behaviour::kFremen || beh == behaviour::kSaboteur ||
+        beh == behaviour::kSardaukarDrop)
+        battleEvents_[side & 7].palace = true;
     if (beh == behaviour::kDeathHand) {
         const std::uint32_t acc = vars().deathHandAccuracy;
         const std::uint32_t m = acc * 2 ? acc * 2 : 1;  // (rand % 0 in the original with accuracy 0)
