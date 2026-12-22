@@ -515,7 +515,8 @@ d2k_dxil_shaders(d2k_frontend)
 # docs/languages.md): a change relinks the macOS app so its POST_BUILD copy runs before the bundle is signed.
 if(APPLE)
     file(GLOB D2K_LANG_ASSETS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/lang/ru/*" "${CMAKE_SOURCE_DIR}/assets/lang/uk/*"
-         "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/*" "${CMAKE_SOURCE_DIR}/assets/lang/nl/*")
+         "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN/*" "${CMAKE_SOURCE_DIR}/assets/lang/nl/*"
+         "${CMAKE_SOURCE_DIR}/assets/lang/pl/*")
 endif()
 
 if(D2K_TVOS)
@@ -606,6 +607,8 @@ if(APPLE AND D2K_APP_BUNDLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/uk"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/nl"
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/nl"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/pl"
+            "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/pl"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN"
             "$<TARGET_BUNDLE_CONTENT_DIR:d2k_app>/Resources/assets/lang/zh-CN"
         # Last: SDL3 into Contents/Frameworks and the ad-hoc signature over everything copied above.

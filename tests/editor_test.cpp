@@ -1145,6 +1145,8 @@ void testMissionScript() {
     set(EditorCore::kFieldEvMessage, 0, "Hold the ridge until help arrives.");
     core.apply({EditorAction::Language, 0, 2});
     set(EditorCore::kFieldEvMessage, 0, "Haltet den Kamm, bis Hilfe kommt.");
+    core.apply({EditorAction::Language, 0, 8});
+    set(EditorCore::kFieldEvMessage, 0, "Utrzymaj wzgórze do nadejścia posiłków.");
     core.apply({EditorAction::Language, 0, 0});
     addEvent("Reinforcements (carryall)");
     core.apply({EditorAction::FieldChanged, EditorCore::kFieldEvAddCondition, 3});
@@ -1171,6 +1173,9 @@ void testMissionScript() {
     const formats::MissionIni mi = formats::parseMissionIni(formats::parseIni(core.document().ini().text()));
     CHECK(mi.text.count(1) && mi.text.at(1) == "Hold the ridge until help arrives.");
     CHECK(messageText(core.document().overlay(2), 1) == "Haltet den Kamm, bis Hilfe kommt.");
+    CHECK(std::string(kLanguageSuffix[8]) == "pl");
+    const auto reopened = importClassic(exportClassic(core.document(), st), st);
+    CHECK(messageText(reopened.overlay(8), 1) == "Utrzymaj wzgórze do nadejścia posiłków.");
     // Sentences.
     ScriptNames names;
     names.message = [&](std::uint32_t id) { return messageText(core.document().ini(), id); };

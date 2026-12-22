@@ -1,0 +1,114 @@
+# Polish terminology for OpenD2K, shared by text_pl.tsv, the interface and the Emperor campaign.
+# UTF-8. Columns are English term, Polish term and optional usage note, separated by tabs.
+# Use short second-person commands in menus and orders. In dialogue, address the player as „dowódco”.
+# Lowercase common nouns within sentences. Keep proper names and inflect them according to context.
+# --- Houses and factions ---
+House	Ród	Ród Atrydów, Ród Harkonnenów, Ród Ordosów
+Atreides	Atrydzi	Atrydów, Atrydom, Atrydami
+Harkonnen	Harkonnenowie	Harkonnenów, Harkonnenom, Harkonnenami
+Ordos	Ordosowie	Ordosów, Ordosom, Ordosami
+Emperor	Cesarz	wojska Cesarza, pałac Cesarza
+Sardaukar	Sardaukarzy	Oddziały Cesarza. Jeden żołnierz to Sardaukar.
+Fremen	Fremeni	Jeden wojownik to Fremen.
+Smugglers	Przemytnicy
+Mercenaries	Najemnicy
+Guild	Gildia	Gildia Kosmiczna
+Bene Gesserit	Bene Gesserit
+Mentat	mentat
+# --- World ---
+Arrakis	Arrakis	Nazwa nieodmienna.
+Dune	Diuna	Tytuł gry pozostaje bez zmian (Dune 2000).
+spice	przyprawa	pola przyprawy, złoża przyprawy, zbiór przyprawy
+Solaris	kredyty	W celach misji używamy tej samej waluty co na panelu gracza.
+credits	kredyty	1 kredyt, 2 kredyty, 5 kredytów. Lista autorów gry to „Twórcy”.
+sietch	sicz	Sicz Tabr, przy Siczy Tabr
+sandworm	czerw	czerwie, czerwi
+spice bloom	kopiec przyprawy
+Shield Wall	Mur Zaporowy
+Ix / Ixian	Ix / z Ix	broń z Ix
+CHOAM	KHOAM
+# --- Buildings ---
+Construction Yard	Baza konstrukcyjna
+Concrete	Beton	betonowe płyty, fundament
+Wind Trap	Elektrownia wiatrowa
+Refinery	Rafineria
+Silo	Silos
+Barracks	Koszary
+Radar Outpost	Posterunek radarowy
+Light Factory	Fabryka lekkich pojazdów
+Heavy Factory	Fabryka ciężkich pojazdów
+High Tech Factory	Fabryka lotnicza
+Starport	Kosmoport
+Repair Pad	Platforma naprawcza
+Ix Research Center	Ośrodek badawczy Ix
+Palace	Pałac	Pałac Atrydów, Pałac Harkonnenów, Pałac Ordosów, Pałac Cesarza
+Wall	Mur
+Gun Turret	Wieżyczka artyleryjska
+Rocket Turret	Wieżyczka rakietowa
+# --- Units ---
+Light Infantry	Lekka piechota
+Trooper	Rakietnik
+Engineer	Inżynier
+Saboteur	Sabotażysta
+Grenadier	Grenadier
+Thumper Infantry	Piechur z dudnikiem	Dudnik to urządzenie przyciągające czerwie.
+Fremen	Fremen
+Sardaukar	Sardaukar
+Trike	Trójkołowiec
+Quad	Quad
+Raider	Rajder
+Stealth Raider	Maskowany Rajder
+Harvester	Żniwiarka
+MCV	MCV	pojazd budowlany
+Combat Tank	Czołg bojowy
+Siege Tank	Czołg oblężniczy
+Missile Tank	Czołg rakietowy
+Sonic Tank	Czołg soniczny
+Devastator	Dewastator
+Deviator	Dewiator
+Carryall	Transporter	Samolot transportowy.
+Ornithopter	Ornitopter	Atak ornitopterów to „Nalot”.
+Frigate	Fregata
+Death Hand	Ręka Śmierci	Pocisk Ręka Śmierci
+# --- Commands and interface ---
+unit	jednostka
+building	budynek
+build	Buduj
+sell	Sprzedaj
+repair	Napraw
+upgrade	Ulepsz	Nazwa panelu „Ulepszenia”.
+guard	Strzeż
+retreat	Odwrót
+attack	Atakuj
+move	Ruszaj
+deploy	Rozstaw
+primary building	budynek główny
+rally point	punkt zbiórki
+power	energia
+shroud	mgła wojny	Niezbadany teren.
+fog of war	ograniczona widoczność
+radar	radar
+sidebar	panel boczny
+minimap	minimapa
+queue	kolejka
+production	produkcja
+tech level	poziom technologii
+skirmish	Potyczka
+campaign	Kampania
+The Hidden Hand	Ukryta ręka
+mission	Misja
+briefing	Odprawa
+difficulty	Trudność	Poziom trudności. Łatwy, Normalny, Trudny.
+save / load	Zapisz / Wczytaj
+options	Opcje
+graphics	Grafika
+cutscenes	Filmy	W opisach opcji także „przerywniki filmowe”.
+voices	głosy
+cheats	kody
+art pack	pakiet graficzny
+multiplayer	Gra wieloosobowa
+lobby	Poczekalnia
+host / join	Utwórz / Dołącz	Organizator gry to gospodarz.
+ready	Gotów	Na panelu produkcji „GOTOWE”.
+player	gracz
+ally / enemy	sojusznik / wróg

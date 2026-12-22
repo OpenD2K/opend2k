@@ -81,7 +81,7 @@ for comparison). Right: the same battle in OpenD2K's Enhanced 2D mode with the r
 - **Time of day and lighting** (optional, Enhanced and 3D): dawn, dusk, night or a day–night cycle, modern
   lighting with lamps and headlights at night, HDR rendering and HDR displays, quality settings.
 - **Languages**: English, French, German and Spanish (from the game data), Russian (including PC and
-  PlayStation voice options), and Simplified Chinese text (简体中文). [Language settings](docs/languages.md).
+  PlayStation voice options), Ukrainian, Dutch, Simplified Chinese (简体中文) and Polish (Polski) text. [Language settings](docs/languages.md).
 - **Android, iPad and iPhone**: touch controls and a phone layout. Android: a sideloaded APK. iPad / iPhone / Apple TV:
   the TestFlight public beta, an unsigned IPA to sideload, or built from source ([docs/ios.md](docs/ios.md)).
 

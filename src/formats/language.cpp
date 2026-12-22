@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace d2k::formats::lang {
@@ -38,6 +39,7 @@ constexpr Info kInfo[kCount] = {
     {Id::Ukrainian, "uk", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0", "Ukrainian", "Ukr", 'e'},
     {Id::ChineseSimplified, "zh-CN", "简体中文", "Simplified Chinese", "", 'e'},
     {Id::Dutch, "nl", "Nederlands", "Dutch", "", 'e'},
+    {Id::Polish, "pl", "Polski", "Polish", "", 'e'},
 };
 const Info& info(Id id) { return kInfo[static_cast<int>(id)]; }
 
@@ -244,6 +246,7 @@ const char* campaignSuffix(Id id) {
         case Id::French: return "fr";
         case Id::German: return "de";
         case Id::Spanish: return "es";
+        case Id::Polish:
         case Id::ChineseSimplified: return code(id);
         case Id::English: return "";
         case Id::Ukrainian: return "uk";
@@ -253,7 +256,7 @@ const char* campaignSuffix(Id id) {
 }
 
 int codepageOf(Id id) {
-    if (id == Id::ChineseSimplified) return kUtf8;
+    if (id == Id::ChineseSimplified || id == Id::Polish) return kUtf8;
     return isRussian(id) || id == Id::Ukrainian ? 1251 : 1252;
 }
 
@@ -303,6 +306,17 @@ std::string toUtf8(const std::string& bytes, int cp) {
 }
 
 std::string upper(std::string s, int cp) {
+    if (cp == kUtf8) {
+        // Each Polish letter and its capital take two bytes, so other UTF-8 sequences stay untouched.
+        constexpr std::string_view lower = "ąćęłńóśźż", capitals = "ĄĆĘŁŃÓŚŹŻ";
+        for (std::size_t i = 0; i + 1 < s.size(); ++i) {
+            const auto lead = static_cast<unsigned char>(s[i]);
+            if (lead < 0xC3 || lead > 0xC5) continue;
+            const auto j = lower.find(std::string_view(s).substr(i, 2));
+            if (j != lower.npos) s.replace(i, 2, capitals.substr(j, 2));
+            ++i;
+        }
+    }
     for (auto& ch : s) {
         const unsigned char c = static_cast<unsigned char>(ch);
         if (c >= 'a' && c <= 'z') ch = static_cast<char>(c - 32);
@@ -618,6 +632,10 @@ Availability availability(Id id, const Sources& s) {
         // their folder and the download.)
         if (!a.text) a.needs = "no Russian text (assets/lang/ru/text_ru.tsv)";
         break;
+    case Id::Polish:
+        a.text = !s.plOwnText.empty();
+        if (!a.text) a.needs = "no Polish text (assets/lang/pl/text_pl.tsv)";
+        break;
     case Id::Dutch:
         // The bundled Dutch text enables the Emperor's Dutch speech. Stock lines use the optional AI pack.
         a.text = !s.nlOwnText.empty();
@@ -686,6 +704,8 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         // English fonts and sidebar art; Graphics: Original draws the Ukrainian letters with OpenD2K's own Cyrillic
         // bitmap glyphs (formats/cyrillic_font.hpp).
         r.ownTextTsv = s.ukOwnText;
+    } else if (text == Id::Polish) {
+        r.ownTextTsv = s.plOwnText;
     } else if (text == Id::Dutch) {
         // CP1252 with the English fonts and sidebar art: the game's English FONT.BIN maps the Latin-1 accents (ë é ï ...)
         // to glyphs (the French / German / Spanish fonts are the same files), so Graphics: Original draws Dutch as is.
@@ -730,7 +750,7 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         if (r.voicesDir.empty() && voices != Id::English && voices == s.stockLanguage) r.voicesDir = subDir(s.dataDir, "GAMESFX");
     }
     // Cutscenes.
-    const Id movies = sel.movies == Id::ChineseSimplified ? Id::English : sel.movies;
+    const Id movies = (sel.movies == Id::ChineseSimplified || sel.movies == Id::Polish) ? Id::English : sel.movies;
     r.sel.movies = movies;
     r.movieLetter = info(movies).movie;
     if ((movies == Id::RussianPc || movies == Id::Russian) && !s.translation.moviesDir.empty())

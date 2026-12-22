@@ -2637,10 +2637,14 @@ MenuResult Menu::pageDataDir() {
         return res;
     }
 
-    if (!hasData() && !languageSources().zhOwnText.empty()) {
+    if (!hasData() && (!languageSources().zhOwnText.empty() || !languageSources().plOwnText.empty())) {
         namespace lang = formats::lang;
-        const bool chinese = languageSelection(settings_).text == lang::Id::ChineseSimplified;
-        const auto next = chinese ? lang::Id::English : lang::Id::ChineseSimplified;
+        const auto current = languageSelection(settings_).text;
+        auto next = lang::Id::English;
+        if (current != lang::Id::Polish) {
+            if (current != lang::Id::ChineseSimplified && !languageSources().zhOwnText.empty()) next = lang::Id::ChineseSimplified;
+            else if (!languageSources().plOwnText.empty()) next = lang::Id::Polish;
+        }
         const float buttonW = std::min(w * 0.4f, 104 * s);
         const float right = w - buttonW - 8 * s;
         const bool fitsBesideTitle = right >= cx + ui_.textWidth("DUNE 2000", titleS) / 2 + 8 * s;
