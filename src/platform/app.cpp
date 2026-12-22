@@ -1005,11 +1005,11 @@ int App::runSoundTest() {
     }
     // Every sample of the table: where each comes from.
     std::map<std::string, int> bySource;
-    for (int id = 0;; ++id) {
+    for (int id = 0; id < bank.sampleCount(); ++id) {
         const std::string& n = bank.nameOf(id);
-        if (n.empty()) break;
+        if (n.empty()) continue;  // Blank rows in samples.uib precede unit replies and the appended Emperor lines.
         std::string src = bank.sourceOf(n);
-        if (const auto slash = src.find_last_of('/'); slash != std::string::npos) src.resize(slash);
+        if (const auto slash = src.find_last_of("/\\"); slash != std::string::npos) src.resize(slash);
         if (src.rfind("ps1:", 0) == 0) src = "the PS1 disc";
         ++bySource[src.empty() ? "[missing]" : src];
     }

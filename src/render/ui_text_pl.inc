@@ -143,6 +143,8 @@
 {"Ukrainian AI voices: Options > Language > Українська.", "Ukraińskie głosy SI: Opcje > Język > Українська."},
 {"Chinese AI voices: Options > Language > 简体中文.", "Chińskie głosy SI: Opcje > Język > 简体中文."},
 {"Dutch AI voices", "Niderlandzkie głosy SI"},
+{"Polish AI voices", "Polskie głosy SI"},
+{"Polish AI voices: Options > Language > Polski.", "Polskie głosy SI: Opcje > Język > Polski."},
 {"Russian AI voices", "Rosyjskie głosy SI"},
 {"Ukrainian AI voices", "Ukraińskie głosy SI"},
 {"Chinese AI voices", "Chińskie głosy SI"},

@@ -27,6 +27,7 @@
 //     optional ru-ai-voices download, or tools/voice/gen_ru_ai.py: <pref path>/Voices/ru-ai/GAMESFX/*.AUD, PC names;
 //     docs/ai-voices.md), else / for lines it lacks English; the translation's Russian-dubbed movies, else English.
 //   Polish (Polski) — UTF-8 text over Text.UIB. The Play font covers Polish letters in bitmap menus.
+//     The optional pl-ai-voices pack adds stock and Emperor speech and Polish dialogue over English VQA movies.
 //   Dutch (Nederlands) — OpenD2K's own Dutch text (assets/lang/nl/text_nl.tsv) over the English Text.UIB in CP1252.
 //     The English bitmap fonts include its accents (ë é ï). Speech uses the Emperor's Dutch lines and the optional
 //     nl-ai-voices pack for stock lines, with English fallback. Cutscenes use English.
@@ -209,6 +210,9 @@ struct Sources {
     // while the player has not chosen one. English for the Gruntmods data and the US CD.
     Id stockLanguage = Id::English;
     std::string plOwnText;         // Polish text overlay (text_pl.tsv, UTF-8)
+    std::string plVoicesDir;       // optional Polish speech in Voices/pl-ai/GAMESFX
+    std::string plMovieDir;        // optional speech tracks for English VQAs
+    std::string plEmperorDir;      // Voices/pl-ai/Emperor or bundled campaigns/emperor/voice/pl
 };
 
 // What a language can offer with the given sources. Missing parts fall back to English.
@@ -240,11 +244,13 @@ struct Resolved {
     std::string uiGfxDir;    // folder searched before data/UI_GFX (Russian title / button art)
     // Speech: a GAMESFX-like folder searched first (AUDs, SOUND.RS) and/or the PS1 disc.
     std::string voicesDir;
+    std::string emperorVoicesDir;  // optional Emperor speech outside the bundled languages
     std::string ps1Speech;   // PS1 image whose speech banks replace the PC speech ("" = none; voicesDir then
                              // holds the lines the disc lacks: the Russian PC dub)
     // Cutscenes: the language letter of the PC file names, folders searched first, PS1 first.
     char movieLetter = 'e';
     std::vector<std::string> movieDirs;
+    std::string movieVoiceDir;     // optional speech-only AUDs and dialogue timings
     std::string ps1Movies;   // PS1 image preferred for movies ("" = PC files first)
 };
 // Unavailable parts fall back to English (text/voices) or to the default movie search.

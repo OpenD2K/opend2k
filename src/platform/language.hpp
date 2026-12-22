@@ -31,7 +31,7 @@ int aiVoicesGeneration();
 std::string defaultTranslationDir(const std::string& dataDir);
 // The translation folder in use: Settings::translationDir, else defaultTranslationDir().
 std::string translationDir(const Settings& s, const std::string& dataDir);
-// AI voice sets live in Voices/<set> below the portable or preference folder (ru-ai, uk-ai, zh-ai, nl-ai).
+// AI voice sets live in Voices/<set> below the portable or preference folder (ru-ai, uk-ai, zh-ai, nl-ai, pl-ai).
 // The Russian set can also be selected through Settings::aiVoicesDir.
 std::string defaultAiVoicesDir(const char* set = "ru-ai");
 std::string aiVoicesDir(const Settings& s);

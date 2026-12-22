@@ -31,6 +31,7 @@
 #include "formats/ps1_sound.hpp"
 #include "formats/ps1_models.hpp"
 #include "formats/vqa.hpp"
+#include "formats/movie_voice.hpp"
 #include "formats/artpack_manifest.hpp"
 #include "formats/release_info.hpp"
 #include "platform/setup_guide.hpp"
@@ -376,6 +377,11 @@ void testArtPackManifest() {
                                "http://127.0.0.1:8765/artpack-manifest.json", m, err));
     const auto* nl = m.item("nl-ai-voices");
     CHECK(nl && nl->isExtra && !nl->for3d && nl->install == kInstallAiVoicesNl && std::string(aiVoicesSet(nl->install)) == "nl-ai");
+    CHECK(parseArtPackManifest(R"({"name":"p","version":"1","size":5,"sha256":")" + sha + R"(","file":"p.zip",
+        "extras":[{"name":"pl-ai-voices","size":6,"version":"1","sha256":")" + sha + R"(","file":"pl.zip","install":"ai-voices-pl"}]})",
+                               "http://127.0.0.1:8765/artpack-manifest.json", m, err));
+    const auto* pl = m.item("pl-ai-voices");
+    CHECK(pl && pl->isExtra && !pl->for3d && pl->install == kInstallAiVoicesPl && std::string(aiVoicesSet(pl->install)) == "pl-ai");
     // Refused: bad names (path traversal via the folder name), bad hash, no size, newer format, junk.
     for (const char* bad : {R"({"name":"../evil","version":"1","size":5,"sha256":"%s","file":"p.zip"})",
                             R"({"name":"a/b","version":"1","size":5,"sha256":"%s","file":"p.zip"})",
@@ -2105,6 +2111,47 @@ void testLanguageSynthetic() {
         CHECK(installed.sel.voices == Id::Dutch && fs::path(installed.voicesDir) == pack / "GAMESFX");
         CHECK(installed.sel.text == Id::French && installed.movieLetter == 'g');
         CHECK(fs::path(lang::resolve({Id::Dutch, Id::English, Id::English}, nl).voicesDir) == english);
+    }
+    {
+        using lang::Id;
+        // The optional Polish voice pack works independently of the text language and of the movies.
+        lang::Sources pl = src;
+        const lang::Selection sel{Id::French, Id::Polish, Id::German};
+        const fs::path english = root / "data" / "GAMESFXEng";
+        const fs::path pack = root / "Voices" / "pl-ai";
+        const auto fallback = lang::resolve(sel, pl);
+        CHECK(fallback.sel.voices == Id::English && fs::path(fallback.voicesDir) == english);
+        writeFile(pack / "Emperor" / "BUILDING.AUD", "x");
+        pl.plEmperorDir = lang::findAiVoices((pack / "Emperor").string());
+        const auto emperor = lang::resolve(sel, pl);
+        CHECK(emperor.sel.voices == Id::Polish && fs::path(emperor.voicesDir) == english);
+        CHECK(fs::path(emperor.emperorVoicesDir) == pack / "Emperor");
+        writeFile(pack / "GAMESFX" / "AI_ATACK.AUD", "x");
+        pl.plVoicesDir = lang::findAiVoices(pack.string());
+        const auto installed = lang::resolve(sel, pl);
+        CHECK(installed.sel.voices == Id::Polish && fs::path(installed.voicesDir) == pack / "GAMESFX");
+        CHECK(installed.sel.text == Id::French && installed.movieLetter == 'g');
+        const auto off = lang::resolve({Id::Polish, Id::English, Id::Polish}, pl);
+        CHECK(fs::path(off.voicesDir) == english && off.emperorVoicesDir.empty() && off.sel.movies == Id::English);
+        pl.plMovieDir = (pack / "Movies").string();
+        const auto movies = lang::resolve({Id::English, Id::English, Id::Polish}, pl);
+        CHECK(movies.sel.movies == Id::Polish && movies.movieLetter == 'e' && movies.movieVoiceDir == pl.plMovieDir);
+        CHECK(lang::resolve(sel, pl).movieVoiceDir.empty());
+        d2k::formats::MovieVoice overlay;
+        d2k::formats::AudClip a{10000, 1, std::vector<std::int16_t>(10000, 0)};
+        a.samples[5000] = 1000;
+        CHECK(!overlay.prepare(a, "600 300", 10000, 1000));
+        CHECK(!overlay.prepare(a, "300 600", 22050, 1000));
+        CHECK(!overlay.prepare(a, "300 600", 10000, 3000));
+        CHECK(overlay.prepare(a, "300\t600\n", 10000, 1000));
+        std::vector<std::int16_t> pcm(20000, 10000);
+        overlay.mix(std::span(pcm).first(4000), 2);
+        overlay.mix(std::span(pcm).subspan(4000), 2);
+        CHECK(pcm.front() == 10000 && pcm.back() == 10000 && pcm[6000] == 320);
+        CHECK(pcm[10000] == 1320 && pcm[10001] == 1320);
+        pl.plEmperorDir.clear();
+        const auto stock = lang::resolve(sel, pl);
+        CHECK(stock.sel.voices == Id::Polish && stock.emperorVoicesDir.empty());
     }
     std::error_code ec;
     fs::remove_all(root, ec);

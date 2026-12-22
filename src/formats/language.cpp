@@ -634,6 +634,8 @@ Availability availability(Id id, const Sources& s) {
         break;
     case Id::Polish:
         a.text = !s.plOwnText.empty();
+        a.voices = !s.plVoicesDir.empty() || !s.plEmperorDir.empty();
+        a.movies = !s.plMovieDir.empty();
         if (!a.text) a.needs = "no Polish text (assets/lang/pl/text_pl.tsv)";
         break;
     case Id::Dutch:
@@ -738,7 +740,10 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         r.voicesDir = s.zhVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.zhVoicesDir;
     else if (voices == Id::Dutch)
         r.voicesDir = s.nlVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.nlVoicesDir;
-    else if (voices == Id::RussianPs1) {
+    else if (voices == Id::Polish) {
+        r.voicesDir = s.plVoicesDir.empty() ? gruntmodsVoices(s.dataDir, Id::English) : s.plVoicesDir;
+        r.emperorVoicesDir = s.plEmperorDir;
+    } else if (voices == Id::RussianPs1) {
         r.ps1Speech = s.ps1Image;
         // Lines the disc lacks (campaign-map briefings, game saved/loaded, Ordos saboteur): the
         // Russian PC dub when present, else English.
@@ -750,7 +755,10 @@ Resolved resolve(const Selection& sel, const Sources& s) {
         if (r.voicesDir.empty() && voices != Id::English && voices == s.stockLanguage) r.voicesDir = subDir(s.dataDir, "GAMESFX");
     }
     // Cutscenes.
-    const Id movies = (sel.movies == Id::ChineseSimplified || sel.movies == Id::Polish) ? Id::English : sel.movies;
+    const bool fallback = sel.movies == Id::ChineseSimplified ||
+                          (sel.movies == Id::Polish && s.plMovieDir.empty());
+    const Id movies = fallback ? Id::English : sel.movies;
+    if (movies == Id::Polish) r.movieVoiceDir = s.plMovieDir;
     r.sel.movies = movies;
     r.movieLetter = info(movies).movie;
     if ((movies == Id::RussianPc || movies == Id::Russian) && !s.translation.moviesDir.empty())

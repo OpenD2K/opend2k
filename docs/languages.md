@@ -62,7 +62,7 @@ English label and description has a row and no row is stale (`render::coverageGa
 | Русский (PS1) | as Русский (перевод) (English without the folder) | `UI_RUS.R16` | the Russian PS1 disc's speech banks | the Russian PS1 disc's STR movies first |
 | Русский | OpenD2K's own text (`text_ru.tsv`, shipped with the game, below), or the translation folder's (+ the text fixes) per the Russian text option | `UI_RUS.R16` | OpenD2K's AI voice set `<pref>/Voices/ru-ai/GAMESFX/*.AUD` (optional download), else English | the translation folder's Russian dub, else English |
 | Nederlands | Bundled Dutch overlay on the player’s English `Text.UIB` | `UI_ENG.R16` | Optional `Voices/nl-ai/GAMESFX` with English fallback, plus Dutch Emperor speech | English |
-| Polski | Bundled Polish UTF-8 overlay | `UI_ENG.R16` | English | English |
+| Polski | Bundled Polish UTF-8 overlay | `UI_ENG.R16` | Optional Polish pack for stock and Emperor speech, English fallback | Optional Polish dialogue over English VQA |
 | 简体中文 | Bundled UTF-8 overlay and Noto Sans SC; the player's English `Text.UIB` supplies the base table | `UI_ENG.R16` | English | English |
 
 **The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
@@ -402,7 +402,21 @@ set with the text language), not the Russian table.
 Before importing game data, choose **Polski** on the first screen. Once the game is installed,
 choose **Polski** under Options → General → Language or start with `--language pl`.
 For Polish text with different audio, select **PL** in the Text row or use `--text-language pl`.
-The Polish pack contains text only. Voices and movies use the English fallback unless selected separately.
+Polish text comes with the game. Voices and cutscene speech are optional.
+For Polish cutscenes, place the speech-only AUDs and their matching timing TSVs in
+`Voices/pl-ai/Movies/`. Select Polski or `--movies-language pl`. The game plays the
+installed English PC movies and lowers their soundtrack under the dialogue.
+Missing tracks and other editions use their original sound. Use `--movies-language en`
+to disable this overlay without changing the in-game voices.
+
+**Polish AI voices**. Place the folders from the optional `pl-ai-voices` pack under
+`Voices/pl-ai/` in your user data directory (`UserData` in a portable installation).
+`GAMESFX/` holds 250 in-game lines and `Emperor/` holds 69 Emperor announcements and replies.
+Leave the saboteur’s laugh to the game. The Emperor also supports bundled translations in
+`campaigns/emperor/voice/pl/` when no Emperor files are in the pack.
+Choose **Polski** for text and speech together, or **Voices → PL** (`--voices-language pl`) for
+speech alone. Missing lines use the original audio. With no Polish voices installed the game
+uses English. A release manifest can offer the optional pack with install kind `ai-voices-pl`.
 
 - `assets/lang/pl/text_pl.tsv` supplies Polish labels, messages and original summaries for the player's
   `Text.UIB`. Keep the keys in order, including numbered occurrences, placeholders and `¬` line breaks.

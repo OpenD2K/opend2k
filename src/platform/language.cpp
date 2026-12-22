@@ -272,6 +272,15 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     src.ukVoicesDir = lang::findAiVoices(defaultAiVoicesDir("uk-ai"));
     src.zhVoicesDir = lang::findAiVoices(defaultAiVoicesDir("zh-ai"));
     src.nlVoicesDir = lang::findAiVoices(defaultAiVoicesDir("nl-ai"));
+    if (const std::string pack = defaultAiVoicesDir("pl-ai"); !pack.empty()) {
+        src.plVoicesDir = lang::findAiVoices(pack);
+        src.plMovieDir = lang::findAiVoices((fs::path(pack) / "Movies").string());
+        src.plEmperorDir = lang::findAiVoices((fs::path(pack) / "Emperor").string());
+    }
+    if (src.plEmperorDir.empty()) {
+        if (const std::string camp = builtinCampaignsDir(); !camp.empty())
+            src.plEmperorDir = lang::findAiVoices((fs::path(camp) / "emperor" / "voice" / "pl").string());
+    }
     auto bundledUtf8 = [](const char* path) -> std::string {
         const auto text = findBundledAsset(path);
         if (!text.empty()) {
@@ -302,7 +311,8 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
             gResolved.ownTextTsv.empty() ? "" : "; OpenD2K text ", gResolved.ownTextTsv.c_str());
     if ((gResolved.sel.voices == lang::Id::Russian && !src.aiVoicesDir.empty()) || (gResolved.sel.voices == lang::Id::Ukrainian && !src.ukVoicesDir.empty()) ||
         (gResolved.sel.voices == lang::Id::ChineseSimplified && !src.zhVoicesDir.empty()) ||
-        (gResolved.sel.voices == lang::Id::Dutch && !src.nlVoicesDir.empty()))
+        (gResolved.sel.voices == lang::Id::Dutch && !src.nlVoicesDir.empty()) ||
+        (gResolved.sel.voices == lang::Id::Polish && !src.plVoicesDir.empty()))
         SDL_Log("Language: AI voices %s", gResolved.voicesDir.c_str());
 }
 

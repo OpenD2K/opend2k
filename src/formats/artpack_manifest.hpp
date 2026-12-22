@@ -22,7 +22,8 @@
 // "install" (an extra, 0.0.3+): where it goes. Absent = <art pack folder>/<name>; "ai-voices" = the
 // Russian AI voice folder (<pref path>/Voices/ru-ai, platform/language.hpp defaultAiVoicesDir; the
 // zip's <name>/ folder becomes that folder); "ai-voices-uk" (0.0.5+) = the Ukrainian one (Voices/uk-ai),
-// "ai-voices-zh" = the Simplified Chinese one (Voices/zh-ai), "ai-voices-nl" = the Dutch one (Voices/nl-ai).
+// "ai-voices-zh" = the Simplified Chinese one (Voices/zh-ai), "ai-voices-nl" = the Dutch one (Voices/nl-ai),
+// "ai-voices-pl" = Polish (Voices/pl-ai).
 // An unknown value drops the extra (a newer game's kind): so a 0.0.3/0.0.4 game never puts the
 // Ukrainian set into its Russian folder.
 // "file_list" (0.0.7+, the main pack and every extra): the zip's per-file list "<zip>.files"
@@ -69,6 +70,7 @@ inline constexpr const char* kInstallAiVoices = "ai-voices";       // <pref path
 inline constexpr const char* kInstallAiVoicesUk = "ai-voices-uk";  // <pref path>/Voices/uk-ai (0.0.5+)
 inline constexpr const char* kInstallAiVoicesZh = "ai-voices-zh";  // <pref path>/Voices/zh-ai (0.0.5+)
 inline constexpr const char* kInstallAiVoicesNl = "ai-voices-nl";  // <pref path>/Voices/nl-ai
+inline constexpr const char* kInstallAiVoicesPl = "ai-voices-pl";  // <pref path>/Voices/pl-ai
 
 // The AI voice set folder an "install" value puts an extra into; nullptr = not a voice set.
 inline const char* aiVoicesSet(const std::string& install) {
@@ -76,6 +78,7 @@ inline const char* aiVoicesSet(const std::string& install) {
     if (install == kInstallAiVoicesUk) return "uk-ai";
     if (install == kInstallAiVoicesZh) return "zh-ai";
     if (install == kInstallAiVoicesNl) return "nl-ai";
+    if (install == kInstallAiVoicesPl) return "pl-ai";
     return nullptr;
 }
 

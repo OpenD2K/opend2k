@@ -42,7 +42,8 @@ public:
 };
 
 // Opens a PC VQA movie (formats/vqa.hpp); null on failure (`error` set).
-std::unique_ptr<MovieDecoder> openVqaMovie(const std::string& path, std::string* error = nullptr);
+std::unique_ptr<MovieDecoder> openVqaMovie(const std::string& path, std::string* error = nullptr,
+                                          const std::string& voiceDir = {});
 // Opens the STR movie `entry` ("A_BR01.STR") of a PS1 disc image (.cue / .bin;
 // formats/ps1_str.hpp); null on failure.
 std::unique_ptr<MovieDecoder> openPs1Movie(const std::string& image, const std::string& entry,
