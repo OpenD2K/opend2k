@@ -399,7 +399,8 @@ set with the text language), not the Russian table.
 
 ### Polski (Polish)
 
-Choose **Polski** under Options → General → Language or start with `--language pl`.
+Before importing game data, choose **Polski** on the first screen. Once the game is installed,
+choose **Polski** under Options → General → Language or start with `--language pl`.
 For Polish text with different audio, select **PL** in the Text row or use `--text-language pl`.
 The Polish pack contains text only. Voices and movies use the English fallback unless selected separately.
 
