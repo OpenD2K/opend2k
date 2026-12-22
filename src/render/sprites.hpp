@@ -106,9 +106,8 @@ public:
     // Upload prepared frames for up to budgetMs (once per frame, before drawing); then, over the
     // memory budget, evict the least recently drawn sprites.
     void pump(double budgetMs);
-    // Texture memory budget (bytes; 0 = unlimited, the desktop). Over it, sprites no frame drew
-    // for the last 2 frames are freed oldest first down to 90 % (built again when needed). Touch
-    // profiles also prefetch fewer neighbours (radius).
+    // Texture memory budget (bytes; 0 = unlimited). Over it, sprites no frame drew for the last 2
+    // frames are freed oldest first down to 90 % (built again when needed): platform/sprite_budget.hpp.
     void setMemoryBudget(std::size_t bytes, int prefetchRadius);
     std::size_t textureBytes() const { return bytes_; }
 

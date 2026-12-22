@@ -6,6 +6,8 @@
 #include <TargetConditionals.h>
 #endif
 
+#include "platform/device_class.hpp"
+
 #include <string>
 
 namespace d2k::platform {
@@ -39,13 +41,13 @@ inline constexpr bool kTouchPlatform = kIOS || kAndroid;
 inline constexpr bool kDevicePlatform = kTouchPlatform || kTVOS;
 
 // The device model ("iPad7,11"; in the Simulator the simulated model; elsewhere hw.machine /
-// "" when unknown) and a rough performance class (platform_info.cpp). Low: A10 / A12-class iPads
-// (iPad 6/7/8, iPad mini 5, iPad Air 3, iPad Pro 2017) or under 3.5 GB of memory; their first
-// run gets Settings::applyLiteProfile().
+// "" when unknown) and its performance class (platform/device_class.hpp). The graphics chip counts once
+// setDeviceGpu told its name (after the renderer is made). D2K_TEST_DEVICE_GPU=NAME: this computer counts as a
+// phone with that chip and 8 GB of memory (tests of the defaults).
 std::string deviceModel();
-enum class DeviceTier { Low, Standard };
+void setDeviceGpu(const std::string& name);
 DeviceTier deviceTier();
-const char* deviceTierName(DeviceTier t);
+bool testDevice();  // D2K_TEST_DEVICE_GPU is set
 // An iPhone (or the iPhone Simulator): the phone layout's Auto choice (Settings::touchLayout).
 bool isPhoneDevice();
 

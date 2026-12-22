@@ -172,6 +172,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
         if (k == "doubleClickOriginal") { s.doubleClickOriginal = v == "1"; continue; }
         if (k == "repairButtons") { s.repairButtons = v == "1"; continue; }
         if (k == "boxSelectHarvesters") { s.boxSelectHarvesters = v != "0"; continue; }
+        if (k == "longPressAttackMove") { s.longPressAttackMove = v != "0"; continue; }
         if (k == "dragScroll") { s.dragScroll = v == "push" ? DragScroll::Push : v == "off" ? DragScroll::Off : DragScroll::Grab; continue; }
         if (parseKeySetting(s.keys, k, v)) continue;  // keys.base / key.<action> (platform/keybindings.hpp)
         if (parsePadSetting(s.pad, k, v)) continue;  // pad.preset / pad.<action> (platform/gamepad_bindings.hpp)
@@ -507,9 +508,11 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
     if (legacyWorldScale > 0) s.stereoSeparation = stereoSeparationFromWorldScale(s.stereoSeparation, legacyWorldScale);
     // "lite" devices: the Enhanced / 3D presets draw the upscaled 2D terrain since 2026-12-09 (presetTerrain2d); a
     // file saved before with the preset's baked terrain moves with the preset (a Custom choice stays).
-    if (s.deviceProfile == "lite" && (s.graphicsPreset == GraphicsPreset::Enhanced || isThreeDPreset(s.graphicsPreset)) &&
-        s.terrain2dBaked())
-        s.terrain2d = s.presetTerrain2d();
+    // (the Sandstorm shroud likewise since 2026-12-22, presetShroudLook)
+    if (s.deviceProfile == "lite" && (s.graphicsPreset == GraphicsPreset::Enhanced || isThreeDPreset(s.graphicsPreset))) {
+        if (s.terrain2dBaked()) s.terrain2d = s.presetTerrain2d();
+        s.shroudLook = s.presetShroudLook();
+    }
     return s;
 }
 
@@ -533,7 +536,7 @@ bool Settings::matchesPreset(GraphicsPreset p) const {
     if (p == GraphicsPreset::Original) return graphics == Graphics::Original;
     if (p != GraphicsPreset::Enhanced && !isThreeDPreset(p)) return false;
     const bool common = presetArt(artPack) && effects == Effects::Modern && shroud == Shroud::Soft &&
-                        shroudLook == ShroudLook::Sandstorm &&
+                        shroudLook == presetShroudLook() &&
                         healthBars == HealthBars::Selected && panelTransparency == PanelTransparency::Off &&
                         classicView == ClassicView::Hold && timeOfDay == TimeOfDay::Cycle && lighting == Lighting::Modern &&
                         vehicleAnimation == VehicleAnimation::Modern;
@@ -596,7 +599,7 @@ void Settings::applyPreset(GraphicsPreset p) {
         terrain2d = presetTerrain2d();  // also the 3D mode's fallback without SDL_gpu
         effects = Effects::Modern;
         shroud = Shroud::Soft;
-        shroudLook = ShroudLook::Sandstorm;  // the drifting dust haze over the unexplored ground (render/shroud_haze.hpp)
+        shroudLook = presetShroudLook();  // the drifting dust haze over the unexplored ground (render/shroud_haze.hpp)
         healthBars = HealthBars::Selected;
         panelTransparency = PanelTransparency::Off;
         classicView = ClassicView::Hold;
@@ -613,7 +616,7 @@ void Settings::applyPreset(GraphicsPreset p) {
         buildingPlacement = BuildingPlacement::Assemble;  // 3D models are built up part by part (render/building_assemble.hpp)
         lighting = Lighting::Modern;
         vehicleAnimation = VehicleAnimation::Modern;
-        applyQuality(Quality::High);
+        applyQuality(presetQuality());
         starportRetry = buildTopRow = true;  // not original (PR #44; issue #28)
         wallRepair = true;  // not original (Wolfblade / TAK02, Discord)
         ignoreLastHarvesters = true;  // not original: a hidden last harvester does not hold a mission open (owner)
@@ -693,6 +696,18 @@ void Settings::applyLiteProfile() {
     lighting = Lighting::Classic;  // no bloom (render/lighting.hpp: the lite profile has no lamps either)
     applyQuality(Quality::Low);
     hdrOutput = false;
+}
+
+bool Settings::moveToBasicProfile() {
+    const bool preset = graphicsPreset != GraphicsPreset::Custom && graphicsPreset != GraphicsPreset::Original && activePreset() == graphicsPreset;
+    const bool high = quality() == Quality::High;
+    deviceProfile = "basic";
+    if (!preset) return false;  // the player's own mix stays
+    terrain2d = presetTerrain2d();
+    shroudLook = presetShroudLook();
+    if (high) applyQuality(presetQuality());
+    hdrOutput = false;
+    return true;
 }
 
 bool Settings::save() const {
@@ -870,6 +885,7 @@ void Settings::write(std::ostream& out) const {
         << "doubleClickOriginal=" << (doubleClickOriginal ? 1 : 0) << "\n"
         << "repairButtons=" << (repairButtons ? 1 : 0) << "\n"
         << "boxSelectHarvesters=" << (boxSelectHarvesters ? 1 : 0) << "\n"
+        << "longPressAttackMove=" << (longPressAttackMove ? 1 : 0) << "\n"
         << "dragScroll=" << (dragScroll == DragScroll::Push ? "push" : dragScroll == DragScroll::Off ? "off" : "grab") << "\n"
         << "autoSave=" << autoSave << "\n"
         << "smoothDriving=" << (smoothDriving ? 1 : 0) << "\n"

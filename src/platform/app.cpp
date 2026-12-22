@@ -578,7 +578,12 @@ void App::applyPresentMode() {
     std::string pm = settings_.presentMode;
     if (const char* e = std::getenv("D2K_PRESENT_MODE"); e && *e) pm = e;
     if (pm != "vsync" && pm != "mailbox" && pm != "immediate") {
-        presentModeName_ = "vsync (renderer default)";
+        // (the renderer's own choice for the VSync state in effect: with VSync off it is mailbox where there is one)
+        int on = 0;
+        const bool vs = !SDL_GetRenderVSync(renderer_, &on) || on != SDL_RENDERER_VSYNC_DISABLED;
+        presentModeName_ = std::string(rendererPresentMode(vs, SDL_WindowSupportsGPUPresentMode(dev, window_, SDL_GPU_PRESENTMODE_MAILBOX),
+                                                           SDL_WindowSupportsGPUPresentMode(dev, window_, SDL_GPU_PRESENTMODE_IMMEDIATE))) +
+                           " (renderer default)";
         updateWatchdogInfo();
         return;
     }
@@ -1117,7 +1122,16 @@ bool App::initVideo() {
     }
     SDL_GetWindowSizeInPixels(window_, &backbufferW_, &backbufferH_);  // (the GPU renderer made its backbuffer at this size)
     // Low-memory devices without BC texture formats: model textures at most 1024 texels (render3d/gpu.hpp).
-    if (kDevicePlatform && deviceTier() == DeviceTier::Low) render3d::setModelTextureLimit(1024);
+    if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_))
+        setDeviceGpu(SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, ""));
+    const DeviceTier tier = deviceTier();
+    if (kDevicePlatform && tier != DeviceTier::Standard) render3d::setModelTextureLimit(1024);
+    // The class by graphics chip: a new player's defaults, and once a preset saved before 0.0.8 (a Custom mix stays).
+    if (((kDevicePlatform && persist_) || testDevice()) && tier == DeviceTier::Basic && settings_.deviceProfile != "basic") {
+        const bool moved = settings_.moveToBasicProfile();
+        SDL_Log("Device %s: small graphics chip, basic profile (%s)", deviceModel().c_str(),
+                moved ? "the preset's lighter settings" : "the player's own settings kept");
+    }
     if (!opt_.gpuProbe.empty() || !opt_.gpuProbeDump.empty()) {  // diagnostics (render3d/gpu_probe.hpp): run and quit
         auto inAppDir = [](std::string p) {  // Apple TV / iPad: a relative name is in the app's own folder (docs/tvos.md)
             if (kDevicePlatform && std::filesystem::path(p).is_relative() && !prefPath().empty())
@@ -1351,7 +1365,7 @@ void App::beginFrame() {
     if (canvas_) SDL_GetTextureSize(canvas_, &cw, &ch);
     if (!canvas_ || int(cw) != w || int(ch) != h) {
         if (canvas_) SDL_DestroyTexture(canvas_);
-        canvas_ = render::Hdr::createTarget(renderer_, std::max(1, w), std::max(1, h));
+        canvas_ = render::Hdr::createTarget(renderer_, std::max(1, w), std::max(1, h), hdrExtended_ || !settings_.weakDevice());
     }
     render::setScreenTarget(canvas_);
     SDL_SetRenderTarget(renderer_, canvas_);
@@ -1473,7 +1487,13 @@ void App::resolveFrame() {
 void App::presentFrame() {
     resolveFrame();
     render3d::gpuBreadcrumb("SDL_RenderPresent");
-    SDL_RenderPresent(renderer_);
+    // SDL's GPU renderer returns true even when it got no picture from the display; the reason is only in SDL_GetError.
+    SDL_ClearError();
+    if (const bool ok = SDL_RenderPresent(renderer_); !ok || *SDL_GetError()) {
+        if (++presentErrors_ <= 10 || presentErrors_ % 600 == 0)
+            SDL_Log("Present failed (%llu so far, frame %llu, present mode %s): %s", (unsigned long long)presentErrors_,
+                    (unsigned long long)presents_, presentModeName_.c_str(), SDL_GetError());
+    }
     if (markerActive_) {  // the start survived: ~5 s of frames drawn (safe start mode marker)
         if (markerSinceNs_ == 0) markerSinceNs_ = SDL_GetTicksNS();
         else if (presents_ >= 30 && SDL_GetTicksNS() - markerSinceNs_ > 5000000000ull) startMarker(false);
@@ -1505,10 +1525,16 @@ void App::presentFrame() {
     }
 }
 
+int App::fpsLimitNow(float refreshHz) const {
+    return kDevicePlatform ? devicePlatformLimit(settings_.fpsLimit, refreshHz) : settings_.fpsLimit;
+}
+
 void App::applySync() {
     appliedVsync_ = settings_.vsync;
     syncApplied_ = true;
-    int mode = settings_.vsync == Settings::VSync::Off ? SDL_RENDERER_VSYNC_DISABLED
+    // (phones, tablets, TVs: always on, frame_pacing.hpp devicePlatformLimit)
+    int mode = kDevicePlatform ? 1
+               : settings_.vsync == Settings::VSync::Off ? SDL_RENDERER_VSYNC_DISABLED
                : settings_.vsync == Settings::VSync::Adaptive ? SDL_RENDERER_VSYNC_ADAPTIVE : 1;
     bool ok = SDL_SetRenderVSync(renderer_, mode);
     if (!ok && mode == SDL_RENDERER_VSYNC_ADAPTIVE) {
@@ -1524,11 +1550,11 @@ void App::applySync() {
     const SDL_DisplayID disp = SDL_GetDisplayForWindow(window_);
     const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(disp);
     SDL_Log("Display: %s at %.0f Hz, VSync %s (%d), frame limit %s", SDL_GetDisplayName(disp) ? SDL_GetDisplayName(disp) : "?",
-            dm ? double(dm->refresh_rate) : 0.0, Settings::vsyncName(settings_.vsync), now,
+            dm ? double(dm->refresh_rate) : 0.0, kDevicePlatform ? "always on here" : Settings::vsyncName(settings_.vsync), now,
             settings_.fpsLimit > 0 ? std::to_string(settings_.fpsLimit).c_str() : settings_.fpsLimit == 0 ? "unlimited" : "display refresh");
     SDL_Log("Present: renderer %s, present mode %s, VSync %s, frame cap: %s (menus/pause/unfocused 30, minimized 10)",
             SDL_GetRendererName(renderer_) ? SDL_GetRendererName(renderer_) : "?", presentModeName_.c_str(), vsync_ ? "effective" : "not effective",
-            framePaceName(framePace(settings_.fpsLimit, vsync_, dm ? dm->refresh_rate : 0.0f).why));
+            framePaceName(framePace(fpsLimitNow(dm ? dm->refresh_rate : 0.0f), vsync_, dm ? dm->refresh_rate : 0.0f).why));
     if (hdrExtended_) setHdrSwapchain(true);  // SDL_SetRenderVSync may have reset it to SDR
 }
 
@@ -1549,7 +1575,12 @@ bool SDLCALL App::appEventWatch(void* self, SDL_Event* e) {
     App* app = static_cast<App*>(self);
     switch (e->type) {
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
-    case SDL_EVENT_DID_ENTER_BACKGROUND: app->background_ = true; break;
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        // Android stops the main loop inside SDL's event pump, before enterBackground() can run, and may then end the app:
+        // the settings are saved here. (The pump runs on the main thread, between two frames.)
+        if (!app->background_ && SDL_IsMainThread()) app->persistSettings();
+        app->background_ = true;
+        break;
     case SDL_EVENT_WILL_ENTER_FOREGROUND:
     case SDL_EVENT_DID_ENTER_FOREGROUND: app->background_ = false; break;
     case SDL_EVENT_TERMINATING: app->persistSettings(); break;
@@ -2053,6 +2084,34 @@ bool App::handleLostGpu() {
     return true;
 }
 
+void App::reportFrame(double frameMs, double cpuMs, double presentMs) {
+    const Session* g = session_.get();
+    auto& probe = render::FrameProbe::get();
+    if (g != reportOf_) {
+        reportOf_ = g;
+        frameReport_.restart();
+        if (kDevicePlatform) probe.on = g != nullptr;  // (its sections: which part of the drawing took the time)
+        probe.reset();
+        return;  // (this frame's time holds the loading)
+    }
+    if (!g || g->paused() || !frameReport_.add(frameMs, cpuMs, presentMs)) return;
+    const double n = double(std::max<std::size_t>(1, frameReport_.frames()));
+    std::string parts;
+    if (kDevicePlatform) {
+        std::vector<std::pair<Uint64, const char*>> top;
+        for (int i = 0; i < probe.count; ++i)
+            if (const auto& s = probe.sections[std::size_t(i)]; s.ns && std::strcmp(s.name, "dt") && std::strcmp(s.name, "present")) top.emplace_back(s.ns, s.name);
+        std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (std::size_t i = 0; i < std::min<std::size_t>(8, top.size()); ++i) {
+            char t[64];
+            SDL_snprintf(t, sizeof t, "%s%s %.1f", i ? ", " : "; ", top[i].second, double(top[i].first) / 1e6 / n);
+            parts += t;
+        }
+        probe.reset();
+    }
+    SDL_Log("Frames %s%s", frameReport_.line().c_str(), parts.c_str());
+}
+
 void App::drawPerfOverlay() {
     if (!settings_.perfOverlay || perfFrameMs_.empty() || !ui_) return;
     const std::size_t n = std::min<std::size_t>(perfFrameMs_.size(), 60);
@@ -2144,6 +2203,15 @@ void App::drawCursor() {
     // Stereo: the game draws every pointer itself, so the system's stays hidden on every path below, also the ones that
     // draw nothing this frame (no mouse focus, a touch).
     if (stereoFrame_ && cursor_ && SDL_CursorVisible()) SDL_HideCursor();
+    // A resting long press that will give an attack order (platform/touch_controls.hpp): the game's attack cursor at
+    // the point, twice the pointer's size so that it shows around the fingertip.
+    if (float ax = 0, ay = 0; cursor_ && session_ && touch_ && !movies_->active() && touch_->longPressAim(ax, ay)) {
+        SDL_SetRenderViewport(renderer_, nullptr);
+        SDL_SetRenderClipRect(renderer_, nullptr);
+        const Session::CursorChoice c = session_->cursorAt(ax, ay);
+        cursor_->draw(render::Cursor::Attack, ax, ay, c.scale * 2, c.hq);
+        return;
+    }
     if (!cursor_ || !realMouse_) return;  // iPad: only for a connected mouse / trackpad
     // Desktop, mouse over the window: the system cursor shows the game's cursor (it keeps moving
     // when a frame is late); one-frame runs (--cursor-at, screenshots) and the iPad draw it.
@@ -2521,7 +2589,7 @@ int App::run() {
     }
     const double quitAfter = std::getenv("D2K_QUIT_AFTER") ? std::atof(std::getenv("D2K_QUIT_AFTER")) : 0.0;
     const Uint64 runStart = SDL_GetTicksNS();
-    Uint64 logLast = runStart;
+    Uint64 logLast = runStart, reportLast = runStart;
     if (persist_) watchdog::start();  // (opend2k.log notes a frame that never finishes: platform/watchdog.hpp)
     while (running) {
         const Uint64 cpuStart = SDL_GetTicksNS();
@@ -2679,13 +2747,14 @@ int App::run() {
             ++loopNo;
         }
         // D2K_TEST_CLICK=X,Y,F[;X,Y,F...] (tests of one-frame runs, which take no real input): left clicks on
-        // the menu at output pixel X,Y - pressed in frame F, released in frame F+1.
+        // the menu at output pixel X,Y - pressed in frame F, released in frame F+1. X,Y,F,1: a quick tap, pressed and released
+        // within frame F (as on a slow phone).
         if (static const char* clicks = std::getenv("D2K_TEST_CLICK"); clicks && *clicks && !session_) {
             static int frameNo = 0;
             float cx = 0, cy = 0;
             int at = 0;
             for (const char* click = clicks; click && *click; click = std::strchr(click, ';') ? std::strchr(click, ';') + 1 : nullptr)
-            if (std::sscanf(click, "%f,%f,%d", &cx, &cy, &at) == 3 && (frameNo == at || frameNo == at + 1)) {
+            if (int quick = 0; std::sscanf(click, "%f,%f,%d,%d", &cx, &cy, &at, &quick) >= 3 && (frameNo == at || (!quick && frameNo == at + 1))) {
                 SDL_Event m{};
                 m.type = SDL_EVENT_MOUSE_MOTION;
                 m.motion.x = cx;
@@ -2699,6 +2768,11 @@ int App::run() {
                 b.button.x = cx;
                 b.button.y = cy;
                 ui_->handleEvent(b);
+                if (quick) {
+                    b.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                    b.button.down = false;
+                    ui_->handleEvent(b);
+                }
                 SDL_Log("Test click %s at %.0f,%.0f (frame %d)", frameNo == at ? "down" : "up", cx, cy, frameNo);
             }
             ++frameNo;
@@ -2706,6 +2780,12 @@ int App::run() {
 
         finishFullscreenShortcut();
         enterBackground(background_);
+        // Options changed in the pause menu are saved when it closes, not only when the game is left (a crash or a killed app
+        // would lose them).
+        if (const bool open = session_ && session_->paused(); open != pauseMenuWasOpen_) {
+            if (!open) persistSettings();
+            pauseMenuWasOpen_ = open;
+        }
         if (inBackground_) {  // iPad in the background: no drawing, just wait
             SDL_Delay(100);
             continue;
@@ -2896,6 +2976,7 @@ int App::run() {
             if (!session_ && editor_ && selftestExit == 1) shot = std::string(edShots) + "/after-test.bmp";
         }
         perfCpuEnd_ = SDL_GetTicksNS();
+        Uint64 presentedNs = perfCpuEnd_;
         if (opt_.frames > 1) cpuMs.push_back(double(perfCpuEnd_ - cpuStart) / 1e6);
         if (!shot.empty() && !hdrExtended_) resolveFrame();  // SDR: the shot shows the display adjustments
         else if (!shot.empty()) composeStereo();               // (EDR SBS: the shot reads the composed canvas)
@@ -2907,6 +2988,7 @@ int App::run() {
             render::FrameProbe::Scope ps("present");
             watchdog::phase("present (SDL_RenderPresent)");
             presentFrame();
+            presentedNs = SDL_GetTicksNS();
             watchdog::phase("frame pacing / sound");
         }
         if (selftestExit > 0 && --selftestExit == 0) running = false;
@@ -2916,7 +2998,7 @@ int App::run() {
             // below the refresh rate), else the display rate - under vsync too, just above it (a composited present does
             // not always wait), and when vsync is wanted but unavailable; Unlimited runs uncapped.
             const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
-            const FramePace pace = framePace(settings_.fpsLimit, vsync_, mode ? mode->refresh_rate : 0.0f);
+            const FramePace pace = framePace(fpsLimitNow(mode ? mode->refresh_rate : 0.0f), vsync_, mode ? mode->refresh_rate : 0.0f);
             float paceHz = pace.hz;
             bool precise = pace.precise;
             // Throttle hard when nothing moves fast: menus, the lobby, a paused game, an unfocused or minimized window.
@@ -2946,6 +3028,11 @@ int App::run() {
             updateSound();
         }
         watchdog::beat();
+        if (persist_ && !frameLog) {
+            const Uint64 now = SDL_GetTicksNS();
+            reportFrame(double(now - reportLast) / 1e6, double(perfCpuEnd_ - cpuStart) / 1e6, double(presentedNs - perfCpuEnd_) / 1e6);
+            reportLast = now;
+        }
         if (settings_.perfOverlay) {
             const Uint64 now = SDL_GetTicksNS();
             if (perfFrameMs_.size() < 120) {

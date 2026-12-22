@@ -1633,6 +1633,9 @@
 // Touch command bar / gamepad ring: attack-move and factory rally points
 {"Rally point", "集结点"},
 {"Clear rally", "清除集结点"},
+{"Release to attack-move", "松开：攻击移动"},
+{"Release to attack", "松开：攻击"},
+{"Long press: Attack-move", "长按：攻击移动"},
 {"Tap the map to attack-move", "点按地图：攻击移动"},
 {"Tap the ground to set the rally point", "点按地面以设置集结点"},
 {"Rally point cleared", "已清除集结点"},
@@ -2257,3 +2260,7 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "选择一座建筑即可用它生产：点击你的建造场、兵营或工厂。"},
 {"Or use Quick orders below the radar.", "也可以使用雷达下方的快速生产。"},
 {"Or use Quick orders below your credits.", "也可以使用资金下方的快速生产。"},
+{"3D on this device", "此设备上的 3D"},
+{"Use 3D anyway", "仍然使用 3D"},
+{"This device has a small graphics chip or little memory. 3D can be very slow here, and the graphics driver can stop and close the game. 3D Classic is lighter. Enhanced runs best.", "此设备的图形芯片较弱或内存较少。3D 可能会非常慢，图形驱动也可能停止并关闭游戏。经典 3D 更轻量。增强运行效果最好。"},
+{"This device has a small graphics chip or little memory. 3D can be slow here. Enhanced runs best.", "此设备的图形芯片较弱或内存较少。3D 可能会较慢。增强运行效果最好。"},

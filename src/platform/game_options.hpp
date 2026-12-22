@@ -31,7 +31,8 @@ int generalGameRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(in
 constexpr int kGeneralGameRows = 4;
 int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row,
                        const std::function<void()>& openKeys = {});
-constexpr int kControlsOptionRows = 17;
+// Rows of the Controls tab: one more with a touch screen ("Long press: Attack-move").
+int controlsOptionRowCount();
 int rulesOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
 // Extra rows for Enhanced / 3D infantry turns and veterancy and for the 1998 CD's data.
 int rulesOptionRowCount(const Settings& settings);

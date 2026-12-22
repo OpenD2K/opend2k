@@ -14,7 +14,6 @@ namespace d2k::platform {
 
 namespace {
 constexpr float kSlop = 12;           // finger travel (points; x ppp_ for pixels) that turns a tap into a drag
-constexpr Uint64 kLongPressMs = 450;  // long press: hover / box / popup / group assign
 constexpr Uint64 kDoubleTapMs = 350;
 constexpr float kDoubleTapDist = 36;
 constexpr float kScrollStep = 36;     // panel drag: points per wheel step
@@ -29,6 +28,26 @@ TouchControls::Finger* TouchControls::find(SDL_FingerID id) {
     for (auto& f : fingers_)
         if (f.id == id) return &f;
     return nullptr;
+}
+
+// The long press resting at (f.x0, f.y0): what letting go now would do (platform/touch_logic.hpp).
+LongPressOrder TouchControls::longPress(const Session& s, const Finger& f, Uint64 now, bool cancelled) const {
+    LongPress p;
+    s.touchLongPressFacts(f.x0, f.y0, p);
+    p.heldMs = now - f.t0;
+    p.moved = std::max(moved_, dist(f.x, f.y, f.x0, f.y0));
+    p.slop = kSlop * ppp_;
+    p.secondFinger = gestureMax_ > 1;
+    p.box = state_ == State::Box;
+    p.cancelled = cancelled;
+    return longPressOrder(p);
+}
+
+bool TouchControls::longPressAim(float& x, float& y) const {
+    if (state_ != State::Hold || aim_ == LongPressOrder::None || fingers_.size() != 1) return false;
+    x = fingers_[0].x0;
+    y = fingers_[0].y0;
+    return true;
 }
 
 void TouchControls::reset() {
@@ -311,6 +330,8 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
             gestureMax_ = 1;
             gestureMoved_ = false;
             gestureT0_ = now;
+            moved_ = 0;
+            aim_ = LongPressOrder::None;
         }
         gestureMax_ = std::max(gestureMax_, int(fingers_.size()));
         if (state_ == State::Ping) {
@@ -377,6 +398,7 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
     f->y = y;
     const bool primary = f == &fingers_[0];
     if (dist(x, y, f->x0, f->y0) > kMultiSlop * ppp_) gestureMoved_ = true;
+    if (primary) moved_ = std::max(moved_, dist(x, y, f->x0, f->y0));
 
     if (e.type == SDL_EVENT_FINGER_MOTION) {
         switch (state_) {
@@ -519,7 +541,17 @@ bool TouchControls::handleEvent(const SDL_Event& e, Session& s, Ui& ui, SDL_Wind
         s.movePingWheel(up.x, up.y);
         s.finishPingWheel(!cancelled);
         break;
-    case State::Hold: hideMouse(s, ui); break;
+    case State::Hold:
+        // Long press: Attack-move (not original): the bar button's own path - arm, then the tap there.
+        if (longPress(s, up, now, cancelled) != LongPressOrder::None) {
+            s.touchCommand(Session::TouchCommand::AttackMove);
+            if (s.attackMoveArmed()) {
+                lastTapAt_ = 0;
+                click(s, ui, up.x0, up.y0, SDL_BUTTON_LEFT);
+            }
+        }
+        hideMouse(s, ui);
+        break;
     case State::Box: {
         // A box needs >= 4 px each way (else the session takes it as a click = an order).
         float ex = up.x, ey = up.y;
@@ -603,6 +635,7 @@ void TouchControls::update(Session& s, Ui& ui) {
     const Uint64 now = SDL_GetTicks();
     if (fingers_.size() != 1) return;
     const Finger& f = fingers_[0];
+    aim_ = state_ == State::Hold ? longPress(s, f, now, false) : LongPressOrder::None;
     if (now - f.t0 < kLongPressMs) return;
     if (state_ == State::Pending) {
         switch (s.touchZone(f.x0, f.y0)) {
@@ -615,6 +648,7 @@ void TouchControls::update(Session& s, Ui& ui) {
         case Session::TouchZone::Battlefield:
             state_ = State::Hold;  // hover: tooltips; a drag from here draws a selection box
             motion(s, ui, f.x0, f.y0);
+            aim_ = longPress(s, f, now, false);
             break;
         case Session::TouchZone::Panel:
             state_ = State::Popup;
@@ -701,6 +735,34 @@ void TouchControls::draw(Session& s, Ui& ui) {
         ui.fill(p.r, int(i) == popupPressed_ ? Colour{120, 82, 40, 240} : Colour{30, 20, 13, 235});
         ui.outline(p.r, theme::kEdge, 1.5f);
         ui.text(p.label, p.r.x + p.r.w / 2, p.r.y + (p.r.h - ui.textHeight(pts)) / 2, theme::kText, pts, Align::Centre);
+    }
+    // A resting long press that will give an order: a ring wide enough to show around the fingertip (the attack-move
+    // marker's orange, red on an enemy) and what letting go does above it. The game's attack cursor at the point is
+    // drawn by App::drawCursor.
+    if (float ax = 0, ay = 0; longPressAim(ax, ay)) {
+        const bool attack = aim_ == LongPressOrder::Attack;
+        SDL_Renderer* r = ui.renderer();
+        if (attack) SDL_SetRenderDrawColor(r, 230, 60, 40, 255);
+        else SDL_SetRenderDrawColor(r, 255, 150, 40, 255);
+        const float radius = 40 * ppp_;
+        constexpr int kSegments = 64;
+        for (float o = 0; o < 3 * ppp_; o += 0.75f) {
+            SDL_FPoint pts[kSegments + 1];
+            for (int i = 0; i <= kSegments; ++i) {
+                const float a = float(i) * 6.2831853f / kSegments;
+                pts[i] = {ax + std::cos(a) * (radius + o), ay + std::sin(a) * (radius + o)};
+            }
+            SDL_RenderLines(r, pts, kSegments + 1);
+        }
+        const std::string label = render::tr(attack ? "Release to attack" : "Release to attack-move");
+        const float ls = (skin ? std::max(unit_, 42 * ppp_) : unit_) / 48.0f;
+        int ww = 0, wh = 0;
+        currentRenderOutputSize(r, &ww, &wh);
+        const float w = ui.textWidth(label, ls) + 16 * ppp_, h = ui.textHeight(ls) + 8 * ppp_;
+        SDL_FRect box{std::clamp(ax - w / 2, 4.0f, std::max(4.0f, float(ww) - w - 4)), ay - radius - 12 * ppp_ - h, w, h};
+        if (box.y < 4) box.y = ay + radius + 12 * ppp_;  // at the top edge: below the finger
+        ui.fill(box, Colour{30, 20, 13, 225});
+        ui.text(label, box.x + box.w / 2, box.y + (box.h - ui.textHeight(ls)) / 2, theme::kAccent, ls, Align::Centre);
     }
     if (!toast_.empty() && SDL_GetTicks() < toastUntil_ && !buttons_.empty()) {
         float top = buttons_.front().r.y;  // above the top row (the tablet bar may wrap)

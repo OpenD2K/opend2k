@@ -91,7 +91,10 @@
 #include "platform/draw_scale.hpp"
 #include "render3d/upscale_mode.hpp"
 #include "render3d/vehicle_flash.hpp"
+#include "platform/device_class.hpp"
 #include "platform/frame_pacing.hpp"
+#include "platform/frame_report.hpp"
+#include "platform/sprite_budget.hpp"
 #include "platform/settings.hpp"
 #include "platform/stereo_layout.hpp"
 #include "platform/ui.hpp"
@@ -8709,6 +8712,38 @@ void testTouchCommandButtons() {
     std::printf("touch command buttons: ok\n");
 }
 
+// "Long press: Attack-move" (Tempgame, Discord 2026-12-22; platform/touch_logic.hpp): when letting go is an order.
+void testTouchLongPress() {
+    using namespace d2k::platform;
+    LongPress good;
+    good.option = good.rule = good.battlefield = good.armed = true;
+    good.heldMs = 600;
+    good.moved = 3;
+    good.slop = 12;
+    CHECK(longPressOrder(good) == LongPressOrder::AttackMove);
+    auto with = [&](auto change) {
+        LongPress p = good;
+        change(p);
+        return longPressOrder(p);
+    };
+    CHECK(with([](LongPress& p) { p.under = LongPressUnder::Enemy; }) == LongPressOrder::Attack);
+    CHECK(with([](LongPress& p) { p.under = LongPressUnder::Own; }) == LongPressOrder::None);
+    CHECK(with([](LongPress& p) { p.option = false; }) == LongPressOrder::None);
+    CHECK(with([](LongPress& p) { p.rule = false; }) == LongPressOrder::None);  // multiplayer lobby: off
+    CHECK(with([](LongPress& p) { p.battlefield = false; }) == LongPressOrder::None);  // panel, radar, bar
+    CHECK(with([](LongPress& p) { p.mode = true; }) == LongPressOrder::None);
+    CHECK(with([](LongPress& p) { p.armed = false; }) == LongPressOrder::None);  // the tooltip only
+    CHECK(with([](LongPress& p) { p.heldMs = kLongPressMs - 1; }) == LongPressOrder::None);
+    CHECK(with([](LongPress& p) { p.heldMs = kLongPressMs; }) == LongPressOrder::AttackMove);
+    CHECK(with([](LongPress& p) { p.moved = p.slop; }) == LongPressOrder::None);  // dragged
+    CHECK(with([](LongPress& p) { p.secondFinger = true; }) == LongPressOrder::None);
+    CHECK(with([](LongPress& p) { p.box = true; }) == LongPressOrder::None);
+    CHECK(with([](LongPress& p) { p.cancelled = true; }) == LongPressOrder::None);
+    CHECK(longPressOrder(LongPress{}) == LongPressOrder::None);
+    CHECK(Settings{}.longPressAttackMove);  // on by default
+    std::printf("touch long press: ok\n");
+}
+
 // Save/load with a pending reinforcement and a rally point (+ a unit on its way to it).
 void testReinforcementSaveRoundTrip() {
     EcoFixture f;
@@ -11690,7 +11725,48 @@ void testUpscaleMode() {
 
 // The main loop's frame cap (platform/frame_pacing.hpp): under VSync always just above the display's rate (a
 // composited present does not always wait), a lower limit exactly, Unlimited none.
+// The class of a phone, tablet or TV (platform/device_class.hpp).
+void testDeviceClass() {
+    using namespace d2k::platform;
+    const auto phone = [](const char* gpu, int ram = 8000) { return classifyDevice({true, "maker phone", gpu, ram}); };
+    CHECK(phone("Adreno (TM) 619") == DeviceTier::Basic);
+    for (const char* n : {"Adreno (TM) 506", "Adreno (TM) 610", "Adreno (TM) 620", "Adreno (TM) 702", "Adreno (TM) 710", "Mali-G57 MC2", "Mali-G57",
+                          "Mali-G52", "Mali-G52 MC2", "Mali-T860", "Mali-G68 MC4", "Mali-G615 MC2", "Mali-G72 MP3", "PowerVR B-Series BXM-8-256",
+                          "PowerVR Rogue GE8320", "SwiftShader Device (LLVM 10.0.0)"})
+        CHECK(phone(n) == DeviceTier::Basic);
+    for (const char* n : {"Adreno (TM) 630", "Adreno (TM) 660", "Adreno (TM) 730", "Adreno (TM) 750", "Adreno (TM) 830", "Mali-G76 MP10", "Mali-G78 MP14",
+                          "Mali-G610 MC6", "Mali-G715-Immortalis MC11", "Samsung Xclipse 940", "NVIDIA Tegra X1", "Apple A17 Pro GPU",
+                          "PowerVR D-Series DXT-48-1536 MC1", "Something New 5000", "Adreno", ""})
+        CHECK(phone(n) == DeviceTier::Standard);
+    // Little memory first, whatever the chip; unknown memory says nothing.
+    CHECK(phone("Adreno (TM) 750", 2400) == DeviceTier::Low && phone("Mali-G52", 2400) == DeviceTier::Low && phone("Adreno (TM) 750", 0) == DeviceTier::Standard);
+    // iPads by model, computers never.
+    CHECK(classifyDevice({true, "iPad7,11", "Apple A10 GPU", 3000}) == DeviceTier::Low && classifyDevice({true, "iPad11,6", "", 3000}) == DeviceTier::Low);
+    CHECK(classifyDevice({true, "iPad12,1", "", 3000}) == DeviceTier::Standard && classifyDevice({true, "iPad14,1", "", 8000}) == DeviceTier::Standard);
+    CHECK(classifyDevice({false, "Mac16,8", "Mali-G52", 2000}) == DeviceTier::Standard);
+    CHECK(std::string(deviceTierName(DeviceTier::Basic)) == "basic" && std::string(deviceTierName(DeviceTier::Low)) == "lite");
+}
+
 void testFramePace() {
+    {  // The battle's frame times for the log (platform/frame_report.hpp): slow at first, then steady
+        d2k::platform::FrameReport r;
+        std::vector<std::string> lines;
+        for (int i = 0; i < 50; ++i) if (r.add(100, 5, 90)) lines.push_back(r.line());
+        CHECK(lines.size() == 1 && lines[0].rfind("0 to 5 s: 10.0 fps, frame 100.0 ms", 0) == 0);
+        CHECK(!r.add(60000, 1, 1));  // back from the background: not a frame
+        for (int i = 0; i < 175 * 32; ++i) if (r.add(31.25, 5, 20)) lines.push_back(r.line());
+        CHECK(lines.size() == 7);  // 5, 10, 20, 30, 60, 120, 180 s
+        CHECK(lines.back().find("120 to 180 s: 32.0 fps") == 0 && lines.back().find("CPU 5.0 ms") != std::string::npos);
+    }
+    {  // The sprite cache's limit by machine (platform/sprite_budget.hpp): never none, and room left when the whole map is prepared.
+        using d2k::platform::spriteBudget;
+        CHECK(spriteBudget(true, true, false, 8000).mb == 256 && spriteBudget(true, false, false, 2400).mb == 384);
+        CHECK(spriteBudget(true, true, false, 8000).fillMb == 0);
+        CHECK(spriteBudget(false, false, true, 65536).mb == 512 && spriteBudget(false, false, true, 65536).fillMb == 0);
+        CHECK(spriteBudget(false, false, false, 0).mb == 512 && spriteBudget(false, false, false, 8192).mb == 512);
+        CHECK(spriteBudget(false, false, false, 24576).mb == 768 && spriteBudget(false, false, false, 131072).mb == 768);
+        for (int ram : {0, 4096, 16384, 65536}) CHECK(spriteBudget(false, false, false, ram).fillMb * 10 < spriteBudget(false, false, false, ram).mb * 9);
+    }
     using d2k::platform::framePace;
     using d2k::platform::FramePace;
     FramePace p = framePace(-1, true, 100.0f);  // Display refresh + VSync
@@ -11699,6 +11775,17 @@ void testFramePace() {
     CHECK(p.hz > 100.0f && p.hz < 103.0f && !p.precise);
     p = framePace(60, true, 120.0f);  // below it: exactly the limit
     CHECK(p.hz == 60.0f && p.precise && p.why == FramePace::Why::Limit);
+    {  // Phones, tablets, TVs: never faster than the display, a lower limit stays
+        using d2k::platform::devicePlatformLimit;
+        CHECK(devicePlatformLimit(240, 60.0f) == -1 && devicePlatformLimit(0, 60.0f) == -1 && devicePlatformLimit(-1, 60.0f) == -1);
+        CHECK(devicePlatformLimit(60, 60.0f) == -1 && devicePlatformLimit(60, 120.0f) == 60 && devicePlatformLimit(30, 60.0f) == 30);
+        CHECK(devicePlatformLimit(120, 0.0f) == -1 && devicePlatformLimit(30, 0.0f) == 30);
+        const FramePace d = framePace(devicePlatformLimit(240, 60.0f), true, 60.0f);
+        CHECK(d.hz > 60.0f && d.hz < 62.0f && d.why == FramePace::Why::VsyncCap);
+        using d2k::platform::rendererPresentMode;
+        CHECK(std::string(rendererPresentMode(true, true, true)) == "vsync" && std::string(rendererPresentMode(false, true, true)) == "mailbox");
+        CHECK(std::string(rendererPresentMode(false, false, true)) == "immediate" && std::string(rendererPresentMode(false, false, false)) == "vsync");
+    }
     p = framePace(0, true, 100.0f);  // Unlimited
     CHECK(p.hz == 0.0f && p.why == FramePace::Why::None);
     p = framePace(-1, false, 100.0f);  // VSync off: the display's rate, precisely
@@ -25177,6 +25264,7 @@ int main() {
     testCheatReinforcements();
     testRallyPoint();
     testTouchCommandButtons();
+    testTouchLongPress();
     testMcvDeployAfterDriving();
     testDevastatorSelfdestructWhileDriving();
     testDevastatorBlast();
@@ -25224,6 +25312,7 @@ int main() {
     testHouseUnitModel();
     testVehicleFlash();
     testUpscaleMode();
+    testDeviceClass();
     testFramePace();
     testKeyRouting();
     testKeyBindings();

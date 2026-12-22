@@ -118,7 +118,7 @@ struct Settings {
     // The Enhanced / 3D presets' 2D terrain: the baked Faithful terrain, except on "lite" devices (under 3.5 GB of RAM,
     // e.g. 2 GB Android TVs): its bake (render3d/terrain_bake.*, ~0.5 GB of GPU memory with the terrain materials)
     // ran them out of memory (Android 0.0.5; 0.0.4 had no terrain assets in the APK, so it drew the upscaled tiles).
-    Terrain2D presetTerrain2d() const { return deviceProfile == "lite" ? Terrain2D::Upscaled : Terrain2D::Faithful; }
+    Terrain2D presetTerrain2d() const { return weakDevice() ? Terrain2D::Upscaled : Terrain2D::Faithful; }
     // Graphics: 3D only (docs/3d-mode.md "Sun shadows"): a real sun shadow map (terrain, rocks and
     // models cast; everything receives) instead of the baked heightfield shadows. settings.ini "shadows3d".
     bool shadows3d = true;
@@ -677,7 +677,8 @@ struct Settings {
     // Options "Frame time". settings.ini "perfOverlay".
     bool perfOverlay = false;
     // iPad: the device performance profile applied once to the defaults ("" = not yet; "lite" for
-    // A10/A12-class iPads, "standard" otherwise; platform_info.hpp deviceTier()). "deviceProfile".
+    // A10/A12-class iPads and under 3.5 GB of memory, "basic" for a small graphics chip, "standard" otherwise;
+    // platform/device_class.hpp). "deviceProfile".
     std::string deviceProfile;
     // Render resolution (not original): Full = the window's real pixels on a Retina display
     // (SDL_WINDOW_HIGH_PIXEL_DENSITY: 2160x1620 on a 10.2" iPad, 2x on a Retina Mac), Half = the
@@ -699,6 +700,15 @@ struct Settings {
     // The lighter defaults for a slow device: Classic effects, classic shroud, 3D -> Enhanced, the
     // built-in upscaled art (not a pack), panel transparency off (docs/ios.md "Performance").
     void applyLiteProfile();
+    // The device class turned out to be "basic" (the graphics chip is known only after the renderer is made): a named preset
+    // moves to what it means on such a device. A Custom mix, and everything the player changes afterwards, stays.
+    // False: the player's own mix, left as it is.
+    bool moveToBasicProfile();
+    // A phone, tablet or TV with little memory ("lite") or a small graphics chip ("basic", platform/device_class.hpp). There
+    // the Enhanced / 3D presets have the plain soft shroud instead of the sandstorm, and Quality Low (no half-float drawing).
+    bool weakDevice() const { return deviceProfile == "lite" || deviceProfile == "basic"; }
+    ShroudLook presetShroudLook() const { return weakDevice() ? ShroudLook::Black : ShroudLook::Sandstorm; }
+    Quality presetQuality() const { return weakDevice() ? Quality::Low : Quality::High; }
     // Unit production clicks (not original; re/notes/economy.md §10): Original = the original's
     // pick / hold / cancel. Extended adds counts and repeating turns (Alt+left),
     // right cancels the type, Ctrl+right removes one. settings.ini "productionQueue" (original|extended).
@@ -943,6 +953,10 @@ struct Settings {
     // only harvesters / MCVs still takes them; render/selection.hpp skipEconomyUnits). Every selection box, Original controls
     // included since 0.0.7 (GitHub #92); the default Yes keeps the 1998 box. settings.ini "boxSelectHarvesters".
     bool boxSelectHarvesters = true;
+    // "Long press: Attack-move" (not original; Tempgame, Discord 2026-12-22; platform/touch_logic.hpp): on a touch
+    // screen, a long press released without dragging gives the selected armed units an attack-move there. The row shows
+    // only with a touch screen. settings.ini "longPressAttackMove".
+    bool longPressAttackMove = true;
     // "Drag scrolling" (not original; a ModDB guest 2026-12-07; older wishes "Reverse mouse scrolling" / "right-mouse
     // scrolling like C&C"): how a right-button drag moves the view. Grab = the map follows the pointer (as before);
     // Push = the view scrolls in the drag's direction, faster the farther the pointer is from where the button went

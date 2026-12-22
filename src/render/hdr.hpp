@@ -75,7 +75,8 @@ public:
     bool available();
 
     // A w x h half-float render target whose values SDL passes through raw (sRGB colourspace).
-    static SDL_Texture* createTarget(SDL_Renderer* r, int w, int h);
+    // halfFloat false: 8 bits per channel (a weak phone's canvas for the display adjustments, half the memory traffic).
+    static SDL_Texture* createTarget(SDL_Renderer* r, int w, int h, bool halfFloat = true);
 
     // Draws srcW x srcH texels of `scene` (from its top-left) to `dst` of the current target, with
     // `bloom` (Bloom::compute; may be null) x bloomStrength added. tonemap false = no shoulder,

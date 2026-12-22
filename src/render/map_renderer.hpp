@@ -15,6 +15,7 @@
 #include "render/storm_lightning.hpp"
 #include "render/tileset.hpp"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -156,8 +157,10 @@ public:
     // Art preparation off the main thread (SpriteCache::setPrefetchGroups): the art groups of the
     // templates, then (each call) the groups of every unit / building in the world for its house.
     void enableArtPrefetch();
-    // view (world px x0, y0, x1, y1; nullptr = everything): only the objects there (touch profiles).
-    void prefetchArt(const game::World& w, const float* view = nullptr, const InfantrySheet* poses = nullptr);
+    // view (world px x0, y0, x1, y1; nullptr = everything): only the objects there. asModel(building, type): drawn as a
+    // 3D model, its frames are not needed.
+    void prefetchArt(const game::World& w, const float* view, const InfantrySheet* poses,
+                     const std::function<bool(bool, int)>& asModel);
     int effectParticles() const;
     // Time of day / Modern lighting (render/lighting.hpp; Enhanced only, nullptr = none - always
     // in the Original mode): the grade over the battlefield before the lights (the baked terrain

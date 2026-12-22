@@ -20,6 +20,7 @@ public:
                                           const render::SpriteShadowWarp& shadows, const render::VehicleMotion* motion,
                                           const render::SmoothDrive* drive, const render::Effects* fx,
                                           const render::EffectAnchors* fallback);
+    bool drawsUnit(int type) const { return models_.hasUnitModel(type); }
     void reset() {
         models_.settle();
         if (sparks_) sparks_->reset();

@@ -35,7 +35,7 @@ links their profiles (docs: the release checklist, export step).
 | Handle | What | Where | Release |
 |---|---|---|---|
 | mmagaszd-byte | reported Android Vulkan failures with Enhanced and 3D graphics | GitHub #73 | 0.0.8 (in development) |
-| Tempgame | supplied an Android log that isolated the Vulkan failure during graphics previews | Discord | 0.0.8 (in development) |
+| Tempgame | supplied Android logs that isolated the Vulkan failure during graphics previews, and tested the graphics settings on a phone with a small graphics chip | Discord | 0.0.8 (in development) |
 | GreenIsNikola | spotted blast marks on the ground after a mission restart | YouTube | 0.0.8 (in development) |
 | PKgamer425 | the Windows cursor apart from the game cursor in Stereo | GitHub #107 | 0.0.8 (in development) |
 | Noctis4822 | menu, loading and briefing text too small on a wide phone | GitHub #109 | 0.0.8 (in development) |

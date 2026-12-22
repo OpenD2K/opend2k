@@ -730,7 +730,8 @@ void MapRenderer::enableArtPrefetch() {
 
 // The frames every unit / building shows now (and their neighbours), also off screen: ready before
 // they scroll into view or turn (SpriteCache::prefetch; cached frames cost a lookup).
-void MapRenderer::prefetchArt(const game::World& w, const float* view, const InfantrySheet* poses) {
+void MapRenderer::prefetchArt(const game::World& w, const float* view, const InfantrySheet* poses,
+                              const std::function<bool(bool, int)>& asModel) {
     constexpr int kRadius = 1;
     auto inView = [&](std::int32_t fx, std::int32_t fy) {  // 16.16 world px, a 96 px margin
         if (!view) return true;
@@ -742,6 +743,7 @@ void MapRenderer::prefetchArt(const game::World& w, const float* view, const Inf
         for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
             const auto& unit = side.units[i];
             if (!unit.alive || unit.type < 0 || unit.type >= formats::kMaxUnitTypes || !inView(unit.posX, unit.posY)) continue;
+            if (asModel(false, unit.type)) continue;
             const auto& u = templates_.bin.units[unit.type];
             // Avoid streaming a whole second set of walk cycles for the animated figures.
             // drawUnit can still request an individual frame on demand if the sheet is full.
@@ -769,6 +771,7 @@ void MapRenderer::prefetchArt(const game::World& w, const float* view, const Inf
         for (int i = side.firstBuilding; i >= 0; i = side.nextObject(i)) {
             const auto& b = side.buildings[i];
             if (!b.alive || b.type < 0 || b.type >= formats::kMaxBuildingTypes || !inView(b.posX, b.posY)) continue;
+            if (asModel(true, b.type)) continue;
             const auto& t = templates_.bin.buildings[b.type];
             if (t.buildingArt >= 0 && std::size_t(t.buildingArt) < templates_.buildingArtFirstFrame.size())
                 sprites_.prefetch(templates_.buildingArtFirstFrame[std::size_t(t.buildingArt)] + 1, house, kRadius);  // base, main, ...

@@ -3022,6 +3022,40 @@ int runMpSelfTest(const GameData& g) {
             layout.setSidebarLayout("columns");
         }
         SDL_Log("mp-selftest: personal sidebar layout and legacy compact preference: %s", layoutOk ? "ok" : "FAILED");
+        {  // A weak phone's settings (Settings::moveToBasicProfile): a preset moves once, the player's own choices never.
+            using S = Settings;
+            const auto light = [](const S& s) {
+                return s.terrain2d == S::Terrain2D::Upscaled && s.shroudLook == S::ShroudLook::Black && !s.hdr && s.msaa == 1 && s.weakDevice();
+            };
+            S fresh;
+            fresh.applyPreset(S::GraphicsPreset::Enhanced);
+            bool ok = fresh.terrain2d == S::Terrain2D::Faithful && fresh.hdr && fresh.msaa == 4 && !fresh.weakDevice();  // (as ever elsewhere)
+            fresh.deviceProfile = "standard";
+            ok &= fresh.moveToBasicProfile() && light(fresh) && fresh.activePreset() == S::GraphicsPreset::Enhanced;
+            // Chosen afterwards: kept through settings.ini, and through choosing nothing else.
+            fresh.applyQuality(S::Quality::High);
+            std::stringstream file;
+            fresh.write(file);
+            const S again = S::read(file);
+            ok &= again.hdr && again.msaa == 4 && again.deviceProfile == "basic" && again.terrain2d == S::Terrain2D::Upscaled;
+            // A lower quality chosen before stays; a Custom mix stays whole; Original is not touched.
+            S medium;
+            medium.applyPreset(S::GraphicsPreset::Enhanced);
+            medium.applyQuality(S::Quality::Medium);
+            ok &= medium.moveToBasicProfile() && medium.msaa == 2 && medium.hdr;
+            S own;
+            own.applyPreset(S::GraphicsPreset::Enhanced);
+            own.graphicsPreset = S::GraphicsPreset::Custom;
+            ok &= !own.moveToBasicProfile() && own.terrain2d == S::Terrain2D::Faithful && own.hdr && own.shroudLook == S::ShroudLook::Sandstorm;
+            S classic;
+            classic.applyPreset(S::GraphicsPreset::Original);
+            ok &= !classic.moveToBasicProfile() && classic.graphics == S::Graphics::Original;
+            // The presets chosen later are the light ones too.
+            classic.applyPreset(S::GraphicsPreset::Enhanced);
+            ok &= light(classic);
+            SDL_Log("mp-selftest: settings of a weak phone: %s", ok ? "ok" : "FAILED");
+            layoutOk &= ok;
+        }
         std::istringstream legacy("graphics=enhanced\nunitMovement=modern\n");
         Settings settings = Settings::read(legacy);
         const auto optional = mp_rules::kInfantryTurns | mp_rules::kVeterancy;

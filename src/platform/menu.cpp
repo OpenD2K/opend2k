@@ -31,6 +31,7 @@
 #include <iterator>
 #include <vector>
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -356,6 +357,12 @@ bool Menu::openByName(const std::string& name) {
         settings_.skirmishAiSlots[2] = {-1, 5, 2, 0};
         skirmishTab_ = 1;
         open(MenuPage::Skirmish);
+    }
+    else if (name == "warn-3d" || name == "warn-3d-classic") {  // the question before 3D on a weak device
+        open(MenuPage::Graphics);
+        warn3dOpen_ = true;
+        warn3dFull_ = name == "warn-3d";
+        warn3dWanted_ = static_cast<int>(warn3dFull_ ? Settings::GraphicsPreset::ThreeD : Settings::GraphicsPreset::ThreeDClassic);
     }
     else if (name == "options" || name == "options-general" || name == "settings" || name == "game-options" ||
              name == "language" || name == "sound") {
@@ -746,6 +753,8 @@ GameStart Menu::startFor(const MissionInfo& m, int house, int index) const {
 
 MenuResult Menu::frame() {
     if (dataDir_.empty() && page_ != MenuPage::DataDir && page_ != MenuPage::WifiReceive) open(MenuPage::DataDir);
+    std::optional<Settings> before3d;  // weak devices: did this frame choose 3D? (menu_warn3d.cpp)
+    if (settings_.weakDevice() && load3d(settings_) < 2) before3d = settings_;
     applyInstalledArtPack();
     if (hasData() && persistent_ &&
         (page_ == MenuPage::Main || (page_ == MenuPage::Original && original_ && original_->current() == "MAINMENU"))) {
@@ -756,6 +765,9 @@ MenuResult Menu::frame() {
     if (page_ != MenuPage::WifiReceive && wifi_) stopWifiReceive();
     if (page_ != MenuPage::WifiSend && wifiSend_) stopWifiSend();
     ui_.beginFrame();
+    // A question a page opens is drawn in the same frame, above the page: the tap that opened it must not press a button
+    // of the question too (a quick tap is pressed and released within one frame; the slower the device, the likelier).
+    const bool ruOpen = ruRepackOpen_, controlsOpen = controlsPromptOpen_, warnOpen = warn3dOpen_;
     MenuResult res;
     // Switch matching pages when the player changes the menu style or its linked preset.
     if (hasData()) {
@@ -780,7 +792,7 @@ MenuResult Menu::frame() {
         SDL_Log("Russian repack: the stock Text.UIB is Russian; offering the Russian (AI) pack");
         ruRepackOpen_ = true;
     }
-    const bool modal = !notice_.empty() || ruRepackOpen_ || controlsPromptOpen_;  // the page below a notice gets no input
+    const bool modal = !notice_.empty() || ruRepackOpen_ || controlsPromptOpen_ || warn3dOpen_;  // the page below a notice gets no input
     if (modal) ui_.holdInput();
     switch (page_) {
     case MenuPage::Original: res = pageOriginal(); break;
@@ -811,16 +823,23 @@ MenuResult Menu::frame() {
     }
     pollNet(res);
     if (modal) ui_.restoreInput();
+    if (before3d && load3d(settings_) > load3d(*before3d)) ask3d(*before3d);
     if (ruRepackOpen_) {
-        const bool under = !notice_.empty();  // a notice over the prompt takes the input
+        const bool under = !ruOpen || !notice_.empty();  // a notice over the prompt takes the input
         if (under) ui_.holdInput();
         drawRuRepackPrompt();
         if (under) ui_.restoreInput();
     }
     if (controlsPromptOpen_) {
-        const bool under = !notice_.empty();
+        const bool under = !controlsOpen || !notice_.empty();
         if (under) ui_.holdInput();
         drawControlsPrompt();
+        if (under) ui_.restoreInput();
+    }
+    if (warn3dOpen_) {
+        const bool under = !warnOpen || !notice_.empty();
+        if (under) ui_.holdInput();
+        drawWarn3d();
         if (under) ui_.restoreInput();
     }
     drawNotice();
@@ -2007,7 +2026,7 @@ MenuResult Menu::pageOptions() {
     const int tab = optionsTab_;
     const auto& tracks = original_->musicTracks();
     const int generalRows = kLanguageOptionRows + 5 + kGeneralGameRows + int(!tracks.empty());
-    const int tabRows = tab == 0 ? generalRows : tab == 1 ? kControlsOptionRows : rulesOptionRowCount(settings_);
+    const int tabRows = tab == 0 ? generalRows : tab == 1 ? controlsOptionRowCount() : rulesOptionRowCount(settings_);
     // Fit the rules, including the optional CD row, in the desktop panel. Touch keeps the full row height.
     const float h = !phone && tab == static_cast<int>(OptionsTab::Rules)
                         ? std::min(20.f, (view.h / sy - 6) / tabRows - gap) : 20.f;

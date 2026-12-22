@@ -5,6 +5,7 @@
 
 #include "formats/font.hpp"
 #include "game/replay.hpp"
+#include "platform/frame_report.hpp"
 #include "platform/frame_pacing.hpp"
 #include "platform/game_data.hpp"
 #include "platform/music.hpp"
@@ -138,7 +139,12 @@ private:
     // Display settings in effect (Settings::vsync / fpsLimit): applySync() when they change.
     Settings::VSync appliedVsync_ = Settings::VSync::On;
     bool syncApplied_ = false;
+    FrameReport frameReport_;  // the battle's frame times in opend2k.log
+    const Session* reportOf_ = nullptr;
+    void reportFrame(double frameMs, double cpuMs, double presentMs);
     void applySync();
+    int fpsLimitNow(float refreshHz) const;  // Settings::fpsLimit as this platform applies it (frame_pacing.hpp)
+    std::uint64_t presentErrors_ = 0;        // failed presents (opend2k.log)
     // EDR / HDR display output (Settings::hdrOutput, render/hdr.hpp): the frame is drawn into
     // canvas_ and presentFrame() decodes it into the half-float backbuffer.
     bool hdrExtended_ = false;
@@ -214,6 +220,7 @@ private:
     // iPad: set from an SDL event watch when the app goes to the background (no drawing, audio
     // paused, the game paused) and back.
     std::atomic<bool> background_{false};
+    bool pauseMenuWasOpen_ = false;  // the pause menu in the last frame: its options are saved when it closes
     bool inBackground_ = false;
     static bool SDLCALL appEventWatch(void* self, SDL_Event* e);
     void enterBackground(bool bg);

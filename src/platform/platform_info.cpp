@@ -32,19 +32,23 @@ std::string deviceModel() {
     return {};
 }
 
+namespace {
+std::string& gpuName() {
+    static std::string n;
+    return n;
+}
+}  // namespace
+
+void setDeviceGpu(const std::string& name) { gpuName() = name; }
+
+bool testDevice() {
+    const char* e = std::getenv("D2K_TEST_DEVICE_GPU");
+    return e && *e;
+}
+
 DeviceTier deviceTier() {
-    const std::string m = deviceModel();
-    // "iPadN,M": N = the SoC generation. 1..7: A4..A10X; 11: A12 (mini 5, Air 3, iPad 8);
-    // 8: A12X/Z Pro 2018/2020, 12: A13 (iPad 9), 13+: A14 / M1 and later.
-    if (m.rfind("iPad", 0) == 0) {
-        const int major = std::atoi(m.c_str() + 4);
-        if (major > 0 && (major <= 7 || major == 11)) return DeviceTier::Low;
-        if (major > 0) return DeviceTier::Standard;
-    }
-    if constexpr (kDevicePlatform) {
-        if (SDL_GetSystemRAM() > 0 && SDL_GetSystemRAM() < 3500) return DeviceTier::Low;
-    }
-    return DeviceTier::Standard;
+    if (testDevice()) return classifyDevice({true, "test", std::getenv("D2K_TEST_DEVICE_GPU"), 8000});
+    return classifyDevice({kDevicePlatform, deviceModel(), gpuName(), SDL_GetSystemRAM()});
 }
 
 bool isPhoneDevice() {
@@ -73,7 +77,5 @@ bool isPhoneDevice() {
     return phone;
 #endif
 }
-
-const char* deviceTierName(DeviceTier t) { return t == DeviceTier::Low ? "lite" : "standard"; }
 
 }  // namespace d2k::platform

@@ -604,7 +604,7 @@ screen points (like a system cursor; not scaled by the window or the zoom). On t
   unclamped values, filmic tone map), **Anti-aliasing (3D)** Off / 2x / 4x, **Texture filtering (3D)** Off / 4x / 16x,
   **HDR display** Off / On (EDR on Mac XDR screens / Windows HDR: highlights above the UI's white; read at start -
   "Restart to apply"; only when the game starts in Enhanced / 3D; SDR silently where the display has none).
-  Display: **VSync** On / Off / Adaptive (Adaptive falls back to On on the GPU renderer) and **Frame limit**
+  Display: **VSync** On / Off / Adaptive (Adaptive falls back to On on the GPU renderer) (phones, tablets and TVs: always on, no row) and **Frame limit**
   Unlimited / 30 / 60 / 120. `--quality low|medium|high`, `--hdr on|off`, `--hdr-output on|off`, `--msaa 1|2|4`,
   `--aniso 1|4|16`, `--vsync on|off|adaptive`, `--fps-limit 0|30|60|120|144|240` (0 = unlimited; default: display refresh) (one-frame runs: struct defaults - no HDR,
   MSAA 4x, anisotropy 16x - unless given).
@@ -806,7 +806,9 @@ a small see-through radar top-left (only with a working radar), the full sidebar
 command buttons bottom-left (with the Pause / Resume button when Tactical pause is on, and the context buttons:
 **Attack-move** with own armed units selected (not tied to Options → Attack-move, which only guards the desktop A key;
 multiplayer: the lobby rule), **Rally point** / **Clear rally** with one own factory selected; tap
-Attack-move / Rally point to arm it, the next tap on the map is the order; also on the tablet bar and, wrapped onto two
+Attack-move / Rally point to arm it, the next tap on the map is the order (or, without the button: long press the
+map and let go without dragging = attack-move there, on an enemy = attack; Options → Controls → *Long press:
+Attack-move*, On, shown with a touch screen; Tempgame, Discord); also on the tablet bar and, wrapped onto two
 rows if needed, over Graphics: Original's battlefield; foxtrot2novmbr, ModDB); the HUD fades when idle. *HUD size* Tiny / Small / Normal (`phoneUiSize`).
 Details, gestures and screenshot flags: docs/ios.md "Phone layout".
 

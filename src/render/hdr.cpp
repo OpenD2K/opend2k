@@ -127,16 +127,16 @@ bool Hdr::ensureState(SDL_Texture* bloom) {
     return state_ != nullptr;
 }
 
-SDL_Texture* Hdr::createTarget(SDL_Renderer* r, int w, int h) {
+SDL_Texture* Hdr::createTarget(SDL_Renderer* r, int w, int h, bool halfFloat) {
     const SDL_PropertiesID p = SDL_CreateProperties();
-    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA64_FLOAT);
+    SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, halfFloat ? SDL_PIXELFORMAT_RGBA64_FLOAT : SDL_PIXELFORMAT_ABGR8888);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_TARGET);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
     SDL_SetNumberProperty(p, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB);
     SDL_Texture* t = SDL_CreateTextureWithProperties(r, p);
     SDL_DestroyProperties(p);
-    logTarget("HDR canvas", w, h, 8, t != nullptr);
+    logTarget(halfFloat ? "HDR canvas" : "display canvas", w, h, halfFloat ? 8 : 4, t != nullptr);
     return t;
 }
 

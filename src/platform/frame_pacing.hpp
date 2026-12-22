@@ -46,6 +46,19 @@ inline FramePace framePace(int fpsLimit, bool vsync, float refreshHz) {
     return p;
 }
 
+// Phones, tablets and TVs: a frame rate limit above the display's rate, or none, means the display's rate. They always run
+// with VSync (App::applySync): without it SDL's Vulkan present mode there is mailbox, and on an Adreno 619 the picture then
+// stayed frozen while the game ran on (Tempgame, Discord); extra pictures only cost battery and heat.
+inline int devicePlatformLimit(int fpsLimit, float refreshHz) {
+    return fpsLimit > 0 && float(fpsLimit) < (refreshHz > 0 ? refreshHz : 60.0f) - 1.0f ? fpsLimit : -1;
+}
+
+// The present mode SDL 3.4's GPU renderer takes for a VSync setting (SDL_render_gpu.c ChoosePresentMode), for the log: the
+// renderer does not tell.
+inline const char* rendererPresentMode(bool vsync, bool mailbox, bool immediate) {
+    return vsync ? "vsync" : mailbox ? "mailbox" : immediate ? "immediate" : "vsync";
+}
+
 // The pacing clock of the main loop: when the next frame may start.
 struct FrameClock {
     std::uint64_t nextNs = 0;  // the earliest start of the next frame (SDL_GetTicksNS)

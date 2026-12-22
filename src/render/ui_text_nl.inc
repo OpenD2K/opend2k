@@ -1804,6 +1804,10 @@
 // Touch command bar / gamepad ring: attack-move and factory rally points
 {"Rally point", "Verzamelpunt"},
 {"Clear rally", "Punt wissen"},
+{"Release to attack-move", "Loslaten: aanvalsbeweging"},
+{"Release to attack", "Loslaten: aanvallen"},
+{"Long press: Attack-move", "Lang drukken: aanvalsbeweging"},
+{"On a touch screen: with armed units selected, hold a spot on the map and let go without dragging to attack-move there. Dragging still draws a selection box. Not in the original game.", "Op een aanraakscherm: houd met gewapende eenheden geselecteerd een plek op de kaart ingedrukt en laat los zonder te slepen om ze er al aanvallend heen te sturen. Slepen trekt nog steeds een selectiekader. Niet in het originele spel."},
 {"Tap the map to attack-move", "Tik op de kaart: aanvalsbeweging"},
 {"Tap the ground to set the rally point", "Tik op de grond om het verzamelpunt te zetten"},
 {"Rally point cleared", "Verzamelpunt gewist"},
@@ -2443,3 +2447,7 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "Selecteer een gebouw om ermee te bouwen: klik op je bouwplaats, kazerne of fabriek."},
 {"Or use Quick orders below the radar.", "Of gebruik Snel bestellen onder de radar."},
 {"Or use Quick orders below your credits.", "Of gebruik Snel bestellen onder je credits."},
+{"3D on this device", "3D op dit apparaat"},
+{"Use 3D anyway", "Toch 3D gebruiken"},
+{"This device has a small graphics chip or little memory. 3D can be very slow here, and the graphics driver can stop and close the game. 3D Classic is lighter. Enhanced runs best.", "Dit apparaat heeft een kleine grafische chip of weinig geheugen. 3D kan hier erg traag zijn, en het grafische stuurprogramma kan stoppen en het spel sluiten. 3D Klassiek is lichter. Verbeterd werkt het best."},
+{"This device has a small graphics chip or little memory. 3D can be slow here. Enhanced runs best.", "Dit apparaat heeft een kleine grafische chip of weinig geheugen. 3D kan hier traag zijn. Verbeterd werkt het best."},

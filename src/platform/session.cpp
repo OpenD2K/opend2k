@@ -26,6 +26,7 @@
 #include "platform/sim_test.hpp"
 #include "platform/stereo.hpp"
 #include "platform/sound_bank.hpp"
+#include "platform/sprite_budget.hpp"
 #include "platform/ui.hpp"
 #include "render/art_pack.hpp"
 #include "render/art_pack_layout.hpp"
@@ -244,22 +245,19 @@ Session::Session(SDL_Renderer* r, std::unique_ptr<GameData> data, Settings& sett
     mapRenderer_ = std::make_unique<render::MapRenderer>(r_, *atlas_, *sprites_, g.templates);
     mapRenderer_->enableArtPrefetch();  // art-pack frames prepared on worker threads (render/sprites.hpp)
     {
-        // Sprite texture memory: unlimited on the desktop; the iPad / phone keep an LRU budget and
-        // prefetch less (one neighbour each side, only what is on screen). D2K_SPRITE_BUDGET_MB
-        // (and D2K_SPRITE_RADIUS) override - measurements on the desktop.
-        std::size_t mb = 0;
-        int radius = render::SpriteCache::kNeighbours;
-        if constexpr (kDevicePlatform) {
-            mb = isPhoneDevice() ? 256 : 384;
-            radius = 1;
-            lightPrefetch_ = true;
-        }
+        // Sprite texture memory (platform/sprite_budget.hpp). D2K_SPRITE_BUDGET_MB (0 = no limit, and the whole map
+        // prepared), D2K_SPRITE_FILL_MB and D2K_SPRITE_RADIUS override it for measurements.
+        const SpriteBudget b = spriteBudget(kDevicePlatform, isPhoneDevice(), false, SDL_GetSystemRAM());
+        std::size_t mb = std::size_t(b.mb), fill = std::size_t(b.fillMb);
+        int radius = b.neighbours;
         if (const char* e = std::getenv("D2K_SPRITE_BUDGET_MB"); e && *e) {
             mb = std::size_t(std::max(0, std::atoi(e)));
-            radius = 1;
-            lightPrefetch_ = mb > 0;
+            fill = mb ? mb * 6 / 10 : SIZE_MAX >> 20;
+            radius = mb ? 1 : render::SpriteCache::kNeighbours;
         }
+        if (const char* e = std::getenv("D2K_SPRITE_FILL_MB"); e && *e) fill = std::size_t(std::max(0, std::atoi(e)));
         if (const char* e = std::getenv("D2K_SPRITE_RADIUS"); e && *e) radius = std::atoi(e);
+        artFillBytes_ = fill << 20;
         sprites_->setMemoryBudget(mb << 20, radius);
     }
     vehicleMotion_ = std::make_unique<render::VehicleMotion>(g.templates);
@@ -4508,6 +4506,34 @@ bool Session::touchTapNothing(float x, float y) {
     return true;
 }
 
+void Session::touchLongPressFacts(float x, float y, LongPress& p) const {
+    p.option = settings_.longPressAttackMove;
+    p.rule = touchAttackMoveRule();
+    p.mode = myEndState() != game::GameEnd::None || cursorMode_ != 0 || touchPlacing() || attackMoveArmed_ || rallyArmed_;
+    p.armed = commandButtons().attackMove;  // the bar button's own rule: own armed units selected
+    p.battlefield = false;
+    if (!world_ || touchZone(x, y) != TouchZone::Battlefield || !toBattlefield(x, y) || beyondMap(x, y)) return;
+    float fx = 0, fy = 0;
+    screenToWorld(x, y, fx, fy);
+    const game::World& world = *world_;
+    const int wx = int(fx), wy = int(fy), tx = wx >> 5, ty = wy >> 5;
+    if (!world.inBounds(tx, ty)) return;
+    p.battlefield = true;
+    p.under = LongPressUnder::Ground;
+    int us = -1, ui = -1, bs = -1, bi = -1;
+    const game::Unit* u = world.unitAt(wx, wy, us, ui);
+    const bool building = world.buildingAt(tx, ty, bs, bi);
+    if ((u && us == playerSide_) || (building && bs == playerSide_)) {
+        p.under = LongPressUnder::Own;
+        return;
+    }
+    // As attackMoveClick: only an enemy the player can see.
+    if ((mapRenderer_->showShroud && (world.shroudOf(world.viewSide(), tx, ty) & 0xF) == 1) || fogHidesAt(wx, wy)) return;
+    if ((u && world.diplomacy(playerSide_, us) != 0 && !(u->flags & (game::unit_flags::kExcluded | game::unit_flags::kCloaked))) ||
+        (building && world.diplomacy(playerSide_, bs) != 0))
+        p.under = LongPressUnder::Enemy;
+}
+
 void Session::hoveredObject(int& unitSide, int& unit, int& buildingSide, int& building) const {
     unitSide = unit = buildingSide = building = -1;
     if (settings_.healthBars != Settings::HealthBars::Hover || !world_ || touchInput_ || paused_) return;
@@ -5940,22 +5966,28 @@ void Session::renderFrame(Ui& ui) {
         render::FrameProbe::Scope ps("artPump");
         if (artPrefetchFrame_++ % 8 == 0) {
             render::FrameProbe::Scope ps2("artQueue");
-            // (touch profiles: only what the 2D view shows - the 3D view's camera has no such rectangle)
-            const float view[4] = {cam_.x, cam_.y, cam_.x + viewW_ / cam_.zoom, cam_.y + viewH_ / cam_.zoom};
-            const bool rect = lightPrefetch_ && !view3d();
+            // What the view shows; the tilted 3D view sees about twice as far (as the effects' rectangle below).
+            const float vw = viewW_ / cam_.zoom, vh = viewH_ / cam_.zoom, k = view3d() ? 0.5f : 0.0f;
+            const float view[4] = {cam_.x - vw * k, cam_.y - vh * k, cam_.x + vw * (1 + k), cam_.y + vh * (1 + k)};
             const auto* poses = infantryAtlas_ ? infantryAtlas_->sources() : nullptr;
-            // Scroll-ahead: what the camera moves into - its movement over these 8 frames x 4 (about half a second
-            // at 60 fps), at most a screen - is queued first, the view itself after it (the queue takes the newest
-            // first), so the art is ready before it scrolls in instead of arriving in a burst (or built on the spot).
+            // Not for what is drawn as a 3D model: its frames were prepared for every unit of the map and never drawn.
+            const auto asModel = [this](bool building, int type) {
+                if (view3d()) return models3d_ && (building ? models3d_->hasBuildingModel(type) : models3d_->hasUnitModel(type));
+                // (a small sheet leaves some vehicles of a crowded view to their frames)
+                return !building && !kDevicePlatform && machineryAtlas_ && machineryAtlas_->drawsUnit(type);
+            };
+            // The queue takes the newest first, so the least urgent comes first: the rest of the map while there is room
+            // (a jump of the camera), then what the camera moves into - its movement over these 8 frames x 4 (about half a
+            // second at 60 fps), at most a screen - so the art is ready before it scrolls in, then the view itself.
+            if (artFillBytes_ > sprites_->textureBytes()) mapRenderer_->prefetchArt(world, nullptr, poses, asModel);
             const float dx = cam_.x - artPrefetchCamX_, dy = cam_.y - artPrefetchCamY_;
             artPrefetchCamX_ = cam_.x, artPrefetchCamY_ = cam_.y;
-            if (rect && (dx != 0.0f || dy != 0.0f)) {
-                const float vw = view[2] - view[0], vh = view[3] - view[1];
+            if (dx != 0.0f || dy != 0.0f) {
                 const float ax = std::clamp(dx * 4.0f, -vw, vw), ay = std::clamp(dy * 4.0f, -vh, vh);
                 const float ahead[4] = {view[0] + ax, view[1] + ay, view[2] + ax, view[3] + ay};
-                mapRenderer_->prefetchArt(world, ahead, poses);
+                mapRenderer_->prefetchArt(world, ahead, poses, asModel);
             }
-            mapRenderer_->prefetchArt(world, rect ? view : nullptr, poses);
+            mapRenderer_->prefetchArt(world, view, poses, asModel);
         }
         sprites_->pump(1.0);
     }
@@ -7279,7 +7311,7 @@ void Session::drawPauseOptions(Ui& ui) {
     pauseKeysOpen_ = false;
     // The scroll range is this tab's own rows (not the tallest tab's): no scroll bar when they fit.
     const int tabRows = tab == static_cast<int>(OptionsTab::General) ? kGeneralGameRows + 4
-                        : tab == static_cast<int>(OptionsTab::Controls) ? kControlsOptionRows
+                        : tab == static_cast<int>(OptionsTab::Controls) ? controlsOptionRowCount()
                         : tab == static_cast<int>(OptionsTab::Rules) ? rulesOptionRowCount(settings_) + 1
                                                                            : pauseGraphicsRows_ >= 0 ? pauseGraphicsRows_  // (as last drawn: Stereo adds rows)
                                                                                            : kRows + stereoRowCount(settings_);

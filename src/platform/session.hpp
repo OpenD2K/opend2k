@@ -258,6 +258,8 @@ public:
     // A tap that would do nothing (no own unit selected, nothing under it, no click mode):
     // deselects (also another side's object being viewed) and returns true.
     bool touchTapNothing(float x, float y);
+    // "Long press: Attack-move" (platform/touch_logic.hpp): the game's part of the decision at window point (x, y).
+    void touchLongPressFacts(float x, float y, LongPress& p) const;
     // Double tap / double-click on an own unit: every own unit of that type on screen (wholeMap: every one on the
     // map, added to the selection); false if no own unit.
     bool selectVisibleUnitsOfTypeAt(float x, float y, bool wholeMap = false);
@@ -894,7 +896,7 @@ private:
     double tickAccumulator_ = 0;  // model ticks owed (fraction = interpolation alpha)
     Uint64 last_ = 0;             // SDL_GetTicksNS of the previous update
     double fixedStep_ = 0;        // --record: fixed frame step (s), 0 = real time
-    bool lightPrefetch_ = false;  // touch profiles: art prefetch only for the view (SpriteCache budget)
+    std::size_t artFillBytes_ = 0;  // the sprite cache's size up to which the art of the whole map is prepared (platform/sprite_budget.hpp)
     double cameraMoveT_ = 0;      // D2K_CAMERA_MOVE: seconds into the move
     std::uint64_t artPrefetchFrame_ = 0;  // render(): every few frames the world's art groups are queued
     float artPrefetchCamX_ = 0, artPrefetchCamY_ = 0;  // the camera at the last queueing (scroll-ahead prefetch)

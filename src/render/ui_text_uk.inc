@@ -1799,6 +1799,10 @@
 // Touch command bar / gamepad ring: attack-move and factory rally points
 {"Rally point", "Точка збору"},
 {"Clear rally", "Прибрати точку"},
+{"Release to attack-move", "Відпустіть: атака в русі"},
+{"Release to attack", "Відпустіть: атакувати"},
+{"Long press: Attack-move", "Довге натискання: атака в русі"},
+{"On a touch screen: with armed units selected, hold a spot on the map and let go without dragging to attack-move there. Dragging still draws a selection box. Not in the original game.", "На сенсорному екрані: вибравши озброєні підрозділи, утримуйте точку на карті й відпустіть, не зсуваючи палець, щоб вони рушили туди з атакою. Якщо тягнути, як і раніше, з'явиться рамка вибору. Немає в оригінальній грі."},
 {"Tap the map to attack-move", "Торкніться карти: атака в русі"},
 {"Tap the ground to set the rally point", "Торкніться землі, щоб поставити точку збору"},
 {"Rally point cleared", "Точку збору прибрано"},
@@ -2438,3 +2442,7 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "Виберіть будівлю, щоб будувати нею: клацніть будмайданчик, казарми чи завод."},
 {"Or use Quick orders below the radar.", "Або скористайтеся швидкими замовленнями під радаром."},
 {"Or use Quick orders below your credits.", "Або скористайтеся швидкими замовленнями під кредитами."},
+{"3D on this device", "3D на цьому пристрої"},
+{"Use 3D anyway", "Усе одно ввімкнути 3D"},
+{"This device has a small graphics chip or little memory. 3D can be very slow here, and the graphics driver can stop and close the game. 3D Classic is lighter. Enhanced runs best.", "У цього пристрою слабкий графічний чип або мало пам’яті. 3D може працювати дуже повільно, а графічний драйвер може зупинитися й закрити гру. 3D класика легша. Найкраще працює Покращена графіка."},
+{"This device has a small graphics chip or little memory. 3D can be slow here. Enhanced runs best.", "У цього пристрою слабкий графічний чип або мало пам’яті. 3D може працювати повільно. Найкраще працює Покращена графіка."},

@@ -8,7 +8,7 @@ endif()
 project(d2k VERSION 0.0.8 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
 # Test builds only (never in a release): shown in the menu, the log and the User-Agent. A pre-release of 0.0.8: newer than
 # 0.0.7, older than 0.0.8 for the update check (formats::compareSemver).
-set(D2K_VERSION_SUFFIX "-test1")
+set(D2K_VERSION_SUFFIX "-test3")
 # Apple: Objective-C++ (platform/http_client_apple.mm) enabled here, before the fetched SDL3 subdirectory is added:
 # enabled only further down, the generate step fails with D2K_FETCH_SDL=ON ("CMAKE_OBJCXX_COMPILE_OBJECT" not set).
 if(APPLE)
@@ -281,6 +281,7 @@ set(D2K_APP_SOURCES
     src/platform/menu_internet.cpp
     src/platform/menu_artpack.cpp
     src/platform/menu_update.cpp
+    src/platform/menu_warn3d.cpp
     src/platform/menu_wifi.cpp
     src/platform/menu_wifi_send.cpp
     src/platform/wifi_receive.cpp

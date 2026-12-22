@@ -131,6 +131,7 @@ Built on the Original mouse scheme (left-click semantics), `platform/touch_contr
 | double tap on an own unit | select every own unit of that type on screen (or within 5 / 10 / 15 cells: Options → Controls → *Double-click selects*) |
 | one-finger drag | scroll the map; on the radar: drag the view; on the panel: scroll the build list |
 | long press | hover (tooltip); keep holding and drag = selection box (*Box select harvesters* Off: harvesters / MCVs left out when other units are in it) |
+| long press on the battlefield, released without dragging, with own armed units selected | **attack-move** there (on an enemy unit / building: attack it), as the Attack-move button + tap; a ring, the attack cursor and "Release to attack-move" / "Release to attack" show while the finger rests; drag or a second finger cancels. Nothing but the tooltip on an own unit / building, on the panel / radar, while placing / repair / sell / targeting / a button is armed, or in a multiplayer game whose lobby turned attack-move off. Options → Controls → *Long press: Attack-move* (On; the row shows with a touch screen; settings.ini `longPressAttackMove`). Not original; Tempgame, Discord |
 | long press on the panel | popup: Build, Build x10, Hold/Cancel (Extended queue: Repeat/Cancel), One fewer |
 | two-finger drag / pinch / twist | scroll / zoom (Enhanced, 3D) / turn the camera (3D) |
 | building placement | first tap shows the footprint, a second tap on it places |

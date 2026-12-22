@@ -5,7 +5,32 @@ any release may change settings or save games (old saves keep loading where poss
 
 ## Unreleased (0.0.8)
 
+### Added
+- **Long press to attack-move on touch screens** (Tempgame, Discord). With armed units selected, hold a spot on the map
+  and let go without dragging: they attack-move there, and on an enemy they attack it. A ring and the attack cursor show
+  what letting go will do. Drag, or put down a second finger, to cancel; a drag still draws a selection box. On by
+  default, also with Graphics: Original; turn it off with **Options > Controls > Long press: Attack-move** (shown with a
+  touch screen).
+
+### Performance
+- **Enhanced starts lighter on small phones and TVs** (Tempgame, Discord, tested it on his phone). On a phone, tablet or TV with a small
+  graphics chip a new player gets Enhanced with the upscaled ground, the plain soft shroud and no HDR drawing. On his phone these
+  settings went from 2 or 3 pictures a second to about 30. If you use one of the presets, it changes once; your own mix of settings stays,
+  and you can choose everything in Options as before.
+- **A question before 3D on small phones and TVs** (Tempgame, Discord). 3D can be very slow there or stop the graphics driver. The game now
+  says so before it switches, and offers 3D Classic.
+- **Much less memory in long games** (the owner). Enhanced kept every unit and building picture it had ever prepared, for the
+  whole map, so a long skirmish with five computer players reached 5 GB. There is a limit now that depends on your
+  computer's memory, and only what you can see and are about to see is prepared. That skirmish stays below 3 GB. 3D
+  Classic and 3D Reimagined no longer prepare 2D pictures for things they draw as 3D models: about 1.3 GB less in a large
+  battle. The picture is the same.
+
 ### Fixed
+- **Settings changed during a battle are kept** when the phone closes the game in the background, or when it crashes. Until now they were only
+  saved when you left the battle (found while testing the Android test build).
+- **The picture no longer freezes on phones with VSync off** (Tempgame, Discord). On an Android phone the picture could stop at
+  the start or the end of a mission while the game ran on. Phones, tablets and TVs now always wait for the display and never
+  draw more pictures than it can show, which also saves battery. Options there have a *Frame rate limit* but no *VSync* row.
 - **Larger menu text on phones** (Noctis4822, GitHub #109). The Esc menu, its Options, the save and load pages, the
   loading screen and the campaign briefing were laid out for a computer screen and hard to read on a phone. They now use
   the whole screen with larger text and buttons, and long briefings scroll. The other menus use the full width of a wide

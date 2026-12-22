@@ -8,6 +8,8 @@
 //   double tap on own unit = every own unit of that type on screen
 //   one-finger drag        = scroll the map (on the radar: drag the view; on the panel: scroll it)
 //   long press             = hover (tooltip); then drag = selection box
+//   long press, released   = with own armed units selected: attack-move there (an enemy: attack). A ring and the
+//                            attack cursor show it while the finger rests (Options > Controls, not original)
 //   long press on panel    = popup: Build / x10 / Hold-Cancel(-infinite) / One fewer
 //   two fingers            = scroll; pinch = zoom (Enhanced / 3D); twist = turn (3D)
 //   building placement     = the first tap shows the footprint there, a second tap on it builds
@@ -23,6 +25,8 @@
 //                            Enhanced / 3D: hold = peek, or a tap toggles it - Settings::classicView),
 //                            groups 1-5 (tap selects, hold assigns)
 // A real mouse / trackpad keeps working as on the Mac (its events are not touch events).
+
+#include "platform/touch_logic.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -49,6 +53,8 @@ public:
     // Drops any gesture (the game paused, ended or was replaced).
     void reset();
     bool used() const { return used_; }  // any touch seen in this game
+    // A resting long press whose release is an order: its point (output pixels) for the attack cursor.
+    bool longPressAim(float& x, float& y) const;
 
 private:
     enum class State { Idle, Pending, Pan, Hold, Ping, Box, RadarDrag, RadarPan, PanelScroll, Swipe, Two, Multi, Button, Popup, Consumed };
@@ -82,6 +88,7 @@ private:
     int buttonAt(float x, float y) const;
     void openPopup(Session& s, Ui& ui, float x, float y, int quickType = -1);
     Finger* find(SDL_FingerID id);
+    LongPressOrder longPress(const Session& s, const Finger& f, Uint64 now, bool cancelled) const;
 
     Settings& settings_;
     State state_ = State::Idle;
@@ -90,6 +97,8 @@ private:
     bool twoRadar_ = false;
     float twoDist_ = 0, twoAngle_ = 0, twoCx_ = 0, twoCy_ = 0;
     float scrollAcc_ = 0;
+    float moved_ = 0;  // the farthest the first finger got from where it came down
+    LongPressOrder aim_ = LongPressOrder::None;  // the resting long press (State::Hold)
     Uint64 lastTapAt_ = 0;
     float lastTapX_ = -1e4f, lastTapY_ = -1e4f;
     float placeX_ = -1e4f, placeY_ = -1e4f;  // where the placement footprint was last shown

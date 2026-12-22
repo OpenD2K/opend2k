@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -578,6 +579,19 @@ int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     return kGeneralGameRows;
 }
 
+// A touch screen: the iPad / Android, or a direct touch device elsewhere (D2K_TOUCH_BAR=1: screenshots on the Mac).
+static bool touchSettings() {
+    if (kTouchPlatform || std::getenv("D2K_TOUCH_BAR")) return true;
+    int n = 0;
+    SDL_TouchID* ids = SDL_GetTouchDevices(&n);
+    bool direct = false;
+    for (int i = 0; ids && i < n; ++i) direct = direct || SDL_GetTouchDeviceType(ids[i]) == SDL_TOUCH_DEVICE_DIRECT;
+    SDL_free(ids);
+    return direct;
+}
+
+int controlsOptionRowCount() { return touchSettings() ? 18 : 17; }
+
 // Options -> Controls.
 int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, const std::function<void()>& openKeys) {
     // Mouse controls | attack-move (not original; game/attack_move.cpp).
@@ -674,7 +688,9 @@ int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         if (ui.button(row(11), label)) openKeys();
         if (const render::OptionHelp* h = render::optionHelp(keyBindingsRowLabel())) ui.describe(row(11), h->text);
     }
-    return kControlsOptionRows;
+    // Not original (Tempgame, Discord 2026-12-22; platform/touch_logic.hpp): touch screens only.
+    if (touchSettings()) ui.toggle(row(17), tr("Long press: Attack-move"), s.longPressAttackMove);
+    return controlsOptionRowCount();
 }
 
 // Options -> Game rules: what a NEW game uses (the movement rule, the unit limit, the starport and top row rules, the
@@ -1043,8 +1059,12 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
     phoneUiSizeChoice(ui, s, rightHalf(r2));
     y += L.rowH + L.gap;
     const SDL_FRect r3 = L.rect(y, L.rowH);
-    vsyncChoice(ui, s, leftHalf(r3));
-    fpsLimitChoice(ui, s, rightHalf(r3));
+    if constexpr (kDevicePlatform) {  // (always VSync, never faster than the display: App::applySync)
+        fpsLimitChoice(ui, s, r3);
+    } else {
+        vsyncChoice(ui, s, leftHalf(r3));
+        fpsLimitChoice(ui, s, rightHalf(r3));
+    }
     y += L.rowH + L.gap;
     // HDR: rendering (Enhanced / 3D, Modern lighting) and the EDR / HDR display output, under every tab.
     const SDL_FRect r4 = L.rect(y, L.rowH);

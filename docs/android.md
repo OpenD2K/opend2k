@@ -103,6 +103,13 @@ The desktop test switch `D2K_TEST_ANDROID_GPU=1` exercises the limits without an
 Run `ctest -R android_ --output-on-failure` with game data, terrain materials and a GPU renderer.
 The loss test injects a failed submission in a screenshot run, which never writes player settings.
 
+### Small graphics chips in 0.0.8
+
+A phone or TV with a small graphics chip (`platform/device_class.hpp`: about the class of an Adreno 619) starts Enhanced with upscaled
+tiles, the plain soft shroud and Quality Low, and asks before it switches to 3D. Its settings.ini says `deviceProfile=basic`.
+Android always presents with VSync: with it off, SDL's Vulkan mode is mailbox, and an Adreno 619 then showed a frozen picture while the game
+ran on. `opend2k.log` names the present mode, lists failed presents and has the frame times of every battle.
+
 GPU memory on Mali is not in `dumpsys meminfo` ("Graphics 0"): the kernel's `mali ... OOM notifier: tsk SDLThread ...
 N kB` lines in logcat show it.
 

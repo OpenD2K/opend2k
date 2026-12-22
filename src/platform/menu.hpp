@@ -343,6 +343,12 @@ private:
     void drawControlsPrompt();
     void chooseControls(bool modern);
     bool controlsPromptOpen_ = false;
+    // Weak devices: the question before 3D (menu_warn3d.cpp).
+    static int load3d(const Settings& s);
+    void ask3d(const Settings& before);
+    void drawWarn3d();
+    bool warn3dOpen_ = false, warn3dFull_ = false;
+    int warn3dWanted_ = 0;  // Settings::GraphicsPreset
     bool controlsPromptLater_ = false;  // answered this run
     bool controlsPromptPreview_ = false;
     int ruRepackPreview_ = 0;          // --menu-page ru-repack (1), ru-repack-downloading (2), ru-repack-installed (3)
