@@ -10,6 +10,7 @@
 #include "game/savegame.hpp"
 #include "game/sound_system.hpp"
 #include "platform/game_data.hpp"
+#include "platform/option_sections.hpp"
 #include "platform/production_input.hpp"
 #include "platform/ping_gesture.hpp"
 #include "platform/resolution3d.hpp"
@@ -995,8 +996,7 @@ private:
     bool pauseKeysOpen_ = false;  // ... its Controls -> Key bindings page (platform/key_bindings_page.hpp)
     KeyEditorState pauseKeyEditor_;
     int pauseOptionsTab_ = 0;       // the in-game options tab: 0 General, 1 Controls, 2 Game rules, 3 Graphics
-    float pauseOptionsScroll_ = 0;  // its rows scroll when the window is too small
-    int pauseGraphicsRows_ = -1;  // the Graphics tab's rows as last drawn (its scroll range; -1: not drawn yet)
+    OptionNavigation pauseNav_;
     bool liveAdjust_ = false;   // the options page is in its live adjust mode (drawLiveAdjust)
     struct LiveAdjustValues {
         int brightness = 0, contrast = 0, gamma = 100, saturation = 0;

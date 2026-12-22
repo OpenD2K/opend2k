@@ -90,6 +90,7 @@
 #include "render3d/vehicle_flash.hpp"
 #include "platform/frame_pacing.hpp"
 #include "platform/settings.hpp"
+#include "platform/option_sections.hpp"
 #include "platform/stereo_layout.hpp"
 #include "platform/ui.hpp"
 #include "render3d/camera3d.hpp"
@@ -18018,6 +18019,56 @@ void testDetailedRadar() {
 }
 
 // Desktop HUD layout at several UI scales and window sizes.
+void testOptionSections() {
+    using namespace d2k::platform;
+    using S = OptionSection;
+    using T = OptionsTab;
+    for (auto [w, h] : {std::pair{640, 400}, {800, 600}, {1920, 1080}, {3440, 1440}, {5120, 1440}}) {
+        const auto stage = MenuStage::fit(w, h);
+        const auto box = kOptionsPanel.rect(stage);
+        const auto back = kOptionsPanel.back().rect(stage);
+        CHECK(std::abs(box.w * 9 - box.h * 16) < 0.01f);
+        CHECK(std::abs(box.x + box.w / 2 - w / 2.f) <= 0.5f);
+        CHECK(box.x >= 0 && box.x + box.w <= w);
+        CHECK(back.x == box.x && back.y > box.y + box.h && back.y + back.h <= h);
+        const auto first = kOptionsPanel.tab(0).rect(stage);
+        const auto last = kOptionsPanel.tab(kOptionsTabCount - 1).rect(stage);
+        const auto strip = kOptionsPanel.sections().rect(stage);
+        CHECK(strip.x == first.x && std::abs(last.x + last.w - strip.x - strip.w) < 0.01f);
+        CHECK(strip.y > first.y + first.h);
+    }
+    for (bool live : {false, true}) {
+        for (bool enhanced : {false, true}) {
+            OptionNavigation nav;
+            for (int i = 0; i < kOptionsTabCount; ++i) {
+                const T tab = T(i);
+                const auto pages = optionPages(tab, live, enhanced);
+                CHECK(!pages.empty());
+                CHECK(nav.current(tab, pages) == pages.front().section);
+                for (const auto& page : pages) {
+                    int target = -1;
+                    nav.scroll = 330;
+                    nav.height = 1400;
+                    CHECK(nav.open(page.slug, target, live, enhanced));
+                    CHECK(target == i && nav.current(tab, pages) == page.section);
+                    CHECK(nav.scroll == 0 && nav.height == 0);
+                    CHECK(page.label[0] && page.section != S::All);
+                }
+            }
+        }
+    }
+    OptionNavigation nav;
+    int tab = 0;
+    CHECK(nav.open("camera", tab, true, true) && tab == int(T::Controls));
+    CHECK(nav.open("terrain", tab, true, true) && tab == int(T::Graphics));
+    CHECK(nav.current(T::Controls, optionPages(T::Controls, true, true)) == S::Camera);
+    CHECK(nav.current(T::Graphics, optionPages(T::Graphics, true, false)) == S::Interface);
+    CHECK(!nav.open("terrain", tab, true, false));
+    CHECK(!nav.open("files", tab, true, true));
+    CHECK(!nav.open("presets", tab, true, true));
+    CHECK(nav.open("presets", tab, false, false));
+}
+
 void testCompactHud() {
     testDetailedRadar();
     using namespace d2k::render;
@@ -24492,7 +24543,7 @@ int main() {
     if (std::getenv("D2K_TEST_EMPEROR_ONLY")) { testEmperorCampaign(); std::printf("%s\n", failures ? "FAILED" : "emperor ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_BASE_ORDERS_ONLY")) { testBaseOrders(); testKeyBindings(); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_FACTORY_ONLY")) { testFactoryQueues(); std::printf("%s\n", failures ? "FAILED" : "factory queues ok"); return failures ? 1 : 0; }
-    if (std::getenv("D2K_TEST_SELECT_ONLY")) { testCarryallNotSelectable(); testUiQolOptions(); testCompactHud(); std::printf("%s\n", failures ? "FAILED" : "select ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_SELECT_ONLY")) { testCarryallNotSelectable(); testUiQolOptions(); testCompactHud(); testOptionSections(); std::printf("%s\n", failures ? "FAILED" : "select ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_HOUSE_ONLY")) { testYourHouse(); std::printf("%s\n", failures ? "FAILED" : "house ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_CD106_ONLY")) { testDataFrameLayout(); testRules106(); std::printf("%s\n", failures ? "FAILED" : "cd106 ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_WIFI_ONLY")) { testWifiReceive(); testWifiSend(); std::printf("%s\n", failures ? "FAILED" : "wifi ok"); return failures ? 1 : 0; }
@@ -24787,6 +24838,7 @@ int main() {
     testCarryallNotSelectable();
     testUiQolOptions();
     testCompactHud();
+    testOptionSections();
     testNetLoopback();
     testTransfers();
     testCoopAwareness();

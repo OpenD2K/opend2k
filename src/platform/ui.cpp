@@ -436,8 +436,9 @@ float Ui::beginScroll(const SDL_FRect& view, float& scroll, float contentH, floa
     return view.y - scroll;
 }
 
-void Ui::endScroll() {
+void Ui::endScroll(float measuredHeight) {
     if (!scrolling_) return;
+    if (measuredHeight >= 0) scrollContentH_ = measuredHeight;
     SDL_SetRenderClipRect(r_, scrollHadClip_ ? &scrollOldClip_ : nullptr);
     scrolling_ = false;
     float& scroll = *scrollRef_;

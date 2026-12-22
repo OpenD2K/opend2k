@@ -12,6 +12,7 @@
 #include "platform/colour_picker.hpp"
 #include "platform/community_menu.hpp"
 #include "platform/game_data.hpp"
+#include "platform/option_sections.hpp"
 #include "platform/downloads_watch.hpp"
 #include "platform/installer_import.hpp"
 #include "platform/key_bindings_page.hpp"
@@ -151,10 +152,6 @@ private:
     void drawNotice();
     std::string notice_;
     Uint64 noticeSince_ = 0;
-    struct Stage {
-        float x = 0, y = 0, s = 1;
-        SDL_FRect r(float x0, float y0, float w, float h) const { return {x + x0 * s, y + y0 * s, w * s, h * s}; }
-    };
     void backdrop(const render::Texture& t, float dim = 0);
     // Phones (Android: short side < 600 dp; iPhone / an iOS window under 600 pt): the 640x400 stage puts ~1 dp in a
     // stage unit there, too small to touch and read; text then scales by the density and the main
@@ -471,23 +468,20 @@ private:
     float movieScroll_ = 0;
     int musicPreview_ = 0;   // menu theme, off, then local track index + 2. Only on the General tab.
     int optionsTab_ = 0;       // Options tab: 0 General, 1 Controls, 2 Game rules (3 Graphics is its own page)
-    float optionsScroll_ = 0;  // Options page content (stage pixels * scale)
+    OptionNavigation optionsNav_;
     // The data page scrolls when it is taller than the screen (Tempgame, Discord 2026-12-16: on a 2400x1080 phone the
     // last rows, Copy log and Back, were cut off); its content height is measured on the previous frame.
     float dataDirScroll_ = 0, dataDirContentH_ = 0;
     // Graphics page: the tab shown (Settings::GraphicsPreset as int; Original..Custom), its scroll,
     // and the previews rendered from the data (GraphicsPreviews).
     int graphicsTab_ = 1;
-    float graphicsScroll_ = 0;
     KeyEditorState keyEditor_;  // Options -> Controls -> Key bindings
-    float optionsListH_ = 0;   // the Options page rows as last drawn (page units): its scroll height (the estimate ran short)
-    float graphicsListH_ = 0;  // the Custom tab's rows as last drawn (page units): the scroll area's height
     GraphicsPreviews* previews_ = nullptr;  // the App's (platform/preset_previews.hpp)
     std::string forcedProbe_;               // --menu-page graphics-custom-N: the row compared
     int previewFor_ = -1;
 
     MenuPage page_ = MenuPage::Main;
-    Stage st_;
+    MenuStage st_;
     float ts_ = 1;  // text scale
     int house_ = 0;
     bool emperorTab_ = false;             // Select mission shows the Emperor tab (campaigns/emperor)

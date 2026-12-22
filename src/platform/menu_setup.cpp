@@ -262,15 +262,16 @@ float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float 
     case Step::ThreeD:
     case Step::Display: {
         OptionListLayout layout;
+        layout.setup = true;
         layout.rowH = rowH;
         layout.headerH = std::max(16 * unit, ui.textHeight(ts_) + 6 * unit);
         layout.gap = gap;
         layout.rect = [&](float y, float h) { return SDL_FRect{body.x, y, body.w, h}; };
         layout.getArtPack = [&] { openPacks(); };
-        layout.group = step == Step::Effects     ? GraphicsGroup::Effects
-                       : step == Step::Interface ? GraphicsGroup::Interface
-                       : step == Step::ThreeD    ? GraphicsGroup::ThreeD
-                                                 : GraphicsGroup::Display;
+        layout.group = step == Step::Effects     ? OptionSection::Effects
+                       : step == Step::Interface ? OptionSection::Interface
+                       : step == Step::ThreeD    ? OptionSection::ThreeD
+                                                 : OptionSection::Display;
         const auto mode = s.graphics;
         const float content = graphicsOptionList(ui, s, layout, body.y, window_);
         if (s.graphics != mode) welcomeWants3d_ = false;
@@ -342,15 +343,18 @@ MenuResult Menu::pageSetup() {
     backdrop(back_, .6f);
     const bool phone = phoneUi();
     const float unit = phone ? dp() : st_.s;
-    const auto safe = phone ? safeArea() : st_.r(6, 5, 628, 390);
+    const auto safe = phone ? safeArea() : kOptionsPanel.rect(st_);
     const float pad = (phone ? 6 : 5) * unit;
     const float gap = std::max(1.f, (phone ? 3.5f : 2.f) * unit);
     const float rowH = (phone ? 48 : 23) * unit;
-    const float barH = (phone ? 48 : 25) * unit;
-    const float footY = safe.y + safe.h - barH - pad;
+    const auto footer = kOptionsPanel.back().rect(st_);
+    const float barH = phone ? 48 * unit : footer.h;
+    const float footY = phone ? safe.y + safe.h - barH - pad : footer.y;
     const float leftW = safe.w * (phone ? .307f : .30f);
-    const SDL_FRect steps{safe.x + pad, safe.y + pad, leftW - pad, footY - safe.y - 2 * pad};
-    const SDL_FRect page{steps.x + steps.w + pad, steps.y, safe.w - leftW - 2 * pad, steps.h};
+    const float margin = phone ? pad : 0;
+    const float height = phone ? footY - safe.y - 2 * pad : safe.h;
+    const SDL_FRect steps{safe.x + margin, safe.y + margin, leftW - margin, height};
+    const SDL_FRect page{steps.x + steps.w + pad, steps.y, safe.w - leftW - pad - margin, steps.h};
     const float listHeader = (phone ? 35 : 27) * unit;
     const float itemH = (phone ? 51 : 31) * unit;
     const float scrollBar = std::max(4.f, 5 * unit);

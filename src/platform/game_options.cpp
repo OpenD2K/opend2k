@@ -56,6 +56,35 @@ int optionsTabStrip(Ui& ui, int current, const std::function<SDL_FRect(int)>& re
     return tapped;
 }
 
+OptionSection optionSectionStrip(Ui& ui, OptionNavigation& nav, OptionsTab tab, bool inGame, bool enhanced,
+                                 const SDL_FRect& area) {
+    const auto pages = optionPages(tab, inGame, enhanced);
+    const auto current = nav.current(tab, pages);
+    const float w = area.w / float(pages.size());
+    const float line = std::max(2.f, std::round(area.h / 14));
+    ui.fill({area.x, area.y + area.h - 1, area.w, 1}, theme::kEdge);
+    int index = 0;
+    for (const auto& page : pages) {
+        const SDL_FRect r{area.x + w * index++ + 2, area.y, w - 4, area.h};
+        const bool selected = current == page.section;
+        bool hot = false;
+        const int id = ui.widgetCount();
+        if (ui.hotspot(r, &hot, false)) {
+            if (!selected) nav.select(tab, page.section);
+            ui.resetFocus(id);
+        }
+        if (hot || selected) ui.fill(r, Colour{148, 92, 40, Uint8(hot ? 74 : 46)});
+        if (selected || hot)
+            ui.fill({r.x, r.y + r.h - line, r.w, line}, selected ? theme::kAccent : theme::kDim);
+        Ui::BoldScope bold(ui, selected);
+        const float ts = ui.textScale * 0.9f;
+        const auto label = ui.ellipsize(tr(page.label), r.w - 6, ts);
+        ui.text(label, r.x + r.w * 0.5f, r.y + (r.h - line - ui.textHeight(ts)) / 2,
+                selected || hot ? theme::kTitle : theme::kText, ts, Align::Centre);
+    }
+    return nav.current(tab, pages);
+}
+
 // ---- single controls shared by the in-game rows and the Graphics page ----------------------
 
 namespace {
@@ -445,13 +474,6 @@ SDL_FRect rightHalf(const SDL_FRect& r) {
     return {r.x + half + 4, r.y, r.w - half - 4, r.h};
 }
 
-// A row split 56 / 44 (a long left label next to a short right one: Tactical pause | Drag keeps selection).
-SDL_FRect leftWide(const SDL_FRect& r) { return {r.x, r.y, std::floor(r.w * 0.56f) - 4, r.h}; }
-SDL_FRect rightNarrow(const SDL_FRect& r) {
-    const float l = std::floor(r.w * 0.56f);
-    return {r.x + l + 4, r.y, r.w - l - 4, r.h};
-}
-
 // Not original when Navigate (Settings::minimapNav): the radar box without a working radar stays black with
 // the camera rectangle and moves the camera; Original keeps the 1998 house logo that takes no clicks.
 void minimapNavChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
@@ -556,14 +578,13 @@ int soundOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
 
 void setRunningRules(const Settings* running) { g_ruleRef = running; }
 
-// Options -> General (the game rows; the page adds language, volumes, folders): game speed, announcer | frame time.
+// Options > General > Game. The main menu also links to the setup guide.
 int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row) {
     // Retain a legacy slider value until the player actually changes the rate.
     int speed = Settings::speedStep(s.gameSpeed);
     if (ui.choice(row(0), render::trf("Game speed (%d ticks/s)", s.ticksPerSecond()), speed, Settings::speedLabels()))
         s.gameSpeed = Settings::speedValues[speed];
-    announcerChoice(ui, s, leftHalf(row(1)));
-    ui.toggle(rightHalf(row(1)), tr("Frame time"), s.perfOverlay);  // the frame-time overlay (App::drawPerfOverlay)
+    announcerChoice(ui, s, row(1));
     // Not original: automatic saves (GitHub #16; Session::autoSaveTick, three rotating autosave slots).
     {
         static const int kMinutes[] = {0, 5, 10, 15};
@@ -575,106 +596,103 @@ int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     int menus = static_cast<int>(s.menuStyle);
     if (ui.choice(row(3), tr("Menu style"), menus, trList({"Follow graphics", "Enhanced", "Original"})))
         s.menuStyle = static_cast<Settings::MenuStyle>(menus);
+    ui.toggle(row(4), tr("Frame time"), s.perfOverlay);
     return kGeneralGameRows;
 }
 
 // Options -> Controls.
-int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, const std::function<void()>& openKeys) {
-    // Mouse controls | attack-move (not original; game/attack_move.cpp).
-    int controls = s.controls == Settings::Controls::Modern ? 1 : 0;
-    if (ui.choice(leftHalf(row(0)), tr("Mouse controls"), controls, trList({"Original", "Modern"}))) {
-        s.controls = controls == 1 ? Settings::Controls::Modern : Settings::Controls::Original;
-        s.controlsChosen = true;  // never ask the first-run controls question after this
+int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row,
+                       const std::function<void()>& openKeys, OptionSection section) {
+    int next = 0;
+    if (section == OptionSection::All || section == OptionSection::Camera) {
+        int controls = s.controls == Settings::Controls::Modern ? 1 : 0;
+        if (ui.choice(row(next++), tr("Mouse controls"), controls, trList({"Original", "Modern"}))) {
+            s.controls = controls == 1 ? Settings::Controls::Modern : Settings::Controls::Original;
+            s.controlsChosen = true;  // never ask the first-run controls question after this
+        }
+        scrollDeviceChoice(ui, s, row(next++));
+        // ScrollRate 4..150 pixels per frame (default 20; the original stops at 40).
+        ui.slider(row(next++), tr("Scroll speed"), s.scrollRate, Settings::kMinScrollRate, Settings::kMaxScrollRate, std::to_string(s.scrollRate));
+        // Push scrolling was requested by a ModDB guest.
+        int ds = s.dragScroll == Settings::DragScroll::Push ? 1 : s.dragScroll == Settings::DragScroll::Off ? 2 : 0;
+        if (ui.choice(row(next++), tr("Drag scrolling"), ds, trList({"Grab", "Push", "Off"})))
+            s.dragScroll = ds == 1 ? Settings::DragScroll::Push : ds == 2 ? Settings::DragScroll::Off : Settings::DragScroll::Grab;
+        ui.toggle(row(next++), tr("Smooth camera"), s.smoothCamera);
+        minimapNavChoice(ui, s, row(next++));
+        // Not original (rodion-dolin, GitHub #75 review; App::updateMouseConfine): the pointer kept in the window (stereo: in
+        // one eye's picture). Not on touch devices.
+        if constexpr (!kDevicePlatform) ui.toggle(row(next++), tr("Confine mouse"), s.mouseConfine);
     }
-    ui.toggle(rightHalf(row(0)), tr("Attack-move (A)"), s.attackMove);
-    // ScrollRate 4..150 pixels per frame (default 20; the original stops at 40).
-    ui.slider(row(1), tr("Scroll speed"), s.scrollRate, Settings::kMinScrollRate, Settings::kMaxScrollRate, std::to_string(s.scrollRate));
-    scrollDeviceChoice(ui, s, row(2));
-    // Not original: the tactical pause (Space; platform/session.cpp).
-    if (s.controls == Settings::Controls::Original) {  // (the right button only deselects with Original controls)
-        ui.toggle(leftWide(row(3)), tr("Tactical pause (Space)"), s.tacticalPause);
-        ui.toggle(rightNarrow(row(3)), tr("Drag keeps selection"), s.rightDragKeepsSelection);
-    } else {
-        ui.toggle(leftHalf(row(3)), tr("Tactical pause (Space)"), s.tacticalPause);
-        // Not original (Slon, Discord 2026-12-18; Session::attackMoveOnRight): which button gives the armed attack-move.
-        int amc = s.attackMoveConfirm == Settings::AttackMoveConfirm::LeftClick ? 1 : 0;
-        if (ui.choice(rightHalf(row(3)), tr("Attack-move confirm"), amc, trList({"Right click", "Left click"})))
-            s.attackMoveConfirm = amc == 1 ? Settings::AttackMoveConfirm::LeftClick : Settings::AttackMoveConfirm::RightClick;
-    }
-    // Smooth motion (render-only interpolation) | camera inertia / eased zoom (not original; platform/camera_smooth.hpp).
-    ui.toggle(leftHalf(row(4)), tr("Smooth unit motion"), s.smoothMotion);
-    ui.toggle(rightHalf(row(4)), tr("Smooth camera"), s.smoothCamera);
-    // Not original: counted / infinite unit queues (re/notes/economy.md §10) | factory rally points (game/rally.cpp).
-    int pq = s.extendedQueue() ? 1 : 0;
-    if (ui.choice(leftHalf(row(5)), tr("Production queue"), pq, trList({"Original", "Extended"})))
-        s.productionQueue = pq == 1 ? Settings::ProductionQueue::Extended : Settings::ProductionQueue::Original;
-    ui.toggle(rightHalf(row(5)), tr("Factory rally points"), s.rallyPoints);
-    ui.toggle(leftHalf(row(6)), tr("Upgrade reminder"), s.upgradeReminder);  // not original: the UPGRADE button pulses
-    // Not original: the pointer size in Enhanced / 3D (GitHub #20; App::drawCursor).
-    {
+    if (section == OptionSection::All || section == OptionSection::Selection) {
+        // Not original: the pointer size in Enhanced / 3D (GitHub #20; App::drawCursor).
         static const char* const kSizes[] = {"auto", "100", "150", "200", "300"};
         int c = 0;
         for (int i = 0; i < 5; ++i)
             if (s.cursorSize == kSizes[i]) c = i;
-        if (ui.choice(rightHalf(row(6)), tr("Cursor size"), c, trList({"Auto", "100%", "150%", "200%", "300%"}))) s.cursorSize = kSizes[c];
-    }
-    minimapNavChoice(ui, s, row(7));
-    // Not original: Shift + N adds control group N to the selection (GitHub #21; Modern controls only).
-    if (s.controls == Settings::Controls::Modern) ui.toggle(row(10), tr("Shift + group key adds the group"), s.shiftAddsGroup);
-    // Not original (Slovnoslon, YouTube 2026-12-08): the Modern double-click type selection with the Original controls.
-    else ui.toggle(row(10), tr("Double-click selects type"), s.doubleClickOriginal);
-    // Not original (0.0.6): double-click range (TAK02), box select without harvesters (l0cal, Deimos_Fresh), Push drag
-    // scrolling (a ModDB guest) - Settings::doubleClickRadius / boxSelectHarvesters / dragScroll.
-    {
+        if (ui.choice(row(next++), tr("Cursor size"), c, trList({"Auto", "100%", "150%", "200%", "300%"}))) s.cursorSize = kSizes[c];
+        if (s.controls == Settings::Controls::Modern) {
+            // Shift + N adds control group N to the selection (GitHub #21).
+            ui.toggle(row(next++), tr("Shift + group key adds the group"), s.shiftAddsGroup);
+        } else {
+            // Right click only deselects in Original controls.
+            ui.toggle(row(next++), tr("Drag keeps selection"), s.rightDragKeepsSelection);
+            // Optional Modern double-click behavior (Slovnoslon, YouTube).
+            ui.toggle(row(next++), tr("Double-click selects type"), s.doubleClickOriginal);
+        }
+        // Double-click range (TAK02) and box selection without harvesters (l0cal, Deimos_Fresh).
         static const int kRadius[] = {0, 5, 10, 15};
         int d = 0;
         for (int i = 0; i < 4; ++i)
             if (kRadius[i] == s.doubleClickRadius) d = i;
-        if (ui.choice(row(8), tr("Double-click selects"), d, trList({"On screen", "Within 5 cells", "Within 10 cells", "Within 15 cells"})))
+        if (ui.choice(row(next++), tr("Double-click selects"), d, trList({"On screen", "Within 5 cells", "Within 10 cells", "Within 15 cells"})))
             s.doubleClickRadius = kRadius[d];
-        ui.toggle(leftHalf(row(9)), tr("Box select harvesters"), s.boxSelectHarvesters);
-        int ds = s.dragScroll == Settings::DragScroll::Push ? 1 : s.dragScroll == Settings::DragScroll::Off ? 2 : 0;
-        if (ui.choice(rightHalf(row(9)), tr("Drag scrolling"), ds, trList({"Grab", "Push", "Off"})))
-            s.dragScroll = ds == 1 ? Settings::DragScroll::Push : ds == 2 ? Settings::DragScroll::Off : Settings::DragScroll::Grab;
+        ui.toggle(row(next++), tr("Box select harvesters"), s.boxSelectHarvesters);
+        ui.toggle(row(next++), tr("Smooth unit motion"), s.smoothMotion);
+        // Not original (owner 2026-12-09; platform/last_enemies.*): the last few units of a computer side without buildings
+        // pulse on the minimap / radar, and markers at the screen edge point at them.
+        ui.toggle(row(next++), tr("Show last enemies"), s.showLastEnemies);
+        // Not original (co-op awareness; strategyfun and MrChaser, YouTube co-op stream; the owner): an ally's placement
+        // footprint, pings and camera frame (presentation only).
+        ui.toggle(row(next++), tr("Show partner's cursor / pings / camera"), s.showPartnerAwareness);
     }
-    // Not original (owner 2026-12-09; platform/last_enemies.*): the last few units of a computer side without buildings
-    // pulse on the minimap / radar, and markers at the screen edge point at them.
-    ui.toggle(leftHalf(row(12)), tr("Show last enemies"), s.showLastEnemies);
-    // Not original (rodion-dolin, GitHub #75 review; App::updateMouseConfine): the pointer kept in the window (stereo: in
-    // one eye's picture). Not on touch devices.
-    if constexpr (!kDevicePlatform) ui.toggle(rightHalf(row(12)), tr("Confine mouse"), s.mouseConfine);
-    // Not original (co-op awareness; strategyfun and MrChaser, YouTube co-op stream; the owner): an ally's placement
-    // footprint, pings and camera frame (presentation only).
-    ui.toggle(row(13), tr("Show partner's cursor / pings / camera"), s.showPartnerAwareness);
-    // Not original (Slovnoslon, YouTube 2026-12-08; Session::playSoundEvents): "unit ready" for every unit or only the
-    // last one of a factory's queue.
-    int ur = s.unitReadySpeech == Settings::UnitReadySpeech::OrderComplete ? 1 : 0;
-    if (ui.choice(row(14), tr("Unit ready announcement"), ur, trList({"Every unit", "When the order is complete"})))
-        s.unitReadySpeech = ur == 1 ? Settings::UnitReadySpeech::OrderComplete : Settings::UnitReadySpeech::EveryUnit;
-    // Not original (LongJohnNova / CTLN7, Discord; DaveKing12345, GitHub #97; game/order_queue.cpp): Shift + order appends
-    // to the units' order lists (Modern controls only) | target lines (Enhanced / 3D presentation).
-    if (s.controls == Settings::Controls::Modern) {
-        ui.toggle(leftHalf(row(15)), tr("Shift queues orders"), s.shiftQueue);
-        {
-            int tl = static_cast<int>(s.targetLines);
-            if (ui.choice(rightHalf(row(15)), tr("Target lines"), tl, trList({"Off", "Brief", "Always"}))) s.targetLines = static_cast<Settings::TargetLines>(tl);
+    if (section == OptionSection::All || section == OptionSection::Orders) {
+        // Not original: the key rebinding page (GitHub #41; platform/key_bindings_page.hpp).
+        if (openKeys) {
+            const KeyPreset kp = activeKeyPreset(s.keys);
+            static const char* const kPresetNames[] = {"Default", "Original", "Modern", "WASD", "Custom"};
+            const std::string label = std::string(tr(keyBindingsRowLabel())) + ":  " + tr(kPresetNames[static_cast<int>(kp)]) + "  >";
+            const SDL_FRect keys = row(next++);
+            if (ui.button(keys, label)) openKeys();
+            if (const render::OptionHelp* h = render::optionHelp(keyBindingsRowLabel())) ui.describe(keys, h->text);
         }
-    } else {
-        {
-            int tl = static_cast<int>(s.targetLines);
-            if (ui.choice(row(15), tr("Target lines"), tl, trList({"Off", "Brief", "Always"}))) s.targetLines = static_cast<Settings::TargetLines>(tl);
+        ui.toggle(row(next++), tr("Tactical pause (Space)"), s.tacticalPause);
+        ui.toggle(row(next++), tr("Attack-move (A)"), s.attackMove);
+        if (s.controls == Settings::Controls::Modern) {
+            // Not original (Slon, Discord 2026-12-18; Session::attackMoveOnRight): which button gives the armed attack-move.
+            int amc = s.attackMoveConfirm == Settings::AttackMoveConfirm::LeftClick ? 1 : 0;
+            if (ui.choice(row(next++), tr("Attack-move confirm"), amc, trList({"Right click", "Left click"})))
+                s.attackMoveConfirm = amc == 1 ? Settings::AttackMoveConfirm::LeftClick : Settings::AttackMoveConfirm::RightClick;
+            // Shift + order appends to the order queue (LongJohnNova / CTLN7, DaveKing12345, GitHub #97).
+            ui.toggle(row(next++), tr("Shift queues orders"), s.shiftQueue);
         }
+        int tl = static_cast<int>(s.targetLines);
+        if (ui.choice(row(next++), tr("Target lines"), tl, trList({"Off", "Brief", "Always"}))) s.targetLines = static_cast<Settings::TargetLines>(tl);
     }
-    ui.toggle(row(16), tr("Group repair buttons"), s.repairButtons);
-    // Not original: the key rebinding page (GitHub #41; platform/key_bindings_page.hpp).
-    if (openKeys) {
-        const KeyPreset kp = activeKeyPreset(s.keys);
-        static const char* const kPresetNames[] = {"Default", "Original", "Modern", "WASD", "Custom"};
-        const std::string label = std::string(tr(keyBindingsRowLabel())) + ":  " + tr(kPresetNames[static_cast<int>(kp)]) + "  >";
-        if (ui.button(row(11), label)) openKeys();
-        if (const render::OptionHelp* h = render::optionHelp(keyBindingsRowLabel())) ui.describe(row(11), h->text);
+    if (section == OptionSection::All || section == OptionSection::Production) {
+        // Not original: counted / infinite unit queues (re/notes/economy.md §10) | factory rally points (game/rally.cpp).
+        int pq = s.extendedQueue() ? 1 : 0;
+        if (ui.choice(row(next++), tr("Production queue"), pq, trList({"Original", "Extended"})))
+            s.productionQueue = pq == 1 ? Settings::ProductionQueue::Extended : Settings::ProductionQueue::Original;
+        ui.toggle(row(next++), tr("Factory rally points"), s.rallyPoints);
+        ui.toggle(row(next++), tr("Upgrade reminder"), s.upgradeReminder);  // not original: the UPGRADE button pulses
+        // Not original (Slovnoslon, YouTube 2026-12-08; Session::playSoundEvents): "unit ready" for every unit or only the
+        // last one of a factory's queue.
+        int ur = s.unitReadySpeech == Settings::UnitReadySpeech::OrderComplete ? 1 : 0;
+        if (ui.choice(row(next++), tr("Unit ready announcement"), ur, trList({"Every unit", "When the order is complete"})))
+            s.unitReadySpeech = ur == 1 ? Settings::UnitReadySpeech::OrderComplete : Settings::UnitReadySpeech::EveryUnit;
+        ui.toggle(row(next++), tr("Group repair buttons"), s.repairButtons);
     }
-    return kControlsOptionRows;
+    return next;
 }
 
 // Options -> Game rules: what a NEW game uses (the movement rule, the unit limit, the starport and top row rules, the
@@ -695,92 +713,116 @@ void veterancyChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     if (ui.choice(ruleRow(ui, r, g_ruleRef && s.veterancy != g_ruleRef->veterancy), tr("Veterancy"), value, trList({"Off", "On"}))) s.veterancy = value == 1;
 }
 
-int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row) {
-    // Not original: Modern movement (game/modern_move.cpp); a rule of the game, chosen when it starts.
-    int mv = s.modernMovement ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(0), g_ruleRef && s.modernMovement != g_ruleRef->modernMovement), tr("Unit movement (new games)"), mv, trList({"Original", "Modern"}))) s.modernMovement = mv == 1;
-    int next = 1;
-    if (s.graphics != Settings::Graphics::Original) {
-        infantryTurnsChoice(ui, s, row(next++));
-        veterancyChoice(ui, s, row(next++));
+namespace {
+// The skirmish lobby uses these four rules in a fixed order. Options groups them by topic.
+// Build speed (DaveKing12345, GitHub #86).
+void buildSpeedChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int bs = buildSpeedIndex(s.buildSpeed);
+    if (ui.choice(ruleRow(ui, r, g_ruleRef && s.buildSpeed != g_ruleRef->buildSpeed), tr("Build speed"), bs, buildSpeedNames())) s.buildSpeed = kBuildSpeedChoices[bs];
+}
+
+// Multiplayer-only units (DaveKing12345, GitHub #88).
+void multiplayerUnitsChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int mu = s.noMpOnlyUnits ? 1 : 0;
+    if (ui.choice(ruleRow(ui, r, g_ruleRef && s.noMpOnlyUnits != g_ruleRef->noMpOnlyUnits), tr("Multiplayer-only units"), mu, trList({"On", "Off"}))) s.noMpOnlyUnits = mu == 1;
+}
+
+// Idle harvesters (MrChaser and strategyfun, YouTube co-op stream).
+void idleHarvestersChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int ih = s.idleHarvesters ? 1 : 0;
+    if (ui.choice(ruleRow(ui, r, g_ruleRef && s.idleHarvesters != g_ruleRef->idleHarvesters), tr("Idle harvesters"), ih, trList({"Original", "Back to work"}))) s.idleHarvesters = ih == 1;
+}
+
+// Start positions (Pirate667, Discord #suggestions).
+void startPositionsChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int ss = s.sharedStarts ? 1 : 0;
+    if (ui.choice(ruleRow(ui, r, g_ruleRef && s.sharedStarts != g_ruleRef->sharedStarts), tr("Start positions"), ss, trList({"Original", "Shared"}))) s.sharedStarts = ss == 1;
+}
+
+}  // namespace
+
+int rules007Choices(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, int first) {
+    int next = first;
+    buildSpeedChoice(ui, s, row(next++));
+    multiplayerUnitsChoice(ui, s, row(next++));
+    idleHarvestersChoice(ui, s, row(next++));
+    startPositionsChoice(ui, s, row(next++));
+    return next - first;
+}
+
+int rulesOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, OptionSection section) {
+    int next = 0;
+    if (section == OptionSection::All || section == OptionSection::Units) {
+        // Not original: Modern movement (game/modern_move.cpp); a rule of the game, chosen when it starts.
+        int mv = s.modernMovement ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.modernMovement != g_ruleRef->modernMovement), tr("Unit movement (new games)"), mv, trList({"Original", "Modern"}))) s.modernMovement = mv == 1;
+        if (s.graphics != Settings::Graphics::Original) {
+            infantryTurnsChoice(ui, s, row(next++));
+            veterancyChoice(ui, s, row(next++));
+        }
+        // Turrets can fire while driving (Slon, Discord).
+        int fm = s.fireOnTheMove ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.fireOnTheMove != g_ruleRef->fireOnTheMove), tr("Firing on the move"), fm, trList({"Original", "On"}))) s.fireOnTheMove = fm == 1;
+        const SDL_FRect orders = row(next++);
+        limitChoices(ui, s, orders, row(next++));
+        multiplayerUnitsChoice(ui, s, row(next++));
+        // Not original (X3M, Discord 2026-12-05; World::wormsEatThumpers): a worm that reaches a deployed thumper eats it.
+        int wt = s.wormsEatThumpers ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.wormsEatThumpers != g_ruleRef->wormsEatThumpers), tr("Worms eat thumpers"), wt, trList({"Original", "On"}))) s.wormsEatThumpers = wt == 1;
     }
-    factoryQueuesChoice(ui, s, row(next++));
-    limitChoices(ui, s, row(next + 1), row(next));
-    ruleToggles(ui, s, row(next + 2), row(next + 3));
-    next += 4;
-    ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.cheats != g_ruleRef->cheats), tr("Cheats"), s.cheats);  // not original: the cheat menu (Ctrl+Shift+C)
-    // Not original: the computer players' attack logic (game/ai_modern.cpp); a rule of the game, chosen when it starts.
-    int ai = s.modernAi ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.modernAi != g_ruleRef->modernAi), tr("AI (new games)"), ai, trList({"Original", "Modern"}))) s.modernAi = ai == 1;
-    // Not original (GitHub #90; World::setModernAiScaling, with "AI: Modern" only): waves sized to the enemy's strength.
-    int as = s.aiScaleToPlayer ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.aiScaleToPlayer != g_ruleRef->aiScaleToPlayer), tr("AI strength"), as, trList({"Fixed", "Scale to player"}))) s.aiScaleToPlayer = as == 1;
-    ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.wallRepair != g_ruleRef->wallRepair), tr("Wall repair"), s.wallRepair);  // not original (Wolfblade / TAK02, Discord; World::wallRepair)
-    // Not original (Duke Falcon, forum.dune2k.com; World::starportOrderLimit): units per starport order.
-    int sl = starportLimitIndex(s.starportOrderLimit);
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.starportOrderLimit != g_ruleRef->starportOrderLimit), tr("Starport order limit"), sl, starportLimitNames())) s.starportOrderLimit = kStarportLimitChoices[sl];
-    // Not original (owner 2026-12-09; World::ignoreLastHarvesters): a computer side without buildings is not kept alive
-    // by its unarmed vehicles.
-    int le = s.ignoreLastHarvesters ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.ignoreLastHarvesters != g_ruleRef->ignoreLastHarvesters), tr("Last enemy units"), le, trList({"Original", "Ignore harvesters"}))) s.ignoreLastHarvesters = le == 1;
-    // Not original (X3M, Discord 2026-12-05; World::wormsEatThumpers): a worm that reaches a deployed thumper eats it.
-    int wt = s.wormsEatThumpers ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.wormsEatThumpers != g_ruleRef->wormsEatThumpers), tr("Worms eat thumpers"), wt, trList({"Original", "On"}))) s.wormsEatThumpers = wt == 1;
-    // Not original (Module and TAK02, Discord #suggestions; World::freeHarvester): a side with a refinery and no
-    // harvester left gets one by carryall.
-    int fh = s.freeHarvester ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.freeHarvester != g_ruleRef->freeHarvester), tr("Free harvester"), fh, trList({"Original", "On"}))) s.freeHarvester = fh == 1;
-    // Not original (Slon, Discord; World::noBuildingDecay / fireOnTheMove): concrete not needed (full health, no decay, no
-    // concrete offered); turrets fire while
-    // driving. Also used by the skirmish Rules tab.
-    int bd = s.noBuildingDecay ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.noBuildingDecay != g_ruleRef->noBuildingDecay), tr("Concrete"), bd, trList({"Original", "Not needed"}))) s.noBuildingDecay = bd == 1;
-    int fm = s.fireOnTheMove ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.fireOnTheMove != g_ruleRef->fireOnTheMove), tr("Firing on the move"), fm, trList({"Original", "On"}))) s.fireOnTheMove = fm == 1;
-    next += rules007Choices(ui, s, row, next);  // (0.0.7: Build speed, Multiplayer-only units, Idle harvesters, Start positions)
-    // Not original (the owner, after strategyfun and MrChaser's co-op stream; World::coopScaleEnemies): the co-op
-    // lobbies' default "Enemy strength".
-    int es = std::clamp(s.coopEnemyStrength, 0, 2);
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.coopEnemyStrength != g_ruleRef->coopEnemyStrength), tr("Co-op enemy strength"), es, trList({"Normal", "Co-op (scaled)", "Hard co-op"}))) s.coopEnemyStrength = es;
-    // Not original (Mihail, Discord; snowgoos and strategyfun, YouTube; game/fog.hpp): areas no own unit sees turn grey
-    // and hide the enemy. Single player and skirmish; a multiplayer game takes the lobby's rule.
-    int fw = s.fogOfWar ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.fogOfWar != g_ruleRef->fogOfWar), tr("Fog of war"), fw, trList({"Off", "On"}))) s.fogOfWar = fw == 1;
-    // Not original (disorderforever-cmd, GitHub #90; World::pushInfantry): a building placed over your own soldiers
-    // sends them off and goes up once they have left. New games; a multiplayer game takes the lobby's rule.
-    int pi = s.pushInfantry ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.pushInfantry != g_ruleRef->pushInfantry), tr("Building placement"), pi, trList({"Original", "Push infantry"}))) s.pushInfantry = pi == 1;
-    // The 1998 CD's data only (docs/cd-vs-106.md): its own 1.00 rules or 1.06's (online play with 1.06 / Gruntmods).
-    if (formats::installedDataIsCd()) {
-        int r = static_cast<int>(s.cdRules);
-        if (ui.choice(row(next++), tr("Game rules (1998 CD data)"), r, trList({"Auto", "1.00 (as installed)", "1.06"}))) {
-            s.cdRules = static_cast<Settings::CdRules>(r);
-            formats::setCdRules106(s.cdRules != Settings::CdRules::Installed);
+    if (section == OptionSection::All || section == OptionSection::Economy) {
+        factoryQueuesChoice(ui, s, row(next++));
+        buildSpeedChoice(ui, s, row(next++));
+        // Not original (Duke Falcon, forum.dune2k.com; World::starportOrderLimit): units per starport order.
+        int sl = starportLimitIndex(s.starportOrderLimit);
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.starportOrderLimit != g_ruleRef->starportOrderLimit), tr("Starport order limit"), sl, starportLimitNames())) s.starportOrderLimit = kStarportLimitChoices[sl];
+        const SDL_FRect retries = row(next++);
+        ruleToggles(ui, s, retries, row(next++));
+        // Not original (disorderforever-cmd, GitHub #90; World::pushInfantry): a building placed over your own soldiers
+        // sends them off and goes up once they have left. New games; a multiplayer game takes the lobby's rule.
+        int pi = s.pushInfantry ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.pushInfantry != g_ruleRef->pushInfantry), tr("Building placement"), pi, trList({"Original", "Push infantry"}))) s.pushInfantry = pi == 1;
+        // Buildings at full health without concrete or decay (Slon, Discord).
+        int bd = s.noBuildingDecay ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.noBuildingDecay != g_ruleRef->noBuildingDecay), tr("Concrete"), bd, trList({"Original", "Not needed"}))) s.noBuildingDecay = bd == 1;
+        ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.wallRepair != g_ruleRef->wallRepair), tr("Wall repair"), s.wallRepair);  // not original (Wolfblade / TAK02, Discord; World::wallRepair)
+        // Not original (Module and TAK02, Discord #suggestions; World::freeHarvester): a side with a refinery and no
+        // harvester left gets one by carryall.
+        int fh = s.freeHarvester ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.freeHarvester != g_ruleRef->freeHarvester), tr("Free harvester"), fh, trList({"Original", "On"}))) s.freeHarvester = fh == 1;
+        idleHarvestersChoice(ui, s, row(next++));
+    }
+    if (section == OptionSection::All || section == OptionSection::Match) {
+        startPositionsChoice(ui, s, row(next++));
+        // Not original (Mihail, Discord; snowgoos and strategyfun, YouTube; game/fog.hpp): areas no own unit sees turn grey
+        // and hide the enemy. Single player and skirmish; a multiplayer game takes the lobby's rule.
+        int fw = s.fogOfWar ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.fogOfWar != g_ruleRef->fogOfWar), tr("Fog of war"), fw, trList({"Off", "On"}))) s.fogOfWar = fw == 1;
+        // Not original: the computer players' attack logic (game/ai_modern.cpp); a rule of the game, chosen when it starts.
+        int ai = s.modernAi ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.modernAi != g_ruleRef->modernAi), tr("AI (new games)"), ai, trList({"Original", "Modern"}))) s.modernAi = ai == 1;
+        // Not original (GitHub #90; World::setModernAiScaling, with "AI: Modern" only): waves sized to the enemy's strength.
+        int as = s.aiScaleToPlayer ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.aiScaleToPlayer != g_ruleRef->aiScaleToPlayer), tr("AI strength"), as, trList({"Fixed", "Scale to player"}))) s.aiScaleToPlayer = as == 1;
+        // Not original (the owner, after strategyfun and MrChaser's co-op stream; World::coopScaleEnemies): the co-op
+        // lobbies' default "Enemy strength".
+        int es = std::clamp(s.coopEnemyStrength, 0, 2);
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.coopEnemyStrength != g_ruleRef->coopEnemyStrength), tr("Co-op enemy strength"), es, trList({"Normal", "Co-op (scaled)", "Hard co-op"}))) s.coopEnemyStrength = es;
+        // Not original (owner 2026-12-09; World::ignoreLastHarvesters): a computer side without buildings is not kept alive
+        // by its unarmed vehicles.
+        int le = s.ignoreLastHarvesters ? 1 : 0;
+        if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.ignoreLastHarvesters != g_ruleRef->ignoreLastHarvesters), tr("Last enemy units"), le, trList({"Original", "Ignore harvesters"}))) s.ignoreLastHarvesters = le == 1;
+        ui.toggle(ruleRow(ui, row(next++), g_ruleRef && s.cheats != g_ruleRef->cheats), tr("Cheats"), s.cheats);  // not original: the cheat menu (Ctrl+Shift+C)
+        // The 1998 CD's data only (docs/cd-vs-106.md): its own 1.00 rules or 1.06's (online play with 1.06 / Gruntmods).
+        if (formats::installedDataIsCd()) {
+            int r = static_cast<int>(s.cdRules);
+            if (ui.choice(row(next++), tr("Game rules (1998 CD data)"), r, trList({"Auto", "1.00 (as installed)", "1.06"}))) {
+                s.cdRules = static_cast<Settings::CdRules>(r);
+                formats::setCdRules106(s.cdRules != Settings::CdRules::Installed);
+            }
         }
     }
     return next;
-}
-
-int rulesOptionRowCount(const Settings& s) {
-    // (+2: Slon's rules; + kRules007Rows: the 0.0.7 rules; +1: Fog of war; +1: AI strength; +1: Building placement)
-    return 19 + kRules007Rows + (s.graphics == Settings::Graphics::Original ? 0 : 2) + formats::installedDataIsCd();
-}
-
-// Not original, the 0.0.7 per-game rules: "Build speed" (DaveKing12345, GitHub #86; World::buildSpeedPercent),
-// "Multiplayer-only units" (DaveKing12345, GitHub #88; World::noMpOnlyUnits), "Idle harvesters" (MrChaser and
-// strategyfun, YouTube co-op stream; World::idleHarvesters) and "Start positions" (Pirate667, Discord #suggestions;
-// skirmish setup). Also used by the skirmish Rules tab.
-int rules007Choices(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, int first) {
-    int next = first;
-    int bs = buildSpeedIndex(s.buildSpeed);
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.buildSpeed != g_ruleRef->buildSpeed), tr("Build speed"), bs, buildSpeedNames())) s.buildSpeed = kBuildSpeedChoices[bs];
-    int mu = s.noMpOnlyUnits ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.noMpOnlyUnits != g_ruleRef->noMpOnlyUnits), tr("Multiplayer-only units"), mu, trList({"On", "Off"}))) s.noMpOnlyUnits = mu == 1;
-    int ih = s.idleHarvesters ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.idleHarvesters != g_ruleRef->idleHarvesters), tr("Idle harvesters"), ih, trList({"Original", "Back to work"}))) s.idleHarvesters = ih == 1;
-    int ss = s.sharedStarts ? 1 : 0;
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.sharedStarts != g_ruleRef->sharedStarts), tr("Start positions"), ss, trList({"Original", "Shared"}))) s.sharedStarts = ss == 1;
-    return next - first;
 }
 
 std::vector<std::string> buildSpeedNames() {
@@ -865,128 +907,114 @@ void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::functio
     if (!native) row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
 }
 
-int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn) {
-    // The rows below keep the numbers they had when this list held every in-game option (14 and up: panel ...),
-    // shifted down by the 10 rows that moved to the General / Controls / Rules tabs.
-    const auto row = [&](int i) { return rowIn(i >= 14 ? i - 10 : i); };
+int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, OptionSection section) {
     const Settings::PresetValues before = s.presetValues();
-    if (s.enhanced() && s.desktopSidebar()) {
-        resolutionOrScale(ui, s, leftHalf(rowIn(0)));
-        sidebarChoice(ui, s, rightHalf(rowIn(0)));
-    } else {
-        resolutionOrScale(ui, s, rowIn(0));
+    const auto show = [section](OptionSection page) { return section == OptionSection::All || section == page; };
+    const bool enhanced = s.enhanced(), threeD = s.threeD();
+    int next = 0;
+
+    if (show(OptionSection::Interface)) {
+        resolutionOrScale(ui, s, row(next++));
+        if (enhanced) {
+            if (s.desktopSidebar()) {
+                const auto sidebar = row(next++);
+                sidebarChoice(ui, s, leftHalf(sidebar));
+                if (s.fieldOrders()) producerDockChoice(ui, s, rightHalf(sidebar));
+                else productionMenuChoice(ui, s, rightHalf(sidebar));
+            }
+            panelChoice(ui, s, row(next++));
+            minimapLookChoice(ui, s, row(next++));
+        }
+        healthChoice(ui, s, row(next++), "Health bars");
+        if (enhanced) {
+            const auto selection = row(next++);
+            ui.toggle(leftHalf(selection), tr("Unit silhouettes"), s.unitSilhouettes);
+            ui.toggle(rightHalf(selection), tr("Bold selection"), s.boldSelection);
+            if (!threeD) {
+                const auto labels = row(next++);
+                ui.toggle(leftHalf(labels), tr("Infantry halo"), s.infantryHalo);
+                ui.toggle(rightHalf(labels), tr("Unit names"), s.unitNames);
+            }
+            const auto camera = row(next++);
+            zoomLimitChoice(ui, s, threeD ? leftHalf(camera) : camera);
+            if (threeD) ui.toggle(rightHalf(camera), tr("Tilt with zoom"), s.tiltWithZoom);
+            classicViewChoice(ui, s, row(next++));
+            const auto layout = row(next++);
+            touchLayoutChoice(ui, s, leftHalf(layout));
+            phoneUiSizeChoice(ui, s, rightHalf(layout));
+        }
     }
-    // Render resolution | (2D) the shroud's look / (3D) the sun shadow map.
-    renderChoice(ui, s, leftHalf(rowIn(1)));
-    if (s.threeD()) ui.toggle(rightHalf(rowIn(1)), tr("Sun shadows"), s.shadows3d);
-    else shroudLookChoice(ui, s, rightHalf(rowIn(1)));  // (3D: row 15)
-    // Enhanced presentation (docs/enhanced-graphics.md): art | effects, health bars | shroud.
-    artChoice(ui, s, leftHalf(rowIn(2)));
-    effectsChoice(ui, s, rightHalf(rowIn(2)));
-    healthChoice(ui, s, leftHalf(rowIn(3)), "Health");
-    shroudChoice(ui, s, rightHalf(rowIn(3)));
-    int n = 4;  // rows 0..3 (the lambda above shifts the later ones)
-    // Enhanced / 3D (not original): panel transparency | terrain (2D: Original tiles / Upscaled /
-    // Designed / Faithful; 3D: the original tiles on the heightfield or the designed materials,
-    // "Designed" (terrain v2) or "Faithful" (v3, laid out after the original tiles; short names:
-    // the in-game row is half as wide), then the classic view key.
-    if (s.enhanced()) {
-        panelChoice(ui, s, leftHalf(row(14)));
-        if (s.threeD()) terrain3dChoice(ui, s, rightHalf(row(14)));
-        else terrain2dChoice(ui, s, rightHalf(row(14)));
-        timeOfDayChoice(ui, s, leftHalf(row(15)));
-        lightingChoice(ui, s, rightHalf(row(15)));
-        if (s.threeD()) {
-            classicViewChoice(ui, s, leftHalf(row(16)));
-            packToggleNote(ui, OptionalPack::ReimaginedModels);
-            ui.toggle(rightHalf(row(16)), tr("Reimagined (experimental)"), s.reimagined);
-            packHint(ui, rightHalf(row(16)), tr("Reimagined (experimental)"), OptionalPack::ReimaginedModels, true);
-        } else {
-            classicViewChoice(ui, s, row(16));
-        }
-        touchLayoutChoice(ui, s, leftHalf(row(17)));
-        phoneUiSizeChoice(ui, s, rightHalf(row(17)));
-        // Effects intensity | 3D: the Reimagined ground clutter (both apply live).
-        if (s.threeD()) {
-            effectsIntensityChoice(ui, s, leftHalf(row(18)));
-            groundDetailChoice(ui, s, rightHalf(row(18)));
-        } else {
-            // Enhanced 2D: effects intensity | vehicle wrecks (docs/enhanced-graphics.md "Vehicle wrecks").
-            effectsIntensityChoice(ui, s, leftHalf(row(18)));
-            ui.toggle(rightHalf(row(18)), tr("Vehicle wrecks"), s.vehicleWrecks);
-            // The wind: dust haze shadows | sand drift gusts (docs/enhanced-graphics.md "Dust haze and sand drift").
-            ui.toggle(leftHalf(row(19)), tr("Dust haze"), s.dustHaze);
-            ui.toggle(rightHalf(row(19)), tr("Sand drift"), s.sandDrift);
-        }
-        // 3D: the Reimagined atmosphere - dust haze | ground dust (docs/3d-mode.md "Dust haze", "Vehicle dust trails"),
-        // then the aerial haze (docs/3d-mode.md "Aerial haze") | the world beyond the map ("World beyond the map").
-        int r0 = 22;  // (2D: the wind row 19, the wildlife | infantry size row 20, the storm lightning row 21)
-        if (s.threeD()) {
-            dustRows(ui, s, leftHalf(row(19)), rightHalf(row(19)));
-            ui.toggle(leftHalf(row(20)), tr("Aerial haze"), s.aerialHaze);
-            surroundChoice(ui, s, rightHalf(row(20)));
-            // docs/3d-mode.md "Realistic grade" | "Vehicle wrecks"
-            ui.toggle(leftHalf(row(21)), tr("Realistic grade"), s.naturalGrade);
-            ui.toggle(rightHalf(row(21)), tr("Vehicle wrecks"), s.vehicleWrecks);
-            // docs/3d-mode.md "Photo terrain" | "Ambient occlusion"
+
+    if (show(OptionSection::Terrain) && enhanced) {
+        artChoice(ui, s, row(next++));
+        if (threeD) {
+            terrain3dChoice(ui, s, row(next++));
+            const auto ground = row(next++);
+            groundDetailChoice(ui, s, leftHalf(ground));
             packToggleNote(ui, OptionalPack::PhotoTerrain);
-            ui.toggle(leftHalf(row(22)), tr("Photo terrain"), s.photoTerrain);
-            packHint(ui, leftHalf(row(22)), tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
-            ui.toggle(rightHalf(row(22)), tr("Ambient occlusion"), s.ambientOcclusion);
-            // docs/3d-mode.md "Sand drift" | "Wildlife" (render/wildlife.*)
-            ui.toggle(leftHalf(row(23)), tr("Sand drift"), s.sandDrift);
-            ui.toggle(rightHalf(row(23)), tr("Wildlife"), s.wildlife);
-            infantrySizeChoice(ui, s, leftHalf(row(24)));  // Settings::infantryScale (render only)
-            infantry3dChoice(ui, s, rightHalf(row(24)));   // Settings::infantry3d: models | original sprites
-            shroudLookChoice(ui, s, leftHalf(row(25)));    // Settings::shroudLook (2D: row 1)
-            // The Sandstorm shroud's lightning (docs/enhanced-graphics.md "Storm lightning"; 2D: row 21).
-            ui.toggle(rightHalf(row(25)), tr("Storm lightning"), s.stormLightning);
-            ui.toggle(leftHalf(row(26)), tr("Tilt with zoom"), s.tiltWithZoom);  // docs/3d-mode.md "Tilt with zoom"
-            zoomLimitChoice(ui, s, rightHalf(row(26)));  // Settings::zoomLimit (2D: row 21)
-            ui.toggle(leftHalf(row(27)), tr("Epic sandworm"), s.epicSandworm);
-            // Latest | Previous (lighter) models (Settings::modelVersion; owner, TAK02, Nixon, Discord).
-            modelVersionChoice(ui, s, rightHalf(row(27)));
-            // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability"; owner 2026-12-18: reachable in 3D too):
-            // silhouettes | bold selection - one row past the panel's height, so the 3D tab scrolls a little.
-            ui.toggle(leftHalf(row(28)), tr("Unit silhouettes"), s.unitSilhouettes);
-            ui.toggle(rightHalf(row(28)), tr("Bold selection"), s.boldSelection);
-            // Decoration props (docs/decoration-props.md): our props where the original tiles paint wrecks / bones.
-            ui.toggle(leftHalf(row(29)), tr("Decoration props"), s.decorProps);
-            r0 = 30;
+            ui.toggle(rightHalf(ground), tr("Photo terrain"), s.photoTerrain);
+            packHint(ui, rightHalf(ground), tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
+            surroundChoice(ui, s, row(next++));
+            const auto models = row(next++);
+            packToggleNote(ui, OptionalPack::ReimaginedModels);
+            ui.toggle(models, tr("Reimagined (experimental)"), s.reimagined);
+            packHint(ui, models, tr("Reimagined (experimental)"), OptionalPack::ReimaginedModels, true);
         } else {
-            // Enhanced 2D: the wildlife (docs/enhanced-graphics.md "Wildlife"; render/wildlife.*) | infantry size.
-            ui.toggle(leftHalf(row(20)), tr("Wildlife"), s.wildlife);
-            infantrySizeChoice(ui, s, rightHalf(row(20)));  // Settings::infantryScale (render only)
-            // The Sandstorm shroud's lightning (docs/enhanced-graphics.md "Storm lightning"; 3D: row 25).
-            ui.toggle(leftHalf(row(21)), tr("Storm lightning"), s.stormLightning);
-            zoomLimitChoice(ui, s, rightHalf(row(21)));  // Settings::zoomLimit (3D: row 26)
-            // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability"; 3D: silhouettes | bold selection on row
-            // 28, the rest on the Graphics page only): silhouettes | bold selection, infantry halo | unit names.
-            ui.toggle(leftHalf(row(22)), tr("Unit silhouettes"), s.unitSilhouettes);
-            ui.toggle(rightHalf(row(22)), tr("Bold selection"), s.boldSelection);
-            ui.toggle(leftHalf(row(23)), tr("Infantry halo"), s.infantryHalo);
-            ui.toggle(rightHalf(row(23)), tr("Unit names"), s.unitNames);
-            // The live vehicle / soldier models: Latest | Previous (lighter) (Settings::modelVersion; 3D: row 27).
-            modelVersionChoice(ui, s, leftHalf(row(24)));
-            // Decoration props (docs/decoration-props.md): sprites of our props where the tiles paint wrecks / bones.
-            ui.toggle(rightHalf(row(24)), tr("Decoration props"), s.decorProps);
-            r0 = 25;
+            terrain2dChoice(ui, s, row(next++));
         }
-        if (s.desktopSidebar()) {
-            const auto r = row(r0++);
-            minimapLookChoice(ui, s, leftHalf(r));
-            if (s.fieldOrders()) producerDockChoice(ui, s, rightHalf(r));
-            else productionMenuChoice(ui, s, rightHalf(r));
-        } else minimapLookChoice(ui, s, row(r0++));
-        // Display adjustments: the battlefield behind the options shows them live.
-        displayAdjustRows(ui, s, [&](int i) { return row(r0 + i); });
-        n = s.threeD() ? kInGameGraphicsRows + 1 : kInGameGraphicsRows - 3;  // (2D: no 3D-only rows; the map drawing rows)
+        modelVersionChoice(ui, s, row(next++));
+        const auto infantry = row(next++);
+        infantrySizeChoice(ui, s, threeD ? leftHalf(infantry) : infantry);
+        if (threeD) infantry3dChoice(ui, s, rightHalf(infantry));
+        const auto scenery = row(next++);
+        ui.toggle(leftHalf(scenery), tr("Decoration props"), s.decorProps);
+        ui.toggle(rightHalf(scenery), tr("Wildlife"), s.wildlife);
+        const auto light = row(next++);
+        timeOfDayChoice(ui, s, leftHalf(light));
+        lightingChoice(ui, s, rightHalf(light));
+        if (threeD) {
+            const auto shadows = row(next++);
+            ui.toggle(leftHalf(shadows), tr("Sun shadows"), s.shadows3d);
+            ui.toggle(rightHalf(shadows), tr("Ambient occlusion"), s.ambientOcclusion);
+        }
     }
-    // Stereo (platform/stereo.hpp), under every graphics mode (not part of a preset): as the Display group of the main
-    // menu's Graphics page, after this mode's rows.
-    stereoRows(ui, s, [&](const std::function<void(const SDL_FRect&)>& draw) { draw(rowIn(n++)); });
+
+    if (show(OptionSection::Effects)) {
+        // Original has no terrain page. Keep its art choice next to the effects.
+        if (!enhanced) artChoice(ui, s, row(next++));
+        effectsChoice(ui, s, row(next++));
+        if (enhanced) {
+            effectsIntensityChoice(ui, s, row(next++));
+            ui.toggle(row(next++), tr("Vehicle wrecks"), s.vehicleWrecks);
+            if (threeD) {
+                ui.toggle(row(next++), tr("Epic sandworm"), s.epicSandworm);
+                const auto dust = row(next++);
+                dustRows(ui, s, leftHalf(dust), rightHalf(dust));
+                const auto atmosphere = row(next++);
+                ui.toggle(leftHalf(atmosphere), tr("Aerial haze"), s.aerialHaze);
+                ui.toggle(rightHalf(atmosphere), tr("Sand drift"), s.sandDrift);
+                ui.toggle(row(next++), tr("Realistic grade"), s.naturalGrade);
+            } else {
+                const auto wind = row(next++);
+                ui.toggle(leftHalf(wind), tr("Dust haze"), s.dustHaze);
+                ui.toggle(rightHalf(wind), tr("Sand drift"), s.sandDrift);
+            }
+        }
+        const auto shroud = row(next++);
+        shroudChoice(ui, s, leftHalf(shroud));
+        shroudLookChoice(ui, s, rightHalf(shroud));
+        if (enhanced) ui.toggle(row(next++), tr("Storm lightning"), s.stormLightning);
+    }
+
+    if (show(OptionSection::Display)) {
+        renderChoice(ui, s, row(next++));
+        // Keep the picture and stereo sliders full width, including the live test pattern.
+        if (enhanced) displayAdjustRows(ui, s, [&](int) { return row(next++); });
+        stereoRows(ui, s, [&](const auto& draw) { draw(row(next++)); });
+    }
+
     s.noteGraphicsEdit(before);
-    return n;
+    return next;
 }
 
 namespace {
@@ -1026,32 +1054,38 @@ bool redesignArtPackInstalled() {
 
 void setActiveGpuDriver(const char* driver) { gActiveGpuDriver = driver ? driver : ""; }
 
-float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window) {
+static float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window) {
     float y = y0;
-    resolutionOrScale(ui, s, L.rect(y, L.rowH));
-    y += L.rowH + L.gap;
-    const SDL_FRect r = L.rect(y, L.rowH);
-    if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);
-    renderChoice(ui, s, rightHalf(r));
-    y += L.rowH + L.gap;
-    if constexpr (!kDevicePlatform) {  // (touch devices are always full screen at their own resolution)
-        fullscreenScaleChoice(ui, s, L.rect(y, L.rowH));
+    // Scale and resolution live on Interface. The setup guide visits that section separately.
+    if (L.group != OptionSection::Picture) {
+        const SDL_FRect r = L.rect(y, L.rowH);
+        if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);
+        renderChoice(ui, s, rightHalf(r));
         y += L.rowH + L.gap;
+        if constexpr (!kDevicePlatform) {  // (touch devices are always full screen at their own resolution)
+            fullscreenScaleChoice(ui, s, L.rect(y, L.rowH));
+            y += L.rowH + L.gap;
+        }
+        const SDL_FRect r2 = L.rect(y, L.rowH);
+        touchLayoutChoice(ui, s, leftHalf(r2));
+        phoneUiSizeChoice(ui, s, rightHalf(r2));
+        y += L.rowH + L.gap;
+        const SDL_FRect r3 = L.rect(y, L.rowH);
+        vsyncChoice(ui, s, leftHalf(r3));
+        fpsLimitChoice(ui, s, rightHalf(r3));
+        y += L.rowH + L.gap;
+#if defined(_WIN32)
+        gpuDriverChoice(ui, s, L.rect(y, L.rowH));
+        y += L.rowH + L.gap;
+#endif
     }
-    const SDL_FRect r2 = L.rect(y, L.rowH);
-    touchLayoutChoice(ui, s, leftHalf(r2));
-    phoneUiSizeChoice(ui, s, rightHalf(r2));
-    y += L.rowH + L.gap;
-    const SDL_FRect r3 = L.rect(y, L.rowH);
-    vsyncChoice(ui, s, leftHalf(r3));
-    fpsLimitChoice(ui, s, rightHalf(r3));
-    y += L.rowH + L.gap;
-    // HDR: rendering (Enhanced / 3D, Modern lighting) and the EDR / HDR display output, under every tab.
+    // The setup guide keeps both groups on its Display step.
+    if (L.group == OptionSection::Display && !L.setup) return y - y0;
     const SDL_FRect r4 = L.rect(y, L.rowH);
     ui.toggle(leftHalf(r4), tr("HDR rendering"), s.hdr);
     hdrOutputChoice(ui, s, rightHalf(r4));
     y += L.rowH + L.gap;
-    // Stereo (platform/stereo.hpp), under every tab: not part of a preset,
+    // Stereo (platform/stereo.hpp) is independent of the preset,
     // independent of the graphics mode. The output's format (the menus, movies and 2D views stay flat in both eyes),
     // then while it is on the 3D view's two independent depth controls (render3d/camera3d.hpp Camera3D::stereoEye;
     // outside 3D noted "3D only", still editable) and Swap eyes. All apply live (also on the battlefield: the live
@@ -1063,15 +1097,7 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
     // Brightness, Contrast, Gamma, Saturation, Reset + test pattern (Enhanced / 3D).
     displayAdjustRows(ui, s, [&](int i) { return L.rect(y + float(i) * (L.rowH + L.gap), L.rowH); });
     y += kDisplayAdjustRows * (L.rowH + L.gap);
-#if defined(_WIN32)
-    gpuDriverChoice(ui, s, L.rect(y, L.rowH));
-    y += L.rowH + L.gap;
-#endif
     return y - y0;
-}
-
-float graphicsOptionListHeight(const OptionListLayout& L, const Settings& s) {
-    return 11 * (L.headerH + L.gap) + (30 + int(s.desktopSidebar()) + kDisplayOptionRows + stereoRowCount(s)) * (L.rowH + L.gap);
 }
 
 float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window, PictureProbe* probe) {
@@ -1092,10 +1118,11 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         draw(L.rect(y, L.rowH));
         y += L.rowH + L.gap;
     };
-    if (L.group == GraphicsGroup::All || L.group == GraphicsGroup::Effects) {
+    const bool scene = L.group == OptionSection::All || (L.setup && L.group == OptionSection::Effects);
+    if (scene || L.group == OptionSection::Terrain) {
         y += header(ui, L, y, "Mode", Settings::modelPackInstalled() ? nullptr : Settings::kNeeds3dPackNote);
         row([&](const SDL_FRect& r) { pic(PictureOption::Mode, [&] { modeChoice(ui, s, r); }); });
-        y += header(ui, L, y, "Terrain", enhancedOnly);
+        if (enhancedOnly) y += header(ui, L, y, "Terrain", enhancedOnly);
         row([&](const SDL_FRect& r) { pic(PictureOption::Terrain2D, [&] { terrain2dChoice(ui, s, r); }); });
         if (L.getArtPack && !redesignArtPackInstalled()) {
             // No redesign pack: "Original" here means the 1998 sprites - offer the download.
@@ -1105,10 +1132,32 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
             if (ui.button(SDL_FRect{hr.x + hr.w - bw, hr.y + 1, bw, hr.h - 3}, tr("Get the art pack"), ButtonStyle::Primary, true, 0.85f))
                 L.getArtPack();
             y += L.headerH + L.gap;
-        } else {
+        } else if (enhancedOnly) {
             y += header(ui, L, y, "Art", enhancedOnly);
         }
         row([&](const SDL_FRect& r) { pic(PictureOption::Art, [&] { artChoice(ui, s, r); }); });
+        // Latest | Previous (lighter) models (Settings::modelVersion: the models-previous pack, 3D and the Enhanced 2D
+        // live models; owner, TAK02, Nixon, Discord).
+        row([&](const SDL_FRect& r) { modelVersionChoice(ui, s, r); });
+        y += header(ui, L, y, "Lighting", enhancedOnly);
+        row([&](const SDL_FRect& r) {
+            pic(PictureOption::TimeOfDay, [&] { timeOfDayChoice(ui, s, leftHalf(r)); });
+            pic(PictureOption::Lighting, [&] { lightingChoice(ui, s, rightHalf(r)); });
+        });
+        // (The Headlights Warm | Natural row is hidden in 0.0.4: Natural is buggy, back in 0.0.5; docs/ROADMAP.md.)
+        y += header(ui, L, y, "Quality", enhancedOnly);
+        // HDR rendering and display output live under Picture.
+        row([&](const SDL_FRect& r) {
+            pic(PictureOption::Quality, [&] { qualityChoice(ui, s, leftHalf(r)); });
+            pic(PictureOption::Msaa, [&] { msaaChoice(ui, s, rightHalf(r)); });
+        });
+        row([&](const SDL_FRect& r) {
+            pic(PictureOption::Aniso, [&] { anisoChoice(ui, s, leftHalf(r)); });
+            resolution3dChoice(ui, s, rightHalf(r));
+        });
+        row([&](const SDL_FRect& r) { upscale3dChoice(ui, s, rightHalf(r)); });  // (under 3D resolution)
+    }
+    if (scene || L.group == OptionSection::Effects) {
         y += header(ui, L, y, "Effects", enhancedOnly);
         row([&](const SDL_FRect& r) {
             pic(PictureOption::Effects, [&] { effectsChoice(ui, s, leftHalf(r)); });
@@ -1135,23 +1184,6 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
             ui.toggle(leftHalf(r), tr("Dust haze"), s.dustHaze);
             ui.toggle(rightHalf(r), tr("Sand drift"), s.sandDrift);
         });
-        y += header(ui, L, y, "Lighting", enhancedOnly);
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::TimeOfDay, [&] { timeOfDayChoice(ui, s, leftHalf(r)); });
-            pic(PictureOption::Lighting, [&] { lightingChoice(ui, s, rightHalf(r)); });
-        });
-        // (The Headlights Warm | Natural row is hidden in 0.0.4: Natural is buggy, back in 0.0.5; docs/ROADMAP.md.)
-        y += header(ui, L, y, "Quality", enhancedOnly);
-        // (HDR rendering / HDR display moved to Display, under every tab: owner 2026-11-13)
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Quality, [&] { qualityChoice(ui, s, leftHalf(r)); });
-            pic(PictureOption::Msaa, [&] { msaaChoice(ui, s, rightHalf(r)); });
-        });
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Aniso, [&] { anisoChoice(ui, s, leftHalf(r)); });
-            resolution3dChoice(ui, s, rightHalf(r));
-        });
-        row([&](const SDL_FRect& r) { upscale3dChoice(ui, s, rightHalf(r)); });  // (under 3D resolution)
         y += header(ui, L, y, "Shroud", enhancedOnly);
         // The edge | what covers the unexplored ground (black / a drifting sandstorm haze).
         row([&](const SDL_FRect& r) {
@@ -1161,8 +1193,9 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         // The Sandstorm look's lightning: rare soft flashes deep inside the storm (off: none at all).
         row([&](const SDL_FRect& r) { ui.toggle(r, tr("Storm lightning"), s.stormLightning); });
     }
-    if (L.group == GraphicsGroup::All || L.group == GraphicsGroup::Interface) {
-        y += header(ui, L, y, "Interface", enhancedOnly);
+    if (L.group == OptionSection::All || L.group == OptionSection::Interface) {
+        row([&](const SDL_FRect& r) { resolutionOrScale(ui, s, r); });
+        if (enhancedOnly) y += header(ui, L, y, "Interface", enhancedOnly);
         if (s.desktopSidebar())
             row([&](const SDL_FRect& r) {
                 sidebarChoice(ui, s, leftHalf(r));
@@ -1174,9 +1207,6 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         row([&](const SDL_FRect& r) { pic(PictureOption::HealthBars, [&] { healthChoice(ui, s, r, "Health bars"); }); });
         row([&](const SDL_FRect& r) { groupNumbersChoice(ui, s, r); });
         row([&](const SDL_FRect& r) { infantrySizeChoice(ui, s, r); });
-        // Latest | Previous (lighter) models (Settings::modelVersion: the models-previous pack, 3D and the Enhanced 2D
-        // live models; owner, TAK02, Nixon, Discord).
-        row([&](const SDL_FRect& r) { modelVersionChoice(ui, s, r); });
         // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability"; Enhanced 2D and 3D, render only): own units seen
         // through buildings | bold selection marks, a ring under soldiers | the sandworm's health bar, the name of the unit
         // under the pointer | a soft fade at the map's edge.
@@ -1195,7 +1225,7 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         // How much of the map the view may show zoomed out (Settings::zoomLimit; 3D: also a tilt cap).
         row([&](const SDL_FRect& r) { zoomLimitChoice(ui, s, r); });
     }
-    if (L.group == GraphicsGroup::All || L.group == GraphicsGroup::ThreeD) {
+    if (L.group == OptionSection::All || L.group == OptionSection::ThreeD) {
         y += header(ui, L, y, "3D", !Settings::modelPackInstalled() ? Settings::kNeeds3dPackNote : s.threeD() ? nullptr : "3D only");
         row([&](const SDL_FRect& r) { pic(PictureOption::Terrain3D, [&] { terrain3dChoice(ui, s, r); }); });
         row([&](const SDL_FRect& r) {
@@ -1252,11 +1282,15 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
                 s.buildingPlacement = static_cast<Settings::BuildingPlacement>(bp);
         });
     }
-    if (L.group == GraphicsGroup::All || L.group == GraphicsGroup::Display) {
+    if (L.group == OptionSection::All || L.group == OptionSection::Display) {
         y += header(ui, L, y, "Display", "Not part of a preset");
         y += displayOptionList(ui, s, L, y, window);
         y += header(ui, L, y, "Classic view", enhancedOnly);
         row([&](const SDL_FRect& r) { classicViewChoice(ui, s, r); });
+    }
+    if (L.group == OptionSection::Picture) {
+        y += header(ui, L, y, "Picture", "Not part of a preset");
+        y += displayOptionList(ui, s, L, y, window);
     }
     if (probe) *probe = hovered != PictureOption::None ? PictureProbe{hovered, hoverDir} : PictureProbe{focused, 1};
     s.noteGraphicsEdit(before);

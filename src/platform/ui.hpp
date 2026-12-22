@@ -243,7 +243,7 @@ public:
     // over the view scrolls, a scroll bar is drawn in the `barW` pixels right of the view (it
     // can be dragged), and a widget that gets the keyboard focus is scrolled into view.
     float beginScroll(const SDL_FRect& view, float& scroll, float contentH, float barW = 6);
-    void endScroll();
+    void endScroll(float measuredHeight = -1.f);  // optional actual content height after conditional rows
 
     float textScale = 1;  // scale for buttons and widget labels (set by the page from the window size)
     float bodyScale = 1;  // scale for list rows and running text

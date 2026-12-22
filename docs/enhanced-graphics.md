@@ -10,21 +10,41 @@ their own RNG (xorshift), so the game RNG, the saves and `--simtest` do not chan
 
 ## Settings
 
+### Finding an option
+
+Choose a tab and then a subject. Each tab remembers its last subject while the menu is open.
+The pause menu shows only the controls available in the current game.
+
+| Tab | Subjects |
+| --- | --- |
+| General | Game and Sound. The main menu also has Language and Files for game data, art packs, updates and logs. |
+| Controls | Camera, Selection, Orders (including Key bindings) and Production. |
+| Game rules | Units, Economy and Match. During a mission the notice identifies changes for the next game. |
+| Graphics | Interface, Terrain, Effects and Display. Original has no separate Terrain section in a mission. The main menu also offers Presets, 3D and Picture. |
+
+In the main menu, choose **Graphics → Presets** to apply a look. Browsing other subjects leaves the
+current look in place. **Interface** contains UI scale or resolution. **Display** contains fullscreen,
+frame pacing and the graphics backend. **Picture** contains HDR, stereo and image adjustments.
+In a mission, **Display** includes image adjustments and stereo.
+
+For screenshots use `--menu-page options-camera` or `--menu-page pause-options-interface`.
+The other section names are listed in `src/platform/option_sections.hpp`.
+
 | setting (settings.ini) | values | default | where |
 |---|---|---|---|
 | `graphicsPreset` | `original`, `enhanced`, `3d`, `custom` | new players: `enhanced` (no key: the preset the values match, else `custom`) | Options → Graphics in either menu style. See "Presets" below |
-| `artPack` | `original`, `upscaled`, or an art-pack folder name | `upscaled` (built-in default; the Enhanced / 3D presets set `original` unless a redesign pack is chosen) | Graphics page → Custom: "Art"; in-game options |
-| `effects` | `classic`, `modern` | `modern` | Graphics page → Custom: "Effects"; in-game options; Original UIL game options: "Modern effects" |
-| `effectsIntensity` | `clean`, `balanced`, `cinematic` | `balanced` (not part of any preset; one-frame runs: `balanced`) | Graphics page → Custom → Effects: "Intensity" (next to "Effects"); `--effects-intensity`. See "Effects intensity" below |
-| `vehicleAnimation` | `original`, `modern` | `modern` (the Enhanced / 3D presets: `modern`; inert in Graphics: Original) | Graphics page → Custom → Effects: "Vehicle animation"; `--vehicle-animation`. See "Vehicle animation" below |
-| `shroud` | `classic`, `soft` | `soft` (absent key: `soft` with Modern effects, `classic` with Classic) | Graphics page → Custom: "Shroud"; in-game options (row shared with "Health") |
-| `healthBars` | `selected`, `damaged`, `always` | `selected` | Graphics page → Custom → Interface: "Health bars"; in-game options |
-| `panelTransparency` | `off`, `light`, `medium` | `off` | Graphics page → Custom → Interface; in-game options |
-| `classicView` | `off`, `hold`, `toggle` | `hold` | Graphics page → Custom and in-game options: "Classic view key (Tab)" (touch: "Classic view (1998 button)"); see "Classic view" below |
-| `zoomLimit` | `free`, `wider`, `original` | `free` (Enhanced / 3D presets: `free`, 3D Classic: `wider`; not part of the preset match) | Graphics page → Custom → Interface: "Zoom-out limit"; in-game options (2D: next to "Storm lightning", 3D: next to "Tilt with zoom"); `--zoom-limit`. See "Zoom-out limit" below |
-| `terrain2d` | `original`, `upscaled`, `designed`, `faithful` | new players / the Enhanced preset: `faithful`; struct default (one-frame runs, a file without the key): `designed` (both silently `upscaled` without assets/terrain or the GPU renderer; Lite profile: `upscaled`) | Graphics page → Custom: "Terrain" (Original tiles / Upscaled / Designed / Faithful); in-game options (row shared with "Panel transparency"; Graphics: 3D shows its own "3D terrain" there) |
-| `timeOfDay` | `day`, `dawn`, `dusk`, `night`, `cycle` | `day` (Enhanced / 3D presets: `cycle`) | Graphics page → Custom → Lighting: "Time of day"; in-game options (row shared with "Lighting"); see "Lighting" below |
-| `lighting` | `classic`, `modern` | struct default (one-frame runs): `classic`; the Enhanced / 3D presets (and so new players): `modern`; a file without the key that names one of those presets: `modern` | Graphics page → Custom → Lighting: "Lighting"; in-game options |
+| `artPack` | `original`, `upscaled`, or an art-pack folder name | `upscaled` (built-in default; the Enhanced / 3D presets set `original` unless a redesign pack is chosen) | Graphics → Terrain → Art; in-game options |
+| `effects` | `classic`, `modern` | `modern` | Graphics → Effects; in-game options; Original UIL game options: "Modern effects" |
+| `effectsIntensity` | `clean`, `balanced`, `cinematic` | `balanced` (not part of any preset; one-frame runs: `balanced`) | Graphics → Effects: "Intensity" (next to "Effects"); `--effects-intensity`. See "Effects intensity" below |
+| `vehicleAnimation` | `original`, `modern` | `modern` (the Enhanced / 3D presets: `modern`; inert in Graphics: Original) | Graphics → Effects: "Vehicle animation"; `--vehicle-animation`. See "Vehicle animation" below |
+| `shroud` | `classic`, `soft` | `soft` (absent key: `soft` with Modern effects, `classic` with Classic) | Graphics → Effects → Shroud |
+| `healthBars` | `selected`, `damaged`, `always` | `selected` | Graphics → Interface: "Health bars"; in-game options |
+| `panelTransparency` | `off`, `light`, `medium` | `off` | Graphics → Interface; in-game options |
+| `classicView` | `off`, `hold`, `toggle` | `hold` | Graphics → Display or in-game Graphics → Interface: "Classic view key (Tab)" (touch: "Classic view (1998 button)"); see "Classic view" below |
+| `zoomLimit` | `free`, `wider`, `original` | `free` (Enhanced / 3D presets: `free`, 3D Classic: `wider`; not part of the preset match) | Graphics → Interface: "Zoom-out limit"; in-game options; `--zoom-limit`. See "Zoom-out limit" below |
+| `terrain2d` | `original`, `upscaled`, `designed`, `faithful` | new players / the Enhanced preset: `faithful`; struct default (one-frame runs, a file without the key): `designed` (both silently `upscaled` without assets/terrain or the GPU renderer; Lite profile: `upscaled`) | Graphics → Terrain (Original tiles / Upscaled / Designed / Faithful); in-game options |
+| `timeOfDay` | `day`, `dawn`, `dusk`, `night`, `cycle` | `day` (Enhanced / 3D presets: `cycle`) | Graphics → Terrain: "Time of day"; in-game options (row shared with "Lighting"); see "Lighting" below |
+| `lighting` | `classic`, `modern` | struct default (one-frame runs): `classic`; the Enhanced / 3D presets (and so new players): `modern`; a file without the key that names one of those presets: `modern` | Graphics → Terrain: "Lighting"; in-game options |
 
 ### Presets
 Options → Graphics (`Menu::pageGraphics`, `Settings::applyPreset` / `matchesPreset` / `activePreset`):
@@ -40,12 +60,12 @@ Enhanced and 3D set `unitMovement=modern` (new games; docs/modern-movement.md) a
 (except the "lite" iPad profile) - owner 2026-11-16. A settings.ini from before those keys follows its preset.
 | Custom | — | anything else |
 
-A tap on a preset tab applies it. Any change to one of these values on the Custom tab or in the in-game options
+A tap on a preset tab applies it. Any change to one of these values in a graphics section or in the in-game options
 marks the setup Custom (`Settings::noteGraphicsEdit`). Display values (resolution, UI scale, fullscreen, render
 resolution) are not part of a preset. A first launch uses Enhanced. Once game data is available, the setup guide shows all four
 preset previews. Choose a preset to apply it or leave the current options in place. Selecting 3D without the models
 marks the choice for when the pack is installed. Downloading it takes a separate action. The Original preset offers
-five steps with an **All steps** button. Reopen the guide from **Options → General**. After an update it starts
+five steps with an **All steps** button. Reopen the guide from **Options → General → Game**. After an update it starts
 with **New in this version**. Skip and Finish both keep the settings already chosen.
 
 In `Settings::load`, the struct defaults are unchanged, so one-frame / screenshot / `--simtest` runs look as before (their terrain is
@@ -1484,7 +1504,7 @@ Owner (2026-11-14): on the LG (an SDR monitor, the SDR swapchain) the picture fe
   them with the next preview refresh (`tools/release/render_previews.sh`; `check_previews.py` only checks the
   engine version / packs).
 
-**Display adjustments** (Options → Graphics → Display, under every tab, and the in-game options; settings.ini
+**Display adjustments** (Options → Graphics → Picture, or Graphics → Display in a mission; settings.ini
 `brightness`, `contrast`, `saturation` -50..50, `gamma` 80..140 = x100; `--display B,C,G,S` for one-frame runs):
 **Brightness**, **Contrast**, **Gamma** (0.80 - 1.40), **Saturation**, a "Reset picture" button and a test pattern
 (12 grey steps from black - 0 / 8 / 16 / 28 should stay apart - then sand, red, green, blue). Defaults = the picture

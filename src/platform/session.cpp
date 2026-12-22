@@ -872,15 +872,17 @@ void Session::showPausePage(const std::string& name) {
         pauseKeysOpen_ = true;
     }
     else if (name.rfind("pause-options", 0) == 0) {
-        // pause-options[-general|-controls|-rules|-graphics]: that tab; -end: the Graphics tab scrolled to the bottom (the
-        // display rows), -mid: its middle.
         showPauseOptions();
-        if (name == "pause-options-controls") pauseOptionsTab_ = 1;
-        else if (name == "pause-options-rules") pauseOptionsTab_ = 2;
-        else if (name == "pause-options-graphics" || name == "pause-options-end" || name == "pause-options-mid") pauseOptionsTab_ = 3;
-        else pauseOptionsTab_ = 0;
-        if (name == "pause-options-end") pauseOptionsScroll_ = 1e6f;
-        if (name == "pause-options-mid") pauseOptionsScroll_ = 280.0f;
+        pauseOptionsTab_ = int(OptionsTab::General);
+        if (name == "pause-options-controls") pauseOptionsTab_ = int(OptionsTab::Controls);
+        else if (name == "pause-options-rules") pauseOptionsTab_ = int(OptionsTab::Rules);
+        else if (name == "pause-options-graphics") pauseOptionsTab_ = int(OptionsTab::Graphics);
+        else if (name.size() > 14) {
+            auto slug = std::string_view(name).substr(14);
+            if (slug == "end") slug = "display";
+            if (slug == "mid") slug = "effects";
+            pauseNav_.open(slug, pauseOptionsTab_, true, settings_.enhanced());
+        }
     }
     else if (name == "pause-briefing" || name == "pause-briefing-end") {  // -end: scrolled to the bottom
         if (hasBriefing()) openBriefing();
@@ -983,7 +985,7 @@ void Session::drawOriginalMenu(Ui& ui) {
     case InGameAction::None: break;
     case InGameAction::Options:
         showPauseOptions();
-        ui.resetFocus(0);
+        ui.resetFocus(pauseOptionsTab_);
         break;
     case InGameAction::Cheats: if (ruleCheats()) openCheats(true); break;
     case InGameAction::Resume: setPaused(false); break;
@@ -6948,7 +6950,7 @@ void Session::drawPauseMenu(Ui& ui) {
     if (cheatsOpen_ && cheatMenu_) { drawCheats(ui); return; }
     if (!modernPage) { drawOriginalMenu(ui); return; }
     if (pauseOpened_) {
-        ui.resetFocus(0);
+        ui.resetFocus(pauseOptions_ && !liveAdjust_ ? pauseOptionsTab_ : 0);
         pauseOpened_ = false;
     }
     if (pauseOptions_ && liveAdjust_) { drawLiveAdjust(ui); return; }  // undimmed: the picture is what it adjusts
@@ -6986,7 +6988,7 @@ void Session::drawPauseMenu(Ui& ui) {
     };
     if (ui.takeBack()) { setPaused(false); return; }
     if (ui.button(row(0), render::tr("Resume"), ButtonStyle::Primary)) setPaused(false);
-    if (ui.button(row(1), render::tr("Options"))) { pauseOptions_ = true; ui.resetFocus(0); }
+    if (ui.button(row(1), render::tr("Options"))) { pauseOptions_ = true; ui.resetFocus(pauseOptionsTab_); }
     // The original's in-game menu has a Briefing button (INGAME -> RECAP; not in INGAME_SKIRMISH).
     const int o = briefing ? 1 : 0;
     if (briefing && ui.button(row(2), render::tr("Mission briefing"))) { openBriefing(); ui.resetFocus(0); }
@@ -7134,81 +7136,95 @@ void Session::drawPauseBriefing(Ui& ui) {
 void Session::drawPauseOptions(Ui& ui) {
     const float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
-    const float w = std::min(880 * s, outW_ - 20.0f), rh = 34 * s, gap = 6 * s, bh = 40 * s, tabH = 34 * s, tabGap = 10 * s;
-    constexpr int kRows = kInGameOptionRows;  // the tallest tab (Graphics) sets the panel's height for all of them
-    const float rowsH = kRows * (rh + gap) - gap + 8 * s;
-    const float chrome = 80 * s + tabH + tabGap + 16 * s + bh + 24 * s;  // title, tabs, gap, Back, bottom margin
-    const float h = std::min(chrome + rowsH, outH_ - 20.0f);
-    const SDL_FRect box{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
+    const auto stage = MenuStage::fit(outW_, outH_);
+    const float scale = stage.s;
+    SDL_FRect box = kOptionsPanel.rect(stage), strip = kOptionsPanel.sections().rect(stage);
+    SDL_FRect view = kOptionsPanel.view().rect(stage), back = kOptionsPanel.back().rect(stage);
+    float gap = scale, rh = std::max(21 * scale, ui.textHeight(ui.textScale) + 4 * scale);
+    if (phone_) {
+        const float w = std::min(920 * s, outW_ - 20.0f), h = std::min(700 * s, outH_ - 20.0f);
+        box = {std::round((outW_ - w) / 2), std::round((outH_ - h) / 2), w, h};
+        strip = {box.x + 20 * s, box.y + 114 * s, w - 40 * s, 38 * s};
+        view = {box.x + 20 * s, strip.y + strip.h + 12 * s, w - 48 * s, h - 248 * s};
+        back = {box.x + w / 2 - 100 * s, box.y + h - 64 * s, 200 * s, 40 * s};
+        gap = 4 * s;
+        rh = std::max(ui.textHeight(ui.textScale) + 10 * s, std::floor((h - 254 * s) / 11) - gap);
+    }
     ui.panel(box);
-    const float ts = ui.textScale + 1;
-    ui.text(render::tr("Options"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
+    if (phone_)
+        ui.text(render::tr("Options"), box.x + box.w / 2, box.y + 18 * s, theme::kTitle, ui.textScale + 1, Align::Centre);
+    else
+        ui.text(render::tr("Options"), box.x + 10 * scale, stage.y + 30 * scale, theme::kTitle, std::round(ui.textScale * 1.5f));
     // The tabs (the same set as the main menu's Options): General | Controls | Game rules | Graphics.
     {
-        const float tw = (w - 46 * s - 3 * 6 * s) / kOptionsTabCount;
-        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) { return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + 70 * s, tw, tabH}; });
+        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) {
+            if (!phone_) return kOptionsPanel.tab(i).rect(stage);
+            const float tw = (box.w - 40 * s - 3 * 6 * s) / kOptionsTabCount;
+            return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + 70 * s, tw, 38 * s};
+        });
         if (t >= 0 && t != pauseOptionsTab_) {
             pauseOptionsTab_ = t;
-            pauseOptionsScroll_ = 0;
+            pauseNav_.resetScroll();
             ui.resetFocus(t);
         }
     }
     const int tab = std::clamp(pauseOptionsTab_, 0, kOptionsTabCount - 1);
-    const SDL_FRect view{box.x + 14 * s, box.y + 76 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
     // Controls -> Key bindings: the editor over the tab's area; Back returns to the Controls tab.
     if (pauseKeysOpen_ && tab == static_cast<int>(OptionsTab::Controls)) {
-        keyBindingsEditor(ui, settings_, pauseKeyEditor_, SDL_FRect{box.x + 20 * s, view.y, w - 40 * s, view.h}, rh, gap / 2);
-        const SDL_FRect back{box.x + w / 2 - 100 * s, box.y + h - bh - 24 * s, 200 * s, bh};
+        const float top = phone_ ? view.y : strip.y;
+        keyBindingsEditor(ui, settings_, pauseKeyEditor_, {strip.x, top, strip.w, view.y + view.h - top}, rh, gap / 2);
         if (!pauseKeyEditor_.busy() && (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack())) {
             pauseKeysOpen_ = false;
-            ui.resetFocus(1);
+            ui.resetFocus(int(OptionsTab::Controls));
         }
         return;
     }
     pauseKeysOpen_ = false;
-    // The scroll range is this tab's own rows (not the tallest tab's): no scroll bar when they fit.
-    const int tabRows = tab == static_cast<int>(OptionsTab::General) ? kGeneralGameRows + 4
-                        : tab == static_cast<int>(OptionsTab::Controls) ? kControlsOptionRows
-                        : tab == static_cast<int>(OptionsTab::Rules) ? rulesOptionRowCount(settings_) + 1
-                                                                           : pauseGraphicsRows_ >= 0 ? pauseGraphicsRows_  // (as last drawn: Stereo adds rows)
-                                                                                           : kRows + stereoRowCount(settings_);
-    const float tabContentH = tabRows * (rh + gap) - gap + 8 * s;
-    const float y = ui.beginScroll(view, pauseOptionsScroll_, tabContentH, std::max(4.0f, 5 * s)) + 4 * s;
-    auto row = [&](int i) { return SDL_FRect{box.x + 20 * s, y + i * (rh + gap), w - 46 * s, rh}; };
-    if (tab == static_cast<int>(OptionsTab::General)) {
-        const int n = generalGameRows(ui, settings_, row);
-        ui.slider(row(n), render::tr("Music volume"), settings_.musicVolume);
-        ui.slider(row(n + 1), render::tr("Sound volume"), settings_.soundVolume);
+    const auto section = optionSectionStrip(ui, pauseNav_, OptionsTab(tab), true, settings_.enhanced(), strip);
+    const float pad = phone_ ? 4 * s : 2 * scale;
+    const float y = ui.beginScroll(view, pauseNav_.scroll, pauseNav_.height, std::max(4.0f, 5 * (phone_ ? s : scale))) + pad;
+    const float x = phone_ ? view.x + 6 * s : box.x + 16 * scale;
+    const float width = phone_ ? view.w - 6 * s : box.w - 32 * scale;
+    auto row = [&](int i) { return SDL_FRect{x, y + i * (rh + gap), width, rh}; };
+    int rows = 0;
+    if (section == OptionSection::Game) {
+        rows = generalGameRows(ui, settings_, row);
+    } else if (section == OptionSection::Sound) {
+        ui.slider(row(0), render::tr("Music volume"), settings_.musicVolume);
+        ui.slider(row(1), render::tr("Sound volume"), settings_.soundVolume);
         int shuffle = settings_.musicShuffle ? 1 : 0;
-        if (ui.choice(row(n + 2), render::tr("Skirmish music"), shuffle, {render::tr("Original (one track)"), render::tr("Shuffle")}))
+        if (ui.choice(row(2), render::tr("Skirmish music"), shuffle, {render::tr("Original (one track)"), render::tr("Shuffle")}))
             settings_.musicShuffle = shuffle == 1;
-        if (ui.button(row(n + 3), render::tr("Next track"))) nextTrack_ = true;  // (not original; the key: Controls -> Next music track)
+        if (ui.button(row(3), render::tr("Next track"))) nextTrack_ = true;
+        rows = 4;
     } else if (tab == static_cast<int>(OptionsTab::Controls)) {
-        controlsOptionRows(ui, settings_, row, [&] {
+        rows = controlsOptionRows(ui, settings_, row, [&] {
             pauseKeysOpen_ = true;
             pauseKeyEditor_ = KeyEditorState{};
-        });
+        }, section);
     } else if (tab == static_cast<int>(OptionsTab::Rules)) {
         // A game's rules are fixed when it starts: say so, and tag the rows that differ from the running game.
-        ui.text(render::tr("Changes apply when the next game starts (also Restart)"), row(0).x + 4 * s, row(0).y + (rh - ui.textHeight(ui.textScale)) / 2,
-                theme::kAccent, ui.textScale);
+        const auto notice = render::tr("Changes apply when the next game starts (also Restart)");
+        ui.text(ui.ellipsize(notice, row(0).w - 8 * s, ui.textScale), row(0).x + 4 * s,
+                row(0).y + (rh - ui.textHeight(ui.textScale)) / 2, theme::kAccent, ui.textScale);
         setRunningRules(&rulesRef_);
-        rulesOptionRows(ui, settings_, [&](int i) { return row(i + 1); });
+        rows = 1 + rulesOptionRows(ui, settings_, [&](int i) { return row(i + 1); }, section);
         setRunningRules(nullptr);
     } else {
-        pauseGraphicsRows_ = inGameGraphicsRows(ui, settings_, row);
+        rows = inGameGraphicsRows(ui, settings_, row, section);
     }
-    ui.endScroll();
+    pauseNav_.height = rows * (rh + gap) - gap + 2 * pad;
+    ui.endScroll(pauseNav_.height);
     // Enhanced / 3D, Graphics tab: "Adjust on the battlefield" (the live adjust mode) beside Back.
-    const bool adjust = settings_.enhanced() && tab == static_cast<int>(OptionsTab::Graphics);
-    const float adjW = adjust ? std::min(w - 48 * s - 200 * s - 10 * s,
-                                         std::max(200 * s, ui.textWidth(render::tr("Adjust on the battlefield"), ui.textScale) + 28 * s))
-                              : 0.0f;
-    const float pairW = adjust ? adjW + 10 * s + 200 * s : 200 * s;
-    const SDL_FRect back{box.x + w / 2 - pairW / 2 + (adjust ? adjW + 10 * s : 0), box.y + h - bh - 24 * s, 200 * s, bh};
-    if (adjust && ui.button(SDL_FRect{back.x - 10 * s - adjW, back.y, adjW, bh}, render::tr("Adjust on the battlefield"))) {
-        openLiveAdjust();
-        return;
+    if (settings_.enhanced() && tab == static_cast<int>(OptionsTab::Graphics)) {
+        const auto label = render::tr("Adjust on the battlefield");
+        const float adjW = std::min(box.w - back.w - 58 * s, std::max(back.w, ui.textWidth(label, ui.textScale) + 28 * s));
+        if (phone_) back.x += (adjW + 10 * s) / 2;
+        const float adjX = phone_ ? back.x - 10 * s - adjW : back.x + back.w + 10 * s;
+        if (ui.button({adjX, back.y, adjW, back.h}, label)) {
+            openLiveAdjust();
+            return;
+        }
     }
     if (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack()) {
         pauseOptions_ = false;

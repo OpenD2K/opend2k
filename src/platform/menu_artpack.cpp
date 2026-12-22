@@ -364,8 +364,9 @@ bool Menu::openArtPackPreview(const std::string& name) {
 MenuResult Menu::pageArtPack() {
     MenuResult res;
     backdrop(back_, 0.25f);
-    title(tr("Art pack"), 110, 30);
-    ui_.panel(st_.r(100, 56, 440, 318));
+    const auto panel = phoneUi() ? kPhoneOptionsPanel : kOptionsPanel;
+    title(tr("Art pack"), panel.x + 10, 30);
+    ui_.panel(panel.rect(st_));
     auto& dl = ArtPackDownloader::instance();
     const auto real = dl.status();
     // "Checking..." held for a moment after a quick answer (Menu::checkingShown): none of it shown yet.
@@ -377,12 +378,12 @@ MenuResult Menu::pageArtPack() {
     const InstalledArtPack inst = installedCached(s.haveManifest ? s.manifest.name : kArtPackName);
     const bool update = updateAvailable(s, inst);
     const std::string checkedAt = checkedAtText(real.checkedAt);
-    const float x = 116, w = 408;
+    const float x = panel.x + 16, w = panel.w - 32;
     const float ts = ui_.textScale, small = ui_.textScale * 0.85f;
     const float lineH = ui_.textHeight(ts) / st_.s + 4;
-    float y = 66;
-    auto textAt = [&](const std::string& t, float yy, Colour c, float scale, float xx = 116) {
-        const SDL_FRect r = st_.r(xx, yy, 0, 0);
+    float y = panel.y + 10;
+    auto textAt = [&](const std::string& t, float yy, Colour c, float scale, float offset = 0) {
+        const SDL_FRect r = st_.r(x + offset, yy, 0, 0);
         ui_.text(t, r.x, r.y, c, scale);
     };
     {
@@ -396,7 +397,7 @@ MenuResult Menu::pageArtPack() {
              st_.s +
          8;
     // Installed / latest.
-    const float vx = x + 110;
+    const float vx = 110;
     textAt(tr("Installed"), y, theme::kDim, ts);
     textAt(inst.installed ? (inst.version.empty() ? std::string(tr("yes (version unknown)")) : "v" + inst.version)
                           : std::string(tr("not installed")),
@@ -456,7 +457,7 @@ MenuResult Menu::pageArtPack() {
         y += bh + 8;
     } else if (s.state == State::Checking) {
         checkingSpinner(x, y, 14);
-        textAt(tr("Checking for the latest version..."), y, theme::kDim, small, x + 20);
+        textAt(tr("Checking for the latest version..."), y, theme::kDim, small, 20);
         y += lineH + 4;
         ui_.button(st_.r(x, y, 110, bh), tr("Check now"), ButtonStyle::Normal, false);  // greyed: the layout stays
         y += bh + 8;
@@ -535,7 +536,7 @@ MenuResult Menu::pageArtPack() {
         }
         y += 20;
         const float rowsTop = y;
-        const float availableH = std::max(14.f, 320.f - rowsTop);
+        const float availableH = std::max(14.f, panel.y + panel.h - 54 - rowsTop);
         const float count = static_cast<float>(s.manifest.extras.size());
         const float rowH = std::max({14.f, ui_.textHeight(small) / st_.s + 4.f,
                                      std::min(count >= 4 ? 18.f : 20.f, availableH / count)});
@@ -560,7 +561,7 @@ MenuResult Menu::pageArtPack() {
                                       : upd   ? render::trf("update %s available", ("v" + e.version).c_str())
                                       : ei.installed ? (ei.version.empty() ? std::string(tr("installed")) : "v" + ei.version)
                                                      : std::string(tr("not installed"));
-            textAt(state, y + 2, ei.installed && !upd ? Colour{150, 220, 120, 255} : theme::kDim, small, x + w - 186);
+            textAt(state, y + 2, ei.installed && !upd ? Colour{150, 220, 120, 255} : theme::kDim, small, w - 186);
             if ((!ei.installed || upd) && !current &&
                 ui_.button(st_.r(x + w - 84, y, 84, rowH - 2), tr(upd ? "Update" : "Download"), ButtonStyle::Normal, true, 0.85f))
                 dl.download({e.name});
@@ -581,7 +582,7 @@ MenuResult Menu::pageArtPack() {
                                         : std::string(tr("Downloaded from")) + " github.com/OpenD2K/opend2k. " + tr("Installed in") + ": " + uiUtf8(dir),
                      st_.r(x, y, w, 30), hoverDesc.empty() ? theme::kDim : theme::kText, small * 0.95f) /
          st_.s;
-    if (ui_.button(st_.r(100, 377, 110, 22), tr("Back")) || ui_.takeBack())
+    if (ui_.button(panel.back().rect(st_), tr("Back")) || ui_.takeBack())
         open(artPackBack_ == "graphics"  ? MenuPage::Graphics
              : artPackBack_ == "updates" ? MenuPage::Updates
              : artPackBack_ == "welcome" ? MenuPage::Welcome
@@ -647,7 +648,7 @@ bool Menu::openWelcomePreview(const std::string& nameIn) {
         dl.previewState(State::Checked, m, 0, "");
         settings_.applyPreset(Settings::GraphicsPreset::Enhanced);
         open(MenuPage::Graphics);
-        if (name == "welcome-graphics-custom") graphicsTab_ = static_cast<int>(Settings::GraphicsPreset::Custom);
+        if (name == "welcome-graphics-custom") optionsNav_.select(OptionsTab::Graphics, OptionSection::Terrain);
         return true;
     } else if (name.rfind("welcome-cutscenes-", 0) == 0) {
         // The cutscenes box: none / some / all found, an installer being unpacked, just added (made-up counts).

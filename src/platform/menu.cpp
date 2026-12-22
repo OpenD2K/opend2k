@@ -219,10 +219,11 @@ void Menu::open(MenuPage p) {
     if (p == MenuPage::Skirmish && mapSel_ >= 0 && mapSel_ < int(library_.skirmish.size()) &&
         (mapClass(library_.skirmish[mapSel_].info) != game::MapClass::Original || std::size_t(mapSel_) >= catalog_.skirmish.size()))
         listScroll_ = Ui::kShowSelected;
+    if (p == MenuPage::Options) ui_.resetFocus(optionsTab_);
     if (p == MenuPage::Graphics) {
         ui_.resetFocus(static_cast<int>(OptionsTab::Graphics));  // the Graphics tab of the Options strip
         graphicsTab_ = static_cast<int>(settings_.activePreset());
-        graphicsScroll_ = 0;
+        optionsNav_.resetScroll();
     }
     if (p == MenuPage::Load) {
         slots_ = listSaveSlots(true);  // (with the autosaves)
@@ -360,11 +361,22 @@ bool Menu::openByName(const std::string& name) {
     else if (name == "options" || name == "options-general" || name == "settings" || name == "game-options" ||
              name == "language" || name == "sound") {
         optionsTab_ = int(OptionsTab::General);
+        optionsNav_.open(name, optionsTab_, false, settings_.enhanced());
         open(MenuPage::Options);
     }
     else if (name == "options-controls") { optionsTab_ = 1; open(MenuPage::Options); }
-    else if (name == "options-controls-end") { optionsTab_ = 1; open(MenuPage::Options); optionsScroll_ = 1e6f; }  // (its last rows)
+    else if (name == "options-controls-end") {
+        optionsTab_ = int(OptionsTab::Controls);
+        optionsNav_.select(OptionsTab::Controls, OptionSection::Production);
+        open(MenuPage::Options);
+    }
     else if (name == "options-rules") { optionsTab_ = 2; open(MenuPage::Options); }
+    else if (name.rfind("options-", 0) == 0) {
+        int tab = 0;
+        if (!optionsNav_.open(std::string_view(name).substr(8), tab, false, settings_.enhanced())) return false;
+        if (tab == int(OptionsTab::Graphics)) open(MenuPage::Graphics);
+        else { optionsTab_ = tab; open(MenuPage::Options); }
+    }
     else if (name == "keys" || name == "keys-capture" || name == "keys-conflict" || name == "keys-wasd") {
         // Options -> Controls -> Key bindings; -capture: waiting for a key; -conflict: the swap question (D for Stop);
         // -wasd: the WASD preset applied (one-frame runs never save settings).
@@ -404,12 +416,19 @@ bool Menu::openByName(const std::string& name) {
     else if (name == "graphics-custom" || name == "graphics-custom-end") {  // -end: scrolled to the bottom
         open(MenuPage::Graphics);
         graphicsTab_ = static_cast<int>(Settings::GraphicsPreset::Custom);
-        if (name == "graphics-custom-end") graphicsScroll_ = 1e6f;
+        optionsNav_.select(OptionsTab::Graphics, name == "graphics-custom-end" ? OptionSection::Picture : OptionSection::Terrain);
     }
     else if (name.rfind("graphics-custom-", 0) == 0) {  // graphics-custom-<PictureOption number>: that row compared
         open(MenuPage::Graphics);
         graphicsTab_ = static_cast<int>(Settings::GraphicsPreset::Custom);
         forcedProbe_ = name.substr(16);
+        const auto probe = PictureOption(std::atoi(forcedProbe_.c_str()));
+        auto section = OptionSection::Terrain;
+        if (probe == PictureOption::Panel || probe == PictureOption::HealthBars) section = OptionSection::Interface;
+        if (probe == PictureOption::Effects || probe == PictureOption::Shroud) section = OptionSection::Effects;
+        if (probe == PictureOption::Terrain3D || probe == PictureOption::Shadows || probe == PictureOption::Models3D)
+            section = OptionSection::ThreeD;
+        optionsNav_.select(OptionsTab::Graphics, section);
     }
     else if (name == "datadir") open(MenuPage::DataDir);
     else if (name == "datadir-damaged" || name == "datadir-notinstaller") {  // the error state, as the import reports it
@@ -660,9 +679,7 @@ float Menu::dp() const { return gForcedPhoneDp > 0 ? gForcedPhoneDp : pixelsPerP
 void Menu::backdrop(const render::Texture& t, float dim) {
     int w = 0, h = 0;
     d2k::platform::currentRenderOutputSize(r_, &w, &h);
-    st_.s = std::min(w / 640.0f, h / 400.0f);
-    st_.x = std::round((w - 640 * st_.s) / 2);
-    st_.y = std::round((h - 400 * st_.s) / 2);
+    st_ = MenuStage::fit(w, h);
     ts_ = Ui::bodyScaleFor(w, h);
     ui_.textScale = Ui::labelScaleFor(w, h);
     if (phoneUi()) {  // labels ~16 sp, body ~14 sp (12.5 px of text per scale step)
@@ -965,7 +982,7 @@ MenuResult Menu::pageOriginal() {
         break;
     case OriginalMenuAction::Options:
         optionsTab_ = static_cast<int>(OptionsTab::General);
-        optionsScroll_ = optionsListH_ = 0;
+        optionsNav_.select(OptionsTab::General, OptionSection::Game);
         open(MenuPage::Options);
         break;
     case OriginalMenuAction::Editor: res.kind = MenuResult::Editor; break;  // Community -> Map editor
@@ -1905,13 +1922,6 @@ MenuResult Menu::pageSkirmish() {
     return res;
 }
 
-namespace {
-// The Options tab strip (General | Controls | Game rules | Graphics) in 640x400 stage units: the same rectangle on
-// the Options page and on the Graphics page, so the strip does not move when switching tabs.
-constexpr float kOptTabsX = 104, kOptTabsY = 60, kOptTabsW = 426, kOptTabsH = 22;
-constexpr float optionsTabW() { return (kOptTabsW - 3 * 2) / 4.0f; }
-}  // namespace
-
 MenuResult Menu::pageOptions() {
     MenuResult res;
     backdrop(back_, 0.25f);
@@ -1919,44 +1929,46 @@ MenuResult Menu::pageOptions() {
     // screen width with ~48 dp rows (the rows scroll; Back along the bottom).
     float sx = st_.s, sy = st_.s, ox = st_.x, oy = st_.y;
     const bool phone = phoneUi();
+    const auto panel = phone ? kPhoneOptionsPanel : kOptionsPanel;
+    const auto back = panel.back();
     if (phone) {
         int w = 0, h = 0;
         d2k::platform::currentRenderOutputSize(r_, &w, &h);
         const float d = dp(), m = std::round(10 * d);
-        sx = (w - 2 * m) / 440.0f;
+        sx = (w - 2 * m) / panel.w;
         sy = 48 * d / 21.0f;
-        ox = m - 100 * sx;
-        oy = std::round(h - m - 48 * d) - 377 * sy;  // Back's row at the bottom edge
+        ox = m - panel.x * sx;
+        oy = std::round(h - m - 48 * d) - back.y * sy;
     }
     auto R = [&](float x0, float y0, float w0, float h0) { return SDL_FRect{ox + x0 * sx, oy + y0 * sy, w0 * sx, h0 * sy}; };
     if (phone) {
         const float ts = std::round(ui_.textScale * 1.3f);
-        ui_.text(tr("Options"), R(110, 0, 0, 0).x, std::round(8 * dp()), theme::kTitle, ts);
+        ui_.text(tr("Options"), R(panel.x + 10, 0, 0, 0).x, std::round(8 * dp()), theme::kTitle, ts);
     } else {
-        title(tr("Options"), 110, 30);
+        title(tr("Options"), panel.x + 10, 30);
     }
-    SDL_FRect box = R(100, 56, 440, 318);
+    SDL_FRect box = R(panel.x, panel.y, panel.w, panel.h);
     if (phone) {  // from under the title to above Back
         const float top = std::round(8 * dp()) + ui_.textHeight(std::round(ui_.textScale * 1.3f)) + std::round(6 * dp());
-        box.h = R(0, 377, 0, 0).y - std::round(6 * dp()) - top;
+        box.h = R(0, back.y, 0, 0).y - std::round(6 * dp()) - top;
         box.y = top;
     }
     ui_.panel(box);
-    const float x = 116, w = 408, gap = 1;
+    const float x = panel.x + 16, w = panel.w - 32, gap = 1;
     // The tabs (General | Controls | Game rules | Graphics; the same set as the in-game options): inside the panel,
     // above the rows. Graphics is its own page.
-    const float tabH = kOptTabsH;
-    SDL_FRect view = R(104, 59 + tabH + 4, 426, 312 - tabH - 4);
-    std::function<SDL_FRect(int)> tabRect = [&](int i) {
-        return R(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), tabH);
-    };
+    SDL_FRect view = panel.view().rect(st_);
+    SDL_FRect strip = panel.sections().rect(st_);
+    std::function<SDL_FRect(int)> tabRect = [&](int i) { return panel.tab(i).rect(st_); };
     if (phone) {  // from under the title to above Back; touch-size tabs
         const float th = std::round(40 * dp());
         tabRect = [&, th](int i) {
             const float vw = box.w - 14 * sx, tw = (vw - 3 * 4 * dp()) / 4.0f;
             return SDL_FRect{box.x + 4 * sx + i * (tw + 4 * dp()), box.y + 3 * sy, tw, th};
         };
-        view = {box.x + 4 * sx, box.y + 3 * sy + th + 6 * dp(), box.w - 14 * sx, box.h - 6 * sy - th - 6 * dp()};
+        strip = {box.x + 4 * sx, box.y + 3 * sy + th + 6 * dp(), box.w - 14 * sx, th};
+        const float top = strip.y + strip.h + 5 * sy;
+        view = {strip.x, top, strip.w, box.y + box.h - 3 * sy - top};
     }
     const int tabTapped = optionsTabStrip(ui_, optionsTab_, tabRect);
     if (tabTapped == static_cast<int>(OptionsTab::Graphics)) {
@@ -1966,37 +1978,29 @@ MenuResult Menu::pageOptions() {
     if (tabTapped >= 0 && tabTapped != optionsTab_) {
         optionsTab_ = tabTapped;
         musicPreview_ = 0;
-        optionsScroll_ = 0;
-        optionsListH_ = 0;
+        optionsNav_.resetScroll();
         ui_.resetFocus(tabTapped);
     }
-    // The rows scroll inside the panel (Back stays below it): wheel, scroll bar, keyboard focus.
-    const int tab = optionsTab_;
-    const auto& tracks = original_->musicTracks();
-    const int generalRows = kLanguageOptionRows + 5 + kGeneralGameRows + int(!tracks.empty());
-    const int tabRows = tab == 0 ? generalRows : tab == 1 ? kControlsOptionRows : rulesOptionRowCount(settings_);
-    // Fit the rules, including the optional CD row, in the desktop panel. Touch keeps the full row height.
-    const float h = !phone && tab == static_cast<int>(OptionsTab::Rules)
-                        ? std::min(20.f, (view.h / sy - 6) / tabRows - gap) : 20.f;
-    const float contentH = std::max(2 + tabRows * (h + gap) + 4 + (tab == 0 ? 2 * (h + gap) + 30 + 22 + 4 + (kDevicePlatform ? 0 : 8 + 30 + 22 + 4) : 0),
-                                    optionsListH_);
-    float y = (ui_.beginScroll(view, optionsScroll_, contentH * sy, std::max(4.f, 5 * sy)) - oy) / sy + 2;
+    const auto tab = OptionsTab(optionsTab_);
+    const auto section = optionSectionStrip(ui_, optionsNav_, tab, false, settings_.enhanced(), strip);
+    if (section != OptionSection::Sound) musicPreview_ = 0;
+    const float h = phone ? 20.f : 21.f;
+    float y = (ui_.beginScroll(view, optionsNav_.scroll, optionsNav_.height, std::max(4.f, 5 * sy)) - oy) / sy + 2;
     const float optionsTop = y;
-    if (tab == static_cast<int>(OptionsTab::General)) {
+    auto row = [&](int i) { return R(x, optionsTop + i * (h + gap), w, h); };
+    if (section == OptionSection::Game) {
         if (ui_.button(R(x, y, w, h), std::string(tr("Setup guide")) + "   >", ButtonStyle::Primary)) {
             ui_.endScroll();
             startSetup(SetupEntry::Options);
             return res;
         }
         y += h + gap;
-        {
-            const float langY = y;
-            y += languageOptionRows(ui_, settings_, [&](int i) { return R(x, langY + i * (h + gap), w, h); }) * (h + gap);
-        }
-        {
-            const float audioY = y;
-            y += soundOptionRows(ui_, settings_, [&](int i) { return R(x, audioY + i * (h + gap), w, h); }) * (h + gap);
-        }
+        y += generalGameRows(ui_, settings_, [&](int i) { return row(i + 1); }) * (h + gap);
+    } else if (section == OptionSection::Language) {
+        y += languageOptionRows(ui_, settings_, row) * (h + gap);
+    } else if (section == OptionSection::Sound) {
+        y += soundOptionRows(ui_, settings_, row) * (h + gap);
+        const auto& tracks = original_->musicTracks();
         // Preserve the installed track picker from the old Sound page. It never changes the match playlist.
         if (!tracks.empty()) {
             std::vector<std::string> choices{tr("Menu theme"), tr("Off")};
@@ -2004,10 +2008,7 @@ MenuResult Menu::pageOptions() {
             ui_.choice(R(x, y, w, h), tr("Music preview"), musicPreview_, choices);
             y += h + gap;
         }
-        {
-            const float rowsY = y;
-            y += generalGameRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
-        }
+    } else if (section == OptionSection::Files) {
         // The downloadable art pack: installed version / update / not installed (menu_artpack.cpp).
         if (ui_.button(R(x, y, w, h), artPackRowLabel() + "  >")) {
             artPackBack_.clear();
@@ -2048,19 +2049,17 @@ MenuResult Menu::pageOptions() {
                 openUserDataFolder();
         }
         y += 22;
-    } else if (tab == static_cast<int>(OptionsTab::Controls)) {
-        const float rowsY = y;
-        y += controlsOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }, [&] {
+    } else if (tab == OptionsTab::Controls) {
+        y += controlsOptionRows(ui_, settings_, row, [&] {
                  keyEditor_ = KeyEditorState{};
                  open(MenuPage::Keys);
-             }) * (h + gap);
+             }, section) * (h + gap);
     } else {
-        const float rowsY = y;
-        y += rulesOptionRows(ui_, settings_, [&](int i) { return R(x, rowsY + i * (h + gap), w, h); }) * (h + gap);
+        y += rulesOptionRows(ui_, settings_, row, section) * (h + gap);
     }
-    optionsListH_ = y + 6 - optionsTop;  // what was really drawn (the next frame scrolls that far)
-    ui_.endScroll();
-    if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+    optionsNav_.height = (y + 6 - optionsTop) * sy;
+    ui_.endScroll(optionsNav_.height);
+    if (ui_.button(R(back.x, back.y, back.w, back.h), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
     std::lock_guard lock(folderMutex_);
     if (folderPicked_) {
         folderPicked_ = false;
@@ -2071,50 +2070,53 @@ MenuResult Menu::pageOptions() {
     return res;
 }
 
-// Options -> Controls -> Key bindings (platform/key_bindings_page.hpp): the wide panel of the Graphics page, the editor
-// inside it, Back to the Controls tab.
+// Options -> Controls -> Key bindings (platform/key_bindings_page.hpp).
 MenuResult Menu::pageKeys() {
     MenuResult res;
     backdrop(back_, 0.25f);
-    title(tr("Key bindings"), 50, 30);
-    const float px = 40, pw = 560;
-    ui_.panel(st_.r(px, 56, pw, 318));
-    const SDL_FRect area = st_.r(px + 10, 63, pw - 20, 318 - 14);
+    const bool phone = phoneUi();
+    const auto panel = phone ? kPhoneWideOptionsPanel : kOptionsPanel;
+    title(tr("Key bindings"), panel.x + 10, 30);
+    ui_.panel(panel.rect(st_));
+    const SDL_FRect area = st_.r(panel.x + 10, panel.y + 7, panel.w - 20, panel.h - 14);
     keyBindingsEditor(ui_, settings_, keyEditor_, area, std::round(20 * st_.s), std::round(1 * st_.s));
-    if (!keyEditor_.busy() && (ui_.button(st_.r(px + 60, 377, 110, 22), tr("Back")) || ui_.takeBack())) {
+    const auto back = (phone ? kPhoneOptionsPanel : panel).back();
+    if (!keyEditor_.busy() && (ui_.button(back.rect(st_), tr("Back")) || ui_.takeBack())) {
         optionsTab_ = static_cast<int>(OptionsTab::Controls);
+        optionsNav_.select(OptionsTab::Controls, OptionSection::Orders);
         open(MenuPage::Options);
-        ui_.resetFocus(0);
     }
     return res;
 }
 
-// Options -> Graphics (docs/enhanced-graphics.md "Presets"): tabs Original / Enhanced / 3D (Reimagined) /
-// 3D Classic (the original tiles on the 3D heightfield; owner 2026-11-18) are one-tap presets (a tap applies it; the tab shows a preview, one line on the look and its main
-// values); Custom lists every graphics value grouped, and any change there makes the setup Custom.
-// The Display rows (not part of a preset) follow on every tab. The active preset is underlined.
+// Presets are explicit actions. Browsing another subject never applies a preset.
 MenuResult Menu::pageGraphics() {
     using GP = Settings::GraphicsPreset;
     MenuResult res;
     backdrop(back_, 0.25f);
-    title(tr("Options"), 50, 30);
-    const float px = 40, pw = 560;  // the panel (wide: the Custom tab has a preview column)
-    ui_.panel(st_.r(px, 56, pw, 318));
+    const bool phone = phoneUi();
+    const auto panel = phone ? kPhoneWideOptionsPanel : kOptionsPanel;
+    const float px = panel.x, pw = panel.w;
+    title(tr("Options"), px + 10, 30);
+    ui_.panel(panel.rect(st_));
     // The Options tabs (General | Controls | Game rules | Graphics) on top, Graphics being this page.
-    const float stripH = kOptTabsH, dy = stripH + 4;  // everything below moves down by dy
     {
         const int t = optionsTabStrip(ui_, static_cast<int>(OptionsTab::Graphics), [&](int i) {
-            return st_.r(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), kOptTabsH);
+            if (phone) return st_.r(104 + i * 107, 60, 105, 22);
+            return panel.tab(i).rect(st_);
         });
         if (t >= 0 && t != static_cast<int>(OptionsTab::Graphics)) {
             optionsTab_ = t;
-            optionsScroll_ = 0;
-            optionsListH_ = 0;
+            optionsNav_.resetScroll();
             open(MenuPage::Options);
             ui_.resetFocus(t);
             return res;
         }
     }
+    const auto section = optionSectionStrip(ui_, optionsNav_, OptionsTab::Graphics, false, settings_.enhanced(),
+                                            panel.sections().rect(st_));
+    const bool presets = section == OptionSection::Presets;
+    const float presetY = panel.view().y + 1;
     static const char* const kNames[] = {"Original", "Enhanced", "3D", "3D Classic", "Custom"};
     constexpr int kTabs = 5, kCustomTab = static_cast<int>(GP::Custom);
     static_assert(static_cast<int>(GP::Custom) == kTabs - 1, "the tabs follow Settings::GraphicsPreset");
@@ -2122,49 +2124,58 @@ MenuResult Menu::pageGraphics() {
     const GP active = settings_.activePreset();
     // 3D needs an installed OpenD2K 3D art pack: without one its tab only explains that (no preset applied).
     const bool can3d = Settings::modelPackInstalled();
-    // Tabs: big enough to tap (24 page px = 48+ points on an iPad).
-    {
+    if (presets) {
+        // Preview the current custom setup itself, keeping the active indicator on Custom.
+        if (active == GP::Custom && (!is3dTab(graphicsTab_) || can3d)) graphicsTab_ = kCustomTab;
         const float tx = px + 8, tw = pw - 16, th = 24, tgap = 6;
         const float each = (tw - (kTabs - 1) * tgap) / kTabs;
         for (int i = 0; i < kTabs; ++i) {
-            const SDL_FRect r = st_.r(tx + i * (each + tgap), 63 + dy, each, th);
+            const SDL_FRect r = st_.r(tx + i * (each + tgap), presetY, each, th);
             Ui::BoldScope bold(ui_, i == graphicsTab_);
             const ButtonStyle style = i == graphicsTab_ ? ButtonStyle::Primary : is3dTab(i) && !can3d ? ButtonStyle::Subtle : ButtonStyle::Normal;
             if (ui_.button(r, tr(kNames[i]), style)) {
+                if (i == kCustomTab) {
+                    optionsNav_.select(OptionsTab::Graphics, OptionSection::Terrain);
+                    ui_.resetFocus(int(OptionsTab::Graphics));
+                    return res;
+                }
                 graphicsTab_ = i;
-                graphicsScroll_ = 0;
-                if (i < kCustomTab && (!is3dTab(i) || can3d)) settings_.applyPreset(static_cast<GP>(i));  // one tap applies the preset
+                optionsNav_.resetScroll();
+                if (!is3dTab(i) || can3d) settings_.applyPreset(static_cast<GP>(i));
             }
             if (static_cast<int>(active) == i)  // the preset in use
-                ui_.fill(st_.r(tx + i * (each + tgap) + 10, 63 + dy + th + 1.5f, each - 20, 2), theme::kAccent);
+                ui_.fill(st_.r(tx + i * (each + tgap) + 10, presetY + th + 1.5f, each - 20, 2), theme::kAccent);
         }
     }
     const bool custom = graphicsTab_ == kCustomTab;
-    const bool tab3d = is3dTab(graphicsTab_);
-    // Custom: the rows on the left, the preview column (now / with the row pointed at) on the right.
-    const float x = px + 16, w = custom ? 352 : pw - 32, h = 20, gap = 1;
-    const float bodyTs = ui_.textScale * 0.85f;  // running text of the preset tabs
+    const bool tab3d = custom ? settings_.threeD() : is3dTab(graphicsTab_);
+    const bool preview = !presets && section != OptionSection::Display && section != OptionSection::Picture;
+    const float x = px + 16, w = preview ? 352 : pw - 32, h = 20, gap = 1;
+    const float bodyTs = ui_.textScale * 0.85f;
     OptionListLayout layout{[&](float yy, float hh) { return st_.r(x, yy, w, hh); }, h, gap, 18, {}};
-    layout.getArtPack = [this] { openArtPackFrom("graphics"); };  // the Custom tab's "Art" header
-    const SDL_FRect view = st_.r(px + 4, 94 + dy, custom ? 368 : pw - 14, 277 - dy);
-    const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)
-    const float promptH = tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;  // "download the 3D art pack?"
-    // (Custom: the height the rows took when last drawn - the estimate fell behind as rows were added.)
-    const float contentH = custom ? std::max(graphicsOptionListHeight(layout, settings_), graphicsListH_) : pvH + 10 + promptH + layout.headerH + (kDisplayOptionRows + stereoRowCount(settings_)) * (h + gap);
-    const float y0 = (ui_.beginScroll(view, graphicsScroll_, (contentH + 6) * st_.s, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + 3;
+    layout.group = section;
+    layout.getArtPack = [this] { openArtPackFrom("graphics"); };
+    const auto body = panel.view();
+    const float top = presets ? presetY + 31 : body.y;
+    const float height = body.y + body.h - top;
+    const SDL_FRect view = st_.r(body.x, top, preview ? 368 : body.w, height);
+    const float pvW = 256, pvH = 160;
+    const float promptH = presets && tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;
+    const float y0 = (ui_.beginScroll(view, optionsNav_.scroll, optionsNav_.height, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + 3;
     float y = y0;
     PictureProbe probe;
-    if (custom) {
-        graphicsListH_ = graphicsOptionList(ui_, settings_, layout, y, window_, &probe);
+    if (!presets) {
+        y += graphicsOptionList(ui_, settings_, layout, y, window_, &probe);
+        graphicsTab_ = int(settings_.activePreset());
     } else {
         // Preview: the curated scene rendered from the game data with this preset (preset_previews.hpp).
         const SDL_FRect pv = st_.r(x, y + 2, pvW, pvH);
         GraphicsPreviews::Picture pic;
-        if (previews_) pic = previews_->preset(graphicsTab_, settings_);
+        if (previews_) pic = custom ? previews_->picture(settings_, PreviewShot::Overview) : previews_->preset(graphicsTab_, settings_);
         else pic.unavailable = true;
         static const char* const kBadge[] = {"1998", "2D", "3D", "3D"};
         const bool needsPack = tab3d && pic.unavailable && previews_ && hasData();
-        drawPreviewCard(ui_, pv, pic, kBadge[graphicsTab_],
+        drawPreviewCard(ui_, pv, pic, custom ? tr("Custom") : kBadge[graphicsTab_],
                         needsPack ? tr("Needs the 3D art pack (a model pack)") : nullptr, bodyTs);
         // The look in one line, then its main values.
         static const char* const kLine[] = {
@@ -2180,12 +2191,13 @@ MenuResult Menu::pageGraphics() {
             ui_.text(tr(kNames[graphicsTab_]), tr0.x, tr0.y, theme::kTitle, ui_.textScale + 0.5f);
             ty += ui_.textHeight(ui_.textScale + 0.5f) / st_.s + 4;
         }
-        ty += ui_.wrapped(tr(kLine[graphicsTab_]), st_.r(tx, ty, tw, 70), theme::kText, bodyTs) / st_.s + 6;
+        ty += ui_.wrapped(custom ? tr("Your settings") : tr(kLine[graphicsTab_]), st_.r(tx, ty, tw, 70), theme::kText, bodyTs) / st_.s + 6;
         std::string details;
         auto add = [&](const char* label, const std::string& value) {
             details += (details.empty() ? "" : "\n") + std::string(tr(label)) + ": " + value;
         };
-        if (graphicsTab_ == 0) {
+        if (custom) add("Graphics mode", pictureOptionValue(settings_, PictureOption::Mode));
+        if (graphicsTab_ == 0 || (custom && !settings_.enhanced())) {
             add("Interface", tr("Original"));
         } else {
             add("Terrain", tr(tab3d ? (settings_.terrain3d == Settings::Terrain3D::Designed ? "Designed"
@@ -2230,26 +2242,19 @@ MenuResult Menu::pageGraphics() {
         }
         y += pvH + 10;
         if (promptH > 0) y += artPackPrompt(x, y, w);
-        y += [&] {
-            // Display: not part of a preset, shown under every tab.
-            const SDL_FRect r = layout.rect(y, layout.headerH);
-            const float ts = ui_.textScale;
-            const float hy = r.y + r.h - ui_.textHeight(ts) - 3;
-            ui_.text(tr("Display"), r.x + 4, hy, theme::kAccent, ts);
-            ui_.text(tr("Not part of a preset"), r.x + r.w - 4, hy, theme::kDim, ts, Align::Right);
-            ui_.fill(SDL_FRect{r.x, r.y + r.h - 1, r.w, 1}, Colour{150, 102, 52, 140});
-            return layout.headerH + layout.gap;
-        }();
-        y += displayOptionList(ui_, settings_, layout, y, window_);
     }
-    ui_.endScroll();
-    if (custom && previews_) {
+    optionsNav_.height = (y - y0 + 6) * st_.s;
+    ui_.endScroll(optionsNav_.height);
+    if (preview && previews_) {
         if (!forcedProbe_.empty()) probe.option = static_cast<PictureOption>(std::atoi(forcedProbe_.c_str()));  // screenshots
-        customPreviewColumn(ui_, *previews_, settings_, probe, st_.r(px + 380, 96 + dy, pw - 392, 272 - dy), bodyTs);
+        customPreviewColumn(ui_, *previews_, settings_, probe, st_.r(px + 380, top + 2, pw - 392, height - 3), bodyTs);
     }
     // After the presets: the common Custom comparisons in the background (once per setup).
     if (previews_) prefetchPreviews(*previews_, settings_);
-    if (ui_.button(st_.r(px, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Options);
+    if (ui_.button(panel.back().rect(st_), tr("Back")) || ui_.takeBack()) {
+        optionsNav_.resetScroll();
+        open(MenuPage::Options);
+    }
     return res;
 }
 
@@ -2584,8 +2589,23 @@ MenuResult Menu::pageDataDir() {
     const float barW = std::max(4.f, 5 * s);
     // (The view starts 4 px in: beginScroll clips 3 px left of it for focus rings, and a clip rectangle with a negative x
     // made the GPU renderer drop the whole page.)
-    const float top = ui_.beginScroll({4, 0, float(w) - barW - 8, float(h)}, dataDirScroll_, std::max(float(h), dataDirContentH_), barW);
-    float y = top + h * (hasData() || phone || !kDevicePlatform ? 0.06f : 0.16f);  // desktop: room for the Downloads row
+    SDL_FRect view{4, 0, float(w) - barW - 8, float(h)};
+    // Keep the initial data import full-screen. When opened from settings, use
+    // the same panel and constrain long paths and button rows to its interior.
+    const bool inOptions = hasData() && !phone && !kDevicePlatform;
+    if (inOptions) {
+        const auto panel = kOptionsPanel.rect(st_);
+        ui_.panel(panel);
+        const float pad = 8 * st_.s;
+        view = {panel.x + pad, panel.y + pad, panel.w - 2 * pad - barW, panel.h - 2 * pad};
+        w = int(panel.w - 2 * (pad + barW));
+        if (!import_ && !previewImport_ && (ui_.button(kOptionsPanel.back().rect(st_), tr("Back")) || ui_.takeBack())) {
+            open(MenuPage::Options);
+            return res;
+        }
+    }
+    const float top = ui_.beginScroll(view, dataDirScroll_, std::max(view.h, dataDirContentH_), barW);
+    float y = top + (inOptions ? 4 * s : h * (hasData() || phone || !kDevicePlatform ? 0.06f : 0.16f));
     struct EndScroll {
         Ui& ui;
         const float& y;
@@ -2593,14 +2613,15 @@ MenuResult Menu::pageDataDir() {
         float& outH;
         ~EndScroll() {
             outH = y - top + pad;
-            ui.endScroll();
+            ui.endScroll(outH);
         }
     } endScroll{ui_, y, top, 16 * s, dataDirContentH_};
-    const float titleS = phone ? 2.5f * s : 4 * s;
+    const float titleS = (phone || inOptions ? 2.5f : 4.f) * s;
     ui_.text("DUNE 2000", cx, y, theme::kTitle, titleS, Align::Centre);
     const float titleY = y;
     y += ui_.textHeight(titleS) + (phone ? 6 : 18) * s;
     float bw = 280 * s, bh = 18 * s + 8;
+    if (inOptions) bw = (w - 16 * s) / 2;
     if (phoneUi()) {  // >= 48 dp buttons
         bh = std::max(bh, std::round(48 * dp()));
         bw = std::min(float(w) * 0.6f, std::max(bw, std::round(320 * dp())));
@@ -2843,7 +2864,7 @@ MenuResult Menu::pageDataDir() {
     }
     float backX = cx - bw / 2, backW = bw;
     if constexpr (!kDevicePlatform) {
-        const float b3 = (2 * bw - 16 * s) / 3, x3 = cx - bw - 8 * s;
+        const float b3 = inOptions ? bw : (2 * bw - 16 * s) / 3, x3 = cx - bw - 8 * s;
         if (ui_.button({x3, y, b3, bh}, ui_.ellipsize(tr("Open data folder"), b3 - 12 * s, s), ButtonStyle::Normal, !prefPath().empty()))
             openUserDataFolder();
         if (ui_.button({x3 + b3 + 16 * s, y, b3, bh}, ui_.ellipsize(tr(wifiLabel), b3 - 12 * s, s))) open(MenuPage::WifiReceive);
@@ -2857,6 +2878,10 @@ MenuResult Menu::pageDataDir() {
         if (ui_.button({cx - bw - 8 * s, y, bw, bh}, tr(wifiLabel), kTVOS || SDL_IsTV() ? ButtonStyle::Primary : ButtonStyle::Normal))
             open(MenuPage::WifiReceive);
         backX = cx + 8 * s;
+    }
+    if (inOptions) {
+        y += bh;
+        return res;
     }
     if (page_ != MenuPage::DataDir) return res;  // the Wi-Fi page was opened
     const bool back = ui_.button({backX, y, backW, bh}, hasData() ? tr("Back") : tr("Quit")) || ui_.takeBack();

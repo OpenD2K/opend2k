@@ -143,21 +143,22 @@ bool Menu::openUpdatesPreview(const std::string& name) {
 MenuResult Menu::pageUpdates() {
     MenuResult res;
     backdrop(back_, 0.25f);
-    title(tr("Updates"), 110, 30);
-    ui_.panel(st_.r(100, 56, 440, 318));
+    const auto panel = phoneUi() ? kPhoneOptionsPanel : kOptionsPanel;
+    title(tr("Updates"), panel.x + 10, 30);
+    ui_.panel(panel.rect(st_));
     auto& checker = AppUpdateChecker::instance();
     const auto real = checker.status();
     const UState shown = shownState(real, checkingShown(false, real.startedMs));
     // While "Checking..." is held after a quick answer, the page shows nothing of that answer yet.
     AppUpdateChecker::Status s = shown == real.state ? real : AppUpdateChecker::Status{};
     s.state = shown;
-    const float x = 116, w = 408;
+    const float x = panel.x + 16, w = panel.w - 32;
     const float ts = ui_.textScale, small = ui_.textScale * 0.85f;
     const float lineH = ui_.textHeight(ts) / st_.s + 4;
     const float bh = 24;
-    float y = 66;
-    auto textAt = [&](const std::string& t, float yy, Colour c, float scale, float xx = 116) {
-        const SDL_FRect r = st_.r(xx, yy, 0, 0);
+    float y = panel.y + 10;
+    auto textAt = [&](const std::string& t, float yy, Colour c, float scale, float offset = 0) {
+        const SDL_FRect r = st_.r(x + offset, yy, 0, 0);
         ui_.text(t, r.x, r.y, c, scale);
     };
     {
@@ -166,7 +167,7 @@ MenuResult Menu::pageUpdates() {
         y += ui_.textHeight(ts + 0.5f) / st_.s + 6;
     }
     const formats::PlatformId plat = formats::currentPlatform();
-    const float vx = x + 110;
+    const float vx = 110;
     textAt(tr("This version"), y, theme::kDim, ts);
     textAt(std::string("v") + appVersion() + "  (" + platformLabel(plat.os) + (plat.arch.empty() ? "" : " " + plat.arch) + ")", y,
            theme::kText, ts, vx);
@@ -189,7 +190,7 @@ MenuResult Menu::pageUpdates() {
     };
     if (s.state == UState::Checking) {
         checkingSpinner(x, y, 14);
-        textAt(tr("Checking for the latest version..."), y, theme::kDim, small, x + 20);
+        textAt(tr("Checking for the latest version..."), y, theme::kDim, small, 20);
         y += lineH + 4;
         ui_.button(st_.r(x, y, 110, bh), tr("Check now"), ButtonStyle::Normal, false);  // greyed: the layout stays
         y += bh + 10;
@@ -254,7 +255,7 @@ MenuResult Menu::pageUpdates() {
         const bool apUpdate = ArtPackDownloader::instance().updateAvailable();
         const auto ap = ArtPackDownloader::instance().status();
         const bool apChecking = artPackCheckingShown();
-        float lx = x;
+        float lx = 0;
         if (apChecking) {
             checkingSpinner(x, y + 4, 14);
             lx += 20;
@@ -275,7 +276,7 @@ MenuResult Menu::pageUpdates() {
     ui_.toggle(st_.r(x, y, w, 20), tr("Check for updates when Options opens"), settings_.artPackUpdateCheck);
     y += 26;
     ui_.wrapped(std::string(tr("App data folder")) + ": " + uiUtf8(prefPath()), st_.r(x, y, w, 30), theme::kDim, small * 0.95f);
-    if (ui_.button(st_.r(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Options);
+    if (ui_.button(panel.back().rect(st_), tr("Back")) || ui_.takeBack()) open(MenuPage::Options);
     return res;
 }
 
