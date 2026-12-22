@@ -6,6 +6,7 @@
 #include "render/side_colour.hpp"
 #include "render/build_icons.hpp"
 #include "render/compact_hud.hpp"
+#include "render/hud_bounds.hpp"
 #include "render/production_menu.hpp"
 #include "render/producer_shortcuts.hpp"
 #include "render/radar_detail.hpp"
@@ -18178,6 +18179,77 @@ void testUiQolOptions() {
     CHECK(panel.covers(12 * 32, 11 * 32 - 1));
     CHECK(!panel.covers(12 * 32, 11 * 32));
     CHECK(!panel.covers(12 * 32 - 1, 11 * 32 - 1));
+    // Both sides of an inset desktop panel are playable, even above
+    // the bottom row. The same geometry drives the 2D and 3D panels.
+    for (int aspect : {0, 32, 21, 16}) {
+        const auto bounds = render::HudBounds::centered(5120, 1440, aspect);
+        const int expected = aspect == 0 ? 5120 : aspect * 160;
+        CHECK(bounds.width() == expected);
+        CHECK(bounds.left == (5120 - expected) / 2);
+        CHECK(bounds.right == 5120 - bounds.left);
+        const int x = bounds.panelStart(348);
+        const render::PanelCorner inset{float(x), 483.f, float(bounds.right)};
+        CHECK(!inset.covers(x - 1.f, 1));
+        CHECK(inset.covers(float(x), 482));
+        CHECK(inset.covers(bounds.right - 1.f, 1));
+        CHECK(!inset.covers(float(bounds.right), 1));
+        CHECK(!inset.covers(float(x), 483));
+    }
+    // Availability follows the frame, including the nearest whole-pixel boundaries.
+    using Bounds = render::HudBounds;
+    CHECK(Bounds::fits(0, 0, 0) && !Bounds::fits(0, 0, 16));
+    CHECK(!Bounds::fits(1280, 800, 16));
+    CHECK(Bounds::fits(1920, 1080, 16));
+    CHECK(!Bounds::fits(1920, 1080, 21) && !Bounds::fits(1920, 1080, 32));
+    CHECK(Bounds::fits(3440, 1440, 21) && !Bounds::fits(3440, 1440, 32));
+    CHECK(Bounds::fits(5120, 1440, 32) && !Bounds::fits(5119, 1440, 32));
+    CHECK(Bounds::fits(1366, 768, 16) && !Bounds::fits(1280, 720, 15));
+    CHECK(Bounds::centered(1920, 1080, 32).width() == 1920);
+    {
+        int snap = 0, ratio = 0;
+        const render::HudWidthStops wide{5120, 1440, 5120, 1440};
+        const render::HudWidthStops narrow{1920, 1080, 1920, 1080};
+        wide.choose(3002, 20, snap, ratio);
+        CHECK(!snap && ratio > 0);
+        const auto freeWidth = Bounds::centered(5120, 1440, snap, ratio);
+        CHECK(freeWidth.left == 1059 && freeWidth.right == 4061);
+        CHECK(Bounds::centered(2560, 720, snap, ratio).width() == 1501);
+        CHECK(Bounds::centered(1920, 1080, snap, ratio).width() == 1920);
+        for (int a : wide.aspects) {
+            const int target = int(Bounds::spanFor(1440, a));
+            wide.choose(target - 19, 20, snap, ratio);
+            CHECK(snap == a && !ratio);
+            wide.choose(target - 27, 20, snap, ratio);
+            CHECK(snap == a && !ratio);
+            wide.choose(target - 31, 20, snap, ratio);
+            CHECK(!snap && ratio > 0);
+            wide.choose(target + 8, 20, snap, ratio);
+            CHECK(snap == a && !ratio);
+            wide.choose(target - 2, 0, snap, ratio);
+            CHECK(!snap && Bounds::centered(5120, 1440, snap, ratio).width() == target - 2);
+        }
+        const render::HudWidthStops letterboxed{5120, 1440, 1920, 1080};
+        CHECK(!letterboxed.available(21) && !letterboxed.available(32));
+        letterboxed.choose(3360, 20, snap, ratio);
+        CHECK(!snap && ratio > 0);
+        const render::HudWidthStops classic{1920, 1080, 5120, 1440};
+        CHECK(classic.available(16) && !classic.available(21));
+        const render::HudWidthStops ultra{3440, 1440, 3440, 1440};
+        ultra.choose(3360, 64, snap, ratio);
+        CHECK(snap == 21 && !ratio);
+        ultra.choose(3440, 64, snap, ratio);
+        CHECK(!snap && !ratio);
+        narrow.choose(3840, 20, snap, ratio);
+        CHECK(snap == 16 && !ratio);
+        narrow.choose(-400, 20, snap, ratio);
+        CHECK(Bounds::centered(1920, 1080, snap, ratio).width() == 1080);
+    }
+    CHECK(render::HudBounds::centered(1920, 1080, 21).width() == 1920);
+    CHECK(render::HudBounds::centered(7680, 1440, 32).left == 1280);
+    const auto ultrawide = render::HudBounds::centered(5120, 1440, 16);
+    CHECK(ultrawide.panelStart(160) == 3680);
+    CHECK(std::max(0, 128 * 32 - ultrawide.panelStart(160)) == 416);
+    CHECK(render::HudBounds::centered(1921, 1080, 16).right == 1920);
     CHECK(render::selectUnitsInWorldBox(*w, 0, bx0, by0, bx1, by1, false, false, panel));
     CHECK(s.units[t1].selected && !s.units[t2].selected && s.units[h1].selected && s.units[m1].selected);
     clearSel();

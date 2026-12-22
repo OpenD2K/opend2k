@@ -1042,6 +1042,17 @@ struct Settings {
     // "auto" (window height / 540 in quarter steps: 1.5 at 800 rows, 2 at 1080) or a percentage
     // "100".."300" (100 = the original 640x400 UI size). The battlefield is not scaled (zoom).
     std::string uiScale = kTouchPlatform ? "175" : "auto";
+    // Center the battlefield HUD within at most this many ninths of the output height.
+    // Zero lets the HUD use the full width, including on wider displays.
+    static constexpr std::array<int, 4> kHudAspects{0, 32, 21, 16};
+    int hudAspect = 0;
+    int hudWidthRatio = 0;  // custom width per 100000 units of height, zero uses hudAspect
+    static int hudAspectFrom(std::string_view value) {
+        if (value == "32" || value == "32:9") return 32;
+        if (value == "21" || value == "21:9") return 21;
+        if (value == "16" || value == "16:9") return 16;
+        return 0;
+    }
     static const std::vector<std::string>& uiScaleChoices();
     static std::string uiScaleLabel(const std::string& v);  // "Auto", "125%"
     // The UI scale for a window (outW x outH pixels); auto = autoK. Kept below ~40 % of the width.

@@ -247,9 +247,11 @@ void ClassicSidebar::frameRect(int x0, int y0, int x1, int y1, SDL_Color c) {
     fill(x0, y0, x1 - x0, 1, c);
 }
 
-void ClassicSidebar::layout(int gameW, int gameH) {
+void ClassicSidebar::layout(int gameW, int gameH, HudBounds limits) {
     scale_ = 1;
-    const int gw = std::max(kBaseW, gameW), gh = std::max(kBaseH, gameH);
+    screenW_ = std::max(kBaseW, gameW);
+    hudLeft_ = limits.left;
+    const int gw = std::clamp(limits.right, kBaseW, screenW_), gh = std::max(kBaseH, gameH);
     const bool changed = gw != gw_ || gh != gh_ || !frame_.t;
     gw_ = gw;
     gh_ = gh;
@@ -319,15 +321,16 @@ void ClassicSidebar::buildFrame() {
 }
 
 SDL_Rect ClassicSidebar::battlefield() const {
-    return SDL_Rect{0, kOptionsBarH * scale_, (gw_ - kSidebarW) * scale_, (gh_ - kOptionsBarH) * scale_};
+    return SDL_Rect{0, kOptionsBarH * scale_, viewWidth() * scale_, (gh_ - kOptionsBarH) * scale_};
 }
 
 bool ClassicSidebar::inBattlefield(float sx, float sy) const {
     const SDL_Rect b = battlefield();
-    return sx >= b.x && sy >= b.y && sx < b.x + b.w && sy < b.y + b.h;
+    return sx >= b.x && sy >= b.y && sx < b.x + b.w && sy < b.y + b.h &&
+           (sx < (gw_ - kSidebarW) * scale_ || sx >= gw_ * scale_);
 }
 
-int ClassicSidebar::bx(int i) const { return buttons_[i].x >= 480 ? buttons_[i].x + dx_ : buttons_[i].x; }
+int ClassicSidebar::bx(int i) const { return buttons_[i].x + (buttons_[i].x >= 480 ? dx_ : hudLeft_); }
 int ClassicSidebar::by(int i) const { return buttons_[i].y >= 370 ? buttons_[i].y + extraRows_ : buttons_[i].y; }
 
 bool ClassicSidebar::radarOn(const game::World& w, int side) const { return w.radarActive(side); }
@@ -381,13 +384,16 @@ int ClassicSidebar::buttonAt(float gx, float gy) const {
 
 void ClassicSidebar::drawBackdrop() {
     if (!frame_.t) {
-        fill(0, 0, gw_, kOptionsBarH, {60, 40, 25, 255});
+        fill(0, 0, screenW_, kOptionsBarH, {60, 40, 25, 255});
         fill(gw_ - kSidebarW, 0, kSidebarW, gh_, {60, 40, 25, 255});
         return;
     }
     // The options bar and the sidebar (the battlefield part of the picture is under the map).
     blitPart(frame_, 0, 0, gw_ - kSidebarW, kOptionsBarH, 0, 0);
     blitPart(frame_, gw_ - kSidebarW, 0, kSidebarW, gh_, gw_ - kSidebarW, 0);
+    // Continue the decorative strip over the exposed right side. The
+    // active controls and credits stay inside the centered bounds.
+    if (screenW_ > gw_) blitPart(frame_, 0, 0, screenW_ - gw_, kOptionsBarH, gw_, 0);
 }
 
 // FUN_00426000 (radar on: outpost and power >= 100 %) / FUN_00425fa0 (off: the house logo
@@ -415,7 +421,7 @@ void ClassicSidebar::drawRadar(const game::World& w, int side, float camX, float
     if (mw <= 0 || mh <= 0) return;
     if (radar::largeMap(mw, mh)) {
         static_assert(kRadarSize == radar::kClassicSpan);
-        const int vw = gw_ - kSidebarW, vh = gh_ - kOptionsBarH;
+        const int vw = viewWidth(), vh = gh_ - kOptionsBarH;
         const int cx = int(camX + vw * .5f) / 32, cy = int(camY + vh * .5f) / 32;
         radarWindow_ = radar::windowAt(mw, mh, cx, cy);
         if (!radar_.t || radar_.w != kRadarSize || radar_.h != kRadarSize) {
@@ -497,7 +503,11 @@ void ClassicSidebar::drawRadar(const game::World& w, int side, float camX, float
     }
     // View rectangle (Image__DrawRectClip, colour 0x00c800).
     const int x0 = int(camX) / 32 + ox + rx, y0 = int(camY) / 32 + oy + ry;
-    const int x1 = (gw_ - kSidebarW) / 32 - 1 + x0, y1 = (gh_ - kOptionsBarH) / 32 + y0;
+    int x1 = viewWidth() / 32 - 1 + x0, y1 = (gh_ - kOptionsBarH) / 32 + y0;
+    if (gw_ < screenW_) {
+        x1 = std::min(x1, rx + ox + mw - 1);
+        y1 = std::min(y1, ry + oy + mh - 1);
+    }
     const SDL_Color green{0, 200, 0, 255};
     fill(x0, y0, x1 - x0 + 1, 1, green);
     fill(x0, y1, x1 - x0 + 1, 1, green);
@@ -877,7 +887,7 @@ void ClassicSidebar::drawTooltip(const game::World& w, int side, float camX, flo
         drawTooltipBox(name, price, x0, y0, limitX, gh_, c);
         shown = true;
     };
-    const int bfW = gw_ - kSidebarW;
+    const int bfW = gx >= gw_ ? screenW_ : gw_ - kSidebarW;
     const int lx = kPanelLeftX + dx_, rx = kPanelRightX + dx_;
     const int stripH = kIconH * iconCount_;
     if (gx >= 1 && gx < bfW && gy > kOptionsBarH && gy < gh_) {
@@ -1016,7 +1026,7 @@ void ClassicSidebar::draw(const game::World& w, int side, float camX, float camY
         drawText(buf, kTimerX + dx_, kOptionsBarH + 4);
     }
     int y = kOptionsBarH + 4;
-    for (auto it = messages.rbegin(); it != messages.rend(); ++it, y += 0x14) drawText(*it, 8, y);
+    for (auto it = messages.rbegin(); it != messages.rend(); ++it, y += 0x14) drawText(*it, hudLeft_ + 8, y);
     if (cursorMode == 2 || cursorMode == 3) {
         const int mx = int(mouseX) / scale_ + 10, my = int(mouseY) / scale_ + 10;
         if (cursorMode == 2) blit(icon(kDataFrameRepairIcon, -1, false), mx, my);

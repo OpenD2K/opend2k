@@ -50,13 +50,14 @@ float CommandPanel::blockBottom() const {
     return h + skin_.px(toolsHeight());
 }
 
-void CommandPanel::layout(float panelX, int outW, int outH, bool compact, bool repairButtons, bool largeMap) {
+void CommandPanel::layout(float panelX, int right, int outH, bool compact, bool repairButtons, bool largeMap, int left) {
     static_assert(std::size(kDefs) == kCount);
     compact_ = compact;
     repairButtons_ = repairButtons;
     largeMap_ = largeMap;
     panelX_ = panelX;
-    outW_ = outW;
+    left_ = left;
+    right_ = right;
     outH_ = outH;
 }
 
@@ -85,8 +86,8 @@ SDL_FRect CommandPanel::buttonRect(int b) const {
         // top-left place.
         const float w = skin_.px(d.w), gap = skin_.px(4);
         float x = powerRect().x - gap - w;
-        const float leftLimit = timerShown_ ? timerRect().x + timerRect().w + gap : skin_.px(d.x);
-        if (x < leftLimit) x = skin_.px(d.x);
+        const float leftLimit = timerShown_ ? timerRect().x + timerRect().w + gap : left_ + skin_.px(d.x);
+        if (x < leftLimit) x = left_ + skin_.px(d.x);
         return {x, skin_.px(d.y), w, skin_.px(d.h)};
     }
     return {panelX_ + skin_.px(d.x), skin_.px(d.y + (b < kOptions ? radarOffset() + toolsHeight() : 0)), skin_.px(d.w), skin_.px(d.h)};
@@ -126,16 +127,16 @@ SDL_FRect CommandPanel::powerRect() const {
 
 SDL_FRect CommandPanel::timerRect() const {
     if (compact_) {
-        const int x = CompactHud{skin_.k()}.timerLeft(int(panelX_), int(powerRect().x));
+        const int x = left_ + CompactHud{skin_.k()}.timerLeft(int(panelX_) - left_, int(powerRect().x) - left_);
         return {float(x), skin_.px(4), skin_.px(54), skin_.px(21)};
     }
     const float w = skin_.px(64);
-    return {std::round(panelX_ / 2 - w / 2), skin_.px(3), w, skin_.px(17)};
+    return {std::round((left_ + panelX_) / 2 - w / 2), skin_.px(3), w, skin_.px(17)};
 }
 
 bool CommandPanel::contains(float x, float y) const {
     auto in = [&](const SDL_FRect& r) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; };
-    if (x >= panelX_ && y < blockBottom()) return true;
+    if (x >= panelX_ && x < right_ && y >= 0 && y < blockBottom()) return true;
     if (in(buttonRect(kOptions)) || in(creditsRect()) || in(powerRect())) return true;
     return timerShown_ && in(timerRect());
 }
@@ -143,11 +144,11 @@ bool CommandPanel::contains(float x, float y) const {
 void CommandPanel::drawBlock(const game::World& w, int side, int cursorMode, bool upgradeLit, bool starportLit, float mouseX,
                              float mouseY) {
     if (compact_) {
-        compact::backing(skin_, {panelX_, 0, float(outW_) - panelX_, blockBottom()});
+        compact::backing(skin_, {panelX_, 0, float(right_) - panelX_, blockBottom()});
         const auto m = radarRect();
         skin_.outline({m.x - 1, m.y - 1, m.w + 2, m.h + 2}, compact::kLine);
     } else {
-        skin_.panel({panelX_, 0, float(outW_) - panelX_, float(outH_)});
+        skin_.panel({panelX_, 0, float(right_) - panelX_, float(outH_)});
         skin_.frame({panelX_ + skin_.px(kRadarX), skin_.px(kRadarY + radarOffset()), skin_.px(kRadarSize), skin_.px(kRadarSize)});
     }
     const int hot = hit(mouseX, mouseY);

@@ -2217,6 +2217,17 @@ A small "Original 1998 graphics" caption (`render/ui_text`, translated) shows at
 
 ## In-game UI
 
+**HUD width.** On desktop, open Options → Graphics → Display → HUD width → Set... or use the pause menu's
+Graphics tab. Drag either side of the gold frame. Both edges move equally and the map stays full width.
+In a mission the HUD follows the frame. Drag close to 16:9, 21:9 or 32:9 to snap, or select a ratio directly.
+Only ratios that fit both the window and game frame are available. Left and Right make fine adjustments.
+A named ratio stays selected even when it fills the current window. Full follows the window on resize.
+Apply saves the width. Cancel or Escape discards the draft.
+The minimum width is one frame height or 640 game pixels, capped at the frame width. A custom width scales
+with height. Smaller windows temporarily clamp it. Original mode uses the game resolution inside the window.
+The saved preference is independent of UI scale. Capture the editor with `--menu-page pause-hud-width`.
+For automated captures use `--hud-aspect full|32:9|21:9|16:9`.
+
 The Enhanced mode's in-game UI (`render/ui_skin.*`, `render/command_panel.*`, `render/sidebar.*`,
 `render/ttf_font.*`, `render/ui_text.*`; laid out by `Session::layout` / `Session::render`). A modern
 skin drawn procedurally at the screen's native resolution: no original UI bitmap (UIBB / UI_ENG) is

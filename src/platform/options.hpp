@@ -147,6 +147,7 @@ struct Options {
     std::string productionMenu;  // --production-menu auto|on|off
     std::string compactSidebar;  // --compact-sidebar on|off
     std::string sidebarLayout;  // --sidebar-layout full|compact|field|columns
+    std::string hudAspect;  // --hud-aspect full|32:9|21:9|16:9
     std::string producerShortcuts;  // --producer-shortcuts off|services|credits
     std::string panelTransparency;  // --panel-transparency off|light|medium (Enhanced panel; empty = saved)
     std::string shroud;    // --shroud classic|soft (Enhanced shroud edge; empty = the saved setting)

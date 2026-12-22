@@ -437,10 +437,11 @@ void Session::drawNetOverlay(Ui& ui) {
     {
         float y = oh * 0.60f;
         const float lineH = ui.textHeight(s) + 6 * s;
-        const float maxW = std::min(W * 0.55f, 640 * s);
+        const auto bounds = overlayBounds(ow, oh);
+        const float maxW = std::min(bounds.width() * 0.55f, 640 * s);
         for (const NetNotice& n : netNotices_) {
             const std::string t = ui.ellipsize(n.text, maxW - 16 * s, s);
-            const SDL_FRect r{12 * s, y, ui.textWidth(t, s) + 16 * s, lineH};
+            const SDL_FRect r{bounds.left + 12 * s, y, ui.textWidth(t, s) + 16 * s, lineH};
             ui.fill(r, Colour{20, 13, 8, 190});
             ui.fill({r.x, r.y, 3 * s, r.h}, theme::kAccent);
             ui.text(t, r.x + 9 * s, r.y + 3 * s, Colour{255, 232, 180, 255}, s);
@@ -448,7 +449,7 @@ void Session::drawNetOverlay(Ui& ui) {
         }
         if (chatOpen_) {
             const std::string t = std::string(tr("Say:")) + " " + chatText_ + ((now / 500) % 2 ? "_" : " ");
-            const SDL_FRect r{12 * s, y + 4 * s, maxW, lineH + 4 * s};
+            const SDL_FRect r{bounds.left + 12 * s, y + 4 * s, maxW, lineH + 4 * s};
             ui.panel(r);
             ui.outline(r, theme::kAccent, 1);
             ui.text(ui.ellipsize(t, maxW - 16 * s, s), r.x + 8 * s, r.y + 5 * s, theme::kText, s);

@@ -19,6 +19,7 @@
 #include "formats/uib.hpp"
 #include "game/world.hpp"
 #include "render/radar_view.hpp"
+#include "render/hud_bounds.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -84,9 +85,9 @@ public:
 
     // Lays the frame out for a game resolution (game pixels, at least 640x400; drawn at scale
     // 1 into the session's offscreen target, which is then scaled to the window).
-    void layout(int gameW, int gameH);
+    void layout(int gameW, int gameH, HudBounds limits);
     int scale() const { return scale_; }
-    // Battlefield rectangle in output pixels (below the options bar, left of the sidebar).
+    // The full battlefield below the options bar, including the area behind a floating panel.
     SDL_Rect battlefield() const;
     bool inBattlefield(float sx, float sy) const;
 
@@ -189,7 +190,9 @@ private:
 
     SDL_Renderer* r_;
     Assets assets_;
-    int scale_ = 1, gw_ = kBaseW, gh_ = kBaseH;  // game pixels
+    int scale_ = 1, gw_ = kBaseW, gh_ = kBaseH;  // frame's right and bottom edges in game pixels
+    int screenW_ = kBaseW, hudLeft_ = 0;
+    int viewWidth() const { return gw_ < screenW_ ? screenW_ : gw_ - kSidebarW; }
     int dx_ = 0;          // sidebar x shift (gw - 640)
     int iconCount_ = 4;   // SideBarIconCount
     int extraRows_ = 0;   // rows added below the 4th icon row (taller windows)

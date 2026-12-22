@@ -30,8 +30,9 @@ class CommandPanel {
 public:
     explicit CommandPanel(UiSkin& skin) : skin_(skin) {}
 
-    // panelX = left edge of the right-hand column (= battlefield width).
-    void layout(float panelX, int outW, int outH, bool compact = false, bool repairButtons = false, bool largeMap = false);
+    // Both drawing and picking use the same absolute HUD coordinates.
+    void layout(float panelX, int right, int outH, bool compact = false, bool repairButtons = false, bool largeMap = false,
+                int left = 0);
     static constexpr float kBlockH = 212;  // original pixels: minimap + command rows
     float blockBottom() const;
     // A negative side disables the corresponding type of transfer.
@@ -85,7 +86,7 @@ private:
     UiSkin& skin_;
     bool compact_ = false, repairButtons_ = false, repairBoxHint_ = false;
     float panelX_ = 0;
-    int outW_ = 0, outH_ = 0;
+    int left_ = 0, right_ = 0, outH_ = 0;
     int pressed_ = -1;
     float upgradePulse_ = -1;
     bool timerShown_ = false;

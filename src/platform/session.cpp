@@ -853,6 +853,11 @@ void Session::restart() {
 
 void Session::showPausePage(const std::string& name) {
     setPaused(true);
+    if (name == "pause-hud-width") {
+        showPauseOptions();
+        hudEditor_.open(settings_);
+        return;
+    }
     if (name.rfind("pause-cheats", 0) == 0 && !settings_.enhancedMenus()) {
         openCheats(false);
         if (name.size() > 13) cheatMenu_->setTab(name.substr(13));
@@ -1126,6 +1131,7 @@ void Session::setPaused(bool p) {
         cancelRadarDrag();
     }
     if (command_) command_->cancelPress();
+    if (!p) hudEditor_.active = false;
     if (p && !paused_) { pauseOpened_ = true; pauseOptions_ = false; liveAdjust_ = false; pauseSlots_ = 0; pauseBriefing_ = false; }
     if (!p) OptionClips::release();  // the options' hover clips
     paused_ = p;
@@ -1355,7 +1361,7 @@ void Session::previewCamera(float x, float y, float zoom, float tiltDeg, float y
     camYaw_ = render3d::radians(yawDeg);
     cam_.x = x - viewW_ / (2 * cam_.zoom);
     cam_.y = y - viewH_ / (2 * cam_.zoom);
-    if (!r3d_) clampCamera(cam_, data_->scenario, viewW_, viewH_, cameraBeyond());
+    if (!r3d_) clampCamera(cam_, data_->scenario, panWidth2D(), viewH_, cameraBeyond());
     snapCamera_ = true;
 }
 
@@ -1877,7 +1883,7 @@ bool Session::unitInScreenBox(const game::Unit& u, float x0, float y0, float x1,
     if (!view3d() || !view3d()->worldToScreen(float(game::fixToPixel(u.posX)), float(game::fixToPixel(u.posY)),
                                       float(game::fixToPixel(u.posZ) & 0xff), sx, sy))
         return false;
-    if (compactSidebar_ && sx >= viewW_ && sy < sidebar_->bottom()) return false;
+    if ((compactSidebar_ || insetHud()) && sx >= panelX_ && sx < hudBounds_.right && sy < sidebar_->bottom()) return false;
     return std::min(x0, x1) < sx && sx < std::max(x0, x1) && std::min(y0, y1) < sy && sy < std::max(y0, y1);
 }
 
@@ -2382,8 +2388,10 @@ struct Session::DrawnScope {
 };
 
 render::PanelCorner Session::panelWorldCorner() const {
-    if (!compactSidebar_ || view3d()) return {};
-    return {cam_.x + viewW_ / cam_.zoom, cam_.y + sidebar_->bottom() / cam_.zoom};
+    if ((!compactSidebar_ && !insetHud()) || view3d()) return {};
+    const float bottom = classicUi() ? float(viewH_) : sidebar_->bottom();
+    return {cam_.x + panelX_ / cam_.zoom, cam_.y + bottom / cam_.zoom,
+            cam_.x + hudBounds_.right / cam_.zoom};
 }
 
 void Session::selectInRect(float x0, float y0, float x1, float y1, bool additive) {
@@ -3000,7 +3008,7 @@ void Session::glideViewOn(float wx, float wy) {
     render::Camera to = cam_;
     to.x = wx - viewW_ / (2 * cam_.zoom);
     to.y = wy - viewH_ / (2 * cam_.zoom);
-    clampCamera(to, data_->scenario, viewW_, viewH_, cameraBeyond());
+    clampCamera(to, data_->scenario, panWidth2D(), viewH_, cameraBeyond());
     camSmooth_.cancelZoom();
     // Near (within ~1.5 views): a quick glide; farther: a cut (a long glide only smears the map).
     const float vw = viewW_ / cam_.zoom, vh = viewH_ / cam_.zoom;
@@ -3097,6 +3105,8 @@ void Session::layout() {
     const int ptW = std::max(1, int(std::lround(outW_ / ppp_))), ptH = std::max(1, int(std::lround(outH_ / ppp_)));
     phone_ = false;
     compactSidebar_ = false;
+    hudBounds_ = {0, outW_};
+    panelX_ = outW_;
     if (classicUi()) {
         // Original frame at the game resolution (scale 1), scaled to the window: an integer
         // factor when that fills most of it, else the exact fit (letterboxed either way).
@@ -3110,7 +3120,9 @@ void Session::layout() {
                                               gameH_ * r >= outH_ && gameH_ * r < outH_ + r)
             s = r;
         present_ = SDL_FRect{std::floor((outW_ - gameW_ * s) / 2), std::floor((outH_ - gameH_ * s) / 2), gameW_ * s, gameH_ * s};
-        classic_->layout(gameW_, gameH_);
+        hudBounds_ = cfg_.presetPreview ? render::HudBounds{0, gameW_} : overlayBounds(gameW_, gameH_);
+        panelX_ = hudBounds_.right - render::ClassicSidebar::kSidebarW;
+        classic_->layout(gameW_, gameH_, hudBounds_);
         const SDL_Rect bf = classic_->battlefield();
         viewW_ = bf.w;
         viewH_ = bf.h;
@@ -3129,11 +3141,17 @@ void Session::layout() {
     }
     // Settings::uiScale (Enhanced / 3D): auto = UiSkin::scaleFor, else a fixed percentage; read
     // every frame, so a change in the pause options applies at once.
-    const float scale = Settings::uiScaleFor(settings_.uiScale, render::UiSkin::scaleFor(ptW, ptH), ptW) * ppp_ * (settings_.tvControls() ? 1.25f : 1.0f);
+    if (!cfg_.presetPreview) hudBounds_ = overlayBounds(outW_, outH_);
+    const int hudPtW = std::max(1, int(std::lround(hudBounds_.width() / ppp_)));
+    const float scale = Settings::uiScaleFor(settings_.uiScale, render::UiSkin::scaleFor(hudPtW, ptH), hudPtW)
+                        * ppp_ * (settings_.tvControls() ? 1.25f : 1.0f);
     compactSidebar_ = settings_.compactSidebar() && settings_.desktopSidebar() && !cfg_.presetPreview;
-    const auto compact = render::CompactHud::layout(outW_, outH_, scale);
+    const auto compact = render::CompactHud::layout(hudBounds_.width(), outH_, scale);
     skin_->setScale(compactSidebar_ ? compact.scale : scale);
-    viewW_ = std::max(64, outW_ - (compactSidebar_ ? compact.width : int(skin_->px(160))));
+    panelX_ = hudBounds_.panelStart(compactSidebar_ ? compact.width : int(skin_->px(160)));
+    // An inset panel floats over the battlefield. Both outer strips receive
+    // world clicks and remain in the camera footprint on the radar.
+    viewW_ = insetHud() ? outW_ : panelX_;
     viewH_ = outH_;
     // Settings "Panel transparency" (Enhanced, not original): the column is translucent and the
     // battlefield is drawn under it as well (drawW_). The compact column also
@@ -3146,7 +3164,8 @@ void Session::layout() {
     else if (padSidebar_ == 2) opacity = 1.0f;
     skin_->setPanelOpacity(opacity, opacity >= 1.0f ? 1.0f : opacity + 0.05f);
     setDrawW(compactSidebar_ || opacity < 1.0f || (padSidebar_ == 2 && view3d()) ? outW_ : viewW_);  // (3D: as above)
-    command_->layout(float(viewW_), outW_, outH_, compactSidebar_, settings_.repairButtons, minimap_ && minimap_->large());
+    command_->layout(float(panelX_), hudBounds_.right, outH_, compactSidebar_, settings_.repairButtons,
+                     minimap_ && minimap_->large(), hudBounds_.left);
     command_->setRepairBoxHint(!originalControls() || touchInput_ || gamepadInput_);
     minimapArea_ = command_->radarRect();
 }
@@ -3190,7 +3209,7 @@ void Session::drawProductionMenu() {
         const auto& last = producers_.tiles.back().area;
         top = std::max({top, last.y + last.h + pad, producers_.next.y + producers_.next.h + pad});
     }
-    const SDL_FRect view{pad, top, viewW_ - 2 * pad, viewH_ - top - pad};
+    const SDL_FRect view{hudBounds_.left + pad, top, panelX_ - hudBounds_.left - 2 * pad, viewH_ - top - pad};
     const bool keyboard = !gamepadInput_ && !touchInput_ && !kTouchPlatform && !settings_.tvControls();
     if (pinned) {
         // Keep the battlefield selection and the camera while choosing a
@@ -3202,7 +3221,10 @@ void Session::drawProductionMenu() {
     const auto object = productionFootprint(s.buildings[id]);
     // A site below the radar can still open its menu to the left.
     auto visible = view;
-    if (field && object.y + object.h > sidebar_->bottom()) visible.w = outW_ - 2 * pad;
+    if (insetHud() || (field && object.y + object.h > sidebar_->bottom())) {
+        visible.x = pad;
+        visible.w = outW_ - 2 * pad;
+    }
     if (!SDL_HasRectIntersectionFloat(&object, &visible)) return productionMenu_.hide();
     std::vector<render::ProductionSite> neighbours;
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
@@ -3280,11 +3302,11 @@ void Session::drawFieldOrdersHint() {
     if (dock == Settings::ProducerDock::Services) body += std::string(" ") + render::tr("Or use Quick orders below the radar.");
     else if (dock == Settings::ProducerDock::Credits) body += std::string(" ") + render::tr("Or use Quick orders below your credits.");
     const float pad = skin.px(6), gap = skin.px(4), lh = skin.lineH() + skin.px(2);
-    const float width = std::min(float(viewW_) - 2 * gap, std::max(skin.px(150), 330 * skin.ts()));
+    const float width = std::min(float(panelX_ - hudBounds_.left) - 2 * gap, std::max(skin.px(150), 330 * skin.ts()));
     const float close = std::round(lh);
     const auto lines = wrapHintText(skin, body, width - 2 * pad);
     const float h = std::round(2 * pad + lh * float(lines.size() + 1));
-    const SDL_FRect box{std::round(float(viewW_) - width - gap), std::round(command_->topBarH() + gap), std::round(width), h};
+    const SDL_FRect box{std::round(float(panelX_) - width - gap), std::round(command_->topBarH() + gap), std::round(width), h};
     fieldHintRect_ = box;
     skin.fill({box.x + skin.px(1), box.y + skin.px(2), box.w, box.h}, render::Colour{0, 0, 0, 120});  // drop shadow (tooltip style)
     skin.fill(box, render::Colour{30, 20, 13, 236});
@@ -3302,7 +3324,7 @@ void Session::drawFieldOrdersHint() {
 }
 
 bool Session::overUi(float x, float y) const {
-    if (classicUi()) return false;
+    if (classicUi()) return insetHud() && x >= panelX_ && x < hudBounds_.right;
     if (phone_) {
         const SDL_FPoint p{x, y};
         return hud_->contains(x, y) || hud_->inDrawer(x, y) || SDL_PointInRectFloat(&p, &minimapArea_) || radarToolAt(x, y) >= 0;
@@ -3628,6 +3650,8 @@ void Session::commandAction(const render::CommandAction& ca) {
 }
 
 void Session::handleEvent(const SDL_Event& ev) {
+    if (hudEditor_.active && ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) hudEditor_.dragging = 0;
+    if (hudEditor_.active && ev.type == SDL_EVENT_KEY_DOWN) return;
     if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) cancelRadarDrag();
     if (keyCaptureActive() && (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP)) return;  // the key is the page's
     if (net_ && handleChatEvent(ev)) {
@@ -5278,7 +5302,7 @@ void Session::veteranInfo(const game::Unit* hover, float messageBottom) {
     if (!docked && now - veteranSince_ < 300) return;
     const float pad = skin_->px(6);
     const float top = std::max(phone_ ? hud_->barBottom() : command_->topBarH(), messageBottom) + pad;
-    SDL_FRect area{pad, top, float(viewW_) - 2 * pad, float(viewH_) - top - pad};
+    SDL_FRect area{hudBounds_.left + pad, top, float(panelX_ - hudBounds_.left) - 2 * pad, float(viewH_) - top - pad};
     if (phone_) {
         const auto radar = hud_->radarRect();
         area.x = std::max(safe_.x + pad, radar.x + radar.w + pad);
@@ -5557,7 +5581,7 @@ void Session::update() {
         }
     } else {
         const float bx = cam_.x, by = cam_.y;
-        clampCamera(cam_, g.scenario, viewW_, viewH_, cameraBeyond());
+        clampCamera(cam_, g.scenario, panWidth2D(), viewH_, cameraBeyond());
         if (cam_.x != bx) camSmooth_.stopX();
         if (cam_.y != by) camSmooth_.stopY();
     }
@@ -5567,7 +5591,8 @@ void Session::update() {
         scrollDy_ = (ed || kd) ? 1 : (eu || ku) ? -1 : 0;
         scrollDx_ = (er || kr) ? 1 : (el || kl) ? -1 : 0;
         float minX, maxX, minY, maxY;
-        cameraRange(g.scenario.width * 32.0f, viewW_ / cam_.zoom, cameraBeyond(), minX, maxX);
+        const int panWidth = view3d() ? viewW_ : panWidth2D();
+        cameraRange(g.scenario.width * 32.0f, panWidth / cam_.zoom, cameraBeyond(), minX, maxX);
         cameraRange(g.scenario.height * 32.0f, viewH_ / cam_.zoom, cameraBeyond(), minY, maxY);
         scrollBlockedX_ = scrollDx_ > 0 ? cam_.x >= maxX : cam_.x <= minX;
         scrollBlockedY_ = scrollDy_ > 0 ? cam_.y >= maxY : cam_.y <= minY;
@@ -6586,7 +6611,7 @@ void Session::renderFrame(Ui& ui) {
                                      [&](const LogLine& l) { return l.until <= world.gameTicks(); }),
                       messageLog_.end());
     float my = classic ? 10 : phone_ ? hud_->barBottom() + 6 * ppp_ : command_->topBarH() + skin_->px(8);
-    float mx = 12 * ppp_;
+    float mx = hudBounds_.left + 12 * ppp_;
     if (phone_ && minimapArea_.w > 0) mx = minimapArea_.x + minimapArea_.w + 8 * ppp_;
     else if (phone_) mx = safe_.x + 8 * ppp_;
     for (const auto& l : messageLog_) {
@@ -6624,7 +6649,7 @@ void Session::renderFrame(Ui& ui) {
         classic_->upgradePulse = upgradePulse();
         // Gamepad (docs/gamepad.md, the PS1's sidebar while the map has focus): the map drawn under the sidebar column
         // is kept and laid over the drawn sidebar at 50 % (= the sidebar at 50 % over the map).
-        const SDL_Rect padCol{gameW_ - render::ClassicSidebar::kSidebarW, render::ClassicSidebar::kOptionsBarH,
+        const SDL_Rect padCol{panelX_, render::ClassicSidebar::kOptionsBarH,
                               render::ClassicSidebar::kSidebarW, gameH_ - render::ClassicSidebar::kOptionsBarH};
         const bool padSee = padSidebar_ == 1 && classicTarget_ && padCol.w > 0 && padCol.h > 0;
         if (padSee) {
@@ -6747,7 +6772,7 @@ void Session::renderFrame(Ui& ui) {
     sidebar_->buildTicksPerSecond = ruleTicksPerSecond();
     drawRadarTools();
     const float blockBottom = command_->blockBottom();
-    sidebar_->draw(SDL_FRect{float(viewW_), blockBottom, float(outW_ - viewW_), float(outH_) - blockBottom}, world, playerSide_,
+    sidebar_->draw(SDL_FRect{float(panelX_), blockBottom, float(hudBounds_.right - panelX_), float(outH_) - blockBottom}, world, playerSide_,
                    mouseX_, mouseY_, compactSidebar_, fieldOrders(), settings_.productionColumns() && !padPanel_);
     command_->drawTopBar(world, playerSide_, mouseX_, mouseY_);
     if (fieldOrders()) {
@@ -6758,10 +6783,10 @@ void Session::renderFrame(Ui& ui) {
     if (fieldOrders() && dock != Settings::ProducerDock::Off && !phone_ &&
         !padSidebar_ && placingType_ < 0 && cursorMode_ == 0 && !sidebar_->drawerOpen() && !cfg_.presetPreview) {
         const float gap = skin_->px(4);
-        const float width = outW_ - viewW_ - 2 * gap;
+        const float width = hudBounds_.right - panelX_ - 2 * gap;
         const auto cash = command_->creditsRect();
         const bool money = dock == Settings::ProducerDock::Credits;
-        const float x = money ? cash.x + cash.w - width : viewW_ + gap;
+        const float x = money ? cash.x + cash.w - width : panelX_ + gap;
         const float y = (money ? std::max(cash.y + cash.h, sidebar_->fieldBottom()) : blockBottom) + gap;
         producers_.layout(world, playerSide_, {x, y, width, outH_ - y - gap});
         producers_.draw(*skin_, *sidebar_, world, playerSide_, mouseX_, mouseY_);
@@ -6777,12 +6802,12 @@ void Session::renderFrame(Ui& ui) {
         if (fieldOrders() && producers_.contains(mouseX_, mouseY_)) {
             const auto* hot = producers_.hit(mouseX_, mouseY_);
             producers_.tooltip(*skin_, *sidebar_, world, playerSide_, mouseX_, mouseY_,
-                               hot ? std::min(float(viewW_), hot->area.x) : float(viewW_), float(outH_));
+                               hot ? std::min(float(panelX_), hot->area.x) : float(panelX_), float(outH_));
         } else if (sidebar_->contains(mouseX_, mouseY_)) {
-            sidebar_->drawTooltip(mouseX_, mouseY_, world, playerSide_, float(compactSidebar_ ? viewW_ : outW_), float(outH_),
+            sidebar_->drawTooltip(mouseX_, mouseY_, world, playerSide_, float(compactSidebar_ ? panelX_ : hudBounds_.right), float(outH_),
                                   gamepadInput_ || kTouchPlatform || settings_.tvControls());
         } else if (auto tip = command_->tooltipAt(mouseX_, mouseY_, world, playerSide_); !tip.empty()) {
-            const int right = compactSidebar_ && mouseX_ >= viewW_ ? viewW_ : outW_;
+            const int right = compactSidebar_ && mouseX_ >= panelX_ ? panelX_ : hudBounds_.right;
             skin_->tooltip(tip, mouseX_, mouseY_, float(right), float(outH_));
         } else if (!touchInput_ && !leftDown_ && !dragging_ && !middleDrag_ && !touchPlacing() && cursorMode_ == 0 &&
                    mouseX_ >= 0 && mouseY_ >= 0 && mouseY_ < viewH_ && !overUi(mouseX_, mouseY_)) {
@@ -6950,6 +6975,12 @@ void Session::drawPauseMenu(Ui& ui) {
     if (pauseOpened_) {
         ui.resetFocus(0);
         pauseOpened_ = false;
+    }
+    if (pauseOptions_ && hudEditor_.active) {
+        const SDL_FRect frame = classicUi() ? present_ : SDL_FRect{0, 0, float(outW_), float(outH_)};
+        hudEditor_.draw(ui, settings_, outW_, outH_, frame, classicUi() ? gameW_ : outW_, classicUi() ? gameH_ : outH_);
+        if (!hudEditor_.active) ui.resetFocus(pauseOptionsTab_);
+        return;
     }
     if (pauseOptions_ && liveAdjust_) { drawLiveAdjust(ui); return; }  // undimmed: the picture is what it adjusts
     ui.fill(SDL_FRect{0, 0, float(outW_), float(outH_)}, Colour{0, 0, 0, 150});
@@ -7196,7 +7227,7 @@ void Session::drawPauseOptions(Ui& ui) {
         rulesOptionRows(ui, settings_, [&](int i) { return row(i + 1); });
         setRunningRules(nullptr);
     } else {
-        pauseGraphicsRows_ = inGameGraphicsRows(ui, settings_, row);
+        pauseGraphicsRows_ = inGameGraphicsRows(ui, settings_, row, hudEditor_);
     }
     ui.endScroll();
     // Enhanced / 3D, Graphics tab: "Adjust on the battlefield" (the live adjust mode) beside Back.
@@ -7252,7 +7283,7 @@ void Session::drawLiveAdjust(Ui& ui) {
     const int nSliders = (picture ? 4 : 0) + (depth ? 2 : 0), nChoices = 1 + (grade ? 1 : 0);
     const float rh = 34 * s, gap = 8 * s, pad = 10 * s;
     // The battlefield's part of the screen (the Enhanced sidebar stays as it is; phones: the safe area).
-    const float x0 = phone_ ? safe_.x : 0.0f, x1 = phone_ ? safe_.x + safe_.w : float(std::max(viewW_, 64));
+    const float x0 = phone_ ? safe_.x : float(hudBounds_.left), x1 = phone_ ? safe_.x + safe_.w : float(std::max(panelX_, 64));
     const float bottom = phone_ ? safe_.y + safe_.h : float(outH_);
     const float avail = x1 - x0 - 2 * pad - 2 * 8 * s;
     // (Ui::slider gives the label about half the cell: a slider cell narrower than ~400 px leaves a stub track.)

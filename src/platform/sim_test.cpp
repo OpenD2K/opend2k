@@ -2878,6 +2878,22 @@ int runMpSelfTest(const GameData& g) {
         std::istringstream prior("graphics=enhanced\ncompactSidebar=1\n");
         auto layout = Settings::read(prior);
         bool layoutOk = layout.sidebarLayout == Settings::SidebarLayout::Compact && !layout.fieldOrders();
+        // The HUD limit is a local preference independent of the graphics preset.
+        layoutOk &= layout.hudAspect == 0;
+        for (const int aspect : Settings::kHudAspects) {
+            std::istringstream input("hudAspect=" + std::to_string(aspect) + "\n");
+            auto prefs = Settings::read(input);
+            prefs.applyPreset(Settings::GraphicsPreset::Enhanced);
+            std::stringstream saved;
+            prefs.write(saved);
+            layoutOk &= Settings::read(saved).hudAspect == aspect;
+        }
+        std::istringstream customWidth("hudWidthRatio=201340\n");
+        auto customHud = Settings::read(customWidth);
+        std::stringstream roundtripHud;
+        customHud.write(roundtripHud);
+        layoutOk &= Settings::read(roundtripHud).hudWidthRatio == 201340;
+        layoutOk &= Settings::hudAspectFrom("11:9") == 0 && Settings::hudAspectFrom("21:9") == 21;
         // 0.0.7 new-player defaults (owner and Astra): Field orders, Quick orders below the radar, the production
         // menu on; an existing file without those keys keeps Full / Off / Auto, a first start's template does not.
         {

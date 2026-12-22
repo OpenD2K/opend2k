@@ -10,6 +10,7 @@
 #include "game/savegame.hpp"
 #include "game/sound_system.hpp"
 #include "platform/game_data.hpp"
+#include "platform/hud_width_editor.hpp"
 #include "platform/production_input.hpp"
 #include "platform/ping_gesture.hpp"
 #include "platform/resolution3d.hpp"
@@ -29,6 +30,7 @@
 #include "render/scroll_input.hpp"
 #include "render/flyer_fade.hpp"
 #include "render/fog_fade.hpp"
+#include "render/hud_bounds.hpp"
 #include "render/motion.hpp"
 #include "render/order_feedback.hpp"
 #include "render/production_menu.hpp"
@@ -521,12 +523,32 @@ private:
     // Places the 3D view so the ground point under the visible battlefield's centre is (wx, wy),
     // keeping zoom / yaw / tilt (2D: cam_ centred on it, as before).
     void centreViewOn(float wx, float wy);
-    // The compact column always reserves camera clearance at the map edge.
-    // Below short build lists, pointer input can also use the extra rendered strip.
+    // At the screen edge a panel reserves camera clearance. An inset panel
+    // overlays a full-width world. Bounds use game pixels in the original UI.
     bool compactSidebar_ = false;
+    HudWidthEditor hudEditor_;
+    render::HudBounds hudBounds_{};
+    int panelX_ = 0;
+    bool insetHud() const { return hudBounds_.right < (classicUi() ? gameW_ : outW_); }
+    // Let the player scroll the last column out from behind the floating
+    // sidebar even on a map narrower than the physical window.
+    int panWidth2D() const { return insetHud() ? panelX_ : viewW_; }
+    // Notifications and chat are drawn after the original frame has been
+    // scaled to the output, in the same coordinates as the pause menu.
+    render::HudBounds overlayBounds(int width, int height) const {
+        // A fixed Original resolution can have a wider aspect than the window.
+        if (!settings_.desktopSidebar()) return {0, width};
+        const int aspect = hudEditor_.active ? hudEditor_.aspect : settings_.hudAspect;
+        const int ratio = hudEditor_.active ? hudEditor_.ratio : settings_.hudWidthRatio;
+        if (!render::HudBounds::fits(outW_, outH_, aspect)) return {0, width};
+        return render::HudBounds::centered(width, height, aspect, ratio);
+    }
     bool fieldOrders() const { return compactSidebar_ && settings_.fieldOrders() && !padPanel_; }
     int mapInputWidth() const { return compactSidebar_ ? outW_ : viewW_; }
-    bool inMapColumn(float x, float y) const { return x < mapInputWidth() && !productionMenu_.contains(x, y) && (!compactSidebar_ || !overUi(x, y)); }
+    bool inMapColumn(float x, float y) const {
+        return x < mapInputWidth() && !productionMenu_.contains(x, y) &&
+               (!(compactSidebar_ || insetHud()) || !overUi(x, y));
+    }
     render::PanelCorner panelWorldCorner() const;  // 2D box selection
     bool overUi(float x, float y) const;  // Enhanced panels and top plates
     // Control group 1..10: select its units, or (assign) make the selection the group.
