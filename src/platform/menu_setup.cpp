@@ -181,6 +181,7 @@ void Menu::setupPreset(int index) {
 float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float gap, float unit) {
     const auto step = guide_.current;
     auto& ui = ui_;
+    Ui::OptionsScope columns(ui);
     auto& s = settings_;
     const float pitch = rowH + gap;
     auto row = [&](int i) { return SDL_FRect{body.x, body.y + i * pitch, body.w, rowH}; };

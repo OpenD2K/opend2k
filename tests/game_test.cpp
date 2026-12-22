@@ -18036,6 +18036,20 @@ void testOptionSections() {
         const auto strip = kOptionsPanel.sections().rect(stage);
         CHECK(strip.x == first.x && std::abs(last.x + last.w - strip.x - strip.w) < 0.01f);
         CHECK(strip.y > first.y + first.h);
+        // Full rows and the narrower graphics lists beside a preview.
+        const auto list = kOptionsPanel.graphicsView().rect(stage);
+        CHECK(std::abs(list.h - (12 * 21 + 2) * stage.s) < 0.01f);
+        for (float width : {528.f, 352.f}) {
+            const float scale = std::max(1.f, std::ceil(stage.s * 3.2f - 0.001f) / 4.f);
+            const OptionColumns cols{stage.r(56, 113, width, 20), scale};
+            const OptionColumns next{stage.r(56, 134, width, 20), scale};
+            CHECK(cols.label() == next.label() && cols.label() < cols.left());
+            CHECK(cols.left() == next.left() && cols.right() == next.right());
+            CHECK(cols.left() < cols.switchLeft() && cols.switchLeft() + cols.switchWidth() < cols.right());
+            CHECK(std::abs(cols.switchLeft() + cols.switchWidth() / 2 - (cols.left() + cols.right()) / 2) < 0.01f);
+            CHECK(std::abs(cols.left() + cols.width() - cols.right()) < 0.01f);
+            CHECK(cols.right() < cols.row.x + cols.row.w);
+        }
     }
     for (bool live : {false, true}) {
         for (bool enhanced : {false, true}) {

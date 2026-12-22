@@ -198,7 +198,8 @@ SDL_FRect Ui::infoRect(const SDL_FRect& r, const std::string& label) const {
 // 2026-12-05).
 bool Ui::overDescribed(const SDL_FRect& r, const std::string& label, float valueLeft) const {
     if (hovered(SDL_FRect{r.x, r.y, describeZoneWidth(r.w, valueLeft - r.x), r.h})) return true;
-    return !label.empty() && hovered(infoRect(r, label));
+    // In Options the mark stays inside the label column, even for long translations.
+    return !options_ && !label.empty() && hovered(infoRect(r, label));
 }
 
 bool Ui::padDescribes(int id, const SDL_FRect& r) {
@@ -228,11 +229,7 @@ void Ui::autoDescribe(const SDL_FRect& r, const std::string& label, float valueL
     if (const render::OptionHelp* h = render::optionHelp(label)) setTip(r, h->text, h->clip);
 }
 
-// Draws the (i) mark after the label of a row that has a description, when it fits before `maxX`.
-void Ui::infoMark(const SDL_FRect& r, const std::string& label, float maxX) {
-    if (!render::optionHelp(label)) return;
-    const SDL_FRect m = infoRect(r, label);
-    if (m.x + m.w > maxX) return;
+void Ui::infoMark(const SDL_FRect& r, const SDL_FRect& m) {
     const bool on = hovered(m) || (!tip_.empty() && tipRowTop_ == r.y && tipRowBottom_ == r.y + r.h);
     const Colour c = on ? theme::kAccent : theme::kDim;
     // A small ring (triangle strip between two circles) with an "i" in it.
@@ -265,7 +262,7 @@ void Ui::describe(const SDL_FRect& r, const std::string& description, const char
     if (description.empty()) return;
     if (padDesc_) {
         if (!padDescribes(count_ - 1, r)) return;  // (the widget just drawn is the described row)
-    } else if (!hovered(SDL_FRect{r.x, r.y, describeZoneWidth(r.w, r.w), r.h})) {
+    } else if (!hovered(SDL_FRect{r.x, r.y, options_ ? OptionColumns{r, textScale}.left() - r.x : describeZoneWidth(r.w, r.w), r.h})) {
         return;
     }
     setTip(r, description, clip);
@@ -296,7 +293,7 @@ void Ui::rowNote(const SDL_FRect& r, const std::string& label, const std::string
     float x = r.x + 10 * s + textWidth(label, s) + 8 * s;
     if (render::optionHelp(label)) x = infoRect(r, label).x + infoRect(r, label).w + 6 * s;  // after the (i) mark
     const float w = textWidth(note, ns);
-    if (x + w > r.x + r.w * 0.47f) return;  // (a choice's value starts about half way along the row)
+    if (x + w > (options_ ? OptionColumns{r, s}.left() - 8 * s : r.x + r.w * 0.47f)) return;
     text(note, x, r.y + (r.h - textHeight(ns)) / 2, theme::kDim, ns);
 }
 
@@ -862,18 +859,42 @@ bool Ui::hotspot(const SDL_FRect& r, bool* hot, bool drawRing) {
     return hit;
 }
 
+// Long translations can use a slightly smaller font without moving the controls.
+float Ui::optionTextScale(const std::string& str, float width) const {
+    if (!options_ || !modernOn()) return textScale;
+    for (float factor : {1.f, 0.9f, 0.8f})
+        if (textWidth(str, textScale * factor) <= width) return textScale * factor;
+    return textScale * 0.75f;
+}
+
+void Ui::widgetLabel(const SDL_FRect& r, const std::string& label, float end) {
+    const float s = textScale, x = OptionColumns{r, s}.label();
+    if (!nextLabelTag_.empty()) {
+        const float ts = s * 0.75f;
+        text(nextLabelTag_, end, r.y + (r.h - textHeight(ts)) / 2, theme::kAccent, ts, Align::Right);
+        end -= textWidth(nextLabelTag_, ts) + 8 * s;
+        nextLabelTag_.clear();
+    }
+    const bool help = render::optionHelp(label) != nullptr;
+    auto mark = help ? infoRect(r, label) : SDL_FRect{};
+    const float room = end - x - (options_ && help ? mark.w + 6 * s : 0);
+    const float ts = optionTextScale(label, room);
+    const auto visible = ellipsize(label, std::max(0.f, room), ts);
+    text(visible, x, r.y + (r.h - textHeight(ts)) / 2, theme::kText, ts);
+    if (help) {
+        if (options_) mark.x = x + textWidth(visible, ts) + 6 * s;
+        if (mark.x + mark.w <= end) infoMark(r, mark);
+    }
+}
+
 bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const int id = nextId();
     noteFocus(id, r);
     const bool hover = hovered(r);
     bool hit = pressAndRelease(id, hover);
     const bool focused = focus_ == id;
-    if (hover || padDesc_ || (inlineHelp_ && focus_ == count_ - 1))
-        autoDescribe(
-            r, label,
-            r.x + r.w - 54 * textScale - 10 * textScale -
-                std::max(textWidth(modern_ ? render::tr("On") : "On", textScale), textWidth(modern_ ? render::tr("Off") : "Off", textScale)) -
-                8 * textScale);
+    const float s = textScale;
+    const OptionColumns cols{r, s};
     if (focused && activate_) { hit = true; activate_ = false; }
     if (hover) hoverId_ = id, hoverDir_ = 1;
     if (focused && horiz_) { hit = true; horiz_ = 0; }
@@ -883,10 +904,9 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     }
     if (focused || hover) fill(r, Colour{255, 200, 120, 22});
     if (focused) focusRing(r);
-    const float s = textScale;
-    // Switch on the right, "On"/"Off" left of it, the label (shortened to fit) left of that.
-    const float sw = 44 * s, sh = std::min(r.h - 8, 20.f * s);
-    const SDL_FRect track{r.x + r.w - sw - 10 * s, r.y + (r.h - sh) / 2, sw, sh};
+    // Center the switch itself, independently of the translated state or pack note.
+    const float sw = cols.switchWidth(), sh = std::min(r.h - 8, 20.f * s);
+    const SDL_FRect track{options_ ? cols.switchLeft() : cols.right() - sw, r.y + (r.h - sh) / 2, sw, sh};
     const char* onText = modern_ ? render::tr("On") : "On";
     const char* offText = modern_ ? render::tr("Off") : "Off";
     // setNextToggleNote: a small dim note ("(pack not installed)") in place of the word.
@@ -896,12 +916,11 @@ bool Ui::toggle(const SDL_FRect& r, const std::string& label, bool& value) {
     const float valueW = note.empty() ? std::max(textWidth(onText, s), textWidth(offText, s)) : textWidth(note, ns);
     // A label too long for the row next to the "On"/"Off" word drops the word (the switch shows the state)
     // and takes that width, so half-width rows are not cut to "Factory ral...".
-    const float labelRoom = track.x - 16 * s - valueW - (r.x + 10 * s);
-    const bool showWord = textWidth(label, s) <= labelRoom;
-    const float room = showWord ? labelRoom : track.x - 8 * s - (r.x + 10 * s);
-    text(ellipsize(label, std::max(0.f, room), s), r.x + 10 * s,
-         r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
-    infoMark(r, label, r.x + 10 * s + room);
+    const float wordX = track.x - 8 * s - valueW;
+    const bool showWord = options_ ? wordX >= cols.left() : cols.label() + textWidth(label, s) <= wordX - 8 * s;
+    const float valueLeft = options_ ? cols.left() : (showWord ? wordX : track.x);
+    if (hover || padDesc_ || (inlineHelp_ && focused)) autoDescribe(r, label, valueLeft);
+    widgetLabel(r, label, valueLeft - 8 * s);
     gradient(track, value ? Colour{190, 120, 40, 255} : Colour{50, 42, 36, 255},
              value ? Colour{130, 76, 22, 255} : Colour{34, 28, 24, 255});
     outline(track, Colour{0, 0, 0, 200});
@@ -934,9 +953,14 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
     noteFocus(id, r);
     const bool hover = hovered(r);
     const float s = textScale;
+    const OptionColumns cols{r, s};
+    // Readouts precede the track in Options, so its visual and drag extents never change.
     const float valueW = std::max(54 * s, textWidth(valueText, s) + 16 * s);
-    const SDL_FRect track{r.x + r.w * 0.48f, r.y + r.h / 2 - 3 * s, std::max(8 * s, r.w * 0.52f - 10 * s - valueW), 6 * s};
-    if (hover || padDesc_ || (inlineHelp_ && focus_ == count_ - 1)) autoDescribe(r, label, track.x - 4 * s);
+    const float width = options_ ? cols.width() : std::max(8 * s, cols.width() - valueW);
+    const SDL_FRect track{cols.left(), r.y + r.h / 2 - 3 * s, width, 6 * s};
+    const float valueX = options_ ? track.x - 12 * s : cols.right();
+    const float labelEnd = options_ ? valueX - valueW : track.x - 12 * s;
+    if (hover || padDesc_ || (inlineHelp_ && focus_ == count_ - 1)) autoDescribe(r, label, labelEnd + 8 * s);
     if (hover && mouseMoved_) focus_ = id;
     if (hover && mousePressed_) { focus_ = id; dragId_ = id; pressId_ = id; }
     const bool focused = focus_ == id;
@@ -950,9 +974,7 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
     if (focused && horiz_) { value = std::clamp(value + keyStep * float(horiz_), 0.f, 1.f); horiz_ = 0; }
     if (focused || hover) fill(r, Colour{255, 200, 120, 22});
     if (focused) focusRing(r);
-    text(ellipsize(label, std::max(0.f, track.x - 12 * s - (r.x + 10 * s)), s), r.x + 10 * s,
-         r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
-    infoMark(r, label, track.x - 12 * s);
+    widgetLabel(r, label, labelEnd);
     fill(track, Colour{30, 24, 20, 255});
     outline(track, Colour{0, 0, 0, 200});
     gradient({track.x, track.y, track.w * value, track.h}, Colour{230, 160, 60, 255}, Colour{160, 96, 30, 255});
@@ -960,7 +982,7 @@ bool Ui::sliderImpl(const SDL_FRect& r, const std::string& label, float& value, 
     const SDL_FRect knob{kx - 4 * s, r.y + (r.h - kh) / 2, 8 * s, kh};
     gradient(knob, Colour{250, 236, 210, 255}, Colour{190, 170, 140, 255});
     outline(knob, Colour{0, 0, 0, 200});
-    text(valueText, r.x + r.w - 10 * s, r.y + (r.h - textHeight(s)) / 2, theme::kAccent, s, Align::Right);
+    text(valueText, valueX, r.y + (r.h - textHeight(s)) / 2, theme::kAccent, s, Align::Right);
     return value != old;
 }
 
@@ -972,11 +994,13 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
     const int n = int(options.size());
     if (n == 0) return false;
     const float bw = (r.w < 360 * s ? 17 : 22) * s;  // slimmer arrows in half-width rows
-    const SDL_FRect right{r.x + r.w - bw - 6 * s, r.y + 4, bw, r.h - 8};
-    // The value column is 38 % of the row (aligned across full rows); a narrow (half) row whose
-    // label would not fit gives the label room first, down to what the widest value needs.
-    float valueW = r.w * 0.38f;
-    {
+    const OptionColumns cols{r, s};
+    const float end = options_ ? cols.right() : r.x + r.w - 6 * s;
+    const SDL_FRect right{end - bw, r.y + 4, bw, r.h - 8};
+    float valueW = cols.width() - 2 * bw;
+    if (!options_) {
+        // Other menus can trade space between a long label and the widest choice.
+        valueW = r.w * 0.38f;
         const float room = right.x - bw - 8 * s - (r.x + 10 * s);  // label + value
         const float labelW = textWidth(label, s);
         if (labelW + valueW > room) {
@@ -1010,9 +1034,7 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
     }
     if (focused || hover) fill(r, Colour{255, 200, 120, 22});
     if (focused) focusRing(r);
-    text(ellipsize(label, std::max(0.f, left.x - 8 * s - (r.x + 10 * s)), s), r.x + 10 * s,
-         r.y + (r.h - textHeight(s)) / 2, theme::kText, s);
-    infoMark(r, label, left.x - 8 * s);
+    widgetLabel(r, label, left.x - 8 * s);
     for (int k = 0; k < 2; ++k) {
         const SDL_FRect& b = k ? right : left;
         const bool bh = hovered(b);
@@ -1020,8 +1042,10 @@ bool Ui::choice(const SDL_FRect& r, const std::string& label, int& index, const 
         outline(b, Colour{0, 0, 0, 180});
         text(k ? ">" : "<", b.x + b.w / 2, b.y + (b.h - textHeight(s)) / 2, theme::kText, s, Align::Centre);
     }
-    const std::string v = ellipsize(options[std::clamp(index, 0, n - 1)], valueW - 8 * s, s);
-    text(v, left.x + bw + valueW / 2, r.y + (r.h - textHeight(s)) / 2, theme::kAccent, s, Align::Centre);
+    const auto& value = options[std::clamp(index, 0, n - 1)];
+    const float ts = optionTextScale(value, valueW - 8 * s);
+    text(ellipsize(value, valueW - 8 * s, ts), left.x + bw + valueW / 2,
+         r.y + (r.h - textHeight(ts)) / 2, theme::kAccent, ts, Align::Centre);
     return index != old;
 }
 

@@ -226,7 +226,7 @@ bool packMissing(OptionalPack p) {
 // widget), in place of the "On"/"Off" word of a toggle (packToggleNote before the widget, then packHint) - and one
 // sentence in its hover description saying where to get it. The row stays usable (the setting waits for the pack).
 void packToggleNote(Ui& ui, OptionalPack p) {
-    if (packMissing(p)) ui.setNextToggleNote(tr("(no pack)"));  // (short: half-width toggle rows are narrow)
+    if (packMissing(p)) ui.setNextToggleNote(tr("(no pack)"));
 }
 void packHint(Ui& ui, const SDL_FRect& r, const std::string& label, OptionalPack p, bool toggleRow = false) {
     if (!packMissing(p)) return;
@@ -253,12 +253,6 @@ void groundDetailChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     packHint(ui, r, tr("Ground detail"), OptionalPack::GroundClutter);
 }
 // How much of the Modern effects a busy screen gets (render/fx_budget.hpp; not part of any preset).
-// The Reimagined atmosphere (docs/3d-mode.md "Dust haze", "Vehicle dust trails", "Placement dust ring"; render only).
-void dustRows(Ui& ui, Settings& s, const SDL_FRect& haze, const SDL_FRect& dust) {
-    ui.toggle(haze, tr("Dust haze"), s.dustHaze);
-    ui.toggle(dust, tr("Ground dust"), s.groundDust);
-}
-
 void effectsIntensityChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int v = static_cast<int>(s.effectsIntensity);
     if (ui.choice(r, tr("Intensity"), v, trList({"Clean", "Balanced", "Cinematic"})))
@@ -448,7 +442,6 @@ void fpsLimitChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 // battlefield behind the options shows them too). Enhanced / 3D only: Original draws the 1998
 // picture untouched.
 std::string signedText(int v) { return v > 0 ? "+" + std::to_string(v) : std::to_string(v); }
-constexpr int kDisplayAdjustRows = 5;
 void displayAdjustRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row);
 void classicViewChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     // Tab (touch: the "1998" button) shows the battlefield in the original 1998 graphics.
@@ -465,13 +458,6 @@ void touchLayoutChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 void phoneUiSizeChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int z = static_cast<int>(s.phoneUiSize);
     if (ui.choice(r, tr("HUD size"), z, trList({"Tiny", "Small", "Normal"}))) s.phoneUiSize = static_cast<Settings::PhoneUiSize>(z);
-}
-
-// Left / right halves of a row (8 px apart).
-SDL_FRect leftHalf(const SDL_FRect& r) { return {r.x, r.y, std::floor(r.w / 2) - 4, r.h}; }
-SDL_FRect rightHalf(const SDL_FRect& r) {
-    const float half = std::floor(r.w / 2);
-    return {r.x + half + 4, r.y, r.w - half - 4, r.h};
 }
 
 // Not original when Navigate (Settings::minimapNav): the radar box without a working radar stays black with
@@ -498,9 +484,7 @@ void announcerChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 // "next game" tag, since a game's rules are fixed when it starts.
 const Settings* g_ruleRef = nullptr;
 SDL_FRect ruleRow(Ui& ui, const SDL_FRect& r, bool differs) {
-    if (!differs) return r;
-    const float ts = ui.textScale * 0.75f;
-    ui.text(tr("next game"), r.x + r.w * 0.47f, r.y + (r.h - ui.textHeight(ts)) / 2, theme::kAccent, ts, Align::Right);
+    if (differs) ui.setNextLabelTag(tr("next game"));
     return r;
 }
 
@@ -524,10 +508,10 @@ void displayAdjustRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     ui.slider(row(3), tr("Saturation"), s.saturation, Settings::kMinDisplayAdjust, Settings::kMaxDisplayAdjust,
               signedText(s.saturation));
     const SDL_FRect r3 = row(4);
-    const SDL_FRect lr = leftHalf(r3);
-    const float bw = std::min(lr.w, std::max(lr.w * 0.6f, ui.textWidth(tr("Reset picture"), ui.textScale) + 20 * ui.textScale));
-    if (ui.button(SDL_FRect{lr.x, r3.y, bw, r3.h}, tr("Reset picture"), ButtonStyle::Normal, s.displayAdjusted())) s.resetDisplayAdjust();
-    const SDL_FRect pr{lr.x + bw + 8, r3.y + 2, r3.x + r3.w - (lr.x + bw + 8), r3.h - 4};
+    const OptionColumns cols{r3, ui.textScale};
+    const SDL_FRect reset{cols.label(), r3.y, cols.left() - cols.label() - 12 * ui.textScale, r3.h};
+    if (ui.button(reset, tr("Reset picture"), ButtonStyle::Normal, s.displayAdjusted())) s.resetDisplayAdjust();
+    const SDL_FRect pr{cols.left(), r3.y + 2, cols.width(), r3.h - 4};
     if (!s.enhanced()) {
         const float ts = ui.textScale;
         ui.text(tr("Enhanced / 3D only"), pr.x + pr.w - 4, r3.y + (r3.h - ui.textHeight(ts)) / 2, theme::kDim, ts, Align::Right);
@@ -857,11 +841,11 @@ namespace {
 void stereo3dOnlyNote(Ui& ui, const Settings& s, const SDL_FRect& r, const std::string& label) {
     if (s.threeD()) return;
     const float ts = ui.textScale;
-    const float trackX = r.x + r.w * 0.48f;  // (Ui::sliderImpl's track)
+    const float trackX = OptionColumns{r, ts}.left();
     const SDL_FRect m = ui.infoRect(r, label);
     const float left = render::optionHelp(label) ? m.x + m.w : r.x + 10 * ts + ui.textWidth(label, ts);
     const std::string note = tr("3D only");
-    const float right = trackX - 10 * ts;
+    const float right = trackX - 10 * ts - (ui.optionRows() ? 54 * ts : 0);
     if (right - ui.textWidth(note, ts) < left + 8 * ts) return;
     ui.text(note, right, r.y + (r.h - ui.textHeight(ts)) / 2, theme::kDim, ts, Align::Right);
 }
@@ -917,31 +901,26 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         resolutionOrScale(ui, s, row(next++));
         if (enhanced) {
             if (s.desktopSidebar()) {
-                const auto sidebar = row(next++);
-                sidebarChoice(ui, s, leftHalf(sidebar));
-                if (s.fieldOrders()) producerDockChoice(ui, s, rightHalf(sidebar));
-                else productionMenuChoice(ui, s, rightHalf(sidebar));
+                sidebarChoice(ui, s, row(next++));
+                if (s.fieldOrders()) producerDockChoice(ui, s, row(next++));
+                else productionMenuChoice(ui, s, row(next++));
             }
             panelChoice(ui, s, row(next++));
             minimapLookChoice(ui, s, row(next++));
         }
         healthChoice(ui, s, row(next++), "Health bars");
         if (enhanced) {
-            const auto selection = row(next++);
-            ui.toggle(leftHalf(selection), tr("Unit silhouettes"), s.unitSilhouettes);
-            ui.toggle(rightHalf(selection), tr("Bold selection"), s.boldSelection);
+            ui.toggle(row(next++), tr("Unit silhouettes"), s.unitSilhouettes);
+            ui.toggle(row(next++), tr("Bold selection"), s.boldSelection);
             if (!threeD) {
-                const auto labels = row(next++);
-                ui.toggle(leftHalf(labels), tr("Infantry halo"), s.infantryHalo);
-                ui.toggle(rightHalf(labels), tr("Unit names"), s.unitNames);
+                ui.toggle(row(next++), tr("Infantry halo"), s.infantryHalo);
+                ui.toggle(row(next++), tr("Unit names"), s.unitNames);
             }
-            const auto camera = row(next++);
-            zoomLimitChoice(ui, s, threeD ? leftHalf(camera) : camera);
-            if (threeD) ui.toggle(rightHalf(camera), tr("Tilt with zoom"), s.tiltWithZoom);
+            zoomLimitChoice(ui, s, row(next++));
+            if (threeD) ui.toggle(row(next++), tr("Tilt with zoom"), s.tiltWithZoom);
             classicViewChoice(ui, s, row(next++));
-            const auto layout = row(next++);
-            touchLayoutChoice(ui, s, leftHalf(layout));
-            phoneUiSizeChoice(ui, s, rightHalf(layout));
+            touchLayoutChoice(ui, s, row(next++));
+            phoneUiSizeChoice(ui, s, row(next++));
         }
     }
 
@@ -949,11 +928,11 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         artChoice(ui, s, row(next++));
         if (threeD) {
             terrain3dChoice(ui, s, row(next++));
-            const auto ground = row(next++);
-            groundDetailChoice(ui, s, leftHalf(ground));
+            groundDetailChoice(ui, s, row(next++));
+            const auto photo = row(next++);
             packToggleNote(ui, OptionalPack::PhotoTerrain);
-            ui.toggle(rightHalf(ground), tr("Photo terrain"), s.photoTerrain);
-            packHint(ui, rightHalf(ground), tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
+            ui.toggle(photo, tr("Photo terrain"), s.photoTerrain);
+            packHint(ui, photo, tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
             surroundChoice(ui, s, row(next++));
             const auto models = row(next++);
             packToggleNote(ui, OptionalPack::ReimaginedModels);
@@ -963,19 +942,15 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             terrain2dChoice(ui, s, row(next++));
         }
         modelVersionChoice(ui, s, row(next++));
-        const auto infantry = row(next++);
-        infantrySizeChoice(ui, s, threeD ? leftHalf(infantry) : infantry);
-        if (threeD) infantry3dChoice(ui, s, rightHalf(infantry));
-        const auto scenery = row(next++);
-        ui.toggle(leftHalf(scenery), tr("Decoration props"), s.decorProps);
-        ui.toggle(rightHalf(scenery), tr("Wildlife"), s.wildlife);
-        const auto light = row(next++);
-        timeOfDayChoice(ui, s, leftHalf(light));
-        lightingChoice(ui, s, rightHalf(light));
+        infantrySizeChoice(ui, s, row(next++));
+        if (threeD) infantry3dChoice(ui, s, row(next++));
+        ui.toggle(row(next++), tr("Decoration props"), s.decorProps);
+        ui.toggle(row(next++), tr("Wildlife"), s.wildlife);
+        timeOfDayChoice(ui, s, row(next++));
+        lightingChoice(ui, s, row(next++));
         if (threeD) {
-            const auto shadows = row(next++);
-            ui.toggle(leftHalf(shadows), tr("Sun shadows"), s.shadows3d);
-            ui.toggle(rightHalf(shadows), tr("Ambient occlusion"), s.ambientOcclusion);
+            ui.toggle(row(next++), tr("Sun shadows"), s.shadows3d);
+            ui.toggle(row(next++), tr("Ambient occlusion"), s.ambientOcclusion);
         }
     }
 
@@ -988,21 +963,18 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             ui.toggle(row(next++), tr("Vehicle wrecks"), s.vehicleWrecks);
             if (threeD) {
                 ui.toggle(row(next++), tr("Epic sandworm"), s.epicSandworm);
-                const auto dust = row(next++);
-                dustRows(ui, s, leftHalf(dust), rightHalf(dust));
-                const auto atmosphere = row(next++);
-                ui.toggle(leftHalf(atmosphere), tr("Aerial haze"), s.aerialHaze);
-                ui.toggle(rightHalf(atmosphere), tr("Sand drift"), s.sandDrift);
+                ui.toggle(row(next++), tr("Dust haze"), s.dustHaze);
+                ui.toggle(row(next++), tr("Ground dust"), s.groundDust);
+                ui.toggle(row(next++), tr("Aerial haze"), s.aerialHaze);
+                ui.toggle(row(next++), tr("Sand drift"), s.sandDrift);
                 ui.toggle(row(next++), tr("Realistic grade"), s.naturalGrade);
             } else {
-                const auto wind = row(next++);
-                ui.toggle(leftHalf(wind), tr("Dust haze"), s.dustHaze);
-                ui.toggle(rightHalf(wind), tr("Sand drift"), s.sandDrift);
+                ui.toggle(row(next++), tr("Dust haze"), s.dustHaze);
+                ui.toggle(row(next++), tr("Sand drift"), s.sandDrift);
             }
         }
-        const auto shroud = row(next++);
-        shroudChoice(ui, s, leftHalf(shroud));
-        shroudLookChoice(ui, s, rightHalf(shroud));
+        shroudChoice(ui, s, row(next++));
+        shroudLookChoice(ui, s, row(next++));
         if (enhanced) ui.toggle(row(next++), tr("Storm lightning"), s.stormLightning);
     }
 
@@ -1024,8 +996,9 @@ float header(Ui& ui, const OptionListLayout& L, float y, const char* label, cons
     const SDL_FRect r = L.rect(y, L.headerH);
     const float ts = ui.textScale;
     const float ty = r.y + r.h - ui.textHeight(ts) - 3;
-    ui.text(tr(label), r.x + 4, ty, theme::kAccent, ts);
-    if (note) ui.text(tr(note), r.x + r.w - 4, ty, theme::kDim, ts, Align::Right);
+    const OptionColumns cols{r, ts};
+    ui.text(tr(label), cols.label(), ty, theme::kAccent, ts);
+    if (note) ui.text(tr(note), cols.right(), ty, theme::kDim, ts, Align::Right);
     ui.fill(SDL_FRect{r.x, r.y + r.h - 1, r.w, 1}, Colour{150, 102, 52, 140});
     return L.headerH + L.gap;
 }
@@ -1056,47 +1029,36 @@ void setActiveGpuDriver(const char* driver) { gActiveGpuDriver = driver ? driver
 
 static float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window) {
     float y = y0;
+    auto nextRow = [&] {
+        const auto r = L.rect(y, L.rowH);
+        y += L.rowH + L.gap;
+        return r;
+    };
     // Scale and resolution live on Interface. The setup guide visits that section separately.
     if (L.group != OptionSection::Picture) {
-        const SDL_FRect r = L.rect(y, L.rowH);
-        if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);
-        renderChoice(ui, s, rightHalf(r));
-        y += L.rowH + L.gap;
-        if constexpr (!kDevicePlatform) {  // (touch devices are always full screen at their own resolution)
-            fullscreenScaleChoice(ui, s, L.rect(y, L.rowH));
-            y += L.rowH + L.gap;
-        }
-        const SDL_FRect r2 = L.rect(y, L.rowH);
-        touchLayoutChoice(ui, s, leftHalf(r2));
-        phoneUiSizeChoice(ui, s, rightHalf(r2));
-        y += L.rowH + L.gap;
-        const SDL_FRect r3 = L.rect(y, L.rowH);
-        vsyncChoice(ui, s, leftHalf(r3));
-        fpsLimitChoice(ui, s, rightHalf(r3));
-        y += L.rowH + L.gap;
+        if (ui.toggle(nextRow(), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);
+        renderChoice(ui, s, nextRow());
+        if constexpr (!kDevicePlatform) fullscreenScaleChoice(ui, s, nextRow());
+        touchLayoutChoice(ui, s, nextRow());
+        phoneUiSizeChoice(ui, s, nextRow());
+        vsyncChoice(ui, s, nextRow());
+        fpsLimitChoice(ui, s, nextRow());
 #if defined(_WIN32)
-        gpuDriverChoice(ui, s, L.rect(y, L.rowH));
-        y += L.rowH + L.gap;
+        gpuDriverChoice(ui, s, nextRow());
 #endif
     }
     // The setup guide keeps both groups on its Display step.
     if (L.group == OptionSection::Display && !L.setup) return y - y0;
-    const SDL_FRect r4 = L.rect(y, L.rowH);
-    ui.toggle(leftHalf(r4), tr("HDR rendering"), s.hdr);
-    hdrOutputChoice(ui, s, rightHalf(r4));
-    y += L.rowH + L.gap;
+    ui.toggle(nextRow(), tr("HDR rendering"), s.hdr);
+    hdrOutputChoice(ui, s, nextRow());
     // Stereo (platform/stereo.hpp) is independent of the preset,
     // independent of the graphics mode. The output's format (the menus, movies and 2D views stay flat in both eyes),
     // then while it is on the 3D view's two independent depth controls (render3d/camera3d.hpp Camera3D::stereoEye;
     // outside 3D noted "3D only", still editable) and Swap eyes. All apply live (also on the battlefield: the live
     // adjust bar).
-    stereoRows(ui, s, [&](const std::function<void(const SDL_FRect&)>& draw) {
-        draw(L.rect(y, L.rowH));
-        y += L.rowH + L.gap;
-    });
+    stereoRows(ui, s, [&](const auto& draw) { draw(nextRow()); });
     // Brightness, Contrast, Gamma, Saturation, Reset + test pattern (Enhanced / 3D).
-    displayAdjustRows(ui, s, [&](int i) { return L.rect(y + float(i) * (L.rowH + L.gap), L.rowH); });
-    y += kDisplayAdjustRows * (L.rowH + L.gap);
+    displayAdjustRows(ui, s, [&](int) { return nextRow(); });
     return y - y0;
 }
 
@@ -1140,68 +1102,53 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         // live models; owner, TAK02, Nixon, Discord).
         row([&](const SDL_FRect& r) { modelVersionChoice(ui, s, r); });
         y += header(ui, L, y, "Lighting", enhancedOnly);
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::TimeOfDay, [&] { timeOfDayChoice(ui, s, leftHalf(r)); });
-            pic(PictureOption::Lighting, [&] { lightingChoice(ui, s, rightHalf(r)); });
-        });
+        row([&](const SDL_FRect& r) { pic(PictureOption::TimeOfDay, [&] { timeOfDayChoice(ui, s, r); }); });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Lighting, [&] { lightingChoice(ui, s, r); }); });
         // (The Headlights Warm | Natural row is hidden in 0.0.4: Natural is buggy, back in 0.0.5; docs/ROADMAP.md.)
         y += header(ui, L, y, "Quality", enhancedOnly);
         // HDR rendering and display output live under Picture.
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Quality, [&] { qualityChoice(ui, s, leftHalf(r)); });
-            pic(PictureOption::Msaa, [&] { msaaChoice(ui, s, rightHalf(r)); });
-        });
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Aniso, [&] { anisoChoice(ui, s, leftHalf(r)); });
-            resolution3dChoice(ui, s, rightHalf(r));
-        });
-        row([&](const SDL_FRect& r) { upscale3dChoice(ui, s, rightHalf(r)); });  // (under 3D resolution)
+        row([&](const SDL_FRect& r) { pic(PictureOption::Quality, [&] { qualityChoice(ui, s, r); }); });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Msaa, [&] { msaaChoice(ui, s, r); }); });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Aniso, [&] { anisoChoice(ui, s, r); }); });
+        row([&](const SDL_FRect& r) { resolution3dChoice(ui, s, r); });
+        row([&](const SDL_FRect& r) { upscale3dChoice(ui, s, r); });  // (under 3D resolution)
     }
     if (scene || L.group == OptionSection::Effects) {
         y += header(ui, L, y, "Effects", enhancedOnly);
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Effects, [&] { effectsChoice(ui, s, leftHalf(r)); });
-            effectsIntensityChoice(ui, s, rightHalf(r));
-        });
-        row([&](const SDL_FRect& r) {
-            vehicleAnimationChoice(ui, s, leftHalf(r));
-            // Vehicles drive round corners, turrets slew (render/smooth_drive.hpp; not part of the preset match).
-            ui.toggle(rightHalf(r), tr("Smooth driving"), s.smoothDriving);
-        });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Effects, [&] { effectsChoice(ui, s, r); }); });
+        row([&](const SDL_FRect& r) { effectsIntensityChoice(ui, s, r); });
+        row([&](const SDL_FRect& r) { vehicleAnimationChoice(ui, s, r); });
+        // Vehicles drive round corners, turrets slew (render/smooth_drive.hpp; not part of the preset match).
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Smooth driving"), s.smoothDriving); });
         // Vehicle wrecks (with Modern effects): a destroyed vehicle stays a few seconds as a charred hulk - Enhanced 2D its
         // darkened sprite (docs/enhanced-graphics.md "Vehicle wrecks"), Reimagined 3D its burning model (docs/3d-mode.md
         // "Vehicle wrecks"). Off = it vanishes in its explosion.
         // | Wildlife (Enhanced 2D and 3D; docs/enhanced-graphics.md "Wildlife"): a few small desert animals - mice, hawks,
         // bats at night, scorpions - render only, never on shrouded cells.
-        row([&](const SDL_FRect& r) {
-            ui.toggle(leftHalf(r), tr("Vehicle wrecks"), s.vehicleWrecks);
-            ui.toggle(rightHalf(r), tr("Wildlife"), s.wildlife);
-        });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Vehicle wrecks"), s.vehicleWrecks); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Wildlife"), s.wildlife); });
         // The wind (Enhanced 2D and Reimagined 3D, one switch each): the dust haze - soft shadows of high dust veils
         // drifting over the map (docs/enhanced-graphics.md "Dust haze and sand drift", docs/3d-mode.md "Dust haze") |
         // the sand drift - rare gusts of sand skimming the open sand (docs/3d-mode.md "Sand drift").
-        row([&](const SDL_FRect& r) {
-            ui.toggle(leftHalf(r), tr("Dust haze"), s.dustHaze);
-            ui.toggle(rightHalf(r), tr("Sand drift"), s.sandDrift);
-        });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Dust haze"), s.dustHaze); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Sand drift"), s.sandDrift); });
         y += header(ui, L, y, "Shroud", enhancedOnly);
         // The edge | what covers the unexplored ground (black / a drifting sandstorm haze).
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Shroud, [&] { shroudChoice(ui, s, leftHalf(r)); });
-            shroudLookChoice(ui, s, rightHalf(r));
-        });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Shroud, [&] { shroudChoice(ui, s, r); }); });
+        row([&](const SDL_FRect& r) { shroudLookChoice(ui, s, r); });
         // The Sandstorm look's lightning: rare soft flashes deep inside the storm (off: none at all).
         row([&](const SDL_FRect& r) { ui.toggle(r, tr("Storm lightning"), s.stormLightning); });
     }
     if (L.group == OptionSection::All || L.group == OptionSection::Interface) {
         row([&](const SDL_FRect& r) { resolutionOrScale(ui, s, r); });
         if (enhancedOnly) y += header(ui, L, y, "Interface", enhancedOnly);
-        if (s.desktopSidebar())
+        if (s.desktopSidebar()) {
+            row([&](const SDL_FRect& r) { sidebarChoice(ui, s, r); });
             row([&](const SDL_FRect& r) {
-                sidebarChoice(ui, s, leftHalf(r));
-                if (s.fieldOrders()) producerDockChoice(ui, s, rightHalf(r));
-                else productionMenuChoice(ui, s, rightHalf(r));
+                if (s.fieldOrders()) producerDockChoice(ui, s, r);
+                else productionMenuChoice(ui, s, r);
             });
+        }
         row([&](const SDL_FRect& r) { minimapLookChoice(ui, s, r); });
         row([&](const SDL_FRect& r) { pic(PictureOption::Panel, [&] { panelChoice(ui, s, r); }); });
         row([&](const SDL_FRect& r) { pic(PictureOption::HealthBars, [&] { healthChoice(ui, s, r, "Health bars"); }); });
@@ -1210,28 +1157,20 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability"; Enhanced 2D and 3D, render only): own units seen
         // through buildings | bold selection marks, a ring under soldiers | the sandworm's health bar, the name of the unit
         // under the pointer | a soft fade at the map's edge.
-        row([&](const SDL_FRect& r) {
-            ui.toggle(leftHalf(r), tr("Unit silhouettes"), s.unitSilhouettes);
-            ui.toggle(rightHalf(r), tr("Bold selection"), s.boldSelection);
-        });
-        row([&](const SDL_FRect& r) {
-            ui.toggle(leftHalf(r), tr("Infantry halo"), s.infantryHalo);
-            ui.toggle(rightHalf(r), tr("Sandworm health bar"), s.wormHealthBar);
-        });
-        row([&](const SDL_FRect& r) {
-            ui.toggle(leftHalf(r), tr("Unit names"), s.unitNames);
-            ui.toggle(rightHalf(r), tr("Soft map edge"), s.softMapEdge);
-        });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Unit silhouettes"), s.unitSilhouettes); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Bold selection"), s.boldSelection); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Infantry halo"), s.infantryHalo); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Sandworm health bar"), s.wormHealthBar); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Unit names"), s.unitNames); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Soft map edge"), s.softMapEdge); });
         // How much of the map the view may show zoomed out (Settings::zoomLimit; 3D: also a tilt cap).
         row([&](const SDL_FRect& r) { zoomLimitChoice(ui, s, r); });
     }
     if (L.group == OptionSection::All || L.group == OptionSection::ThreeD) {
         y += header(ui, L, y, "3D", !Settings::modelPackInstalled() ? Settings::kNeeds3dPackNote : s.threeD() ? nullptr : "3D only");
         row([&](const SDL_FRect& r) { pic(PictureOption::Terrain3D, [&] { terrain3dChoice(ui, s, r); }); });
-        row([&](const SDL_FRect& r) {
-            pic(PictureOption::Shadows, [&] { ui.toggle(leftHalf(r), tr("Sun shadows"), s.shadows3d); });
-            pic(PictureOption::Models3D, [&] { models3dChoice(ui, s, rightHalf(r)); });
-        });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Shadows, [&] { ui.toggle(r, tr("Sun shadows"), s.shadows3d); }); });
+        row([&](const SDL_FRect& r) { pic(PictureOption::Models3D, [&] { models3dChoice(ui, s, r); }); });
         // The PS1 disc's models were made for one fixed camera (open backs): with them the 3D camera keeps its
         // default yaw (Renderer3D::constrainPose; tilt and zoom still work) - say why under the row.
         if (s.models3d == Settings::Models3D::Ps1) {
@@ -1254,10 +1193,8 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         row([&](const SDL_FRect& r) { groundDetailChoice(ui, s, r); });
         // Its atmosphere: dust behind vehicles and round new buildings | its aerial perspective: the far part of a tilted
         // view fades into a warm desert haze (+ a gentle bloom). (Dust haze and Sand drift: under Effects, 2D and 3D.)
-        row([&](const SDL_FRect& r) {
-            ui.toggle(leftHalf(r), tr("Ground dust"), s.groundDust);
-            ui.toggle(rightHalf(r), tr("Aerial haze"), s.aerialHaze);
-        });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Ground dust"), s.groundDust); });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Aerial haze"), s.aerialHaze); });
         // Its world beyond the map: a decorative desert around the battlefield instead of the void, and a little
         // camera travel past the edges (docs/3d-mode.md "World beyond the map"; render3d/surround.*).
         row([&](const SDL_FRect& r) { surroundChoice(ui, s, r); });
@@ -1271,10 +1208,10 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         // (docs/3d-mode.md "Ambient occlusion": soft creases where things meet, on the sky light only).
         row([&](const SDL_FRect& r) {
             packToggleNote(ui, OptionalPack::PhotoTerrain);
-            ui.toggle(leftHalf(r), tr("Photo terrain"), s.photoTerrain);
-            packHint(ui, leftHalf(r), tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
-            ui.toggle(rightHalf(r), tr("Ambient occlusion"), s.ambientOcclusion);
+            ui.toggle(r, tr("Photo terrain"), s.photoTerrain);
+            packHint(ui, r, tr("Photo terrain"), OptionalPack::PhotoTerrain, true);
         });
+        row([&](const SDL_FRect& r) { ui.toggle(r, tr("Ambient occlusion"), s.ambientOcclusion); });
         // How placed building models appear (render/building_dropin.hpp, render/building_assemble.hpp; not part of the preset match).
         row([&](const SDL_FRect& r) {
             int bp = static_cast<int>(s.buildingPlacement);
@@ -1452,21 +1389,20 @@ int languageOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             s.languageChosen = true;
         }
     };
-    const SDL_FRect r1 = row(1), r2 = row(2);
-    const float half = std::floor(r1.w / 2);
-    part(SDL_FRect{r1.x, r1.y, half - 4, r1.h}, "Text", s.languageText, &lang::Availability::text);
-    part(SDL_FRect{r1.x + half + 4, r1.y, r1.w - half - 4, r1.h}, "Voices", s.languageVoices, &lang::Availability::voices);
-    part(SDL_FRect{r2.x, r2.y, half - 4, r2.h}, "Cutscenes", s.languageMovies, &lang::Availability::movies);
-    // (the same label as the Cutscenes On / Off row below: its own description)
-    ui.describe(SDL_FRect{r2.x, r2.y, half - 4, r2.h}, tr("The language of the story videos. Same = the language chosen above."));
-    // What the chosen language lacks (falls back to English), e.g. "needs the Russian PS1 disc image".
+    // Put the language availability hint above the three independent overrides.
     if (const auto id = lang::fromCode(languageCode(s))) {
         const lang::Availability a = lang::availability(*id, src);
         const std::string hint = a.needs.empty() ? std::string(tr("Advanced: mix text, voices, cutscenes")) : std::string(tr(a.needs));
+        const auto r = row(1);
         const float ts = ui.textScale;
-        ui.text(ui.ellipsize(hint, r2.w - half - 16 * ts, ts), r2.x + half + 10 * ts, r2.y + (r2.h - ui.textHeight(ts)) / 2,
+        ui.text(ui.ellipsize(hint, r.w - 20 * ts, ts), r.x + 10 * ts, r.y + (r.h - ui.textHeight(ts)) / 2,
                 a.needs.empty() ? theme::kDim : theme::kBad, ts);
     }
+    part(row(2), "Text", s.languageText, &lang::Availability::text);
+    part(row(3), "Voices", s.languageVoices, &lang::Availability::voices);
+    part(row(4), "Cutscenes", s.languageMovies, &lang::Availability::movies);
+    ui.describe(row(4), tr("The language of the story videos. Same = the language chosen above."));
+    int rows = 5;
     // Russian text: the Fargus translation alone, with our fixes, or OpenD2K's own text (Settings::russianText;
     // docs/languages.md, docs/russian-translation-review.md). Shown only when the text language is Russian (owner
     // request). Without a Fargus folder the text is OpenD2K's whatever is chosen (formats resolve()).
@@ -1478,13 +1414,13 @@ int languageOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         int fx = cur == lang::RuText::Fargus ? 0 : cur == lang::RuText::Fixes ? 1 : 2;
         const bool fargus = !src.translation.textDir.empty();
         const bool have = !src.ruFixesDir.empty();
-        if (ui.choice(row(3), tr("Russian text"), fx,
+        if (ui.choice(row(rows++), tr("Russian text"), fx,
                       trList({fargus ? "Fargus" : "Fargus (not found)",
                               !fargus ? "Fargus + fixes (not found)" : have ? "Fargus + fixes" : "Fargus + fixes (not found)",
                               src.ruOwnText.empty() ? "OpenD2K (not found)" : "OpenD2K"})))
             s.russianText = lang::ruTextCode(fx == 0 ? lang::RuText::Fargus : fx == 1 ? lang::RuText::Fixes : lang::RuText::OpenD2K);
     }
-    return kLanguageOptionRows;
+    return rows;
 }
 
 }  // namespace d2k::platform

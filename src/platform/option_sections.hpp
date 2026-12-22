@@ -35,6 +35,12 @@ struct OptionPanel {
     }
     constexpr OptionPanel sections() const { return {x + 8, y + 29, w - 16, 20}; }
     constexpr OptionPanel view() const { return {x + 4, y + 54, w - 14, h - 57}; }
+    // Clip the longer graphics lists between rows at both ends of the scroll range.
+    // The desktop panel fits twelve 20-unit rows with a one-unit gap.
+    constexpr OptionPanel graphicsView() const {
+        const auto v = view();
+        return {v.x, v.y + 2, v.w, v.h - 4};
+    }
     constexpr OptionPanel back() const { return {x, 377, 110, 22}; }
 
     SDL_FRect rect(const MenuStage& stage) const { return stage.r(x, y, w, h); }

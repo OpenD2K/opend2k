@@ -108,10 +108,8 @@ bool renderFullActive();
 // while the setting differs; active = the display really gets extended range.
 void setHdrOutputStart(bool requested, bool active);
 
-// Main menu Options only: Language (one pick for text, voices and cutscenes), then the Advanced
-// mix: Text | Voices, Cutscenes | a hint on what the pick lacks (platform/language.hpp).
-// Entries without any source are left out. Returns the number of rows (kLanguageOptionRows).
+// Language, availability hint, individual overrides and the optional Russian text row.
+// Returns the number of rows actually shown.
 int languageOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
-constexpr int kLanguageOptionRows = 4;
 
 }  // namespace d2k::platform

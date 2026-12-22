@@ -1983,6 +1983,7 @@ MenuResult Menu::pageOptions() {
     }
     const auto tab = OptionsTab(optionsTab_);
     const auto section = optionSectionStrip(ui_, optionsNav_, tab, false, settings_.enhanced(), strip);
+    Ui::OptionsScope columns(ui_);
     if (section != OptionSection::Sound) musicPreview_ = 0;
     const float h = phone ? 20.f : 21.f;
     float y = (ui_.beginScroll(view, optionsNav_.scroll, optionsNav_.height, std::max(4.f, 5 * sy)) - oy) / sy + 2;
@@ -2116,6 +2117,7 @@ MenuResult Menu::pageGraphics() {
     const auto section = optionSectionStrip(ui_, optionsNav_, OptionsTab::Graphics, false, settings_.enhanced(),
                                             panel.sections().rect(st_));
     const bool presets = section == OptionSection::Presets;
+    Ui::OptionsScope columns(ui_);
     const float presetY = panel.view().y + 1;
     static const char* const kNames[] = {"Original", "Enhanced", "3D", "3D Classic", "Custom"};
     constexpr int kTabs = 5, kCustomTab = static_cast<int>(GP::Custom);
@@ -2152,16 +2154,17 @@ MenuResult Menu::pageGraphics() {
     const bool preview = !presets && section != OptionSection::Display && section != OptionSection::Picture;
     const float x = px + 16, w = preview ? 352 : pw - 32, h = 20, gap = 1;
     const float bodyTs = ui_.textScale * 0.85f;
-    OptionListLayout layout{[&](float yy, float hh) { return st_.r(x, yy, w, hh); }, h, gap, 18, {}};
+    OptionListLayout layout{[&](float yy, float hh) { return st_.r(x, yy, w, hh); }, h, gap, h, {}};
     layout.group = section;
     layout.getArtPack = [this] { openArtPackFrom("graphics"); };
-    const auto body = panel.view();
+    const auto body = presets ? panel.view() : panel.graphicsView();
+    const float pad = presets ? 3.f : 1.f;
     const float top = presets ? presetY + 31 : body.y;
     const float height = body.y + body.h - top;
     const SDL_FRect view = st_.r(body.x, top, preview ? 368 : body.w, height);
     const float pvW = 256, pvH = 160;
     const float promptH = presets && tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;
-    const float y0 = (ui_.beginScroll(view, optionsNav_.scroll, optionsNav_.height, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + 3;
+    const float y0 = (ui_.beginScroll(view, optionsNav_.scroll, optionsNav_.height, std::max(4.f, 5 * st_.s)) - st_.y) / st_.s + pad;
     float y = y0;
     PictureProbe probe;
     if (!presets) {
@@ -2243,7 +2246,7 @@ MenuResult Menu::pageGraphics() {
         y += pvH + 10;
         if (promptH > 0) y += artPackPrompt(x, y, w);
     }
-    optionsNav_.height = (y - y0 + 6) * st_.s;
+    optionsNav_.height = (y - y0 + 2 * pad) * st_.s;
     ui_.endScroll(optionsNav_.height);
     if (preview && previews_) {
         if (!forcedProbe_.empty()) probe.option = static_cast<PictureOption>(std::atoi(forcedProbe_.c_str()));  // screenshots

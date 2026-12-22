@@ -59,6 +59,21 @@ inline float describeZoneWidth(float rowW, float valueLeftOffset) {
     return valueLeftOffset < w ? (valueLeftOffset > 0 ? valueLeftOffset : 0.f) : w;
 }
 
+// Options use one row per setting. The ends of a slider line up with the
+// outside edges of both arrows, even when the number of digits changes.
+struct OptionColumns {
+    SDL_FRect row;
+    float scale;
+
+    constexpr float label() const { return row.x + 10 * scale; }
+    constexpr float left() const { return row.x + row.w * 0.48f; }
+    constexpr float right() const { return row.x + row.w - 10 * scale; }
+    constexpr float center() const { return (left() + right()) / 2; }
+    constexpr float width() const { return right() - left(); }
+    constexpr float switchWidth() const { return 44 * scale; }
+    constexpr float switchLeft() const { return center() - switchWidth() / 2; }
+};
+
 class Ui {
 public:
     explicit Ui(SDL_Renderer* r);
@@ -80,6 +95,16 @@ public:
         ModernScope& operator=(const ModernScope&) = delete;
     };
     bool modern() const { return modern_; }
+    bool optionRows() const { return options_; }
+    // Keep the flexible widget layout in lobbies, editors and live gameplay.
+    struct OptionsScope {
+        Ui& ui;
+        bool prev;
+        explicit OptionsScope(Ui& u) : ui(u), prev(u.options_) { u.options_ = true; }
+        ~OptionsScope() { ui.options_ = prev; }
+        OptionsScope(const OptionsScope&) = delete;
+        OptionsScope& operator=(const OptionsScope&) = delete;
+    };
     // Bold text (TrueType only) while alive: titles, primary buttons.
     struct BoldScope {
         Ui& ui;
@@ -202,6 +227,7 @@ public:
     void rowNote(const SDL_FRect& r, const std::string& label, const std::string& note);
     // The next toggle() shows `note` (small, dim) in place of its "On"/"Off" word - the switch still shows the state.
     void setNextToggleNote(const std::string& note) { nextToggleNote_ = note; }
+    void setNextLabelTag(const std::string& tag) { nextLabelTag_ = tag; }
     // One more sentence for the hover description of row `r` (when that row is the one described this frame).
     void extendDescription(const SDL_FRect& r, const std::string& extra);
     // Gamepad / TV remote (owner 2026-12-06: the hover panel covered the page on a TV): while a gamepad is the active
@@ -264,11 +290,14 @@ private:
     bool pressAndRelease(int id, bool hover);
     void focusRing(const SDL_FRect& r);
     bool sliderImpl(const SDL_FRect& r, const std::string& label, float& value, float keyStep, const std::string& valueText);
+    void widgetLabel(const SDL_FRect& r, const std::string& label, float end);
+    float optionTextScale(const std::string& text, float width) const;
 
     SDL_Renderer* r_;
     render::TextRenderer* font_ = nullptr;
     std::unique_ptr<render::TtfFont> ttfRegular_, ttfBold_;
-    bool modern_ = false, bold_ = false;
+    bool modern_ = false, bold_ = false, options_ = false;
+    std::string nextLabelTag_;  // pause menu: reserve space for "next game"
     // Persistent state.
     int focus_ = 0, lastCount_ = 0, pressId_ = -1, dragId_ = -1;
     int skipClamp_ = 0;  // frames to keep a freshly set focus unclamped (the page changed)
@@ -287,7 +316,7 @@ private:
     std::string tipClip_;  // its clip key ("" = none)
     void autoDescribe(const SDL_FRect& r, const std::string& label, float valueLeft = 1e9f);  // the help table's description for a widget label
     bool overDescribed(const SDL_FRect& r, const std::string& label, float valueLeft = 1e9f) const;  // pointer over the label half or the mark
-    void infoMark(const SDL_FRect& r, const std::string& label, float maxX);  // draws the (i) mark (rows with a description)
+    void infoMark(const SDL_FRect& r, const SDL_FRect& mark);
     void setTip(const SDL_FRect& r, const std::string& description, const char* clip);
     // Gamepad descriptions (setPadDescriptions): whether widget `id` (just drawn) gets its description now.
     bool padDescribes(int id, const SDL_FRect& r);

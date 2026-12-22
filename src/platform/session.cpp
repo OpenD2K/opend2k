@@ -7181,7 +7181,13 @@ void Session::drawPauseOptions(Ui& ui) {
     }
     pauseKeysOpen_ = false;
     const auto section = optionSectionStrip(ui, pauseNav_, OptionsTab(tab), true, settings_.enhanced(), strip);
-    const float pad = phone_ ? 4 * s : 2 * scale;
+    Ui::OptionsScope columns(ui);
+    const bool graphicsList = !phone_ && tab == static_cast<int>(OptionsTab::Graphics);
+    if (graphicsList) {
+        view = kOptionsPanel.graphicsView().rect(stage);
+        rh = 20 * scale;
+    }
+    const float pad = phone_ ? 4 * s : (graphicsList ? 1.5f : 2.f) * scale;
     const float y = ui.beginScroll(view, pauseNav_.scroll, pauseNav_.height, std::max(4.0f, 5 * (phone_ ? s : scale))) + pad;
     const float x = phone_ ? view.x + 6 * s : box.x + 16 * scale;
     const float width = phone_ ? view.w - 6 * s : box.w - 32 * scale;
