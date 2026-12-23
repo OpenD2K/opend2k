@@ -121,6 +121,7 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/uk" DESTINATION ${D2K_INSTALL
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/nl" DESTINATION ${D2K_INSTALL_DIR}/assets/lang)
 # The Simplified Chinese text + Noto Sans SC (platform/bundled_asset.hpp; docs/languages.md).
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN" DESTINATION ${D2K_INSTALL_DIR}/assets/lang)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/lang/ko-KR" DESTINATION ${D2K_INSTALL_DIR}/assets/lang)
 # OpenD2K's own missions (our mission scripts, text and maps; platform/data_dir.hpp builtinCampaignsDir):
 # next to the program. Only what the game reads - the text specs stay in the repository. *.AUD: the Emperor voice
 # (campaigns/emperor/voice[/ru|de|fr|es|uk], our own generated speech; docs/emperor-campaign.md G7).

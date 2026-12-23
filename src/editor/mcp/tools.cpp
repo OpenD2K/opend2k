@@ -300,7 +300,7 @@ constexpr ActionDef kActions[] = {
     {"reinforcements", event_type::Reinforcement, "a carryall brings `units` for `side` to x,y (deploy: guard/attack/retreat/stay)"},
     {"units_appear", event_type::UnitSpawn, "`units` for `side` appear at x,y"},
     {"starport_delivery", event_type::StarportDelivery, "a frigate delivers `units` to `side`'s starport"},
-    {"message", event_type::ShowMessage, "shows `message` (text, or {\"en\":..,\"fr\":..,\"de\":..,\"es\":..,\"ru\":..,\"uk\":..,\"zh-CN\":..,\"nl\":..})"},
+    {"message", event_type::ShowMessage, "shows `message` (text, or {\"en\":..,\"fr\":..,\"de\":..,\"es\":..,\"ru\":..,\"uk\":..,\"zh-CN\":..,\"nl\":..,\"ko-KR\":..})"},
     {"win", event_type::Win, "the player wins"},
     {"lose", event_type::Lose, "the player loses"},
     {"reveal_map", event_type::RevealMap, "reveals the map around x,y (radius `value`, default 5)"},
@@ -325,7 +325,13 @@ const ActionDef* actionByName(const std::string& s) {
     return nullptr;
 }
 const char* const kDeployNames[] = {"guard", "attack", "retreat", "stay"};
-const char* const kLangKeys[kTextLanguages] = {"en", "fr", "de", "es", "ru", "uk", "zh-CN", "nl"};
+int textLanguageIndex(const std::string& code) {
+    const auto key = lower(code);
+    if (key == "base" || key == "english") return 0;
+    for (int i = 0; i < kTextLanguages; ++i)
+        if (key == lower(textLanguageCode(i)) || key == lower(kLanguageTabs[i])) return i;
+    return -1;
+}
 
 // One condition from {"type": ..}. Returns false + err.
 bool makeCondition(const EditorCore& c, const Value& w, int player, CondRaw& out, std::string& err) {
@@ -443,10 +449,8 @@ bool buildEvent(const EditorCore& c, const Value& a, MissionScript& s, EventRaw&
             texts.push_back({0, m->str});
         } else if (m->kind == Value::Object) {
             for (const auto& [k, v] : m->obj) {
-                int lang = -1;
-                for (int i = 0; i < kTextLanguages; ++i)
-                    if (lower(k) == lower(kLangKeys[i]) || (i == 0 && (lower(k) == "base" || lower(k) == "english"))) lang = i;
-                if (lang < 0) return err = "Message languages: en, fr, de, es, ru, uk, zh-CN, nl", false;
+                const int lang = textLanguageIndex(k);
+                if (lang < 0) return err = "Message languages: en, fr, de, es, ru, uk, zh-CN, nl, ko-KR", false;
                 texts.push_back({lang, v.str});
             }
         }
@@ -740,7 +744,7 @@ const ToolDef kTools[] = {
      "\"required\":[\"width\",\"height\"]}",
      true},
     {"set_map_info",
-     "Sets the map's name, author and description (a mission's briefing), in one language (en default; fr, de, es, ru, uk, zh-CN, nl), and the "
+     "Sets the map's name, author and description (a mission's briefing), in one language (en default; fr, de, es, ru, uk, zh-CN, nl, ko-KR), and the "
      "number of players of a skirmish map. One undo step per field.",
      "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"author\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},"
      "\"language\":{\"type\":\"string\",\"default\":\"en\"},\"players\":{\"type\":\"integer\"}}}",
@@ -769,7 +773,7 @@ const ToolDef kTools[] = {
      "units: [..4 names..], x: 10, y: 5, when: [{type: interval, start: \"2:00\", every: \"3:00\", times: 3}]}. One undo step.",
      "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"},\"side\":{\"type\":\"integer\"},\"units\":{\"type\":\"array\",\"items\":"
      "{\"type\":\"string\"}},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"deploy\":{\"type\":\"string\"},\"message\":{\"description\":"
-     "\"text, or {en, fr, de, es, ru, uk, zh-CN, nl}\"},\"value\":{\"type\":\"integer\"},\"flag\":{\"type\":\"integer\"},\"other_side\":{\"type\":"
+     "\"text, or {en, fr, de, es, ru, uk, zh-CN, nl, ko-KR}\"},\"value\":{\"type\":\"integer\"},\"flag\":{\"type\":\"integer\"},\"other_side\":{\"type\":"
      "\"integer\"},\"relation\":{\"type\":\"string\"},\"when\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}},\"position\":{\"type\":\"integer\","
      "\"description\":\"insert as event number (default: last)\"}},\"required\":[\"action\"]}",
      true},
@@ -1110,10 +1114,9 @@ ToolResult EditorTools::call(const std::string& name, const Value& a) {
         return done("Resized to " + std::to_string(c.document().width()) + " x " + std::to_string(c.document().height()) + ". " + c.message());
     }
     if (name == "set_map_info") {
-        int lang = 0;
         const std::string l = argStr(a, "language", "en");
-        for (int i = 0; i < kTextLanguages; ++i)
-            if (lower(l) == lower(kLangKeys[i])) lang = i;
+        const int lang = textLanguageIndex(l);
+        if (lang < 0) return fail("Unknown map language: " + l);
         const int old = c.textLanguage;
         c.textLanguage = lang;
         std::string what;
@@ -1122,7 +1125,7 @@ ToolResult EditorTools::call(const std::string& name, const Value& a) {
         if (has(a, "description")) field(c, EditorCore::kFieldDescription, 0, argStr(a, "description")), what += d.kind() == MapKind::Mission ? " briefing" : " description";
         if (has(a, "players")) field(c, EditorCore::kFieldPlayers, argInt(a, "players", 2)), what += " players";
         c.textLanguage = old;
-        return done("Set" + (what.empty() ? std::string(" nothing") : what) + " (" + kLangKeys[lang] + ").");
+        return done("Set" + (what.empty() ? std::string(" nothing") : what) + " (" + textLanguageCode(lang) + ").");
     }
     if (name == "mission_set_sides") {
         if (d.kind() != MapKind::Mission) return fail("Sides belong to missions (new_map kind \"mission\").");

@@ -50,7 +50,7 @@ MissionIni parseMissionIni(const IniFile& ini);
 MissionIni loadMissionIni(const std::string& path);
 
 // Localized campaign texts (OpenD2K's own missions, docs/campaign-localization.md): next to <stem>.ini a
-// <stem>.<suffix>.ini ("fr", "de", "es", "ru", "uk", "zh-CN", "nl", UTF-8) holds the same keys in another language. Its
+// <stem>.<suffix>.ini ("fr", "de", "es", "ru", "uk", "zh-CN", "nl", "ko-KR", UTF-8) holds the same keys in another language. Its
 // Name/Briefing in [Basic] and its messages in [Text] replace the base file's values, key by key (other [Basic] keys
 // are ignored: a translation never changes how the mission plays); every key it lacks stays as the base file has it.
 // The merged text is UTF-8 (MissionIni::codepage = kUtf8 when any non-ASCII text is in it).

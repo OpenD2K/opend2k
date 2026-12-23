@@ -5,8 +5,6 @@
 
 namespace d2k::editor {
 
-const std::array<const char*, kTextLanguages> kLanguageSuffix = {"", "fr", "de", "es", "ru", "uk", "zh-CN", "nl"};
-
 CellRect CellRect::unite(const CellRect& o) const {
     if (empty()) return o;
     if (o.empty()) return *this;

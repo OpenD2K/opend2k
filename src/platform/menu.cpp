@@ -1539,7 +1539,7 @@ void Menu::skirmishRules(const SDL_FRect& area, float rowHeight, float gap, bool
         factoryQueuesChoice(ui_, settings_, choiceR(row++));
     }
     int decay = settings_.noBuildingDecay ? 1 : 0;
-    if (ui_.choice(choiceR(row++), tr("Building decay"), decay, {tr("Original"), tr("Off")})) settings_.noBuildingDecay = decay == 1;
+    if (ui_.choice(choiceR(row++), tr("Concrete"), decay, {tr("Original"), tr("Not needed")})) settings_.noBuildingDecay = decay == 1;
     int moving = settings_.fireOnTheMove ? 1 : 0;
     if (ui_.choice(choiceR(row++), tr("Firing on the move"), moving, {tr("Original"), tr("On")})) settings_.fireOnTheMove = moving == 1;
     rules007Choices(ui_, settings_, choiceR, row);
@@ -2637,16 +2637,21 @@ MenuResult Menu::pageDataDir() {
         return res;
     }
 
-    if (!hasData() && !languageSources().zhOwnText.empty()) {
+    if (!hasData() && (!languageSources().zhOwnText.empty() || !languageSources().koOwnText.empty())) {
         namespace lang = formats::lang;
-        const bool chinese = languageSelection(settings_).text == lang::Id::ChineseSimplified;
-        const auto next = chinese ? lang::Id::English : lang::Id::ChineseSimplified;
+        const auto current = languageSelection(settings_).text;
         const float buttonW = std::min(w * 0.4f, 104 * s);
         const float right = w - buttonW - 8 * s;
         const bool fitsBesideTitle = right >= cx + ui_.textWidth("DUNE 2000", titleS) / 2 + 8 * s;
-        const SDL_FRect switcher{fitsBesideTitle ? right : cx - buttonW / 2,
-                                 fitsBesideTitle ? titleY : y, buttonW, bh};
-        if (ui_.button(switcher, lang::nativeName(next))) settings_.languageText = lang::code(next);
+        auto switcher = [&](lang::Id target, float x) {
+            if (current == target) target = lang::Id::English;
+            if (ui_.button({x, fitsBesideTitle ? titleY : y, buttonW, bh}, lang::nativeName(target)))
+                settings_.languageText = lang::code(target);
+        };
+        if (!languageSources().koOwnText.empty())
+            switcher(lang::Id::Korean, fitsBesideTitle ? 8 * s : cx - buttonW - 4 * s);
+        if (!languageSources().zhOwnText.empty())
+            switcher(lang::Id::ChineseSimplified, fitsBesideTitle ? right : cx + 4 * s);
         if (!fitsBesideTitle) y += bh + 6 * s;
     }
 

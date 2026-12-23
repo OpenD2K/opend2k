@@ -178,9 +178,17 @@ constexpr UkRow kNlRows[] = {
 constexpr int kUkrainian = 5;
 constexpr int kChinese = 6;
 constexpr int kDutch = 7;
-int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 uk, 6 zh-CN, 7 nl
+constexpr int kKorean = 8;
+int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 uk, 6 zh-CN, 7 nl, 8 ko-KR
 
 using TranslationTable = std::unordered_map<std::string_view, const char*>;
+const TranslationTable& koreanText() {
+    static const TranslationTable text = {
+#include "render/ui_text_ko_kr.inc"
+    };
+    return text;
+}
+
 const TranslationTable& chineseText() {
     static const TranslationTable text = {
 #include "render/ui_text_zh_cn.inc"
@@ -240,9 +248,11 @@ const std::unordered_map<std::string_view, const char*>& nlTable() {
 
 void setUiLanguage(const std::string& code) {
     lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : code == "uk" || code == "ua" ? kUkrainian : code == "nl" ? kDutch : 0;
-    // Called per frame; only look up remaining codes that could be zh-CN.
-    if (lang == 0 && code.size() == 5 && formats::lang::fromCode(code) == formats::lang::Id::ChineseSimplified)
-        lang = kChinese;
+    if (lang == 0 && (code.size() == 5 || (code.size() == 2 && (code[0] == 'k' || code[0] == 'K')))) {
+        const auto id = formats::lang::fromCode(code);
+        if (id == formats::lang::Id::Korean) lang = kKorean;
+        if (id == formats::lang::Id::ChineseSimplified) lang = kChinese;
+    }
 }
 
 int uiLanguage() { return lang; }
@@ -290,8 +300,9 @@ const OptionHelp* optionHelp(const std::string& label) {
         map.clear();
         builtFor = lang;
         for (const HelpRow& h : kHelp) {
-            // Ukrainian: in ui_text_uk.inc, keyed by the English text; Chinese: keyed by the label.
-            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : lang == kUkrainian || lang == kDutch ? tr(h.en) : h.en;
+            // Ukrainian, Dutch and Korean use the English help text as key; Chinese uses the label.
+            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru
+                               : lang == kUkrainian || lang == kDutch || lang == kKorean ? tr(h.en) : h.en;
             if (lang == kChinese) {
                 if (auto it = chineseHelp().find(h.label); it != chineseHelp().end()) text = it->second;
             }
@@ -333,10 +344,9 @@ std::vector<std::string> coverageGaps(const std::string& code) {
             if (!labels.count(label)) gaps.push_back(std::string("stale help: ") + std::string(label));
         return gaps;
     }
-    // Ukrainian (ui_text_uk.inc) and Dutch (ui_text_nl.inc): labels and descriptions are both rows keyed by the English
-    // text.
+    // Ukrainian, Dutch and Korean: both labels and descriptions are keyed by the English text.
     const bool dutch = code == "nl";
-    const auto& table = dutch ? nlTable() : ukTable();
+    const auto& table = code == "ko-KR" ? koreanText() : dutch ? nlTable() : ukTable();
     for (const Row& r : kRows)
         if (!table.count(r.en)) gaps.emplace_back(r.en);
     for (const HelpRow& h : kHelp)
@@ -345,7 +355,9 @@ std::vector<std::string> coverageGaps(const std::string& code) {
         if (!keys.count(u.en)) gaps.push_back(std::string("stale: ") + u.en);
         if (!u.uk || !*u.uk) gaps.push_back(std::string("empty: ") + u.en);
     };
-    if (dutch) {
+    if (code == "ko-KR") {
+        for (const auto& [en, ko] : table) check({en.data(), ko});
+    } else if (dutch) {
         for (const UkRow& u : kNlRows) check(u);
     } else {
         for (const UkRow& u : kUkRows)
@@ -362,9 +374,10 @@ const char* tr(const char* english) {
         const auto it = ukTable().find(english);
         return it != ukTable().end() && *it->second ? it->second : english;
     }
-    if (lang == kDutch) {
-        const auto it = nlTable().find(english);
-        return it != nlTable().end() && *it->second ? it->second : english;
+    if (lang == kDutch || lang == kKorean) {
+        const auto& translations = lang == kDutch ? nlTable() : koreanText();
+        const auto it = translations.find(english);
+        return it != translations.end() && *it->second ? it->second : english;
     }
     if (lang == kChinese) {
         const auto it = chineseText().find(english);

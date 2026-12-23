@@ -1385,7 +1385,8 @@ int languageOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     for (lang::Id id : lang::kAll) {
         if (!lang::availability(id, src).any() && selected != id) continue;
         ids.push_back(id);
-        labels.push_back(id == lang::Id::ChineseSimplified && !src.zhOwnText.empty()
+        labels.push_back((id == lang::Id::ChineseSimplified && !src.zhOwnText.empty()) ||
+                         (id == lang::Id::Korean && !src.koOwnText.empty())
                              ? lang::nativeName(id)
                              : lang::displayName(id, cp));
     }
@@ -1398,14 +1399,15 @@ int languageOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         s.languageChosen = true;
     }
     // Advanced: each part from any language ("Same" = the language above).
-    static const char* const kShort[lang::kCount] = {"EN", "FR", "DE", "ES", "RU PS1", "RU PC", "RU", "UK", "简体中文", "NL"};
+    static const char* const kShort[lang::kCount] = {"EN", "FR", "DE", "ES", "RU PS1", "RU PC", "RU", "UK", "简体中文", "NL", "한국어"};
     auto part = [&](const SDL_FRect& r, const char* label, std::string& value, bool lang::Availability::*has) {
         std::vector<std::string> opts = {tr("Same")};
         std::vector<std::optional<lang::Id>> codes = {std::nullopt};
         const auto selectedPart = lang::fromCode(value);
         for (lang::Id id : lang::kAll) {
             if (!(lang::availability(id, src).*has) && selectedPart != id) continue;
-            opts.push_back(id == lang::Id::ChineseSimplified && src.zhOwnText.empty()
+            opts.push_back((id == lang::Id::ChineseSimplified && src.zhOwnText.empty()) ||
+                           (id == lang::Id::Korean && src.koOwnText.empty())
                                ? lang::englishName(id) : kShort[static_cast<int>(id)]);
             codes.push_back(id);
         }

@@ -1692,6 +1692,8 @@
 {"Auto credits follow difficulty and enemy strength.", "自动资金取决于难度和敌人强度。"},
 {"AI %d", "电脑 %d"},
 {"Invalid start position", "起始位置无效"},
+{"Every computer player is on your team", "所有电脑玩家都与你在同一队"},
+{"Mission %s cannot start: it is not in the campaigns/%s folder.", "无法开始任务 %s：在 campaigns/%s 文件夹中找不到该任务。"},
 // 0.0.7 map drawing (docs/enhanced-graphics.md "Map readability")
 {"Unit silhouettes", "单位剪影"},
 {"Decoration props", "装饰物件"},

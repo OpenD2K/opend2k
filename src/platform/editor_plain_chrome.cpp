@@ -1,4 +1,5 @@
 #include "platform/editor_plain_chrome.hpp"
+#include "editor/text_languages.hpp"
 
 #include "platform/editor_view.hpp"
 #include "platform/ui.hpp"
@@ -169,9 +170,9 @@ void EditorPlainChrome::palette(const editor::EditorModel& m, EditorView& view, 
         int lang = 0;
         for (const Field& f : m.properties)
             if (f.kind == Field::LocalizedText) lang = f.value;
-        static const char* const langs[] = {"EN", "FR", "DE", "ES", "RU", "UK", "ZH", "NL"};
-        const float lw = w / 8, lh = std::round(ui_.textHeight(sm()) + 6 * s_);
-        for (int l = 0; l < 8; ++l)
+        const auto& langs = editor::kLanguageTabs;
+        const float lw = w / float(std::size(langs)), lh = std::round(ui_.textHeight(sm()) + 6 * s_);
+        for (int l = 0; l < int(std::size(langs)); ++l)
             if (ui_.button({x + float(l) * lw, y, lw - 2 * s_, lh}, langs[l], l == lang ? ButtonStyle::Primary : ButtonStyle::Subtle, true, sm()))
                 push({EditorAction::Language, 0, l});
         y += lh + 6 * s_;
@@ -269,12 +270,12 @@ void EditorPlainChrome::mission(const editor::EditorModel& m, float x, float& y,
     if (sel) {
         y += ui_.wrapped(sel->tag + "  " + sel->text, {x, y, w, 400 * s_}, theme::kText, sm()) + 8 * s_;
     }
-    // A message text: the language tabs (the same 8 as the Map tab's texts).
+    // A message text: the same language tabs as the Map tab's texts.
     for (const Field& f : m.scriptFields)
         if (f.kind == Field::LocalizedText) {
-            static const char* const langs[] = {"EN", "FR", "DE", "ES", "RU", "UK", "ZH", "NL"};
-            const float lw = w / 8;
-            for (int l = 0; l < 8; ++l)
+            const auto& langs = editor::kLanguageTabs;
+            const float lw = w / float(std::size(langs));
+            for (int l = 0; l < int(std::size(langs)); ++l)
                 if (ui_.button({x + float(l) * lw, y, lw - 2 * s_, std::round(ui_.textHeight(sm()) + 6 * s_)}, langs[l],
                                l == f.value ? ButtonStyle::Primary : ButtonStyle::Subtle, true, sm()))
                     push({EditorAction::Language, 0, l});

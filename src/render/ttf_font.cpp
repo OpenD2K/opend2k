@@ -29,8 +29,14 @@ namespace d2k::render {
 namespace {
 constexpr int kAtlasSize = 1024;
 
+bool hangul(std::uint32_t cp) {
+    return (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0x1100 && cp <= 0x11FF) ||
+           (cp >= 0x3130 && cp <= 0x318F) || (cp >= 0xA960 && cp <= 0xA97F) ||
+           (cp >= 0xD7B0 && cp <= 0xD7FF) || (cp >= 0xFFA0 && cp <= 0xFFDC);
+}
+
 bool cjk(std::uint32_t cp) {
-    return (cp >= 0x3000 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) ||
+    return hangul(cp) || (cp >= 0x3000 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) ||
            (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFFEF) ||
            (cp >= 0x20000 && cp <= 0x323AF);
 }
@@ -42,32 +48,45 @@ constexpr const char* kChineseFontPath = "assets/lang/zh-CN/NotoSansSC-Regular.t
 constexpr std::int64_t kChineseFontSize = 2466452;
 constexpr const char* kChineseFontSha256 = "194f6cbeaff56e598ac489608e26bf1027f0616589f951a901985890c499a5a2";
 
+// Rebuild with tools/make_ko_font_subset.py.
+constexpr const char* kKoreanFontPath = "assets/lang/ko-KR/NotoSansKR-Regular.ttf";
+constexpr std::int64_t kKoreanFontSize = 2697068;
+constexpr const char* kKoreanFontSha256 = "67f9ccc82e55e20058b258628589dce51efdac7991b49f1d92f359d03ab763c6";
+
+const std::string& koreanFontPath() {
+    static const std::string path = platform::findBundledAsset(kKoreanFontPath);
+    return path;
+}
+
 const std::string& chineseFontPath() {
     static const std::string path = platform::findBundledAsset(kChineseFontPath);
     return path;
 }
 
-// Loaded (and verified) on the first glyph the Play font lacks, not at startup: 2.5 MB that only Chinese text needs.
-const stbtt_fontinfo* chineseFont() {
+// Load each subset on demand, including names and chat in other interface languages.
+const stbtt_fontinfo* fallbackFont(std::uint32_t cp) {
     struct FontAsset {
         stbtt_fontinfo font{};
         std::unique_ptr<void, decltype(&SDL_free)> bytes{nullptr, SDL_free};
         bool ok = false;
-        FontAsset() {
-            const std::string& path = chineseFontPath();
+        FontAsset(const std::string& path, const char* digest) {
             if (path.empty()) return;
             std::size_t size = 0;
             bytes.reset(SDL_LoadFile(path.c_str(), &size));
             const auto* data = static_cast<const unsigned char*>(bytes.get());
-            if (data && formats::Sha256::hex(data, size) == kChineseFontSha256)
+            if (data && formats::Sha256::hex(data, size) == digest)
                 ok = stbtt_InitFont(&font, data, stbtt_GetFontOffsetForIndex(data, 0)) != 0;
             if (!ok) {
-                SDL_Log("Could not load the bundled Chinese font: %s", path.c_str());
+                SDL_Log("Could not load bundled font: %s", path.c_str());
                 bytes.reset();
             }
         }
     };
-    static const FontAsset source;
+    if (hangul(cp)) {
+        static const FontAsset korean(koreanFontPath(), kKoreanFontSha256);
+        return korean.ok ? &korean.font : nullptr;
+    }
+    static const FontAsset source(chineseFontPath(), kChineseFontSha256);
     return source.ok ? &source.font : nullptr;
 }
 
@@ -107,17 +126,22 @@ bool TtfFont::needsBitmapFallback(const std::string& text) {
     return hasCjk(text) || (lang::activeCodepage() == lang::kUtf8 && lang::isUtf8(text) && !lang::encodable(text, 1252));
 }
 
+static bool fontAvailable(const std::string& path, Sint64 expected) {
+    if (path.empty()) return false;
+    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    if (!io) return false;
+    const Sint64 size = SDL_GetIOSize(io);
+    SDL_CloseIO(io);
+    return size == expected;
+}
+
 bool TtfFont::hasChineseFont() {
-    // Cheap (called by platform::applyLanguage on every start): the file is there with the expected size.
-    static const bool found = [] {
-        const std::string& path = chineseFontPath();
-        if (path.empty()) return false;
-        SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
-        if (!io) return false;
-        const Sint64 size = SDL_GetIOSize(io);
-        SDL_CloseIO(io);
-        return size == kChineseFontSize;
-    }();
+    static const bool found = fontAvailable(chineseFontPath(), kChineseFontSize);
+    return found;
+}
+
+bool TtfFont::hasKoreanFont() {
+    static const bool found = fontAvailable(koreanFontPath(), kKoreanFontSize);
     return found;
 }
 
@@ -168,7 +192,7 @@ std::vector<std::uint32_t> TtfFont::codepoints(std::string_view s) const {
     std::vector<std::uint32_t> cps = decode(s);
     auto has = [&](std::uint32_t cp) {
         if (stbtt_FindGlyphIndex(&info_->f, int(cp)) != 0) return true;
-        const auto* fallback = chineseFont();
+        const auto* fallback = fallbackFont(cp);
         return fallback && stbtt_FindGlyphIndex(fallback, int(cp)) != 0;
     };
     auto standIn = [](std::uint32_t cp) -> const char* {
@@ -238,7 +262,7 @@ const TtfFont::Glyph* TtfFont::glyph(Atlas& a, int px, std::uint32_t cp) {
     float scale = a.scale;
     int idx = stbtt_FindGlyphIndex(font, int(cp));
     if (idx == 0 && cp >= 0x80) {
-        if (const auto* fallback = chineseFont()) {
+        if (const auto* fallback = fallbackFont(cp)) {
             if (const int glyph = stbtt_FindGlyphIndex(fallback, int(cp))) {
                 font = fallback;
                 idx = glyph;
