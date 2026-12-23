@@ -157,6 +157,7 @@ public:
         activate_ = held_.activate; back_ = held_.back; anyKey_ = held_.anyKey;
         vert_ = held_.vert; horiz_ = held_.horiz; tab_ = held_.tab; page_ = held_.page;
     }
+    int takeHorizontal() { const int n = horiz_; horiz_ = 0; return n; }
     int vertical() const { return vert_; }
     // Touch scrolling for widgets that scroll by themselves (cheat grids, the original pages'
     // list boxes): the finger's vertical travel this frame in window points (positive = finger

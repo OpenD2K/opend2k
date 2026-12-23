@@ -237,6 +237,12 @@ void Menu::open(MenuPage p) {
 }
 
 bool Menu::openByName(const std::string& name) {
+    if (name == "hud-width") {
+        open(MenuPage::Graphics);
+        hudEditor_.open(settings_);
+        ui_.resetFocus(0);
+        return true;
+    }
     // Original-only pages (any graphics mode), and the original versions of the modern pages.
     if (name == "difficulty" && settings_.enhancedMenus()) {
         open(MenuPage::Difficulty);
@@ -746,6 +752,14 @@ MenuResult Menu::frame() {
     }
     // Use the TrueType UI font on campaign pages with Enhanced menus.
     Ui::ModernScope modern(ui_, page_ != MenuPage::Original && (page_ != MenuPage::Campaign || settings_.enhancedMenus()));
+    if (hudEditor_.active && (page_ == MenuPage::Graphics || page_ == MenuPage::Setup)) {
+        backdrop(back_, 0.45f);
+        hudEditor_.drawInMenu(ui_, settings_);
+        if (!hudEditor_.active) ui_.resetFocus(page_ == MenuPage::Graphics ? int(OptionsTab::Graphics) : 0);
+        ui_.endFrame();
+        return res;
+    }
+    hudEditor_.active = false;
     if (!controlsPromptOpen_ && controlsPromptDue()) {
         SDL_Log("First run: controls question");
         controlsPromptOpen_ = true;
@@ -2145,6 +2159,7 @@ MenuResult Menu::pageGraphics() {
     const float x = px + 16, w = custom ? 352 : pw - 32, h = 20, gap = 1;
     const float bodyTs = ui_.textScale * 0.85f;  // running text of the preset tabs
     OptionListLayout layout{[&](float yy, float hh) { return st_.r(x, yy, w, hh); }, h, gap, 18, {}};
+    layout.hudEditor = &hudEditor_;
     layout.getArtPack = [this] { openArtPackFrom("graphics"); };  // the Custom tab's "Art" header
     const SDL_FRect view = st_.r(px + 4, 94 + dy, custom ? 368 : pw - 14, 277 - dy);
     const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)

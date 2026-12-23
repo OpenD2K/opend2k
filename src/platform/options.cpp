@@ -295,6 +295,11 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--production-menu") o.productionMenu = next();
             else if (a == "--compact-sidebar") o.compactSidebar = next();
             else if (a == "--sidebar-layout") o.sidebarLayout = next();
+            else if (a == "--hud-aspect") {
+                const auto v = next();
+                if (v == "full" || v == "0" || Settings::hudAspectFrom(v)) o.hudAspect = v;
+                else SDL_Log("--hud-aspect expects full, 32:9, 21:9 or 16:9, received '%s'", v.c_str());
+            }
             else if (a == "--producer-shortcuts") o.producerShortcuts = next();
             else if (a == "--panel-transparency") o.panelTransparency = next();
             else if (a == "--infantry-scale") {

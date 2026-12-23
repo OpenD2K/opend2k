@@ -193,10 +193,11 @@ void Session::drawCoopNotices(Ui& ui) {
     const float s = std::max(1.0f, Ui::bodyScaleFor(ow, oh));
     float y = oh * 0.60f;
     const float lineH = ui.textHeight(s) + 6 * s;
-    const float maxW = std::min(ow * 0.55f, 640 * s);
+    const auto bounds = overlayBounds(ow, oh);
+    const float maxW = std::min(bounds.width() * 0.55f, 640 * s);
     for (const NetNotice& n : netNotices_) {
         const std::string t = ui.ellipsize(n.text, maxW - 16 * s, s);
-        const SDL_FRect r{12 * s, y, ui.textWidth(t, s) + 16 * s, lineH};
+        const SDL_FRect r{bounds.left + 12 * s, y, ui.textWidth(t, s) + 16 * s, lineH};
         ui.fill(r, Colour{20, 13, 8, 190});
         ui.fill({r.x, r.y, 3 * s, r.h}, Colour{230, 160, 60, 255});
         ui.text(t, r.x + 9 * s, r.y + 3 * s, Colour{255, 232, 180, 255}, s);

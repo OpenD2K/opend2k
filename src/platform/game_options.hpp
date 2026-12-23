@@ -10,6 +10,7 @@
 namespace d2k::platform {
 
 class Ui;
+struct HudWidthEditor;
 struct Settings;
 
 // Options (main menu and in game) are tabs: General | Controls | Game rules | Graphics. The first three are
@@ -66,13 +67,13 @@ inline const char* optionsTabName(int tab) {
 // `current` is drawn pressed (bold, Primary). Also used by the Graphics page (Graphics is its tab).
 int optionsTabStrip(Ui& ui, int current, const std::function<SDL_FRect(int)>& rect);
 
-// The Graphics tab of the in-game options (pause menu; unchanged by the graphics presets page): resolution (Original) /
-// UI scale (Enhanced, 3D), render resolution | shroud look (3D: sun shadows), the Enhanced art | effects, health
+// The Graphics tab of the in-game options (pause menu, unchanged by the graphics presets page).
+// Resolution or UI scale | HUD width, sidebar, render resolution | shroud look (3D: sun shadows), the Enhanced art | effects, health
 // bars | shroud and (Enhanced / 3D only) the panel transparency | terrain, time of day | lighting, the classic view
 // key, the touch layout | phone UI size, ... the display adjustments. No graphics-mode row: the mode is chosen in
 // the main menu only; then the Stereo rows (every mode). Returns the rows drawn. A change to a preset value marks the
 // graphics preset Custom.
-int inGameGraphicsRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
+int inGameGraphicsRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row, HudWidthEditor& hudEditor);
 // Stereo (platform/stereo.hpp): the output format row, then while it is on Eye separation, Convergence and Swap eyes (the
 // Display group of the Graphics page, the in-game Graphics tab; `row` lays out and draws one full-width row); the two
 // depth sliders alone (also the live adjust bar on the battlefield; outside 3D they note "3D only"). stereoRowCount: the
@@ -98,6 +99,7 @@ struct OptionListLayout {
     // Options -> Graphics: opens Options -> Art pack. Set: the "Art" header offers the art pack
     // ("Get the art pack") while no redesign pack is installed (the in-game options leave it unset).
     std::function<void()> getArtPack;
+    HudWidthEditor* hudEditor = nullptr;
     GraphicsGroup group = GraphicsGroup::All;
 };
 // An installed redesign art pack (render::ArtPack::isRedesign; cached per ArtPack::generation()).
@@ -136,7 +138,7 @@ inline constexpr int kDisplayOptionRows = 11;
 float graphicsOptionListHeight(const OptionListLayout& L, const Settings& s);
 // The GPU backend this run uses ("vulkan", "direct3d12", ...; "" = none), for the graphics API row's label.
 void setActiveGpuDriver(const char* driver);
-// The Display rows alone (resolution / UI scale, fullscreen | render resolution, touch layout |
+// The Display rows alone (resolution / UI scale | HUD width, fullscreen | render resolution, touch layout |
 // phone UI size, VSync | frame limit, HDR, the display adjustments), also shown under
 // the preset tabs: they are not part of a preset. Returns the content height used.
 float displayOptionList(Ui& ui, Settings& settings, const OptionListLayout& layout, float y0, SDL_Window* window);

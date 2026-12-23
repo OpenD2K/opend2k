@@ -21,12 +21,13 @@ bool unitNeverSelectable(const game::World& w, const game::Unit& u);
 // The unit may be selected now: alive, not dead / carried / flying / gone (unit_flags::kExcluded), and not a kind
 // above.
 bool unitSelectable(const game::World& w, const game::Unit& u);
-// Bottom-left corner of a panel covering the upper right of the view, in
-// the same coordinates as the box. By default nothing is covered.
+// The upper panel in box coordinates. With an inset HUD, units beyond its
+// right edge are on the battlefield again. By default nothing is covered.
 struct PanelCorner {
     float left = std::numeric_limits<float>::max();
     float bottom = 0;
-    bool covers(float x, float y) const { return x >= left && y < bottom; }
+    float right = std::numeric_limits<float>::max();
+    bool covers(float x, float y) const { return x >= left && x < right && y < bottom; }
 };
 
 // Modern click / box select in world pixels: selects `side`'s selectable units whose position lies in

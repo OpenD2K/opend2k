@@ -163,6 +163,8 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
         if (k == "mpLobbyVersus") { s.mpLobbyVersus = v; continue; }
         if (k == "mpLobbyCoop") { s.mpLobbyCoop = v; continue; }
         if (k == "mpLobbyMission") { s.mpLobbyMission = v; continue; }
+        if (k == "hudWidthRatio") { s.hudWidthRatio = std::clamp(toI(v, 0), 0, 100000000); continue; }
+        if (k == "hudAspect") { s.hudAspect = hudAspectFrom(v); continue; }
         if (k == "cursorSize") { s.cursorSize = v == "100" || v == "150" || v == "200" || v == "300" ? v : std::string("auto"); continue; }
         if (k == "shiftAddsGroup") { s.shiftAddsGroup = v != "0"; continue; }
         if (k == "shiftQueue") { s.shiftQueue = v != "0"; continue; }
@@ -892,6 +894,8 @@ void Settings::write(std::ostream& out) const {
         << "russianText=" << russianText << "\n"
         << "resolution=" << resolution << "\n"
         << "uiScale=" << uiScale << "\n"
+        << "hudWidthRatio=" << hudWidthRatio << "\n"
+        << "hudAspect=" << hudAspect << "\n"
         << "touchLayout=" << touchLayoutName(touchLayout) << "\n"
         << "phoneUiSize=" << phoneUiSizeName(phoneUiSize) << "\n"
         << "quickBuildPins=" << quickBuildPins << "\n"

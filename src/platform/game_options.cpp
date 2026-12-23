@@ -3,6 +3,9 @@
 #include "platform/key_bindings_page.hpp"
 
 #include "platform/horizon_stereo.hpp"
+#include "platform/hud_width_editor.hpp"
+#include "platform/pointer.hpp"
+#include "render/hud_bounds.hpp"
 #include "platform/language.hpp"
 #include "platform/settings.hpp"
 #include "platform/window_mode.hpp"
@@ -56,6 +59,216 @@ int optionsTabStrip(Ui& ui, int current, const std::function<SDL_FRect(int)>& re
     return tapped;
 }
 
+void HudWidthEditor::open(const Settings& s) {
+    *this = {};
+    active = true;
+    aspect = s.hudAspect;
+    ratio = s.hudWidthRatio;
+}
+
+namespace {
+enum class HudEditAction { None, Apply, Full, Cancel };
+
+inline HudEditAction drawHudEditor(Ui& ui, HudWidthEditor& editor, const SDL_FRect& frame,
+                                    const render::HudWidthStops& stops) {
+    const auto [gameW, gameH, outW, outH] = stops;
+    using render::tr;
+    if (frame.w <= 0 || frame.h <= 0 || outW <= 0 || outH <= 0) return HudEditAction::None;
+    Ui::ModernScope modern(ui);
+    const SDL_FRect& b = editor.bounds;
+    const float cx = frame.x + frame.w * 0.5f, cy = b.y + b.h * 0.5f;
+    const float scale = std::clamp(std::min(outW / 880.f, outH / 680.f), 0.85f, 2.5f);
+    const float px = std::max(1.f, std::round(scale));
+    const float inset = std::round(14 * scale);
+    const Colour brass{235, 165, 61, 255}, glint{255, 229, 154, 255}, shade{25, 12, 4, 225};
+    const Colour veil{11, 6, 3, 154};
+    const auto box = [&](const SDL_FRect& r) {
+        ui.fill({r.x - px, r.y + px, r.w + 2 * px, r.h + 2 * px}, {0, 0, 0, 100});
+        ui.panel(r, {56, 35, 18, 245});
+        ui.fill({r.x + 3 * px, r.y + px, r.w - 6 * px, px}, {220, 151, 68, 225});
+    };
+
+    // Leave the selected battlefield untouched. Frame coordinates also cover letterboxed modes.
+    const float right = b.x + b.w, end = frame.x + frame.w;
+    if (b.x > frame.x) ui.fill({frame.x, frame.y, b.x - frame.x, frame.h}, veil);
+    if (right < end) ui.fill({right, frame.y, end - right, frame.h}, veil);
+    ui.outline(b, shade, 3 * px);
+    ui.outline(b, editor.dragging ? glint : brass, 2 * px);
+
+    // Short paired marks at the preset widths, with the selected pair picked out in gold.
+    for (int ratio : stops.aspects) {
+        if (!stops.available(ratio)) continue;
+        const auto limit = render::HudBounds::centered(gameW, gameH, ratio);
+        const float span = limit.width() * frame.w / gameW;
+        const float x0 = frame.x + limit.left * frame.w / gameW;
+        const bool active = editor.aspect == ratio;
+        const float len = std::round((active ? 14 : 9) * scale);
+        for (const float x : {x0, x0 + span - 2 * px}) {
+            for (const float y : {b.y + 2 * px, b.y + b.h - len - 2 * px}) {
+                ui.fill({x - px, y, 4 * px, len}, {31, 16, 5, 135});
+                ui.fill({x, y, 2 * px, len}, active ? glint : Colour{255, 207, 123, 195});
+            }
+        }
+    }
+
+    for (int side : {-1, 1}) {
+        const bool hot = (editor.dragging ? editor.dragging : editor.hover) == side;
+        const float edge = side < 0 ? b.x : right;
+        const float line = side < 0 ? edge : edge - 3 * px;
+        if (hot) ui.fill({line, b.y, 3 * px, b.h}, glint);
+        // Keep a full-width grab tab visible even when the guide touches the window edge.
+        const float half = std::min(12 * scale, std::max(6 * px, editor.handleRadius * 0.65f));
+        const float x = std::clamp(edge, frame.x + half, end - half);
+        const float h = std::round((hot ? 72 : 60) * scale);
+        const SDL_FRect tab{x - half, cy - h * 0.5f, 2 * half, h};
+        ui.gradient(tab, hot ? glint : Colour{255, 196, 92, 255}, hot ? brass : Colour{172, 92, 20, 255});
+        ui.outline(tab, shade, px);
+        ui.outline({tab.x + px, tab.y + px, tab.w - 2 * px, tab.h - 2 * px}, glint, px);
+        for (int i = -1; i <= 1; ++i) {
+            const float groove = x + i * 2.5f * px - px * 0.5f;
+            ui.fill({groove + px, cy - 9 * scale, px, 18 * scale}, glint);
+            ui.fill({groove, cy - 9 * scale, px, 18 * scale}, shade);
+        }
+        // Chevrons point along the drag axis. Omit an outer arrow that would be clipped.
+        for (int dir : {-1, 1}) {
+            const float base = x + dir * (half + 5 * scale);
+            if (base - 9 * px < frame.x || base + 9 * px > end) continue;
+            for (int i = -6; i <= 6; ++i) {
+                const float ax = base + dir * (6 - std::abs(i)) * px;
+                ui.fill({ax - 2 * px, cy + i * px, 5 * px, px}, shade);
+                ui.fill({ax - px, cy + i * px, 3 * px, px}, hot ? glint : brass);
+            }
+        }
+    }
+
+    const std::string label = tr("HUD width");
+    const std::string hint = tr("Drag either edge to set the HUD width.");
+    const std::string value = std::to_string(int(std::round(b.w))) + " px";
+    const int ratio = int(std::round(100.f * b.w / std::max(1.f, b.h)));
+    const std::string aspect = stops.available(editor.aspect) ? std::to_string(editor.aspect) + ":9"
+        : editor.full ? std::string(tr("Full"))
+        : std::to_string(ratio / 100) + "." + std::to_string(100 + ratio % 100).substr(1) + ":1";
+    const float maxW = std::max(1.f, std::min(frame.w, float(outW)) - 2 * inset);
+    const float titleScale = 1.36f * scale, hintScale = 1.1f * scale;
+    const float cardW = std::min(maxW, std::max(362 * scale, ui.textWidth(hint, hintScale) + 32 * scale));
+    const SDL_FRect header{cx - cardW / 2, frame.y + inset, cardW, 96 * scale};
+    box(header);
+    const auto lineText = [&](const std::string& text, float x, float y, float w, float ts, Colour color) {
+        const float fit = ts * std::min(1.f, w / std::max(1.f, ui.textWidth(text, ts)));
+        ui.text(ui.ellipsize(text, w, fit), x, y - ui.textHeight(fit) / 2, color, fit, Align::Centre);
+    };
+    {
+        Ui::BoldScope bold(ui);
+        const float y = header.y + 20 * scale;
+        const float area = cardW - 24 * scale;
+        const float l = header.x + 12 * scale;
+        lineText(label, l + area * 0.20f, y, area * 0.38f, titleScale, theme::kTitle);
+        lineText(value, l + area * 0.56f, y, area * 0.30f, titleScale, theme::kText);
+        ui.fill({l + area * 0.74f, y - 10 * scale, area * 0.26f, 20 * scale}, {105, 63, 21, 230});
+        lineText(aspect, l + area * 0.87f, y, area * 0.24f, titleScale, glint);
+    }
+    lineText(hint, cx, header.y + 43 * scale, cardW - 24 * scale, hintScale, theme::kText);
+
+    const float w = std::min(maxW, 362 * scale), pad = std::round(9 * scale);
+    const float buttonW = (w - 4 * pad) / 3, buttonH = std::round(32 * scale);
+    const SDL_FRect footer{cx - w / 2, frame.y + frame.h - inset - buttonH - 2 * pad, w, buttonH + 2 * pad};
+    box(footer);
+    const auto button = [&](int i, const char* key, ButtonStyle style) {
+        const SDL_FRect r{footer.x + pad + i * (buttonW + pad), footer.y + pad, buttonW, buttonH};
+        const std::string text = tr(key);
+        const float ts = 1.2f * scale;
+        const float fit = ts * std::min(1.f, (buttonW - 10 * scale) / std::max(1.f, ui.textWidth(text, ts)));
+        return ui.button(r, text, style, !editor.dragging, fit / std::max(0.01f, ui.textScale));
+    };
+    const bool apply = button(0, "Apply", ButtonStyle::Primary);
+    const bool full = button(1, "Full", ButtonStyle::Normal);
+    const bool cancel = button(2, "Cancel", ButtonStyle::Normal);
+    // Keep Apply first in focus order so Enter confirms a drag.
+    for (int i = 0; i < int(std::size(stops.aspects)); ++i) {
+        const int a = stops.aspects[i];
+        const bool available = stops.available(a);
+        const bool selected = available && editor.aspect == a;
+        const SDL_FRect r{cx - w / 2 + pad + i * (buttonW + pad), header.y + 56 * scale, buttonW, buttonH};
+        if (ui.button(r, std::to_string(a) + ":9", selected ? ButtonStyle::Primary : ButtonStyle::Normal,
+                      available && !editor.dragging, 1.2f * scale / ui.textScale)) {
+            editor.aspect = a;
+            editor.ratio = 0;
+            ui.resetFocus(0);
+        }
+    }
+    if (apply) return HudEditAction::Apply;
+    if (full) return HudEditAction::Full;
+    return cancel ? HudEditAction::Cancel : HudEditAction::None;
+}
+}  // namespace
+
+void HudWidthEditor::draw(Ui& ui, Settings& s, int outW, int outH, SDL_FRect frame, int gameW, int gameH) {
+    if (frame.w <= 0 || frame.h <= 0 || gameW <= 0 || gameH <= 0) return;
+    using Limits = render::HudBounds;
+    const render::HudWidthStops stops{gameW, gameH, outW, outH};
+    const float scale = frame.w / gameW;
+    const float center = frame.x + frame.w / 2;
+    const float unit = Ui::bodyScaleFor(outW, outH);
+    ui.textScale = Ui::labelScaleFor(outW, outH);
+    handleRadius = std::max(14.f, 14 * unit);
+    auto layout = [&] {
+        const auto limits = Limits::fits(outW, outH, aspect) ? Limits::centered(gameW, gameH, aspect, ratio)
+                                                             : Limits{0, gameW};
+        full = limits.width() == gameW;
+        bounds = {frame.x + limits.left * scale, frame.y, limits.width() * scale, frame.h};
+        return limits.width();
+    };
+    const int width = layout();
+    const float x = ui.mouseX(), y = ui.mouseY();
+    const float edge = x < center ? bounds.x : bounds.x + bounds.w;
+    hover = y >= frame.y && y < frame.y + frame.h && std::abs(x - edge) <= handleRadius ? (x < center ? -1 : 1) : 0;
+    if (ui.mousePressed() && hover) {
+        dragging = hover;
+        grabOffset = x - edge;
+    }
+    const int step = ui.takeHorizontal();
+    if (dragging && (ui.mouseDown() || ui.clicked())) {
+        const float span = 2 * dragging * (x - grabOffset - center) / scale;
+        // Each handle travels half the width difference.
+        const int radius = int(std::lround(2 * 16 * unit / scale));
+        if (int(std::lround(span)) != width)
+            stops.choose(int(std::lround(span)), radius, aspect, ratio);
+    } else if (step) {
+        // Keyboard adjustment bypasses the magnetic stops for fine positioning.
+        stops.choose(width + 2 * step, 0, aspect, ratio);
+    }
+    if (!ui.mouseDown()) dragging = 0;
+    layout();
+    const auto action = drawHudEditor(ui, *this, frame, stops);
+    if (action == HudEditAction::Full) aspect = ratio = 0;
+    if (action == HudEditAction::Apply) {
+        s.hudAspect = aspect;
+        s.hudWidthRatio = ratio;
+    }
+    if (action == HudEditAction::Apply || action == HudEditAction::Cancel || ui.takeBack()) {
+        active = false;
+        ui.resetFocus(0);
+    }
+}
+
+namespace {
+SDL_FRect hudFrame(Ui& ui, const Settings& s, int w, int h, int& gameW, int& gameH) {
+    gameW = w;
+    gameH = h;
+    if (s.enhanced()) return {0, 0, float(w), float(h)};
+    const float ppp = pixelsPerPoint(ui.renderer());
+    Settings::gameResolution(s.resolution, int(std::lround(w / ppp)), int(std::lround(h / ppp)), gameW, gameH);
+    const float scale = std::min(float(w) / gameW, float(h) / gameH);
+    return {(w - gameW * scale) / 2, (h - gameH * scale) / 2, gameW * scale, gameH * scale};
+}
+}  // namespace
+
+void HudWidthEditor::drawInMenu(Ui& ui, Settings& s) {
+    int w = 0, h = 0, gameW, gameH;
+    scaledOutputSize(ui.renderer(), w, h);
+    const auto frame = hudFrame(ui, s, w, h, gameW, gameH);
+    draw(ui, s, w, h, frame, gameW, gameH);
+}
 // ---- single controls shared by the in-game rows and the Graphics page ----------------------
 
 namespace {
@@ -523,6 +736,41 @@ void displayAdjustRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         ui.fill(SDL_FRect{std::floor(pr.x + (i + 1 + int(std::size(kGrey))) * cw), pr.y, std::ceil(cw) - 1, pr.h}, kColours[i]);
 }
 
+// The same first row on Graphics > Display and the pause menu's Graphics tab.
+void resolutionAndHud(Ui& ui, Settings& s, const SDL_FRect& r, HudWidthEditor* editor) {
+    if (!s.desktopSidebar() || !editor) {
+        resolutionOrScale(ui, s, r);
+        return;
+    }
+    resolutionOrScale(ui, s, leftHalf(r));
+    int w = 0, h = 0, gameW, gameH;
+    scaledOutputSize(ui.renderer(), w, h);
+    const auto frame = hudFrame(ui, s, w, h, gameW, gameH);
+    using Limits = render::HudBounds;
+    const auto limits = Limits::fits(w, h, s.hudAspect) ? Limits::centered(gameW, gameH, s.hudAspect, s.hudWidthRatio)
+                                                       : Limits{0, gameW};
+    const SDL_FRect field = rightHalf(r);
+    const float ts = ui.textScale, y = field.y + (field.h - ui.textHeight(ts)) / 2;
+    const bool adjustable = gameW > Limits::minimum(gameW, gameH);
+    std::string value = tr("Full");
+    const render::HudWidthStops stops{gameW, gameH, w, h};
+    if (stops.available(s.hudAspect))
+        value = std::to_string(s.hudAspect) + ":9";
+    else if (limits.width() < gameW)
+        value = std::to_string(int(std::lround(limits.width() * frame.w / gameW))) + " px";
+    const float buttonW = std::min(field.w * 0.4f, std::max(48 * ts, ui.textWidth(tr("Set..."), ts) + 18 * ts));
+    const SDL_FRect button{field.x + field.w - buttonW - 5 * ts, field.y + 2, buttonW, field.h - 4};
+    const float labelX = field.x + 8 * ts, valueX = button.x - 8 * ts;
+    const float room = valueX - labelX - ui.textWidth(value, ts) - 5 * ts;
+    ui.text(ui.ellipsize(tr("HUD width"), std::max(0.f, room), ts), labelX, y, theme::kText, ts);
+    ui.text(value, valueX, y, adjustable ? theme::kAccent : theme::kDim, ts, Align::Right);
+    if (ui.button(button, ui.ellipsize(tr("Set..."), buttonW - 4, ts), ButtonStyle::Normal, adjustable)) {
+        editor->open(s);
+        ui.resetFocus(0);
+    }
+    if (const auto* help = render::optionHelp("HUD width")) ui.describe(field, help->text);
+}
+
 // Not original, per-game rules (new games): the starport frigate retries a blocked delivery (PR #44; a carryall delivery
 // over a building's exit tile goes to the nearest free tile instead of hovering for ever) and buildings /
 // concrete may go on map row 0 (issue #28, as the community patch). Their hover descriptions come from the option
@@ -865,17 +1113,15 @@ void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::functio
     if (!native) row([&](const SDL_FRect& r) { ui.toggle(r, tr("Swap eyes"), s.stereoSwap); });
 }
 
-int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn) {
+int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& position, HudWidthEditor& hudEditor) {
+    const Settings::PresetValues before = s.presetValues();
+    resolutionAndHud(ui, s, position(0), &hudEditor);
+    const int sidebarRows = s.enhanced() && s.desktopSidebar() ? 1 : 0;
+    if (sidebarRows) sidebarChoice(ui, s, position(1));
+    const auto rowIn = [&](int i) { return position(i + sidebarRows); };
     // The rows below keep the numbers they had when this list held every in-game option (14 and up: panel ...),
     // shifted down by the 10 rows that moved to the General / Controls / Rules tabs.
     const auto row = [&](int i) { return rowIn(i >= 14 ? i - 10 : i); };
-    const Settings::PresetValues before = s.presetValues();
-    if (s.enhanced() && s.desktopSidebar()) {
-        resolutionOrScale(ui, s, leftHalf(rowIn(0)));
-        sidebarChoice(ui, s, rightHalf(rowIn(0)));
-    } else {
-        resolutionOrScale(ui, s, rowIn(0));
-    }
     // Render resolution | (2D) the shroud's look / (3D) the sun shadow map.
     renderChoice(ui, s, leftHalf(rowIn(1)));
     if (s.threeD()) ui.toggle(rightHalf(rowIn(1)), tr("Sun shadows"), s.shadows3d);
@@ -980,13 +1226,13 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         } else minimapLookChoice(ui, s, row(r0++));
         // Display adjustments: the battlefield behind the options shows them live.
         displayAdjustRows(ui, s, [&](int i) { return row(r0 + i); });
-        n = s.threeD() ? kInGameGraphicsRows + 1 : kInGameGraphicsRows - 3;  // (2D: no 3D-only rows; the map drawing rows)
+        n = r0 - 10 + kDisplayAdjustRows;  // Stereo starts after Reset picture in either mode.
     }
     // Stereo (platform/stereo.hpp), under every graphics mode (not part of a preset): as the Display group of the main
     // menu's Graphics page, after this mode's rows.
     stereoRows(ui, s, [&](const std::function<void(const SDL_FRect&)>& draw) { draw(rowIn(n++)); });
     s.noteGraphicsEdit(before);
-    return n;
+    return n + sidebarRows;
 }
 
 namespace {
@@ -1028,7 +1274,7 @@ void setActiveGpuDriver(const char* driver) { gActiveGpuDriver = driver ? driver
 
 float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window) {
     float y = y0;
-    resolutionOrScale(ui, s, L.rect(y, L.rowH));
+    resolutionAndHud(ui, s, L.rect(y, L.rowH), L.hudEditor);
     y += L.rowH + L.gap;
     const SDL_FRect r = L.rect(y, L.rowH);
     if (ui.toggle(leftHalf(r), tr("Fullscreen"), s.fullscreen) && window) window_mode::setFullscreen(window, s.fullscreen);

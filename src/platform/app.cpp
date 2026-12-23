@@ -287,6 +287,10 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.productionMenu.empty()) settings_.setProductionMenu(opt_.productionMenu);
     if (!opt_.compactSidebar.empty()) settings_.setSidebarLayout(onOff(opt_.compactSidebar) ? "compact" : "full");
     if (!opt_.sidebarLayout.empty()) settings_.setSidebarLayout(opt_.sidebarLayout);
+    if (!opt_.hudAspect.empty()) {
+        settings_.hudAspect = Settings::hudAspectFrom(opt_.hudAspect);
+        settings_.hudWidthRatio = 0;
+    }
     if (!opt_.producerShortcuts.empty()) settings_.setProducerDock(opt_.producerShortcuts);
     else if (const char* dock = std::getenv("D2K_PRODUCER_SHORTCUTS"))
         settings_.previewProducerDock = Settings::parseProducerDock(dock);

@@ -12,6 +12,7 @@
 #include "platform/colour_picker.hpp"
 #include "platform/community_menu.hpp"
 #include "platform/game_data.hpp"
+#include "platform/hud_width_editor.hpp"
 #include "platform/downloads_watch.hpp"
 #include "platform/installer_import.hpp"
 #include "platform/key_bindings_page.hpp"
@@ -470,6 +471,7 @@ private:
     int movieSel_ = 0;
     float movieScroll_ = 0;
     int musicPreview_ = 0;   // menu theme, off, then local track index + 2. Only on the General tab.
+    HudWidthEditor hudEditor_;
     int optionsTab_ = 0;       // Options tab: 0 General, 1 Controls, 2 Game rules (3 Graphics is its own page)
     float optionsScroll_ = 0;  // Options page content (stage pixels * scale)
     // The data page scrolls when it is taller than the screen (Tempgame, Discord 2026-12-16: on a 2400x1080 phone the

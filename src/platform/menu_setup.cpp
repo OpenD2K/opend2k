@@ -266,6 +266,7 @@ float Menu::setupRows(MenuResult& res, const SDL_FRect& body, float rowH, float 
         layout.headerH = std::max(16 * unit, ui.textHeight(ts_) + 6 * unit);
         layout.gap = gap;
         layout.rect = [&](float y, float h) { return SDL_FRect{body.x, y, body.w, h}; };
+        layout.hudEditor = &hudEditor_;
         layout.getArtPack = [&] { openPacks(); };
         layout.group = step == Step::Effects     ? GraphicsGroup::Effects
                        : step == Step::Interface ? GraphicsGroup::Interface
