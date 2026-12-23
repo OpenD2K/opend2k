@@ -90,6 +90,7 @@
 #include "render3d/vehicle_flash.hpp"
 #include "platform/frame_pacing.hpp"
 #include "platform/settings.hpp"
+#include "platform/spacemouse_camera.hpp"
 #include "platform/stereo_layout.hpp"
 #include "platform/ui.hpp"
 #include "render3d/camera3d.hpp"
@@ -18017,6 +18018,53 @@ void testDetailedRadar() {
     CHECK((damage.regions().front() == rd::Region{0, 0, 80, 48}));
 }
 
+// Input packets from a combined wireless receiver and older split-report devices.
+// These run without a driver or window, also on non-Windows builders.
+void testSpaceMouse() {
+    using namespace d2k::platform;
+    spacemouse::Motion motion;
+    const std::uint8_t combined[]{1, 94, 1, 162, 254, 94, 1, 162, 254, 50, 0, 94, 1};
+    motion.report(combined, 10);
+    auto a = motion.sample(20);
+    CHECK(a.panRight == 1 && a.panDown == -1 && a.zoomIn == 1 && a.tiltUp == 1 && a.yawRight == 1);
+    const std::uint8_t deadZone[]{1, 20, 0, 236, 255, 0, 0};
+    motion.report(deadZone, 40);
+    a = motion.sample(50);
+    CHECK(a.panRight == 0 && a.panDown == 0 && a.zoomIn == 0 && a.yawRight == 1);
+    CHECK(motion.sample(110).yawRight == 0);
+    const std::uint8_t rotation[]{2, 94, 1, 0, 0, 162, 254};
+    motion.report(rotation, 115);
+    motion.report(std::span(rotation).first(4), 116);
+    CHECK(motion.sample(117).tiltUp == -1 && motion.sample(117).yawRight == -1);
+    CHECK(motion.sample(216).tiltUp == 0);
+    for (int fps : {30, 60, 120, 144, 240}) {
+        for (bool smooth : {false, true}) {
+            SpaceMouseCamera camera;
+            SpaceMouseStep sum;
+            for (int i = 0; i < fps * 2; ++i) {
+                camera.input(true, i < fps ? SpaceMouseAxes{.25f, -.5f, .5f, .5f, 1} : SpaceMouseAxes{});
+                const auto d = camera.step(1.0 / fps, 100, false, smooth);
+                sum.right += d.right;
+                sum.down += d.down;
+                sum.zoomFactor *= d.zoomFactor;
+                sum.yaw += d.yaw;
+                sum.tilt += d.tilt;
+            }
+            CHECK(std::abs(sum.right - .25f) < .0002f && std::abs(sum.down + .5f) < .0002f);
+            CHECK(std::abs(sum.zoomFactor - std::exp(.8f)) < .0002f);
+            CHECK(std::abs(sum.yaw - .8f) < .0002f && std::abs(sum.tilt + .8f) < .0002f);
+            CHECK(!camera.step(1.0 / fps, 100, false, smooth).moving());
+        }
+    }
+    SpaceMouseCamera camera;
+    camera.input(true, {1, 1, 1, 1, 1});
+    const auto d = camera.step(1.0, 200, true, false);
+    CHECK(std::abs(std::hypot(d.right, d.down) - .1f) < .0002f && d.zoomFactor < 1);
+    CHECK(camera.step(.01, 100, false, true).moving());
+    camera.input(false, {});
+    CHECK(!camera.step(.01, 100, false, true).moving());
+}
+
 // Desktop HUD layout at several UI scales and window sizes.
 void testCompactHud() {
     testDetailedRadar();
@@ -24492,7 +24540,7 @@ int main() {
     if (std::getenv("D2K_TEST_EMPEROR_ONLY")) { testEmperorCampaign(); std::printf("%s\n", failures ? "FAILED" : "emperor ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_BASE_ORDERS_ONLY")) { testBaseOrders(); testKeyBindings(); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_FACTORY_ONLY")) { testFactoryQueues(); std::printf("%s\n", failures ? "FAILED" : "factory queues ok"); return failures ? 1 : 0; }
-    if (std::getenv("D2K_TEST_SELECT_ONLY")) { testCarryallNotSelectable(); testUiQolOptions(); testCompactHud(); std::printf("%s\n", failures ? "FAILED" : "select ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_SELECT_ONLY")) { testCarryallNotSelectable(); testUiQolOptions(); testCompactHud(); testSpaceMouse(); std::printf("%s\n", failures ? "FAILED" : "select ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_HOUSE_ONLY")) { testYourHouse(); std::printf("%s\n", failures ? "FAILED" : "house ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_CD106_ONLY")) { testDataFrameLayout(); testRules106(); std::printf("%s\n", failures ? "FAILED" : "cd106 ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_WIFI_ONLY")) { testWifiReceive(); testWifiSend(); std::printf("%s\n", failures ? "FAILED" : "wifi ok"); return failures ? 1 : 0; }
@@ -24787,6 +24835,7 @@ int main() {
     testCarryallNotSelectable();
     testUiQolOptions();
     testCompactHud();
+    testSpaceMouse();
     testNetLoopback();
     testTransfers();
     testCoopAwareness();

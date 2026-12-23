@@ -2778,6 +2778,15 @@ are skipped by the sprite path (billboard, shadow, base) and left to the model p
 
 ## Camera and input
 
+**SpaceMouse on Windows.** Options → Controls → SpaceMouse camera is on by default. Slide the cap to pan in
+screen coordinates, press down to zoom in, lift to zoom out, twist to turn and tilt to change the viewing angle.
+Roll stays level. In Enhanced mode the cap controls pan and zoom. Original mode supports pan only.
+SpaceMouse speed scales motion from 25% to 300% (default 100%). Invert zoom changes only the cap's zoom direction.
+The existing Smooth camera option also eases SpaceMouse motion.
+
+The focused game window reads 3Dconnexion multi-axis reports via Windows Raw Input. Menus and focus loss
+clear motion. Tactical pause allows camera movement just like the keyboard. No driver profile is required.
+
 **Tilt with zoom** (Settings::tiltWithZoom, Options -> Graphics -> 3D, settings.ini `tiltWithZoom`, `--tilt-with-zoom on|off`
 in screenshot runs; on in 3D (Reimagined) / 3D Classic, off in Original / Enhanced; TAK02, Discord, as in Emperor: Battle for
 Dune): zoomed out the camera looks down steeply, zooming in lowers it towards the horizon. `Camera3D::tiltForZoom(zoom)`

@@ -16,7 +16,7 @@ struct Settings;
 // row lists shared by both places (row(i) gives the i-th row rect; each returns the number of rows used):
 //   General  (generalGameRows): game speed, announcer | frame time, auto save. The page adds what only it has: the main menu
 //            language, cutscenes, volumes, art pack / updates, folders; the pause menu the volumes.
-//   Controls (controlsOptionRows): mouse controls | attack-move, scroll speed, scroll wheel / trackpad, tactical pause |
+//   Controls (controlsOptionRows): mouse controls | attack-move, scroll speed, scroll wheel / trackpad, SpaceMouse (Windows), tactical pause |
 //            drag keeps selection, smooth unit motion | smooth camera, production queue | factory rally points,
 //            upgrade reminder | cursor size, minimap without radar, Shift + group key adds (Modern controls), double-click
 //            selects, box select harvesters | drag scrolling, the "Key bindings" button (platform/key_bindings_page.hpp)
@@ -31,7 +31,12 @@ int generalGameRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(in
 constexpr int kGeneralGameRows = 4;
 int controlsOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row,
                        const std::function<void()>& openKeys = {});
-constexpr int kControlsOptionRows = 17;
+#if defined(_WIN32)
+constexpr int kSpaceMouseRows = 2;
+#else
+constexpr int kSpaceMouseRows = 0;
+#endif
+constexpr int kControlsOptionRows = 17 + kSpaceMouseRows;
 int rulesOptionRows(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row);
 // Extra rows for Enhanced / 3D infantry turns and veterancy and for the 1998 CD's data.
 int rulesOptionRowCount(const Settings& settings);

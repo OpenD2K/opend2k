@@ -579,7 +579,8 @@ int generalGameRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
 }
 
 // Options -> Controls.
-int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, const std::function<void()>& openKeys) {
+int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn, const std::function<void()>& openKeys) {
+    const auto row = [&](int i) { return rowIn(i < 3 ? i : i + kSpaceMouseRows); };
     // Mouse controls | attack-move (not original; game/attack_move.cpp).
     int controls = s.controls == Settings::Controls::Modern ? 1 : 0;
     if (ui.choice(leftHalf(row(0)), tr("Mouse controls"), controls, trList({"Original", "Modern"}))) {
@@ -590,6 +591,12 @@ int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     // ScrollRate 4..150 pixels per frame (default 20; the original stops at 40).
     ui.slider(row(1), tr("Scroll speed"), s.scrollRate, Settings::kMinScrollRate, Settings::kMaxScrollRate, std::to_string(s.scrollRate));
     scrollDeviceChoice(ui, s, row(2));
+    if constexpr (kSpaceMouseRows > 0) {
+        ui.toggle(leftHalf(rowIn(3)), tr("SpaceMouse camera"), s.spaceMouse);
+        ui.toggle(rightHalf(rowIn(3)), tr("Invert zoom"), s.spaceMouseInvertZoom);
+        ui.slider(rowIn(4), tr("SpaceMouse speed"), s.spaceMouseSpeed, Settings::kMinSpaceMouseSpeed,
+                  Settings::kMaxSpaceMouseSpeed, std::to_string(s.spaceMouseSpeed) + "%");
+    }
     // Not original: the tactical pause (Space; platform/session.cpp).
     if (s.controls == Settings::Controls::Original) {  // (the right button only deselects with Original controls)
         ui.toggle(leftWide(row(3)), tr("Tactical pause (Space)"), s.tacticalPause);

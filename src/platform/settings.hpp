@@ -823,6 +823,11 @@ struct Settings {
     // other picture and edge scrolling works at that picture's edges. Off by default, not part of a preset. settings.ini
     // "mouseConfine".
     bool mouseConfine = false;
+    // 3Dconnexion camera controls are independent of mouse scrolling and graphics presets.
+    bool spaceMouse = true;
+    bool spaceMouseInvertZoom = false;
+    static constexpr int kMinSpaceMouseSpeed = 25, kMaxSpaceMouseSpeed = 300;
+    int spaceMouseSpeed = 100;  // percent
     // "Worms eat thumpers" (X3M, Discord #general 2026-12-05; game World::wormsEatThumpers): Original / On - a worm that
     // reaches a deployed thumper eats it after a short wait (the original never eats infantry, so the worm only sits
     // there). A per-game rule (GameStart / SaveMeta / mp_rules::kWormsEatThumpers); on in the Enhanced / 3D presets,
