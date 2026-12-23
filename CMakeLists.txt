@@ -474,8 +474,10 @@ target_link_libraries(d2k_frontend PUBLIC d2k_core d2k_net d2k_qrcodegen d2k_qui
 if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
-    target_sources(d2k_frontend PRIVATE src/platform/http_client_apple.mm src/platform/mac_display.mm)
-    set_source_files_properties(src/platform/http_client_apple.mm src/platform/mac_display.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    # platform/trackpad_rotate.mm: the trackpad's rotate gesture (macOS: AppKit; iPadOS: UIKit, linked with SDL).
+    target_sources(d2k_frontend PRIVATE src/platform/http_client_apple.mm src/platform/mac_display.mm src/platform/trackpad_rotate.mm)
+    set_source_files_properties(src/platform/http_client_apple.mm src/platform/mac_display.mm src/platform/trackpad_rotate.mm
+                                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_compile_definitions(d2k_frontend PRIVATE D2K_HTTP_HAVE_NATIVE=1)
     target_link_libraries(d2k_frontend PUBLIC "-framework Foundation")
     if(NOT D2K_IOS)

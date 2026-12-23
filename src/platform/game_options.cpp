@@ -589,7 +589,9 @@ int controlsOptionRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
     ui.toggle(rightHalf(row(0)), tr("Attack-move (A)"), s.attackMove);
     // ScrollRate 4..150 pixels per frame (default 20; the original stops at 40).
     ui.slider(row(1), tr("Scroll speed"), s.scrollRate, Settings::kMinScrollRate, Settings::kMaxScrollRate, std::to_string(s.scrollRate));
-    scrollDeviceChoice(ui, s, row(2));
+    scrollDeviceChoice(ui, s, leftHalf(row(2)));
+    // Not original (GitHub #131): the trackpad pan the other way round (Settings::invertTrackpadScroll).
+    ui.toggle(rightHalf(row(2)), tr("Invert trackpad scroll"), s.invertTrackpadScroll);
     // Not original: the tactical pause (Space; platform/session.cpp).
     if (s.controls == Settings::Controls::Original) {  // (the right button only deselects with Original controls)
         ui.toggle(leftWide(row(3)), tr("Tactical pause (Space)"), s.tacticalPause);

@@ -2442,3 +2442,5 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "Selecteer een gebouw om ermee te bouwen: klik op je bouwplaats, kazerne of fabriek."},
 {"Or use Quick orders below the radar.", "Of gebruik Snel bestellen onder de radar."},
 {"Or use Quick orders below your credits.", "Of gebruik Snel bestellen onder je credits."},
+{"Invert trackpad scroll", "Trackpadscrollen omkeren"},
+{"Two-finger scrolling on a trackpad moves the view the other way: drag towards the bottom-left and the view goes to the top-right, like flight controls. Not in the original game.", "Scrollen met twee vingers op een trackpad beweegt het beeld de andere kant op: sleep je naar linksonder, dan gaat het beeld naar rechtsboven, zoals bij vluchtbesturing. Niet in het originele spel."},

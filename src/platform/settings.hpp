@@ -739,6 +739,11 @@ struct Settings {
     static ScrollDevice scrollDeviceFrom(const std::string& v) {
         return v == "trackpad" ? ScrollDevice::Trackpad : v == "mouse" ? ScrollDevice::Mouse : ScrollDevice::Auto;
     }
+    // "Invert trackpad scroll" (GitHub #131, not original): the two-finger trackpad pan moves the view the other way
+    // (fingers towards the bottom-left: the view goes to the top-right, like flight controls), on top of the system's
+    // scroll direction. Only the trackpad pan (Session::panByScroll), not the wheel zoom. Input only, not part of the
+    // preset match. settings.ini "invertTrackpadScroll" (0|1).
+    bool invertTrackpadScroll = false;
     // Tactical pause (not original; docs/STATUS.md "Tactical pause"): Space (or the touch Pause
     // button) stops the battle while every order, selection, build and placement still works; the
     // orders wait in the world's order queue and run on the first tick after the resume. Single-player

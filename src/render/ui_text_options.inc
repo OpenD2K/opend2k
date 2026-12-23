@@ -146,6 +146,7 @@
 {"Attack-move (A)", "Attaque-déplacement (A)", "Angriffsbewegung (A)", "Mover atacando (A)", "Атака в движении (A)"},
 {"Tactical pause (Space)", "Pause tactique (Espace)", "Taktische Pause (Leertaste)", "Pausa táctica (Espacio)", "Тактическая пауза (Пробел)"},
 {"Scroll wheel / trackpad", "Molette / trackpad", "Mausrad / Trackpad", "Rueda / trackpad", "Колесо / трекпад"},
+{"Invert trackpad scroll", "Inverser le défilement du trackpad", "Trackpad-Scrollen umkehren", "Invertir desplazamiento del trackpad", "Инвертировать прокрутку трекпада"},
 {"Trackpad", "Trackpad", "Trackpad", "Trackpad", "Трекпад"},
 {"Mouse", "Souris", "Maus", "Ratón", "Мышь"},
 {"Minimap without radar", "Minicarte sans radar", "Minikarte ohne Radar", "Minimapa sin radar", "Миникарта без радара"},

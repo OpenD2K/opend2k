@@ -324,6 +324,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
             else if (k == "starportOrderLimit") { const int n = toI(v, 6); s.starportOrderLimit = n == 10 || n == 15 || n == 20 || n == 0 || n == 255 ? n : 6; }
             else if (k == "cdRules") s.cdRules = v == "1.00" ? Settings::CdRules::Installed : v == "1.06" ? Settings::CdRules::V106 : Settings::CdRules::Auto;
             else if (k == "scrollDevice") s.scrollDevice = scrollDeviceFrom(v);
+            else if (k == "invertTrackpadScroll") s.invertTrackpadScroll = v == "1" || v == "on";
             else if (k == "rightDragKeepsSelection") s.rightDragKeepsSelection = v != "0";
             else if (k == "attackMove") { s.attackMove = v != "0"; sawAttackMove = true; }
             else if (k == "announcer") { s.modernAnnouncer = v == "modern"; sawAnnouncer = true; }
@@ -853,6 +854,7 @@ void Settings::write(std::ostream& out) const {
         << "cdRules=" << (cdRules == CdRules::Installed ? "1.00" : cdRules == CdRules::V106 ? "1.06" : "auto") << "\n"
         << "attackMove=" << (attackMove ? 1 : 0) << "\n"
         << "scrollDevice=" << scrollDeviceName(scrollDevice) << "\n"
+        << "invertTrackpadScroll=" << (invertTrackpadScroll ? 1 : 0) << "\n"
         << "rightDragKeepsSelection=" << (rightDragKeepsSelection ? 1 : 0) << "\n"
         << "announcer=" << (modernAnnouncer ? "modern" : "original") << "\n"
         << "tacticalPause=" << (tacticalPause ? 1 : 0) << "\n"

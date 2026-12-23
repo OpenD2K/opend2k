@@ -4201,7 +4201,8 @@ void Session::panByScroll(const SDL_MouseWheelEvent& w) {
     const SDL_FPoint k = windowToFrame(r_);  // (points -> the frame's pixels per axis, as the pointer's motion)
     const float unitX = 10.0f * k.x * (float(settings_.scrollRate) / 20.0f), unitY = 10.0f * k.y * (float(settings_.scrollRate) / 20.0f);
     const float zoom = classicUi() ? 1.0f : cam_.zoom;
-    panView(w.x * unitX / zoom, -w.y * unitY / zoom, true);
+    const render::PanStep p = render::trackpadPan(w.x, w.y, settings_.invertTrackpadScroll);  // (GitHub #131)
+    panView(p.x * unitX / zoom, p.y * unitY / zoom, true);
 }
 
 // A pinch: `scale` is the change since the last update (> 1 zoom in), around the mouse cursor.
@@ -5482,7 +5483,7 @@ void Session::update() {
     // Fullscreen edge scrolling against the display edges (platform/pointer.hpp): also works
     // with the pointer in the notch / menu-bar band above the content area.
     ScreenEdges se;
-    const bool edges = !gamepadInput_ && ping_.source == PingSource::None && screenEdges(SDL_GetRenderWindow(r_), se, settings_.fullscreen);  // (gamepad: its own)
+    const bool edges = !gamepadInput_ && ping_.source == PingSource::None && screenEdges(SDL_GetRenderWindow(r_), se, settings_.fullscreen, devicePointer_);  // (gamepad: its own)
     applyDemoInput(dt);  // D2K_DEMO_INPUT (recordings): wheel / held arrows / drags
     // The scroll keys (keybindings.cpp: the arrows, or W A S D with that preset); not while typing a chat line.
     int nScrollKeys = 0;

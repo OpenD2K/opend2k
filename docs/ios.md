@@ -142,7 +142,12 @@ Menus take taps as clicks. Lists and scrolling pages (missions, community campai
 cheat grids, the original pages' list boxes) scroll with a one-finger drag, with momentum after a flick; a drag
 never selects or presses anything, a tap selects (rows are selected when the finger lifts), a horizontal drag
 moves a slider (`platform/ui.*`). A Bluetooth / Magic Keyboard trackpad or mouse works like on the Mac (the game cursor
-is drawn only while a real pointer is used; edge scrolling is off on the iPad). Going to the background pauses
+is drawn only while a real pointer is used). While the mouse / trackpad is the input in use, pushing the pointer
+against a screen edge scrolls the map as on the Mac (GitHub #131; after a touch it stops until the pointer moves
+again). Options → Controls → **Invert trackpad scroll** (settings.ini `invertTrackpadScroll`, not original) turns the
+two-finger trackpad pan around: drag towards the bottom-left and the view goes to the top-right. In 3D a two-finger
+**rotate** on the trackpad turns the camera like the twist on the screen (`platform/trackpad_rotate.mm`: SDL has no
+rotate event, so a UIRotationGestureRecognizer for the trackpad only; the same on a Mac trackpad). Going to the background pauses
 the game (its pause menu is open on return), stops the sound and saves the settings.
 
 ## 4a. Phone layout (iPhone)

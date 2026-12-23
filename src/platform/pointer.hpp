@@ -229,8 +229,26 @@ struct ScreenEdges {
 };
 // Windowed (not fullscreen): the pointer must be inside the window (it has the mouse) and within a few
 // points of its inner edge; leaving the window stops the scroll (issue #7).
-inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true) {
+// iPad / Android / Apple TV: `devicePointer` = a connected mouse / trackpad is the input in use (App::realMouse_).
+inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true, bool devicePointer = false) {
     e = {};
+    // Touch devices: the "pointer" is mostly the last touch (a finger on the sidebar is at the right edge) and touch
+    // scrolls with gestures (platform/touch_controls.hpp), so only a real pointer scrolls here (GitHub #131): against the
+    // window's own edges, which it cannot leave (the app is always full screen).
+    if constexpr (kDevicePlatform) {
+        if (!devicePointer || !win) return false;
+        float mx = 0, my = 0;
+        SDL_GetMouseState(&mx, &my);
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(win, &ww, &wh);
+        if (ww <= 0 || wh <= 0) return false;
+        constexpr float kBand = 3.0f;  // points
+        e.left = mx < kBand;
+        e.right = mx >= float(ww) - kBand;
+        e.up = my < kBand;
+        e.down = my >= float(wh) - kBand;
+        return true;
+    }
     // Stereo with the pointer confined to one eye picture (App::updateMouseConfine): that picture's edges scroll (the
     // pointer cannot reach the window's other edges).
     if (stereoPointer() && mouseConfined() && !kDevicePlatform) {
@@ -247,7 +265,7 @@ inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true)
         return true;
     }
     if (!fullscreen) {
-        if (kDevicePlatform || !win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
+        if (!win || SDL_GetKeyboardFocus() != win || SDL_GetMouseFocus() != win) return false;
         float mx = 0, my = 0;
         SDL_GetMouseState(&mx, &my);
         int ww = 0, wh = 0;
@@ -260,9 +278,6 @@ inline bool screenEdges(SDL_Window* win, ScreenEdges& e, bool fullscreen = true)
         e.down = my >= float(wh) - kBand;
         return true;
     }
-    // iPad: the "pointer" is mostly the last touch (a finger on the sidebar is at the right
-    // edge); touch scrolls with gestures instead (platform/touch_controls.hpp).
-    if (kDevicePlatform) return false;
     if (!win || SDL_GetKeyboardFocus() != win) return false;
     float gx = 0, gy = 0;
     SDL_GetGlobalMouseState(&gx, &gy);

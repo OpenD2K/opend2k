@@ -16,6 +16,17 @@ inline float pushScrollSpeed(float offsetPx, float ppp, float scrollRate) {
     return (speed < cap ? speed : cap) * ppp;
 }
 
+// The direction a two-finger trackpad scroll pans the view (Session::panByScroll), in scroll units: SDL's wheel x / y
+// already follow the OS scroll direction (y > 0: the content moves down, so the view goes up; x > 0: the view goes
+// right). `invert` = "Invert trackpad scroll" (Settings::invertTrackpadScroll, GitHub #131): the other way round.
+struct PanStep {
+    float x = 0, y = 0;  // the view's move: x > 0 right, y > 0 down
+};
+inline PanStep trackpadPan(float wheelX, float wheelY, bool invert) {
+    const float d = invert ? -1.0f : 1.0f;
+    return {d * wheelX, -d * wheelY};
+}
+
 enum class ScrollKind { Mouse, Trackpad };
 
 // "Auto" classifier with hysteresis. Evidence per wheel event:

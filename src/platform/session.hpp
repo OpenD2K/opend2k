@@ -251,6 +251,9 @@ public:
     // While on, clicks follow the Original mouse scheme whatever Settings::controls says
     // (the touch scheme is built on it: tap = select / move / attack).
     void setTouchInput(bool on) { touchInput_ = on; }
+    // A connected mouse / trackpad is the input in use on a touch device (App::realMouse_): it scrolls at the screen's
+    // edges (platform/pointer.hpp screenEdges; GitHub #131).
+    void setDevicePointer(bool on) { devicePointer_ = on; }
     void touchPan(float dx, float dy);    // the finger moved by (dx, dy): the map follows it
     void touchPanEnd(bool fling);         // the pan's finger lifted (Smooth camera: fling momentum)
     void touchZoom(float factor, float x, float y);  // pinch, around (x, y)
@@ -391,6 +394,7 @@ private:
     bool toBattlefield(float& x, float& y) const;
     void zoomAround(float factor, float mx, float my);  // wheel / pinch zoom around a view point
     bool touchInput_ = false;
+    bool devicePointer_ = false;
     bool gamepadInput_ = false;
     int padSidebar_ = 0;  // setGamepadSidebar
     bool padPanel_ = false;  // Y opens the full list even in Field orders

@@ -53,6 +53,7 @@
 #include "platform/watchdog.hpp"
 #include "platform/window_mode.hpp"
 #include "platform/mac_display.hpp"
+#include "platform/trackpad_rotate.hpp"
 #include "render/text.hpp"
 #include "render3d/gpu.hpp"
 #include "render3d/gpu_probe.hpp"
@@ -2316,6 +2317,7 @@ int App::run() {
     if (!opt_.replay.empty() && opt_.replayVerify) return runReplayVerify();
     if (opt_.soundTest) return runSoundTest();
     if (!initVideo()) return 1;
+    installTrackpadRotate(window_);  // the trackpad's rotate gesture (SDL has none; GitHub #131)
     if (!opt_.smoke && !opt_.mute && opt_.menuScreenshot.empty()) audio_ = std::make_unique<Audio>();
     movies_->setAudio(audio_.get());
 
@@ -2509,6 +2511,9 @@ int App::run() {
         // Window points -> the frame's pixels: x 1 unless Render resolution: Full on Retina; stereo: from the eye picture
         // the pointer is in onto the logical frame (platform/pointer.hpp eventToFrame).
         if (gamepad_) gamepad_->scriptFrame();  // --gamepad-script: this frame's virtual buttons / axes
+        // The trackpad's rotate gesture since the last frame (platform/trackpad_rotate.hpp), taken every frame so a twist
+        // in a menu is not saved up for the game.
+        const float trackpadRotation = takeTrackpadRotation();
         while (SDL_PollEvent(&e)) {
             eventToFrame(e, window_);  // mouse positions in the frame's pixels from here on (platform/pointer.hpp)
             if (e.type == SDL_EVENT_QUIT) running = false;
@@ -2714,12 +2719,15 @@ int App::run() {
             const bool sessionInput = !session_->paused() && session_->endState() == game::GameEnd::None;
             if (sessionInput) touch_->update(*session_, *ui_);
             else touch_->reset();
+            // The trackpad's rotate gesture (platform/trackpad_rotate.hpp): 3D turns the camera, as the twist on the screen.
+            if (sessionInput && trackpadRotation != 0.0f) session_->touchRotate(trackpadRotation);
             // A failure inside the game (e.g. the 3D mode's first frame running out of memory): back to the menu
             // with a message instead of a dead window (issue #3).
             std::string gameError;
             try {
                 {
                     render::FrameProbe::Scope ps("update");
+                    session_->setDevicePointer(kDevicePlatform && realMouse_);  // (edge scrolling with a mouse / trackpad)
                     session_->update();
                 }
                 ui_->beginFrame();

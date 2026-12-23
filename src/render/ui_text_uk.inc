@@ -2437,3 +2437,5 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "Виберіть будівлю, щоб будувати нею: клацніть будмайданчик, казарми чи завод."},
 {"Or use Quick orders below the radar.", "Або скористайтеся швидкими замовленнями під радаром."},
 {"Or use Quick orders below your credits.", "Або скористайтеся швидкими замовленнями під кредитами."},
+{"Invert trackpad scroll", "Інвертувати прокрутку трекпада"},
+{"Two-finger scrolling on a trackpad moves the view the other way: drag towards the bottom-left and the view goes to the top-right, like flight controls. Not in the original game.", "Прокрутка двома пальцями на трекпаді рухає вигляд у протилежний бік: ведете вниз ліворуч, і вигляд іде вгору праворуч, як в авіасимуляторі. Немає в оригінальній грі."},

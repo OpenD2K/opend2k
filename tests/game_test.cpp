@@ -14773,6 +14773,17 @@ void testModelTextures() {
 }
 
 // Scroll wheel vs trackpad (render/scroll_input.hpp): the Auto classifier.
+// Invert trackpad scroll (Settings::invertTrackpadScroll, GitHub #131; render::trackpadPan): off by default; on, the
+// pan is mirrored on both axes - the scroll that moved the view down-left now moves it up-right.
+void testInvertTrackpadScrollSetting() {
+    using d2k::render::trackpadPan;
+    CHECK(!d2k::platform::Settings{}.invertTrackpadScroll);
+    const auto n = trackpadPan(-1.5f, -2.0f, false), i = trackpadPan(-1.5f, -2.0f, true);
+    CHECK(n.x < 0 && n.y > 0);  // as SDL reports it: the view left and down
+    CHECK(i.x > 0 && i.y < 0 && i.x == -n.x && i.y == -n.y);  // inverted: right and up
+    CHECK(trackpadPan(0, 0, true).x == 0 && trackpadPan(0, 0, true).y == 0);
+}
+
 void testScrollClassifier() {
     using d2k::render::ScrollClassifier;
     using d2k::render::ScrollKind;
@@ -24664,6 +24675,7 @@ int main() {
     testZoomLimit();
     testPanSlide();
     testScrollClassifier();
+    testInvertTrackpadScrollSetting();
     testUserDataAndPackLayout();
     testDataFrameLayout();
     testRules106();
