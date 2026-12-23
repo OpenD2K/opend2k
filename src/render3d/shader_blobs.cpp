@@ -64,10 +64,21 @@ const char* terrain3Msl() {
     return src.c_str();
 }
 
+// Its two halves (render3d/ground_cache.*): the same source with one of them switched on.
+const char* groundMsl(bool lit) {
+    static const std::string src[2] = {std::string("#define GROUND_BAKE 1\n") + terrain3Msl(), std::string("#define GROUND_LIT 1\n") + terrain3Msl()};
+    return src[lit ? 1 : 0].c_str();
+}
+
 // model_pbr_fs = the model pass's source (structs, helpers, light block) + the PBR fragment function.
 const char* modelPbrMsl() {
     static const std::string src = std::string(msl::kModel) + msl::kModelPbr;
     return src.c_str();
+}
+// The two model shaders that cannot discard pixels.
+const char* modelSolidMsl(bool pbr) {
+    static const std::string src[2] = {std::string("#define MODEL_SOLID 1\n") + msl::kModel, std::string("#define MODEL_SOLID 1\n") + modelPbrMsl()};
+    return src[pbr ? 1 : 0].c_str();
 }
 
 // haze2d_fs / haze3d_fs = the shared storm look (uniforms, noise, hazePattern, the edge's hazeFront / hazeOver) + the
@@ -129,6 +140,11 @@ const Entry& entryFor(ShaderId id) {
         D2K_SHADER(haze3dpuffc_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
         D2K_SHADER(haze3dsm_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
         D2K_SHADER(haze3dpfz_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, haze3dPuffMsl()),
+        D2K_SHADER(ground_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, groundMsl(true)),
+        D2K_SHADER(groundbake_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, groundMsl(false)),
+        D2K_SHADER(groundpack_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kGroundPack),
+        D2K_SHADER(modelsolid_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, modelSolidMsl(false)),
+        D2K_SHADER(modelpbrsolid_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, modelSolidMsl(true)),
         D2K_SHADER(silhouette_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kModel),
     };
     return kEntries[static_cast<int>(id)];

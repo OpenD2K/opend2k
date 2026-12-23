@@ -41,6 +41,8 @@ struct MeshPart {
     // Positions only (x, y, z per corner), once the full vertices are on the GPU (slim()): what picking,
     // roofs and decks read afterwards (render3d/models.cpp; docs/memory.md).
     std::vector<float> slimPos;
+    // Per triangle, if the pack says so (docs/3d-models.md "Visible sides"): 1 = its front can be seen, 2 = its back.
+    std::vector<std::uint8_t> sides;
     bool empty() const { return tris.empty() && slimPos.empty(); }
     std::size_t corners() const { return tris.empty() ? slimPos.size() / 3 : tris.size(); }
     const float* pos(std::size_t i) const { return tris.empty() ? &slimPos[i * 3] : tris[i].pos; }
@@ -51,10 +53,12 @@ struct MeshPart {
         for (std::size_t i = 0; i < tris.size(); ++i) std::copy(tris[i].pos, tris[i].pos + 3, &p[i * 3]);
         slimPos.swap(p);
         std::vector<MeshVertex>().swap(tris);
+        std::vector<std::uint8_t>().swap(sides);
     }
     void release() {
         std::vector<MeshVertex>().swap(tris);
         std::vector<float>().swap(slimPos);
+        std::vector<std::uint8_t>().swap(sides);
     }
 };
 
@@ -148,8 +152,28 @@ struct Model3D {
     // Body geometry per pose (pose variants whose meshes differ, e.g. the harvester's unload poses
     // variants/HARVESTER_unloadNN.glb): bodyPoses[k] replaces `body` in pose k (empty = none).
     std::vector<MeshPart> bodyPoses;
-    // A simplified version (Reimagined pack: KEY_lod1.glb next to KEY.glb, same nodes, UVs and textures),
-    // drawn when the object is small on screen. Empty = none.
+    // Simpler versions for smaller sizes on the screen (KEY.lods beside KEY.glb, tools/models/model_levels.py; docs/3d-models.md
+    // "Levels of detail"), the finest first. A corner is a corner of the full model - its place, joints and running gear - with a
+    // surface of its own.
+    struct Level {
+        struct Corner {
+            std::uint32_t from = 0;  // an index into body.tris, or with kTurret into turret.tris
+            float nrm[3] = {0, 1, 0};
+            float uv[2] = {};        // on the level's own sheet (textured)
+            float rgb[3] = {1, 1, 1};
+            float house = 0, gloss = 0, metal = 0;
+            bool textured = true;
+        };
+        static constexpr std::uint32_t kTurret = 0x80000000u;
+        float size = 0;  // up to so many real pixels per world pixel
+        std::vector<Corner> corners;
+        std::vector<std::uint32_t> body, turret;  // triangles (indices into corners), seen from the front only
+        render3d::PreparedTexture colorTex, pbrTex, nrmTex;
+    };
+    std::vector<Level> levels;
+    std::vector<std::vector<Level>> poseLevels;  // the same for bodyPoses (from: their corners)
+    // The simplified version of packs without .lods files (Reimagined pack: KEY_lod1.glb next to KEY.glb, same nodes, UVs and
+    // textures), drawn when the object is small on screen. Empty = none.
     MeshPart lodBody, lodTurret, lodHouse;
     bool empty() const { return body.empty() && turret.empty(); }
 };

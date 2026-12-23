@@ -497,7 +497,7 @@ struct AiController {
         gSD(g, gCounter, 0);
         gSW(g, gTargetIndex, 0xffff);
     }
-    const Building* bestBuilding(int tside, int x, int y, float weight);  // GetBestBuilding 0x41bbb0
+    const Building* bestBuilding(int tside, int x, int y, float weight, bool capture = false);  // GetBestBuilding 0x41bbb0
     const Unit* bestUnit(int tside, int x, int y);                         // GetBestUnit 0x41bdb0
     bool attackBestBuilding(int g, int tside, int x, int y);              // 0x41fee0
     bool attackBestUnit(int g, int tside, int x, int y);                  // 0x420970
@@ -536,6 +536,7 @@ struct AiController {
     void monitorHarvesters();              // 0x421fa0
     void monitorBuildings();               // 0x41eab0
     void rebuildBuildings();               // 0x41ebc0
+    void buildOnSite();                    // not original: "Construction: On site"
     bool buildStuck();                     // 0x41f5c0
     void pickNextPiece();                  // 0x41f560
     void placeBuiltBuilding();             // CAI_PlaceBuiltBuilding 0x41ef30
@@ -646,13 +647,14 @@ void AiController::commence(int g) {
     }
 }
 
-const Building* AiController::bestBuilding(int tside, int x, int y, float weight) {
+const Building* AiController::bestBuilding(int tside, int x, int y, float weight, bool capture) {
     Side& ts = w.sides_[tside & 7];
     struct Cand { float pri; std::uint32_t dist; int idx; };
     std::vector<Cand> c;
     std::uint32_t minD = 0xffffffff, maxD = 0;
     for (int i = ts.firstBuilding; i != -1; i = ts.nextObject(i)) {
         const Building& b = ts.buildings[i];
+        if (capture && isSite(b)) continue;  // not original: nothing to capture yet
         const double f = randFactorUnsigned(B(0xf6c), 0x2d7) * F(0x121c + b.type * 4);
         const float pri = static_cast<float>(f);
         if (fpuC3(f, 0.0) || c.size() >= 199) continue;
@@ -757,7 +759,7 @@ int AiController::recalculateSideToAttack() {
         Side& os = w.sides_[o];
         std::int32_t count = 0;
         if (o != s && os.participates && dipl(o) == 1) {
-            for (int i = os.firstBuilding; i != -1; i = os.nextObject(i)) ++count;  // (+8 flags & 0x44: never set)
+            for (int i = os.firstBuilding; i != -1; i = os.nextObject(i)) count += !isSite(os.buildings[i]);  // (+8 flags & 0x44: never set)
             for (int i = os.firstUnit; i != -1; i = os.nextObject(i))
                 if (!(os.units[i].byte29 & 0x40)) count += 3;
             if (count != 0) {
@@ -1782,7 +1784,7 @@ void AiController::doOverrides() {
     bool repairing = false;
     forBuildings([&](Building& b) {
         const auto& t = T.buildings[b.type];
-        if (t.powerConsumption < 0 && b.health < static_cast<std::int32_t>(t.hitPoints)) {
+        if (t.powerConsumption < 0 && !isSite(b) && b.health < static_cast<std::int32_t>(t.hitPoints)) {
             repairing = true;
             b.flags |= building_flags::kRepairing;
         }
@@ -1794,18 +1796,18 @@ void AiController::doOverrides() {
     if (w.modernAiFor(s)) return;
     Building* pick = nullptr;
     for (int i = S.firstBuilding; i != -1 && !pick; i = S.nextObject(i))
-        if (T.buildings[S.buildings[i].type].requireEnoughPower) pick = &S.buildings[i];
+        if (T.buildings[S.buildings[i].type].requireEnoughPower && !isSite(S.buildings[i])) pick = &S.buildings[i];
     if (!pick)
         for (int i = S.firstBuilding; i != -1 && !pick; i = S.nextObject(i)) {
             Building& b = S.buildings[i];
             const double lim = static_cast<double>(static_cast<float>(T.buildings[b.type].hitPoints)) * static_cast<double>(0.1f);
             const double hp = static_cast<float>(b.health);
-            if (!(lim < hp || lim == hp) && b.lastAttacked <= 9) pick = &b;
+            if (!(lim < hp || lim == hp) && b.lastAttacked <= 9 && !isSite(b)) pick = &b;
         }
     if (!pick) {
         std::uint8_t best = 0;
         forBuildings([&](Building& b) {
-            if (best < T.buildings[b.type].sellPriority) { pick = &b; best = T.buildings[b.type].sellPriority; }
+            if (best < T.buildings[b.type].sellPriority && !isSite(b)) { pick = &b; best = T.buildings[b.type].sellPriority; }
         });
         if (!pick) return;
     }
@@ -2252,11 +2254,44 @@ void AiController::placeBuiltBuilding() {
     }
 }
 
+// Not original ("Construction: On site", on_site.cpp): the same choice of building and place, but it is placed at once and
+// goes up there. One at a time, as before.
+void AiController::buildOnSite() {
+    const auto& list = w.sites(s);
+    if (list.empty()) {
+        SB(0x1d49, 0);
+        SB(0x1d50, 0);
+        SB(0x1f, 0);
+        const int g = bestBuildingToBuild();
+        if (g == -1) return;
+        const int type = w.sideVersionOfBuilding(S, g, false) & 0xff;
+        int x = 0, y = 0;
+        if (!(B(3) == 0 ? findNewPosition(x, y, type) : findRandomPosition(x, y, type, 8))) return;
+        SC(0x1d47, x);
+        SC(0x1d48, y);
+        SB(0x1d4a, type);
+        SB(0x1d49, 1);
+        SD(0x1d4c, 0);
+        w.orders_.push_back({World::Order::PlaceBuilding, s, kNoIndex, w.coords().t8(x), w.coords().t8(y), 0, type});
+        return;
+    }
+    // Something drove onto the place before the foundation was laid: own units leave. After the original's 51 tries the
+    // place is given up.
+    if (std::any_of(list.begin(), list.end(), [](const World::Site& l) { return l.building != kNoIndex; })) return;
+    const World::Site& l = list.front();
+    const auto& t = bt(l.type);
+    kickUnitsOutOfArea(l.x, l.y, l.x + 2 + (t.artWidth > 0x40 ? 2 : 0), l.y + 2 + (t.artHeight > 0x40 ? 2 : 0), nullptr);
+    const std::uint32_t c = D(0x1d4c) + 1;
+    SD(0x1d4c, c);
+    if (c >= 0x33) w.orders_.push_back({World::Order::CancelSite, s, kNoIndex, -1, l.type});
+}
+
 void AiController::rebuildBuildings() {
     if (((w.gameTicks_ + static_cast<std::uint32_t>(s)) & 0xf) != 0) return;
     if (S.buildingIcons.empty()) return;
     const int conc = S.buildingIcons[0] & 0xff;
     if (D(0x1068) < credits()) SB(9, 0);
+    if (w.onSite_) return buildOnSite();
     if (B(0x1d49) == 0) {
         SB(0x1f, 0);
         const int g = bestBuildingToBuild();
@@ -2270,7 +2305,7 @@ void AiController::rebuildBuildings() {
         SB(0x1d4a, type);
         SB(0x1d49, 1);
         SD(0x1d4c, 0);
-        if (w.noBuildingDecay_) {  // not original: "Concrete: Not needed" - no slabs first, the building itself
+        if (w.concreteNotNeeded()) {  // not original: "Concrete: Not needed" - no slabs first, the building itself
             buildingPickOrder(type);
             SB(0x1d50, 0);
         } else {
@@ -2282,7 +2317,7 @@ void AiController::rebuildBuildings() {
         SD(0xf30, static_cast<std::uint32_t>(w.coords().t8(y)));
         SD(0xf38, static_cast<std::uint32_t>(w.coords().t8(y) + 2));
         const auto& t = bt(type);
-        const bool slabs = !w.noBuildingDecay_;  // (the area to clear still grows; only the slab bits are skipped)
+        const bool slabs = !w.concreteNotNeeded();  // (the area to clear still grows; only the slab bits are skipped)
         if (t.artWidth > 0x40) {
             if (slabs) SB(0x1d50, B(0x1d50) | 2);
             SD(0xf34, D(0xf34) + 2);
@@ -2556,7 +2591,7 @@ void AiController::doSpecialWeapons() {
         int x, y;
         groupAverage(g, x, y);
         if (static_cast<std::int8_t>(target) == -1) return;
-        const Building* b = bestBuilding(target, x, y, 2.0f);
+        const Building* b = bestBuilding(target, x, y, 2.0f, true);
         if (!b) { mergeGroups(g, B(0x1d3c)); return; }
         gSW(g, gTargetIndex, b->index);
         gSB(g, gTargetSide, target);

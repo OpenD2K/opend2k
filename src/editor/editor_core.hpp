@@ -66,6 +66,7 @@ struct ShareInfo {
     int changedPercent = 0, neededPercent = 0;
     std::string original;     // that original's stem
     std::string stem;         // the package
+    std::string workshopProblem;  // why the workshop would decline it, in the player's language ("" = it is fine)
     bool shareable() const { return saved && !draft && !nearCopy; }
 };
 

@@ -292,11 +292,14 @@ PreparedTexture prepareTexture(const std::vector<std::uint32_t>& rgba, int w, in
     while (caps.maxDim > 0 && std::max(w >> drop, h >> drop) > caps.maxDim && (w >> (drop + 1)) >= 4 && (h >> (drop + 1)) >= 4) ++drop;
     bool opaque = true;
     if (kind == TexKind::Color)
-        for (const std::uint32_t p : rgba)
-            if ((p >> 24) != 0xFF) {
-                opaque = false;
+        for (const std::uint32_t p : rgba) {
+            if ((p >> 24) == 0xFF) continue;
+            opaque = false;
+            if ((p >> 24) < 0x80) {
+                t.cut = true;
                 break;
             }
+        }
     const int bw = w >> drop, bh = h >> drop;
     const bool bc = caps.bc && bw % 4 == 0 && bh % 4 == 0;
     t.format = !bc ? TexFormat::RGBA8 : kind == TexKind::Normal ? TexFormat::BC5 : kind == TexKind::Color && opaque ? TexFormat::BC1

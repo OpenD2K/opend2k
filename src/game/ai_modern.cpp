@@ -474,7 +474,7 @@ struct ModernAiController {
             for (int i = O.firstBuilding; i != -1; i = O.nextObject(i)) {
                 const Building& b = O.buildings[i];
                 const auto& bt = T.buildings[b.type];
-                if (b.state == 17 || bt.primaryWeapon < 0) continue;
+                if (b.state == 17 || bt.primaryWeapon < 0 || isSite(b)) continue;
                 if (cheb((b.tileX + b.maxX) / 2, (b.tileY + b.maxY) / 2, x, y) > r) continue;
                 const std::int64_t hp = std::max<std::int64_t>(bt.hitPoints, 1);
                 n += std::max<std::int64_t>(bt.costBuild, 50) * std::clamp<std::int64_t>(b.health, 0, hp) / hp;
@@ -579,7 +579,7 @@ struct ModernAiController {
             for (int i = O.firstBuilding; i != -1; i = O.nextObject(i)) {
                 const Building& b = O.buildings[i];
                 const auto& bt = T.buildings[b.type];
-                if (b.state == 17 || bt.primaryWeapon < 0) continue;
+                if (b.state == 17 || bt.primaryWeapon < 0 || isSite(b)) continue;
                 std::uint32_t r = T.weapons[bt.primaryWeapon].range;
                 if (bt.secondaryWeapon >= 0) r = std::max(r, T.weapons[bt.secondaryWeapon].range);
                 guns.push_back({(b.tileX + b.maxX) / 2, (b.tileY + b.maxY) / 2, static_cast<int>(r >> 5) + kStageMargin});
@@ -932,7 +932,7 @@ struct ModernAiController {
     bool hasRepairPad() const {
         const Side& sd = w.sides_[s];
         for (int i = sd.firstBuilding; i != -1; i = sd.nextObject(i))
-            if (T.buildings[sd.buildings[i].type].specialBehavior == building_behaviour::kRepairPad) return true;
+            if (!isSite(sd.buildings[i]) && T.buildings[sd.buildings[i].type].specialBehavior == building_behaviour::kRepairPad) return true;
         return false;
     }
 
@@ -1374,8 +1374,8 @@ struct ModernAiController {
             const auto& bt = T.buildings[b.type];
             if (b.state == 17 || isWall(b)) continue;
             ++buildings;
-            yard = yard || bt.specialBehavior == building_behaviour::kConstructionYard;
-            if (bt.primaryWeapon < 0 || cheb((b.tileX + b.maxX) / 2, (b.tileY + b.maxY) / 2, hx, hy) > R) continue;
+            yard = yard || (bt.specialBehavior == building_behaviour::kConstructionYard && !isSite(b));
+            if (bt.primaryWeapon < 0 || isSite(b) || cheb((b.tileX + b.maxX) / 2, (b.tileY + b.maxY) / 2, hx, hy) > R) continue;
             const std::int64_t hp = std::max<std::int64_t>(bt.hitPoints, 1);
             defence += std::max<std::int64_t>(bt.costBuild, 50) * std::clamp<std::int64_t>(b.health, 0, hp) / hp;
         }

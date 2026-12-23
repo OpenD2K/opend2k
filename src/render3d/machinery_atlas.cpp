@@ -82,6 +82,7 @@ bool MachineryAtlas::gather(const ModelFrame& f) {
     const auto& world = *f.world;
     m.draws_.clear();
     m.beginPalettes();
+    m.levelMemory_.nextFrame();
     m.collect(f);
     m.noteTextureNeed(f);
 

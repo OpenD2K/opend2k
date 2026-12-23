@@ -13,6 +13,7 @@
 #include "render/building_assemble.hpp"
 #include "render/building_dropin.hpp"
 #include "render/building_rise.hpp"
+#include "render3d/model_levels.hpp"
 #include "render3d/model_assembly.hpp"
 #include "render3d/factory_floor.hpp"
 #include "render3d/repair_service.hpp"
@@ -83,6 +84,11 @@ public:
     // A model has more than one texel per pixel somewhere and less elsewhere; on average one is as sharp as all levels
     // (62 dB and more against them, docs/performance.md).
     static constexpr float kTexelsPerPixel = 1.0f;
+    // Levels of detail (docs/3d-models.md "Levels of detail"): 1 = every model as simple as its size on the screen allows without a
+    // visible difference; below 1 simpler models earlier (0.7: Low), above 1 later (1.4: Ultra). Any time.
+    void setLevelDetail(float k) override { detail_ = std::clamp(k, 0.1f, 10.0f); }
+    // View pixels per world pixel at the closest zoom: there the full models are drawn whatever the 3D resolution is.
+    void setClosestZoom(float viewPixels) { closest_ = viewPixels; }
     static constexpr const char* kReimaginedPack = "models-reimagined";
     // Settings::modelVersion = Previous (owner 2026-12-18; docs/3d-models.md "Previous models"): the optional pack
     // models-previous holds the models of 0.0.6 that 0.0.7 replaced, lighter ones: <dir>/models/<kind>/KEY.glb
@@ -217,7 +223,8 @@ private:
     bool machineryOnly_ = false;
     void posedAnchors(int model, const Mat4& body, const Mat4& turret, std::string_view prefix,
                        std::vector<AnchorWorld>& out) const;
-    struct Range { std::uint32_t first = 0, count = 0; };  // indices into ib_ (first index, index count)
+    // Indices into ib_ (first index, index count); verts = the vertices behind them (only counted, D2K_FRAME_LOG).
+    struct Range { std::uint32_t first = 0, count = 0, verts = 0; };
     struct GpuModel {
         formats::Model3D::Anchor anchor = formats::Model3D::Anchor::Centre;
         Range body, turret, shadow, house;
@@ -254,6 +261,21 @@ private:
         float texNeed = 0;        // the most any draw needed since the last look (texels per world px)
         std::uint32_t texFar = 0;  // looks in a row that needed much less than there is
         bool hasLod = false;
+        // Only the sides the camera can see (MeshPart::sides), for back-face culling; count 0 = the pack does not say.
+        Range shellBody, shellTurret, lodShellBody, lodShellTurret;
+        bool solid = false;  // nothing is cut out: drawn as its visible sides it needs no shader that can discard pixels
+        // Levels of detail (Model3D::levels), the finest first: [0, ownLevels) the model's, then those of the body poses with a mesh
+        // of their own (poseLevels: the first one and how many). Each with its own small textures.
+        struct Level {
+            float size = 0;
+            Range body, turret;
+            SDL_GPUTexture* tex = nullptr;
+            SDL_GPUTexture* pbrTex = nullptr;
+            SDL_GPUTexture* nrmTex = nullptr;
+        };
+        std::vector<Level> levels;
+        int ownLevels = 0;
+        std::vector<std::pair<int, int>> poseLevels;
     };
     std::vector<unsigned char> viewSkip_;  // draw(): this view's skipped draws (ModelFrame::viewCull)
     struct Draw {
@@ -305,6 +327,12 @@ private:
         bool shadowOnly = false;
         // setSilhouettes: an own ground unit - drawn last, its hidden parts painted flat first.
         bool silhouette = false;
+        bool whole = false;  // it may show any side: carried, swallowed, falling
+        bool shell = false;  // drawn as its shell* parts with back-face culling (sortDraws)
+        bool intact = false;  // nothing of it is open, folded, cut away or see-through (sortDraws): a level can be culled too
+        // Levels of detail (chooseLevel): 0 = the full model, k = GpuModel::levels[k - 1]; in the picture, the shadow map and the
+        // camera's depth.
+        std::int16_t level = 0, shadowLevel = 0, depthLevel = 0;
     };
     // Only the Reimagined workshops with a complete named rig opt in.
     // The animation belongs to this renderer. No visual unit goes into the world.
@@ -533,6 +561,10 @@ private:
     // Textures by zoom: sharpen() looks at the drawn models every few frames; those too coarse are read again from their
     // file on the worker and swapped in when all of their levels are there, those much too fine lose their top levels.
     void noteTextureNeed(const ModelFrame& f);
+    // Is a world pixel so few real pixels wide that only the simpler versions of the model are drawn, also a little closer?
+    bool farFromFull(const GpuModel& g, float px) const { return g.ownLevels && px * detail_ < kNearFull * g.levels[0].size; }
+    // (The sheet of the soldiers is drawn once and kept: always from the full models.)
+    bool drawsLevels() const { return !sheet_ || machineryOnly_; }
     void sharpen(const ModelFrame& f);
     void soften(GpuModel& g, int levels);
     std::vector<std::pair<std::string, std::string>> origin_;  // per model: its file and models.ini key
@@ -591,6 +623,23 @@ private:
         return d.build[1] > 0 || (d.piece.count && d.build[2] < 0) || !meshOpaquePipe_ ? 1 : 0;
     }
     void sortDraws();
+    // Can only the visible sides show (docs/3d-models.md "Visible sides")? A standing building, a unit on its own. Not what
+    // is built up or sold, burning, in pieces, posed as another mesh or see-through: that is drawn whole, from both sides.
+    bool shellOnly(const Draw& d) const;
+    bool culled(const Draw& d, int level) const { return level ? d.intact : d.shell; }
+    bool solid(const Draw& d) const { return d.level || gpu_[std::size_t(d.model)].solid; }  // (a level's sheet has no cut-outs)
+    // (level: one of the draw's three)
+    const Range& bodyRange(const GpuModel& g, const Draw& d, bool shell, int level) const {
+        if (d.piece.count) return d.piece;
+        if (level) return g.levels[std::size_t(level - 1)].body;
+        if (shell) return d.lod ? g.lodShellBody : g.shellBody;
+        return d.lod ? g.lodBody : d.bodyPose >= 0 ? g.bodyPoses[std::size_t(d.bodyPose)] : g.body;
+    }
+    const Range& turretRange(const GpuModel& g, const Draw& d, bool shell, int level) const {
+        if (level) return g.levels[std::size_t(level - 1)].turret;
+        if (shell) return d.lod ? g.lodShellTurret : g.shellTurret;
+        return d.lod ? g.lodTurret : g.turret;
+    }
     // The walkable cells of a building (tilesOccupiedAll but not tilesOccupiedSolid: units drive
     // over them), bit y * 4 + x; 0 for a building without a model.
     std::uint32_t walkMask(int buildingType) const;
@@ -610,6 +659,16 @@ private:
     std::map<std::string, int> decorModel_;
     void poseWreck(const ModelFrame& f, const game::World& w, Wrecks::Hulk& h, const game::Unit* u);
     bool smallOnScreen(const ModelFrame& f, const GpuModel& g, const Vec3& at) const;
+    // The level (or, for packs without .lods files, the simplified version) a draw at `at` uses. key: the object, the same every frame.
+    void chooseLevel(const ModelFrame& f, Draw& d, const Vec3& at, std::uint64_t key);
+    enum class Kind : std::uint8_t { Unit, Building, Prop, Hulk, Workshop };
+    static std::uint64_t objectKey(Kind kind, int model, int side, int index) {
+        return std::uint64_t(std::uint32_t(model)) << 32 | std::uint64_t(kind) << 28 | std::uint64_t(side & 15) << 24 | std::uint64_t(index & 0xFFFFFF);
+    }
+    // Which of a vehicle's levels is assembled in a workshop seen from afar.
+    static int workshopLevel(const GpuModel& g) { return std::min(1, g.ownLevels - 1); }
+    LevelMemory levelMemory_;
+    float detail_ = 1, closest_ = 0;
     // Placement of an object's model this frame (also for the anchors): body / turret matrices.
     struct Walkout;
     bool unitPlacement(const Terrain& terr, const game::World& w, const game::Unit& u, int type, float height,
@@ -755,6 +814,17 @@ private:
     SDL_GPUGraphicsPipeline* depthPipe_ = nullptr;  // sun shadow map casters (created on first use)
     SDL_GPUGraphicsPipeline* viewDepthPipe_ = nullptr;  // the same without the depth bias (camera depth)
     SDL_GPUGraphicsPipeline* walkPipe_ = nullptr;   // walkable cells' parts, stencil != the unit's (null: no stencil)
+    // With back-face culling, for Draw::shell: as meshOpaquePipe_, pbrOpaquePipe_, depthPipe_ and viewDepthPipe_.
+    SDL_GPUGraphicsPipeline* meshShellPipe_ = nullptr;
+    SDL_GPUGraphicsPipeline* pbrShellPipe_ = nullptr;
+    SDL_GPUGraphicsPipeline* depthShellPipe_ = nullptr;
+    SDL_GPUGraphicsPipeline* viewDepthShellPipe_ = nullptr;
+    SDL_GPUGraphicsPipeline* walkShellPipe_ = nullptr;  // the same for walkPipe_ and pbrWalkPipe_ (Draw::level)
+    SDL_GPUGraphicsPipeline* pbrWalkShellPipe_ = nullptr;
+    // The first two with shaders that cannot discard pixels, for GpuModel::solid (tile GPUs then skip all that lies under
+    // such a model, the others test the depth before they shade).
+    SDL_GPUGraphicsPipeline* meshSolidPipe_ = nullptr;
+    SDL_GPUGraphicsPipeline* pbrSolidPipe_ = nullptr;
     // The same three with model_pbr_fs (Reimagined models with PBR maps; created with the others).
     SDL_GPUGraphicsPipeline* pbrPipe_ = nullptr;
     SDL_GPUGraphicsPipeline* pbrOpaquePipe_ = nullptr;

@@ -110,10 +110,18 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
         return r;
     }
     DWORD features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if (!body.empty()) features |= WINHTTP_DISABLE_REDIRECTS;
-    if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof features) && !body.empty()) {
-        r.error = lastError("disable upload redirects");
+    const bool stay = !body.empty() || !req.bearer.empty();  // no redirects
+    if (stay) features |= WINHTTP_DISABLE_REDIRECTS;
+    if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof features) && stay) {
+        r.error = lastError("disable redirects");
         return r;
+    }
+    if (!req.bearer.empty()) {
+        const std::wstring line = L"Authorization: Bearer " + widen(req.bearer);
+        if (!WinHttpAddRequestHeaders(request.h, line.c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD)) {
+            r.error = lastError("headers");
+            return r;
+        }
     }
     if (req.resumeFrom > 0 || req.rangeEnd >= 0) {
         const std::wstring range = L"Range: bytes=" + std::to_wstring(req.resumeFrom) + L"-" +
@@ -138,6 +146,7 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
             return r;
         }
         done += n;
+        if (cb.onSent) cb.onSent(done);
     }
     if (!WinHttpReceiveResponse(request.h, nullptr)) {
         r.error = lastError("receive");
@@ -176,6 +185,12 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
     }
     if (status < 200 || status >= 300) {
         r.error = "HTTP " + std::to_string(status);
+        while (req.wantErrorBody && status >= 400 && r.errorBody.size() < kMaxErrorBody && !cancel.load()) {
+            char part[1024];
+            DWORD got = 0;
+            if (!WinHttpReadData(request.h, part, DWORD(std::min(sizeof part, kMaxErrorBody - r.errorBody.size())), &got) || got == 0) break;
+            r.errorBody.append(part, got);
+        }
         return r;
     }
     if (cb.onStart && !cb.onStart(r.status, r.partial, r.contentLength)) {

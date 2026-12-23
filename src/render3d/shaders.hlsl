@@ -260,7 +260,8 @@ cbuffer TerrainVU : register(b0, space1) {
 
 TVOut terrain_vs(TVIn i) {
     TVOut o;
-    o.pos = mul(tViewProj, float4(i.pos, 1.0));
+    precise const float4 at = mul(tViewProj, float4(i.pos, 1.0));  // (the same in every pipeline: the ground is drawn by two)
+    o.pos = at;
     o.wpos = i.pos;
     o.nrm = i.nrm;
     o.sun = i.sun;
@@ -666,6 +667,13 @@ cbuffer ModelFU : register(b0, space3) {
                        // zw: vehicle wrecks (wreckChar; 0, 0 = a live model)
     float4 mPs1Amb;    // PS1 disc models: rgb = the house ambient (GTE back colour / 4096), w = 1 on
 };
+// modelsolid_fs / modelpbrsolid_fs = model_fs / model_pbr_fs for a model of which nothing is cut out, built up, burnt or
+// left out: they cannot throw a pixel away (models_msl.hpp MODEL_SOLID).
+#if defined(D2K_ENTRY_modelsolid_fs) || defined(D2K_ENTRY_modelpbrsolid_fs)
+#define MODEL_SOLID 1
+#define model_fs modelsolid_fs
+#define model_pbr_fs modelpbrsolid_fs
+#endif
 // Look through the opening at a part underneath the workshop floor. The
 // projection retains parallax. Only rays crossing the well can see the part.
 // frame.xy is the centre, zw the lane direction times the half-width.
@@ -687,18 +695,23 @@ bool WalkPart(float3 wpos) {
 }
 
 float4 model_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
+#ifndef MODEL_SOLID
     if (i.params.w > 0.5 && !front) discard;  // PS1 back curtains: only from behind
     if (mWalkMode.x > 0.5 && WalkPart(i.wpos) != (mWalkMode.x > 1.5)) discard;
+#endif
     float4 c = i.color;
     float emit = 0.0;  // glTF emission folded into the texture alpha (docs/3d-models.md "Emission")
     if (i.params.z > 0.5) {
         const float4 t = ModelTex.Sample(ModelSamp, i.uv);
+#ifndef MODEL_SOLID
         if (t.a < 0.5) discard;
+#endif
         c.rgb *= t.rgb;
         if (mMap.w > 0.0) emit = saturate((1.0 - t.a) * 2.0) * mMap.w;
     }
     // Build-up / selling: the part above the cut is a hologram of cyan scan lines, a warm band glows below it.
     float band = 0.0, rockK = 0.0, liftLight = 1.0;
+#ifndef MODEL_SOLID
     if (mWalkMode.w < 0.0 && mWalkMode.z < 0.0) {
         liftLight = wellLight(i.wpos, mFog.xyz, mWalk, mWalkMode);
     } else if (mWalkMode.z < 0.0) {  // Rise from rock (render/building_rise.hpp): y = the ground clip, -z = the rock dust band, w = its share
@@ -718,6 +731,7 @@ float4 model_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     }
     if (i.pbr.z > 0.5) band = max(band, 0.55 * saturate(1.0 - (i.pbr.z - 1.0) / 2.5));  // Assemble: the cut edge ...
     band = max(band, i.pbr.w);                                                  // ... and the weld seams
+#endif
     const float3 glow = c.rgb / max(max(c.r, max(c.g, c.b)), 0.05);  // the albedo's hue at full brightness
     // Realistic grade (docs/3d-mode.md): the albedo darker; the house colour keeps its strength (an accent).
     const float gk = plGrade.x > 0.0 ? plGrade.x : 1.0;
@@ -729,12 +743,14 @@ float4 model_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
         c.rgb = lerp(c.rgb, saturate(mHouse.rgb * l * 1.8), i.params.x);
     }
     float ember = 0.0;  // vehicle wrecks: a hulk is burnt black-brown, embers glow in it
+#ifndef MODEL_SOLID
     if (mDust.z > 0.0) {
         const float4 wk = wreckChar(c.rgb, mDust.zw, i.params.z > 0.5 ? i.uv * 55.0 : i.wpos.xz * 0.9 + i.wpos.y * 0.7, 0.0);
         if (wk.a < 0.0) discard;
         c.rgb = wk.rgb;
         ember = wk.a;
     }
+#endif
     // Ambient occlusion (docs/3d-mode.md "Ambient occlusion"): broad + creases; x on the sky light, y (a smaller
     // share) on the sun's - and on the pre-lit parts (the buildings' baked bodies), whose texture holds the sun.
     if (rockK > 0.0) c.rgb = lerp(c.rgb, float3(0.50, 0.41, 0.31) * gk, rockK);  // Rise from rock: rock dust on the walls
@@ -846,15 +862,19 @@ float3 PbrNormal(float3 n, float3 wpos, float2 uv, float3 tn) {
 }
 
 float4 model_pbr_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
+#ifndef MODEL_SOLID
     if (i.params.w > 0.5 && !front) discard;
     if (mWalkMode.x > 0.5 && WalkPart(i.wpos) != (mWalkMode.x > 1.5)) discard;
+#endif
     float4 c = i.color;
     float emit = 0.0;
     float4 orm = float4(1.0, 1.0 - i.pbr.x, i.pbr.y, 0.0);
     float3 tn = float3(0.0, 0.0, 1.0);
     if (i.params.z > 0.5) {
         const float4 t = ModelTex.Sample(ModelSamp, i.uv);
+#ifndef MODEL_SOLID
         if (t.a < 0.5) discard;
+#endif
         c.rgb *= t.rgb;
         if (mMap.w > 0.0) emit = saturate((1.0 - t.a) * 2.0) * mMap.w;
         orm = ModelPbrMap.Sample(ModelPbrSamp, i.uv);
@@ -863,6 +883,7 @@ float4 model_pbr_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
         tn = float3(nxy, sqrt(saturate(1.0 - dot(nxy, nxy))));
     }
     float band = 0.0, rockK = 0.0, liftLight = 1.0;
+#ifndef MODEL_SOLID
     if (mWalkMode.w < 0.0 && mWalkMode.z < 0.0) {
         liftLight = wellLight(i.wpos, mFog.xyz, mWalk, mWalkMode);
     } else if (mWalkMode.z < 0.0) {  // Rise from rock (render/building_rise.hpp): y = the ground clip, -z = the rock dust band, w = its share
@@ -882,6 +903,7 @@ float4 model_pbr_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     }
     if (i.pbr.z > 0.5) band = max(band, 0.55 * saturate(1.0 - (i.pbr.z - 1.0) / 2.5));  // Assemble: cut edge, weld seams
     band = max(band, i.pbr.w);
+#endif
     const float3 glow = c.rgb / max(max(c.r, max(c.g, c.b)), 0.05);
     // Realistic grade (docs/3d-mode.md): the albedo darker; the house colour keeps its strength (an accent).
     const float gk = plGrade.x > 0.0 ? plGrade.x : 1.0;
@@ -895,6 +917,7 @@ float4 model_pbr_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
         c.rgb = lerp(c.rgb, saturate(mHouse.rgb * l * 1.8), hm);
     }
     float ember = 0.0;  // vehicle wrecks: a hulk is burnt black-brown, embers glow in its seams (the baked occlusion)
+#ifndef MODEL_SOLID
     if (mDust.z > 0.0) {
         const float4 wk = wreckChar(c.rgb, mDust.zw, i.params.z > 0.5 ? i.uv * 55.0 : i.wpos.xz * 0.9 + i.wpos.y * 0.7,
                                     saturate((0.5 - orm.r) * 3.0));
@@ -902,6 +925,7 @@ float4 model_pbr_fs(MVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
         c.rgb = wk.rgb;
         ember = wk.a;
     }
+#endif
     if (rockK > 0.0) c.rgb = lerp(c.rgb, float3(0.50, 0.41, 0.31) * gk, rockK);  // Rise from rock: rock dust on the walls
     float2 sao;  // ambient occlusion: the screen-space term (broad + creases; x sky, y sun), times the baked one when lit
     SSAO_MODEL(ModelPbrSsao, ModelPbrSsaoSamp, i.pos.xy, sao);
@@ -1286,6 +1310,10 @@ cbuffer Terrain3FU : register(b2, space3) {
     float4 t3Photo[9];     // "Photo terrain": [0] x on, y the scans' share in the colour, z normal strength, w sun sheen;
                            // [1] unused; [2 + layer] rgb = 1 / the scan's mean colour, a = world px per repeat
                            // (layers: 0 sand, 1 ripples, 2 gravel, 3 rock, 4 rough rock, 5 cliff, 6 concrete)
+    float4 t3Tiles[2];     // the ground cache (render3d/ground_tiles.hpp). ground_fs: [0] view depth = dot(xyz, world) + w,
+                           // [1] x pixels per world px at depth 1 x the wanted sharpness, y the filter's footprint, z the code
+                           // of 0 in a tile's normal, w that of 1 above it;
+                           // groundbake_fs: [1] x a tile texel's size as the pixel size the detail fades by, y the scans' footprint
 };
 
 // Reimagined: the macro relief's height (kCliffHeight units) for the guide's height gg (Terrain::reliefHeight).
@@ -2004,7 +2032,29 @@ float4 crossingSurface(float2 p, int tag, float px) {
     return float4(col, alpha);
 }
 
+// The function exists three times (docs/3d-mode.md "Ground cache"): terrain3_fs = all of it; groundbake_fs = its first half, the
+// look of the ground at a place, into the cache's tiles; ground_fs = its second half, the light, over the look read from the
+// tiles. The compilers get D2K_ENTRY_<name> (tools/compile_shaders.sh, cmake/EmbedDXIL.cmake).
+#if defined(D2K_ENTRY_ground_fs)
+Texture2DArray<float4> TileA : register(t0, space2);
+Texture2DArray<float4> TileB : register(t1, space2);
+SamplerState TileSampA : register(s0, space2);
+SamplerState TileSampB : register(s1, space2);
+Texture2D<float4> TilePage : register(t4, space2);
+SamplerState TilePageSamp : register(s4, space2);
+float4 ground_fs(TVOut i) : SV_Target0 {
+#elif defined(D2K_ENTRY_groundbake_fs)
+// What is baked for a tile (groundpack_fs packs it). a: rgb = the colour x its cavity light, a = open sand (the sand drift).
+// b: xy = the normal's x and z, z = the gloss, w = the spice's glow (positive) or, on slopes the sandstone cliffs cover, how
+// dark the cavity is (negative: the cliff has a colour of its own).
+struct TileOut {
+    float4 a : SV_Target0;
+    float4 b : SV_Target1;
+};
+TileOut groundbake_fs(TVOut i) {
+#else
 float4 terrain3_fs(TVOut i) : SV_Target0 {
+#endif
     const float2 p = i.wpos.xz;
     const float2 mapSize = t2Fog2.yz;
     // Shroud / the map's edge (fog2.w: 0 no shroud, 1 shroud, 2 baked: no shroud, no edge fade).
@@ -2015,26 +2065,86 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
     // procedural desert by its weight wF). fog2.w 3 = shroud without the edge fade (2: neither).
     float4 sk = float4(t3Reim[2].yw, 0.5, 0.0);
     const bool ring = sk.y > 1.5;
+#if !defined(D2K_ENTRY_ground_fs)
     // (The procedural rock's tone and ruggedness: mottled like the map's own broken rock, in patches.)
     if (ring) sk.zw = float2(0.5 + (vnoise(i.wpos.xz / 15.0 + 3.0) * 0.6 + vnoise(i.wpos.xz / 4.5 + 9.0) * 0.4 - 0.5) * 0.55,
                              smoothstep(0.38, 0.7, vnoise(i.wpos.xz / 70.0 + 17.0)) * 0.75);
+#endif
     const float2 outXZ = max(max(-p, p - mapSize), float2(0.0, 0.0));
     const float dOut = length(outXZ);
+#if !defined(D2K_ENTRY_ground_fs)
     float4 fr = float4(0.0, 0.0, 0.0, 0.0);
     if (ring) fr = T3Far.SampleLevel(T3FarSamp, (p + sk.x + 4.0) / (mapSize + 2.0 * sk.x + 8.0), 0.0);
     const float wF = fr.b;
+#endif
+#if !defined(D2K_ENTRY_groundbake_fs)
     float s2 = 0.0;
     if (t2Fog2.w > 0.5 && t2Fog2.w < 1.5) s2 = shroudLit(T2Shroud.Sample(T2ShroudSamp, p / mapSize).a);
     if (t2Fog2.w > 2.5) SHROUD_AT(T2Shroud, T2ShroudSamp, p, mapSize, s2);  // (beyond the map: the fixed fog level)
     const float2 ed = min(p, mapSize - p);
     if (t2Fog2.w < 1.5) s2 = max(s2, 1.0 - smoothstep(0.0, 8.0, min(ed.x, ed.y)));
+#endif
     // Per cell (DesignedTerrain::buildSpiceTex): b > 0 = spice within reach of spiceField, a > 0 =
     // relief within reach of the slope / rim taps. Without them those reads are all zeros: skipped.
+#if !defined(D2K_ENTRY_ground_fs)
     const float4 near = T2Spice.Sample(T2SpiceSamp, p / mapSize);
+#endif
+#if defined(D2K_ENTRY_groundbake_fs)
+    const float3 dpx = ddx(i.wpos) * t3Tiles[1].y, dpy = ddy(i.wpos) * t3Tiles[1].y;
+#else
     const float3 dpx = ddx(i.wpos), dpy = ddy(i.wpos);
+#endif
     const float3 gn = normalize(i.nrm);
     const bool bake = t3Guide.z > 0.5;
 
+#if defined(D2K_ENTRY_ground_fs)
+    float4 b = T2SplatB.Sample(T2SplatSamp2, p / mapSize);
+    if (ring) b.y = 0.0;
+    const float cfw = max(fwidth(b.y), 1e-3);
+    const float cw = smoothstep(0.5 - cfw, 0.5 + cfw, b.y);
+    const float pxWorld = max(length(dpx.xz), length(dpy.xz));
+    const bool reim = true;
+    const float slopeW = 0.0, rockW = 0.0, reliefW = 0.0;  // (all rock is lit alike in the Reimagined picture)
+    // The tile this pixel reads: its level by the view depth (GroundTiles::levelFor), one coarser or finer where it is not there yet,
+    // then the base (GroundTiles::baseLevel).
+    float4 ta = float4(0.3, t3Tiles[1].z, t3Tiles[1].z, 1.0), tb = float4(0.45, 128.0 / 255.0, 0.0, 128.0 / 255.0);
+    {
+        const float z = dot(t3Tiles[0].xyz, i.wpos) + t3Tiles[0].w;
+        const int want = int(clamp(ceil(2.0 * log2(t3Tiles[1].x / max(z, 1.0))), -6.0, 8.0));
+        bool found = false;
+        [loop] for (int k = 0; k < 5 && !found; ++k) {
+            const int l = k == 4 ? (want < -4 ? -6 : (want + 4) / 4 * 4 - 6) : want + (k == 1 ? -1 : k == 2 ? 1 : k == 3 ? 2 : 0);
+            if (l >= -6 && l <= 8) {
+                const float d = exp2(0.5 * float(l));  // texels per world px
+                const float2 q = p * (d / 256.0), t = floor(q);
+                const int2 ti = int2(t) & int2(63, 63);
+                const float4 e = TilePage.Load(int3(ti.x, ti.y + 64 * (l + 6), 0));
+                if (e.a >= 0.5) {
+                    const float slot = floor(e.r * 255.0 + 0.5) + 256.0 * floor(e.g * 255.0 + 0.5);
+                    const float2 uv = ((q - t) * 256.0 + 8.0) / 272.0;
+                    const float g = d / 272.0 * t3Tiles[1].y;
+                    ta = TileA.SampleGrad(TileSampA, float3(uv, slot), dpx.xz * g, dpy.xz * g);
+                    tb = TileB.SampleGrad(TileSampB, float3(uv, slot), dpx.xz * g, dpy.xz * g);
+                    found = true;
+                }
+            }
+        }
+    }
+    const float co = tb.x * 1.6 - 0.25, cg = (tb.y * 255.0 - 128.0) / 255.0;
+    float3 albedo = max(float3(1.0 - cg + co, 1.0 + cg, 1.0 - cg - co), 0.0) * (ta.r * 2.0);  // (its cavity light is in it)
+    float3 n;
+    n.xz = (ta.gb - t3Tiles[1].z) / t3Tiles[1].w;
+    n.y = sqrt(max(1.0 - dot(n.xz, n.xz), 0.0));
+    const float gloss = tb.z, tw = (tb.w * 255.0 - 128.0) / 127.0, glow = max(tw, 0.0) * 0.6, sandDry = ta.a;
+    float ao = 1.0;
+    // The mesh's steep faces in sandstone, with every pixel's own detail (terrain3_fs, below).
+    const float cliffGeo = (1.0 - smoothstep(0.42, 0.78, gn.y)) * (1.0 - cw) * t3Reim[3].z;
+    if (cliffGeo > 0.004) {
+        ao = max(1.0 + min(tw, 0.0), 0.1);
+        albedo /= ao;
+        reimCliff(i.wpos, gn, pxWorld, cliffGeo, t3Reim[3].w > 0.5, albedo, n, ao, dpx, dpy);
+    }
+#else
     float4 a = T2SplatA.Sample(T2SplatSamp, p / mapSize);
     float4 b = T2SplatB.Sample(T2SplatSamp2, p / mapSize);
     if (ring) {  // beyond the map: dunes and the far texture's cliff mask further out; no concrete
@@ -2043,7 +2153,11 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
     }
     const float cfw = max(fwidth(b.y), 1e-3);
     const float cw = smoothstep(0.5 - cfw, 0.5 + cfw, b.y);
+#if defined(D2K_ENTRY_groundbake_fs)
+    const float pxWorld = t3Tiles[1].x * length(ddx(i.wpos).xz);
+#else
     const float pxWorld = max(length(dpx.xz), length(dpy.xz));
+#endif
     // The cells no vehicle can use (splat A.a: binary per cell): the only place for the raised
     // cliff look. Rock vehicles can use is always drawn low and light.
     const float cliffM = smoothstep(0.3, 0.7, a.w);
@@ -2296,9 +2410,11 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
         }
         n = normalize(n);
         // Round 2: the mesh's steep faces in world-space sandstone, lit by their own relief.
+#if !defined(D2K_ENTRY_groundbake_fs)
         const float cliffGeo = (1.0 - smoothstep(0.42, 0.78, gn.y)) * (1.0 - cw) * t3Reim[3].z;
         reimCliff(i.wpos, gn, pxWorld, cliffGeo, t3Reim[3].w > 0.5, albedo, n, ao, dpx, dpy);
         reliefW = lerp(reliefW, 1.0, cliffGeo);
+#endif
     }
 
     // A linear sample only gates the lookup. Fetch the exact code at the cell centre.
@@ -2315,6 +2431,14 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
             gloss = lerp(gloss, 0.0, coat);
         }
     }
+
+#if defined(D2K_ENTRY_groundbake_fs)
+    TileOut o;
+    o.a = float4(albedo * ao, (1.0 - rockW) * (1.0 - cw) * (1.0 - spice));
+    o.b = float4(n.x, n.z, gloss, glow > 0.0 ? glow / 0.6 : gn.y < 0.8 ? ao - 1.0 : 0.0);
+    return o;
+}
+#else
 
     // The bridge shares the terrain and shadow passes. All vertices on
     // one face carry the same negative tag in the visibility channel.
@@ -2349,6 +2473,9 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
         gloss = part == 4 ? .35 : .14;
         glow = part == 6 ? .42 : 0.0;
     }
+#endif
+#endif  // ground_fs
+#if !defined(D2K_ENTRY_groundbake_fs)
 
     // Light: level ground under detailSun + the sun shadow map; broken rock under sunDir (baked
     // from above without cast shadow: the original's shading of the rock is in its tone levels).
@@ -2388,13 +2515,22 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
     rgb = moonSilver(rgb);  // night: pale ground moonlit silver, not lilac (MSL twin)
     // Drift samples the ground beneath a bridge. Do not project it up the piers or onto the vault.
     if (i.sun >= 0.0 && plDrift.w > 0.0) {  // Reimagined: sand drift (docs/3d-mode.md "Sand drift"; MSL twin)
+#if defined(D2K_ENTRY_ground_fs)
+        const float4 dr = sandDrift(i.wpos, gn, t2Fog.xyz, sandDry, pxWorld);
+#else
         const float4 dr = sandDrift(i.wpos, gn, t2Fog.xyz, (1.0 - rockW) * (1.0 - cw) * (1.0 - spice), pxWorld);
+#endif
         const float3 lit = sunAmb(t2Light.x, t2Light.y * max(t3DetailSun.y, 0.0) * visAll) * t3DetailSun.w;
         if (dr.y > 0.0) {  // the ground's own sand flowing (MSL twin)
             const float2 fq = driftFlowAt(i.wpos, t2Fog.xyz), fq2 = fq - plDrift.xy * 3.0;
             float dA;
             if (reim && t3Photo[0].x > 0.5) {
+#if defined(D2K_ENTRY_ground_fs)
+                const float2 sd = T2SplatA.SampleLevel(T2SplatSamp, p / mapSize, 0.0).xy;
+                const uint li = !ring && sd.y <= sd.x ? 0u : 1u;
+#else
                 const uint li = dunes > 0.5 ? 1u : 0u;
+#endif
                 const float sc = 1.0 / t3Photo[2 + li].a;
                 const float3 c = (T3PhAlb.SampleGrad(T3PhSamp, float3(fq * sc, float(li)), dpx.xz * sc, dpy.xz * sc).rgb +
                                   T3PhAlb.SampleGrad(T3PhSamp, float3(fq2 * sc, float(li)), dpx.xz * sc, dpy.xz * sc).rgb) * t3Photo[2 + li].rgb;
@@ -2424,6 +2560,45 @@ float4 terrain3_fs(TVOut i) : SV_Target0 {
     rgb = lerp(rgb, t2FogColor.rgb, f) * (1.0 - s2);
     return float4(rgb, 1.0);
 }
+#endif
+
+// A baked tile into the two textures the cache keeps (with fxc_vs; MSL twin kGroundPack in render3d/terrain_v3_msl.hpp).
+#if defined(D2K_ENTRY_groundpack_fs)
+Texture2D<float4> PackA : register(t0, space2);
+Texture2D<float4> PackB : register(t1, space2);
+SamplerState PackSampA : register(s0, space2);
+SamplerState PackSampB : register(s1, space2);
+cbuffer PackFU : register(b0, space3) {
+    float4 packK;   // x the sharpening on sand, y 1 = the colours (half size), zw the codes of 0 and 1 in the normal
+    float4 packK2;  // x the sharpening on rock and concrete
+};
+float3 packFine(int2 p) {
+    uint w, h;
+    PackA.GetDimensions(w, h);
+    const int3 q = int3(clamp(p, int2(0, 0), int2(int(w), int(h)) - 1), 0);
+    return float3(dot(PackA.Load(q).rgb, float3(0.25, 0.5, 0.25)), PackB.Load(q).xy);
+}
+float4 groundpack_fs(float4 pos : SV_Position) : SV_Target0 {
+    const int2 p = int2(pos.xy);
+    if (packK.y < 0.5) {
+        const float3 c = packFine(p);
+        const float3 r = packFine(p + int2(1, 0)) + packFine(p - int2(1, 0)) + packFine(p + int2(0, 1)) + packFine(p - int2(0, 1));
+        const float sand = PackA.Load(int3(p, 0)).a, spice = step(0.001, PackB.Load(int3(p, 0)).w);
+        const float3 s = c + (c - 0.25 * r) * lerp(packK2.x, packK.x, max(sand, 0.6 * spice));
+        return float4(s.x * 0.5, clamp(s.yz, -1.0, 1.0) * packK.w + packK.z, sand);
+    }
+    float3 rgb = float3(0.0, 0.0, 0.0);
+    float2 e = float2(0.0, 0.0);
+    [unroll] for (int k = 0; k < 4; ++k) {
+        const int3 q = int3(p * 2 + int2(k & 1, k >> 1), 0);
+        rgb += PackA.Load(q).rgb;
+        e += PackB.Load(q).zw * 0.25;
+    }
+    const float y = max(dot(rgb, float3(0.25, 0.5, 0.25)), 1e-3);
+    const float co = 0.5 * (rgb.r - rgb.b) / y, cg = 0.25 * (2.0 * rgb.g - rgb.r - rgb.b) / y;
+    return float4((co + 0.25) / 1.6, cg + 128.0 / 255.0, e.x, clamp(e.y, -1.0, 1.0) * (127.0 / 255.0) + 128.0 / 255.0);
+}
+#endif
 
 struct RVIn {
     float3 pos : TEXCOORD0;
@@ -2604,7 +2779,6 @@ float4 clutter_fs(CVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (cFog2.w > 2.5) SHROUD_AT(ClutterShroud, ClutterShroudSamp, p, mapSize, s);  // (3: no edge fade; beyond the map the fixed fog)
     const float2 e = min(p, mapSize - p);
     if (cFog2.w < 1.5) s = max(s, 1.0 - smoothstep(0.0, 8.0, min(e.x, e.y)));
-    if (s > 0.996) discard;
     rgb *= dustHaze(i.wpos);  // Reimagined: drifting dust veils
     // (The world beyond the map: its pieces darker and greyer, as its ground - terrain3_fs.)
     const float outW = smoothstep(0.0, 20.0, length(max(max(-p, p - mapSize), float2(0.0, 0.0))));

@@ -10,6 +10,12 @@ void Menu::openWorkshop(bool campaign, bool local) {
                              : local ? WorkshopScreen::Entry::Installed : WorkshopScreen::Entry::Browse);
 }
 
+void Menu::showWorkshopPage(const std::string& name) {
+    using Entry = WorkshopScreen::Entry;
+    workshop_->open(name == "workshop-signin" ? Entry::SignIn : name == "workshop-review" ? Entry::Review
+                    : name == "workshop-rate" ? Entry::Rate : Entry::Account);
+}
+
 void Menu::workshopEvent(const SDL_Event& event) {
     if (workshop_) workshop_->event(event);
 }

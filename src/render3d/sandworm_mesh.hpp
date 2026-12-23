@@ -19,7 +19,7 @@ struct Mesh {
     std::vector<std::uint32_t> idx;
 
     void clear() { v.clear(); idx.clear(); }
-    void breach(const Pose& pose, Vec3 root, bool close);
+    void breach(const Pose& pose, Vec3 root, int level);  // 0 = near, 1 = as it mostly is, 2 = from far away
     void rupture(const Strike& strike, float age, Vec3 root);
     void wreckage(const Strike& strike, float age, Vec3 root, Vec3 paint, bool infantry);
 };

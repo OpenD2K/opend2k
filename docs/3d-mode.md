@@ -142,7 +142,8 @@ the shroud but no battlefield (terrain triangles flashing for single frames). Wh
   `vkAcquireNextImageKHR` wait forever). opend2k.log says `Vulkan full-screen exclusive: disallowed|default|unsupported`
   once at the first swapchain. **`D2K_VK_FSE=default`** (env) turns the patch's behaviour off (A/B comparison); the default
   is `disallowed`. `fullscreenGap` auto is back to **0** (the window is exactly the monitor, the taskbar hides normally);
-  1 / 2 stay for testers. Metal / Direct3D are untouched. Direct3D 12 3D: the 3D renderer uses no R11G11B10 / typed UAV
+  1 / 2 stay for testers. Metal / Direct3D are untouched. A second patch, `sdl-vulkan-minimized-start.patch` (2026-12-23): a game started
+  minimised crashed in the NVIDIA driver, because SDL did not register a window whose surface is still 0 x 0. Direct3D 12 3D: the 3D renderer uses no R11G11B10 / typed UAV
   (storage) textures (formats: RGBA8, RGBA16F, R32F, R16F, D32S8 / D24S8 / D32 depth, BC1/3/5), so the "no battlefield" suspect
   is not a format problem; testers on D3D12 3D may also try `msaa=0` in settings.ini (not changed by default).
   Test build 4 switches (settings.ini; the startup line `AMD test switches:` in opend2k.log lists every one with its effective
@@ -250,7 +251,11 @@ Two sources, kept in step by hand (same entry points, uniform blocks and maths):
 - **HLSL** in `shaders.hlsl` (every entry point: `terrain_vs/fs`, `sprite_vs/fs`, `model_vs`,
   `model_shadow_vs`, `model_fs`, `shadow_fs`, the designed terrains' `terrain2_fs`, `terrain3_fs`, `rock_vs/fs`,
   `depth_fs`), registers per SDL's rules (vertex uniforms `b0 space1`; fragment
-  textures/samplers `t[n]/s[n] space2`, uniforms `b0 space3`; attributes `TEXCOORD<location>`). Built offline:
+  textures/samplers `t[n]/s[n] space2`, uniforms `b0 space3`; attributes `TEXCOORD<location>`). Some entry points are another one with
+  parts left out: `ground_fs` and `groundbake_fs` are the two halves of `terrain3_fs` ("Ground cache"), `modelsolid_fs` and
+  `modelpbrsolid_fs` are `model_fs` and `model_pbr_fs` without everything that can discard a pixel (for models of which nothing is
+  cut out, built up, burnt or left out). In HLSL both build scripts define `D2K_ENTRY_<name>` for each entry point, in MSL
+  `shader_blobs.cpp` puts a `#define` in front of the source. Built offline:
   - **SPIR-V** (Vulkan: Windows, Linux; also MoltenVK) — `tools/compile_shaders.sh` runs glslangValidator with
     `--auto-sampled-textures` (each texture + sampler pair becomes the combined image sampler SDL's Vulkan backend
     binds; spaces become descriptor sets) and writes `shaders_spirv.inc`, which is checked in, so no build needs a
@@ -706,7 +711,7 @@ twin in `shaders.hlsl`, SPIR-V regenerated).
 - *Never on* buildings, walls, concrete, building footprints (`Terrain::foundationAt`) or spice: excluded at placement
   and re-checked every frame (`hidden_`, the piece's centre + 4 points of its circle) - a building placed later or
   spice that grows hides the clutter under it. Foundations re-level the ground: the pieces follow
-  (`refreshHeights`). Shrouded like the terrain (fragments under full shroud discarded, the edge fade, the haze).
+  (`refreshHeights`). Shrouded like the terrain (the edge fade, the haze).
   Not pickable: picking reads the terrain mesh only; the simulation never sees it.
 - *Drawing*: welded indexed meshes, one instanced draw per piece type per pass; instances sorted into 8 x 8-cell
   chunks, frustum-culled per chunk (box with the chunk's height range) for the camera and the sun's view, uploaded per
@@ -1780,6 +1785,62 @@ tall); the stony scan carries a little dark organic debris (its darkest values a
 facets show as faint straight tone edges on the calmer rock; the scans' roughness is used only for the sun sheen;
 Reimagined with the photo terrain off differs from the previous build in a handful of pixels by 1 / 255 (the shader
 was recompiled; Original, Enhanced and 3D without Reimagined are byte-identical).
+
+### Ground cache (Reimagined, 2026-12-22)
+
+What the ground looks like - materials, scans, spice, concrete, roads - depends on the place only, but `terrain3_fs` worked it out for
+every pixel of every frame: half of the graphics chip's time (docs/performance.md, change 14). Now it is drawn once into square tiles seen
+from above, and each frame only lights them. Same picture, no option in the menus: `settings.ini groundCache=auto|on|off` (auto = on;
+Android too since `soft`, 2026-12-23); `D2K_GROUND_CACHE=0|1` wins. 3D Classic, the Designed styles and Enhanced's baked ground do
+not use it.
+
+**Tiles** (`render3d/ground_tiles.hpp`, no SDL, tested by `ground_tiles_test`). A tile has 256 x 256 texels and a border of 8 for the filter.
+On level l it has 2^(l / 2) texels per world px (l = -6 .. 8). A pixel reads the level that has at least one texel per pixel at its depth, so
+a tilted view shows bands of two to four levels, and they follow the zoom. A small page texture (64 x 64 entries per level, repeating) says in
+which slot a tile is; the slot nobody has asked for the longest is used again.
+
+**What a tile holds**, 5 bytes per texel in two texture arrays with one layer per tile: at full size (RGB10A2) the brightness, the normal and
+where open sand is (for the sand drift); at half size (RGBA8) the colour as two ratios to the brightness, the gloss, and the spice's glow or
+the cavity light on slopes.
+
+**Baking** (`render3d/ground_cache.*`, in the frame's own command buffer before the shadow map). `groundbake_fs` draws the ground's mesh from
+above into two float textures (8 tiles in one pass), `groundpack_fs` sharpens it slightly, because the picture filters it once more (measured
+per level so that the detail stays that of the old picture; Quality: Low, without an anisotropic filter, was always softer and gets softer
+tiles; a device without that filter - Direct3D 12 - at any quality reads the scans still softer) and packs it, and it is copied into the slots. Per frame about 0.2 texels per pixel of the picture, 4 to 12 tiles. First what changed, then what
+is in view and missing, from the middle outwards, then what the camera will see a quarter of a second later.
+
+**Nothing is ever missing or blurred.** The ground is drawn in blocks of 8 x 8 cells (`Terrain::blockRange`, `Surround::blocks`). A block
+whose tiles are not all there is drawn by `terrain3_fs` as before, only slower. After a jump of the camera that is all of them, for a few
+frames. While the minimap is dragged about nothing is baked at all.
+
+**On phones, tablets and TV boxes (`GroundTiles::Params::soft`, 2026-12-23).** There "only slower" was half a second per frame: on an
+iPhone 16 Pro Max the direct ground costs about 30 times what the tiles cost, so every pinch froze the game. With `soft` the base of
+the view is always there: the tiles two to five levels coarser (every fourth level: -6, -2, 2, 6), baked at once whatever the budget
+says, and `ground_fs` reads them when nothing better is there. The ground is soft for some frames instead; 6 tiles per frame at most.
+`D2K_GROUND_SOFT=0|1` wins. There "3D resolution: Auto" also starts with half the pixel budget and aims at 60 fps.
+
+The minimap's ground picture (`Renderer3D::drawRadarTerrain`) is drawn by the same slow shader. Only the 8 x 8 cell blocks that changed are
+drawn again (`markRadar`), on these devices two per frame and the first picture in parts of four (the minimap shows its tiles until it is
+complete): the whole map at once took 550 ms on the iPhone. The depth pre-pass draws only the ground blocks in view (`GroundCache::inView`;
+`D2K_DEPTH_SKIP` leaves parts of that pass out).
+
+**What stays live**: the shadow map, the sun and the sky, ambient occlusion, point lights, sand drift, dust haze, the shroud, fog, the tint
+beyond the map; the sandstone of steep cliffs (`reimCliff`: seen from above there would be too few texels), bridges, and the sand the worm
+lifts. The baked relief of the spice knows the direction of the sun: when that has moved by 2 degrees the tiles are baked again, one per frame.
+
+**Changes.** `DesignedTerrain::update` names the cells whose look changed (spice, blooms, concrete, buildings, walls) and `Terrain::takeChanges`
+the places whose height did (foundations, spice relief). There the tiles in view are baked again first, the old picture stays until then,
+and the mirror image beyond the map's edge follows. A rebuilt terrain (a scripted bridge, another map) and another look (photo terrain,
+grade, the world beyond the map) start from nothing.
+
+**Memory.** One tile is 0.35 MB. The pool starts with about as many tiles as the view needs (1920 x 1080: 118 tiles, 42 MB) and grows by half when a view
+needs more for ten frames, which happens with a low camera; at most 384 tiles (136 MB), 256 with less than 12 GB of memory and 128 with less
+than 6 GB. When that is too few the picture gets fewer texels per pixel until it fits. Without memory for it the ground is drawn as before.
+
+**Checks.** `D2K_MODEL_TEST=direct-ground D2K_MODEL_AB=1`: every second frame the old way (`tools/perf/measure.py --ab direct-ground`).
+`D2K_GROUND_SYNC=1` bakes everything in view at once, `=2` everything anew in every frame: two recordings of the same scene with 1 and with 2
+must be equal, else something changed and was not baked again. `D2K_GROUND_TILES=N` fixes the size of the pool, `D2K_GROUND_LOOK` tunes the look.
+`D2K_FRAME_LOG` has `groundBaked`, `groundWanted` and `groundBias` (1 = full sharpness).
 
 ### Ambient occlusion (Reimagined, 2026-11-18)
 

@@ -173,7 +173,7 @@ std::vector<std::pair<std::string, std::string>> mpRulesRows(const game::MpStart
     onOff("Concrete", r::kNoBuildingDecay, "Original", "Not needed");
     onOff("Firing on the move", r::kFireOnTheMove, "Original", "On");
     out.emplace_back(tr("Building placement"), tr((m.rules2 & game::mp_rules2::kPushInfantry) ? "Push infantry" : "Original"));
-    out.emplace_back(tr("Wall placement"), tr((m.rules2 & game::mp_rules2::kWallLines) ? "Line" : "Original"));
+    out.emplace_back(tr("Construction"), tr((m.rules2 & game::mp_rules2::kOnSite) ? "On site" : "Original"));
     if (m.campaign() || coop) {  // (co-op only: versus never scales the computer players)
         static const char* const kStrength[] = {"Normal", "Co-op (scaled)", "Hard co-op"};
         out.emplace_back(tr("Enemy strength"), tr(kStrength[r::enemyStrengthOf(m.rules)]));
@@ -1453,7 +1453,9 @@ void Menu::resolveUserMap(GameStart& start) const {
         if (start.mp || userMapsDir_.empty() || !start.map.starts_with("W")) return;
         const editor::workshop::Store store(userMapsDir_);
         const auto found = store.identify(start.map);
-        if (found.chapter >= 0) start.contentOverlay = store.directory(found.id, found.chapter);
+        editor::workshop::Package item;
+        std::string error;
+        if (found.chapter >= 0 && store.open(found.id, item, error) && store.ready(found.id, item, found.chapter, error)) start.contentOverlay = store.directory(found.id, found.chapter);
         return;
     }
     if (start.mp && start.mp->dataHash &&
@@ -2502,10 +2504,10 @@ MenuResult Menu::pageLobby() {
             row("Building placement", pi, {tr("Original"), tr("Push infantry")});
             edit.rules2 = pi ? (edit.rules2 | game::mp_rules2::kPushInfantry) : (edit.rules2 & ~game::mp_rules2::kPushInfantry);
         }
-        {   // (TheVekToR and CTLN7, Discord)
-            int wl = (edit.rules2 & game::mp_rules2::kWallLines) ? 1 : 0;
-            row("Wall placement", wl, {tr("Original"), tr("Line")});
-            edit.rules2 = wl ? (edit.rules2 | game::mp_rules2::kWallLines) : (edit.rules2 & ~game::mp_rules2::kWallLines);
+        {   // (the owner; docs/on-site-construction.md)
+            int wl = (edit.rules2 & game::mp_rules2::kOnSite) ? 1 : 0;
+            row("Construction", wl, {tr("Original"), tr("On site")});
+            edit.rules2 = wl ? (edit.rules2 | game::mp_rules2::kOnSite) : (edit.rules2 & ~game::mp_rules2::kOnSite);
         }
         {
             int bs = buildSpeedIndex(game::mp_rules::buildSpeedOf(edit.rules));  // (DaveKing12345, GitHub #86)
@@ -2812,7 +2814,7 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
     }
     if (name == "lobby-online") return openOnlineLobbyPreview();  // menu_internet.cpp (needs --server)
     if (name != "lobby" && name != "lobby-client" && name != "lobby-coop" && name != "lobby-mission" && name != "lobby-own" && name != "lobby-shared" &&
-        name != "lobby-pause" && name != "lobby-files" && name != "lobby-files-client" && name != "lobby-picker" && name != "lobby-picker-missions" &&
+        name != "lobby-construction" && name != "lobby-pause" && name != "lobby-files" && name != "lobby-files-client" && name != "lobby-picker" && name != "lobby-picker-missions" &&
         name != "lobby-community" && name != "lobby-transfer" && name != "lobby-transfer-client" && name != "lobby-transfer-offer" && name != "lobby-save-offer" &&
         name != "lobby-team")
         return false;
@@ -2844,6 +2846,10 @@ bool Menu::openMultiplayerPreview(const std::string& name) {
         mpMapInto(set, idx);
     }
     set.rules = game::mp_rules::kRallyPoints | game::mp_rules::kAttackMove | game::mp_rules::kTacticalPause;
+    if (name == "lobby-construction") {  // the building rules, "Construction: On site" chosen
+        set.rules2 = game::mp_rules2::kOnSite;
+        lobbyRulesScroll_ = 690;
+    }
     if (name == "lobby-pause") {  // the pause rule group, scrolled into view
         set.pauseWho = game::PauseWho::Consent;
         set.pauseMaxSec = 30;

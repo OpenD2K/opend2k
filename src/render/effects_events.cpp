@@ -144,7 +144,7 @@ bool smokingBuilding(const game::World& w, const formats::Templates& t, float x,
             const float x0 = float(b.tileX * 32) - 8, x1 = float(b.tileX * 32 + tp.artWidth) + 8;
             const float y0 = float(b.tileY * 32) - 16, y1 = float(b.tileY * 32 + tp.artHeight) + 8;
             if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-            hp = tp.hitPoints ? float(b.health) / float(tp.hitPoints) : 0.4f;
+            hp = tp.hitPoints ? float(b.health) / float(game::wholeHealth(b, std::int32_t(tp.hitPoints))) : 0.4f;
             groundY = std::max(y, float(b.tileY * 32 + tp.artHeight) - 14);
             return true;
         }
@@ -1033,7 +1033,7 @@ void Effects::updateWeldSparks(const game::World& w, float dt, const Camera& cam
         const auto& sd = w.sides()[std::size_t(s)];
         for (int i = sd.firstBuilding; i >= 0; i = sd.nextObject(i)) {
             const game::Building& b = sd.buildings[std::size_t(i)];
-            if (!b.alive || !(b.flags & 0x30) || (b.flags & 0x6)) continue;  // only working buildings
+            if (!b.alive || !(b.flags & 0x30) || (b.flags & game::building_flags::kRising)) continue;  // only working buildings
             const float bx = float(b.tileX * 32), by = float(b.tileY * 32);
             if (bx + 128 < vx0 || bx > vx1 || by + 128 < vy0 || by > vy1) continue;
             if (showShroud && w.inBounds(b.tileX + 1, b.tileY + 1) && (w.cell(b.tileX + 1, b.tileY + 1).shroud & 0xF) == 1)

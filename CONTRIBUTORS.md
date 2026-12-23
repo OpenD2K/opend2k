@@ -35,14 +35,16 @@ links their profiles (docs: the release checklist, export step).
 | Handle | What | Where | Release |
 |---|---|---|---|
 | Tempgame | long press to attack-move on touch screens | Discord | 0.0.8 (in development) |
+| Tempgame | the fps line hidden by a curved phone screen, and speed results for Enhanced, 3D Classic and 3D | Discord | 0.0.8 (in development) |
 | RandyArmy | split screen for two players | YouTube 0.0.6 | 0.0.8 (in development) |
 | kruhol | split screen co-op with two controllers on one big screen | Discord | 0.0.8 (in development) |
 | mmagaszd-byte | reported Android Vulkan failures with Enhanced and 3D graphics | GitHub #73 | 0.0.8 (in development) |
 | Tempgame | supplied Android logs that isolated the Vulkan failure during graphics previews, and tested the graphics settings on a phone with a small graphics chip | Discord | 0.0.8 (in development) |
 | GreenIsNikola | spotted blast marks on the ground after a mission restart | YouTube | 0.0.8 (in development) |
 | CTLN7 | solo skirmishes that always began at the same start position | Discord #suggestions | 0.0.8 (in development) |
-| TheVekToR and CTLN7 | walls in a line | Discord #general | 0.0.8 (in development) |
-| X3M and TAK02 | walls that are placed first and then built piece by piece | Discord, "Wall repair" thread | 0.0.8 (in development) |
+| TheVekToR and CTLN7 | walls in a line, now dragged with Construction: On site | Discord #general | 0.0.8 (in development) |
+| X3M and TAK02 | walls that are placed first and then built piece by piece, the idea behind Construction: On site | Discord, "Wall repair" thread | 0.0.8 (in development) |
+| Nanakio and Module | building without concrete slabs, part of Construction: On site | Discord | 0.0.8 (in development) |
 | mrcalhoun, CTLN7, X3M and feda | the option to hide the skirmish timer, and what it is for | Discord | 0.0.8 (in development) |
 | Slon | single orders before endless ones in the extended production queue | Discord #general-ru | 0.0.8 (in development) |
 | bouldozer | the launcher ignoring portable mode | Discord #general, #suggestions | 0.0.8 (in development) |

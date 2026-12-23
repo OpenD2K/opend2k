@@ -235,6 +235,8 @@ void Sidebar::drawFieldStrip(SDL_FRect credits, const game::World& w, int side, 
             skin_.fill({r.x, r.y + r.h - bar, progress, bar}, slot.building() ? kAmber : kReady);
         }
         skin_.outline(r, edge, targeting ? 2 * d : d);
+        // "Construction: On site": this one card stands for all the sites, their number on it.
+        if (const int n = slot.building() && w.onSite() ? int(w.sites(side).size()) : 0; n > 1) drawQueueCount(r, {n});
     }
 }
 
@@ -408,7 +410,7 @@ void Sidebar::drawItem(const Item& it, const game::World& w, int side, bool hove
         const game::QueueState bq = w.buildingQueue(side);
         game::QueueState q;
         if (bq.active && bq.type == it.type) q = bq;
-        drawSlotIcon(rc, icon.frame, buildingIconGreyed(bq, it.type, extendedQueue), q, icon.colour, bz);
+        drawSlotIcon(rc, icon.frame, buildingIconGreyed(bq, it.type, extendedQueue || w.onSite()), q, icon.colour, bz);
         cornerText(std::to_string(it.cost), true, true, UiSkin::kGold);
         if (q.ready) drawReadyText(rc, true);
         else if (q.onHold) drawReadyText(rc, false);
@@ -845,7 +847,7 @@ SidebarAction Sidebar::itemAction(const Item& it, int button, const game::World&
         const bool mine = q.active && q.type == it.type;
         if (button == SDL_BUTTON_RIGHT)
             return mine || w.buildingCountQueued(side, it.type) ? SidebarAction{SidebarAction::CancelBuilding, it.type} : SidebarAction{};
-        if (mine && q.ready) return {SidebarAction::BeginPlacement, it.type};
+        if ((mine && q.ready) || w.onSite()) return {SidebarAction::BeginPlacement, it.type};
         return {SidebarAction::BuildBuilding, it.type};
     }
     case Item::Unit: {
@@ -1063,6 +1065,13 @@ void Sidebar::productionHints(std::vector<UiSkin::TipLine>& lines, const game::W
     const auto q = w.buildingQueue(side);
     const int pending = w.buildingCountQueued(side, type);
     const bool mine = q.active && q.type == type;
+    if (w.onSite()) {  // "Construction: On site"
+        if (mine) lines.push_back({trf("Building %d%%", int(q.fraction * 100)), good});
+        if (pending > 0) lines.push_back({trf("%d waiting to be built", pending), hint});
+        lines.push_back({tr(w.isWallType(type) ? "Left: draw a wall on the map" : "Left: place it on the map, it is built there"), hint});
+        if (mine || pending > 0) lines.push_back({tr("Right: cancel the last one, money back"), hint});
+        return;
+    }
     if (mine && pending == 0) {
         if (q.ready) lines.push_back({tr("Ready - left click, then place it"), good});
         else if (q.onHold) lines.push_back({tr("On hold - left: resume, right: cancel"), hint});

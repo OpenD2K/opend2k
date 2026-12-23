@@ -104,7 +104,7 @@ bool World::evaluateExists(int side, bool units) {
     if (!units) {
         bool none = true;
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-            if (T.buildings[s.buildings[i].type].specialBehavior != building_behaviour::kWall) {
+            if (T.buildings[s.buildings[i].type].specialBehavior != building_behaviour::kWall && !isSite(s.buildings[i])) {
                 none = false;
                 break;
             }

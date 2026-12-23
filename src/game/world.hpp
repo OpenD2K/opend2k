@@ -135,6 +135,11 @@ constexpr std::uint32_t kReleaseInfantry = 0x40000;
 constexpr std::uint32_t kInfantryReleased = 0x80000;
 constexpr std::uint32_t kHasSkirt = 0x200000;
 constexpr std::uint32_t kNoConcrete = 0x400000;
+constexpr std::uint32_t kCapturable = 0x400;   // template flag: an engineer may take it
+// Not original ("Construction: On site", on_site.cpp): the building is not finished. It stands and can be shot at, but it
+// counts for nothing. Building::buildupTick then holds the progress (siteProgress) and the last step (siteStep).
+constexpr std::uint32_t kSite = 0x40000000;
+constexpr std::uint32_t kRising = kBuildup | kSelling | kSite;  // not standing yet / no more: nothing of it works
 }  // namespace building_flags
 
 // Weapon (bullet) flag bits (WeaponTemplate::flags, copied to Bullet +0x04).
@@ -363,6 +368,18 @@ struct Building {
     std::uint8_t specialPurpose = 0;
 };
 
+inline bool isSite(const Building& b) { return (b.flags & building_flags::kSite) != 0; }
+inline std::uint32_t siteProgress(const Building& b) { return b.buildupTick & 0xFFFF; }  // 0..kBuildDone
+inline std::uint32_t siteStep(const Building& b) { return b.buildupTick >> 16; }         // of the last tick, 0 = the work stands
+// The health of a building without damage: all of it, or what a site has at its progress (a tenth when it is begun).
+inline std::int32_t wholeHealth(std::int32_t hitPoints, std::int64_t progress) {
+    const std::int64_t start = hitPoints / 10 > 1 ? hitPoints / 10 : 1;
+    return static_cast<std::int32_t>(start + (hitPoints - start) * progress / kBuildDone);
+}
+inline std::int32_t wholeHealth(const Building& b, std::int32_t hitPoints) {
+    return isSite(b) ? wholeHealth(hitPoints, siteProgress(b)) : hitPoints;
+}
+
 // The Bullet object (projectile in flight; offsets of the original 0x94-byte slot).
 struct Bullet {
     bool alive = false;  // slot currently holds a bullet (not original)
@@ -547,6 +564,7 @@ struct Side {
     // -1 when the pool is exhausted (CSide::AllocObject returns null); `grow` (Unlimited, not
     // original): a full pool first grows by kPoolGrowStep slots up to kMaxObjectsUnlimited.
     int allocObject(bool grow = false);
+    bool canAllocate(bool grow) const { return !freeList.empty() || (grow && poolSize() < kMaxObjectsUnlimited); }
     void reservePool(int slots);       // capacity for `slots` (no reallocation while growing)
     int poolSize() const { return static_cast<int>(links.size()); }
     void linkObject(int index, SlotKind kind);
@@ -647,6 +665,7 @@ struct Rules {
     // mission / skirmish start lays no concrete and its buildings start at full health. Not saved (the World's
     // noBuildingDecay_ is); multiplayer takes the lobby bit instead (setMpRules).
     bool concreteNotNeeded = false;
+    bool onSite = false;  // "Construction: On site" (not original; multiplayer takes the lobby bit instead)
     // srand seed of a mission (Game_Init 0x4470a0 seeds the campaign from the clock at every start and restart). The
     // platform layer gives it; 1 keeps tests and one-frame runs reproducible. A skirmish takes SkirmishSetup::seed.
     std::uint32_t seed = 1;
@@ -905,10 +924,11 @@ inline constexpr std::uint32_t kPushInfantry = 1u << 0;
 inline constexpr std::uint32_t kRepairAirlift = 1u << 1;
 inline constexpr std::uint32_t kSmarterHarvesters = 1u << 2;
 inline constexpr std::uint32_t kImperialGuard = 1u << 3;
-// "Wall placement: Line" (TheVekToR and CTLN7, Discord; World::wallLines).
-inline constexpr std::uint32_t kWallLines = 1u << 4;
+// Bit 4 was "Wall placement: Line" in test build 4 of 0.0.8: not used again in 0.0.8.
+// "Construction: On site" (the owner; World::onSite).
+inline constexpr std::uint32_t kOnSite = 1u << 5;
 // Drop bits this build does not know from a remembered lobby or a message.
-inline constexpr std::uint32_t kKnownRules2Mask = kPushInfantry | kRepairAirlift | kSmarterHarvesters | kImperialGuard | kWallLines;
+inline constexpr std::uint32_t kKnownRules2Mask = kPushInfantry | kRepairAirlift | kSmarterHarvesters | kImperialGuard | kOnSite;
 constexpr std::uint32_t knownRules2(std::uint32_t rules) { return rules & kKnownRules2Mask; }
 }  // namespace mp_rules2
 
@@ -1567,39 +1587,36 @@ public:
     // On leaving a refinery, choose reachable spice and spread out the fleet.
     bool smarterHarvesters() const { return smarterHarvesters_; }
     void setSmarterHarvesters(bool on) { if (!mp_.active) smarterHarvesters_ = on; }
-    // "Wall placement: Original / Line" (not original; wall_line.cpp; TheVekToR and CTLN7, Discord; on-site building
-    // after X3M and TAK02). With the rule a wall that a human side places, with an own wall at most kWallLineReach free
-    // cells away in the same row or column, plans the straight gap to it: the cells up to the first one that no wall can
-    // stand on. The segments go up one after another from the placed one, one at a time per side: each takes
-    // kWallLineTimePercent of the wall's normal building time (power, difficulty and "Build speed" included, beside the
-    // sidebar's own production) and its price is paid when it goes up; without the money the line waits. Planned cells
-    // occupy nothing. A unit on the cell whose turn it is gets kWallLineWaitTicks to leave, then the cell is skipped, as
-    // is one that can't be built on any more. Without a construction yard the plans are dropped. Computer players keep
-    // the original rule. Off = bit-exact. Multiplayer: mp_rules2::kWallLines. Saved in the WALL world tail.
-    struct WallLine {
-        std::int32_t side = 0, type = -1;
-        std::int32_t x = 0, y = 0;    // the next cell
-        std::int32_t dx = 0, dy = 0;  // the way to the wall it joins
-        std::int32_t left = 0;        // cells still to do, `x, y` included
-        std::uint32_t progress = 0;   // of the next segment, 0..kBuildDone
-        std::uint32_t waited = 0;     // ticks spent on a unit on the next cell
+    // "Construction: Original / On site" (not original; on_site.cpp, docs/on-site-construction.md; the owner, after X3M,
+    // TAK02, TheVekToR, CTLN7, Nanakio and Module, Discord). A building is placed first and then built on its place, over the
+    // original's whole building time (yards, power, difficulty, "Build speed"), paid little by little. Any number of sites
+    // can be placed; the yard builds them in that order. Implies "Concrete: Not needed". Every side. Off = bit-exact. Fixed
+    // for the running game. Multiplayer: mp_rules2::kOnSite. Saved in the SITE world tail.
+    struct Site {
+        std::int32_t type = -1;
+        std::int32_t x = 0, y = 0;     // top-left of the footprint
+        std::int32_t building = kNoIndex;  // the slot once its foundation stands (at most one per side)
+        std::int32_t line = 0;         // the walls dragged in one go share a number; 0 = placed alone
+        std::uint32_t waited = 0;      // ticks its turn has waited for free ground
+        ProductionSlot slot{};         // progress and what was paid
     };
-    enum class WallCell { Free, Unit, Blocked };
-    static constexpr int kWallLineReach = 5;
-    static constexpr std::uint32_t kWallLineTimePercent = 100;
-    static constexpr std::uint32_t kWallLineWaitTicks = 100;
-    bool wallLines() const { return wallLines_; }
-    void setWallLines(bool on) {
-        if (mp_.active) return;  // (the lobby's rule: setMpRules)
-        wallLines_ = on;
-        if (!on) wallPlans_.clear();
-    }
-    const std::vector<WallLine>& wallPlans() const { return wallPlans_; }
-    // What a wall of `side` placed at x, y would plan (at most one line per direction: up, right, down, left).
-    std::vector<WallLine> wallLinePlan(int side, int type, int x, int y) const;
-    std::uint32_t wallLineCost(int side, int type) const;  // of one segment
-    int wallPlanAt(int side, int x, int y) const;          // index into wallPlans(), -1 = none
-    bool orderCancelWallLine(int side, int x, int y);      // the whole line(s) through that planned cell
+    enum class SiteState { Waiting, Blocked, Building, NoMoney, NoYard };
+    static constexpr std::size_t kMaxSites = 1000;           // per side: the object pool of the original
+    static constexpr std::uint32_t kSiteWaitTicks = 100;     // then the next one is built first
+    bool onSite() const { return onSite_; }
+    void setOnSite(bool on);
+    const std::vector<Site>& sites(int side) const { return sites_[static_cast<std::size_t>(side & 7)]; }
+    int siteAt(int side, int x, int y) const;                // index into sites(side), -1 = none
+    int siteCount(int side, int type) const;
+    const Site* siteOf(const Building& b) const;             // nullptr: not a site
+    SiteState siteState(int side, int index) const;
+    bool isWallType(int type) const;                         // a single-cell wall: dragged as a line
+    // The cells a wall dragged from (x0, y0) to (x1, y1) marks: a straight line, the longer axis wins, cells that are not
+    // free are left out.
+    std::vector<std::pair<int, int>> wallCells(int side, int type, int x0, int y0, int x1, int y1) const;
+    bool orderPlaceWalls(int side, int type, int x0, int y0, int x1, int y1);
+    bool orderCancelSite(int side, int x, int y);            // the site on that cell (with the rest of its wall line)
+    bool orderCancelSiteType(int side, int type);            // the last one placed of the type (the sidebar card)
 
     // Optional pickup after a vehicle clears the Repair Pad, off in every preset.
     bool repairAirlift() const { return repairAirlift_; }
@@ -1639,7 +1656,7 @@ public:
     // placement, ready bases). Concrete painted into the map stays. Original = bit-exact. Saved in the Slon rules tail.
     // The setter refreshes the build lists; for the map objects of a new game set Rules::concreteNotNeeded.
     bool noBuildingDecay() const { return noBuildingDecay_; }
-    bool concreteNotNeeded() const { return noBuildingDecay_; }
+    bool concreteNotNeeded() const { return noBuildingDecay_ || onSite_; }
     void setNoBuildingDecay(bool off);  // production.cpp (refreshes the sidebars)
     // "Firing on the move" (not original; Slon, Discord, ROADMAP 0.0.7): Original / On. The original fires in the attack
     // states (AttackUnit 0x496b00, AttackBuilding 0x496d10) only from a tile centre (posSteps == 0), so a chasing
@@ -1766,7 +1783,7 @@ public:
     // Model functions (also used by tests). Return the object index or -1.
     int addUnit(int side, int type, int x, int y, int targetX, int targetY, int pxOffX = 0, int pxOffY = 0);
     int addBuilding(int side, int type, int x, int y, bool placeConcrete, bool noFreeHarvester = false,
-                    bool noConyardAnim = false);
+                    bool noConyardAnim = false, bool site = false);
     // Ready bases (start_kit.cpp): the kit of `level` for `side` around its start; true when a construction yard was placed.
     bool placeStartKit(int side, int startX, int startY, int level, int techLevel);
     int myVersionOfBuildingFor(int group, int house) const {
@@ -2080,7 +2097,9 @@ public:
             // unitIndex / x / y / targetSide / targetIndex: the step's; payload[0] = the step's Order::Kind.
             QueueOrder,
             AskAlly,  // targetSide = computer ally, targetIndex = AllyCommand, x/y = map tile
-            CancelWallLine,  // x, y = a planned cell (not original; wall_line.cpp)
+            // "Construction: On site" (not original; on_site.cpp). PlaceBuilding places a site while the rule is on.
+            CancelSite,  // x, y = a cell of the site; x = -1: the last one placed of type y
+            PlaceWalls,  // x, y = the first cell, targetIndex = type, payload = the last cell (u16 x, u16 y)
         } kind;
         int side, unitIndex, x, y;
         int targetSide = 0, targetIndex = kNoIndex;
@@ -2381,13 +2400,31 @@ private:
     bool pushesInfantry(int side) const { return pushInfantry_ && isHuman(side); }
     bool startPush(int side, int type, int x, int y);
     void updatePendingPlacements();
-    // "Wall placement: Line" (wall_line.cpp).
-    bool ownWallAt(int side, int x, int y) const;
-    WallCell wallCell(int x, int y) const;
-    bool wallLineType(int side, int type) const;
-    void startWallLines(int side, int type, int x, int y);
-    void cancelWallLine(int side, int x, int y);
-    void updateWallLines();
+    // "Construction: On site" (on_site.cpp).
+    enum class Placement { Mark, Build, Reach };
+    enum class SiteGround { Free, Busy, Later, Never };
+    bool setOnSiteRule(bool on);
+    bool siteListed(int side, int type) const;
+    bool siteCell(int x, int y) const {  // an unfinished building stands there
+        const Cell& c = cell(x, y);
+        return c.buildingIndex >= 0 && c.buildingSide >= 0 &&
+               isSite(sides_[static_cast<std::size_t>(c.buildingSide)].buildings[static_cast<std::size_t>(c.buildingIndex)]);
+    }
+    bool wallSiteNear(int side, int x, int y, int before = -1) const;
+    bool placementCheck(int side, int type, int x, int y, std::array<bool, 16>* tileOk, Placement mode, bool chained) const;
+    SiteGround siteGround(int side, int index) const;
+    void placeSite(int side, int type, int x, int y);
+    void placeWalls(const Order& o);
+    void siteSpeech(int side);
+    void cancelSite(int side, int x, int y);
+    void cancelSiteIndex(int side, int i);
+    void dropSite(int side, const Site& s);
+    void updateSites(int side);
+    bool yardStands(int side) const;
+    void dropWaitingSites(int side);
+    void beginSite(Building& b);
+    void finishSite(int side, Building& b);
+    void assignPrimary(Side& s, Building& b);
     bool attackMoveAcquire(Unit& u, AttackMove& r);
     bool attackMoveFindShooter(const Unit& u, int& oSide, int& oIndex, bool& isBuilding);
     // order_queue.cpp
@@ -2418,7 +2455,7 @@ private:
     void constructionOrder(const Order& o);
     void advanceConstruction(int side);
     void buildingCancel(int side, int type);                                      // FUN_004560f0
-    void placeBuilding(int side, int type, int x, int y);                         // ProcessOrder 0x26
+    void placeBuilding(int side, int type, int x, int y, bool script = false);    // ProcessOrder 0x26
     void unitPick(int side, int type, FactoryQueue* line = nullptr);                                            // ModelBuildUnitPick 0x455510
     void unitCancel(int side, int type, FactoryQueue* line = nullptr);                                          // FUN_00455750
     void autoAdd(int side, int type, int n, FactoryQueue* line = nullptr);                                      // not original
@@ -2681,8 +2718,8 @@ private:
     bool smarterHarvesters_ = false;         // "Smarter harvesters" (SPCE world tail)
     bool repairAirlift_ = false;             // "Repair Pad airlift" (LIFT world tail)
     bool pushInfantry_ = false;              // "Building placement: Push infantry" (PUSH world tail; fits the padding)
-    bool wallLines_ = false;                 // "Wall placement: Line" (WALL world tail)
-    std::vector<WallLine> wallPlans_;        // the lines still to build, in the order they were placed
+    bool onSite_ = false;                    // "Construction: On site" (SITE world tail)
+    std::array<std::vector<Site>, kMaxSides> sites_{};  // per side, in the order they were placed
     // "Idle harvesters": the idle harvesters seen so far, two words each: side << 16 | slot index, then the tick it was
     // first seen idle (economy.cpp updateIdleHarvesters; ordered by side and slot). Saved with the rule.
     std::vector<std::uint32_t> idleHarvesterSince_;

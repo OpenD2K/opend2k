@@ -2,17 +2,23 @@
 #include "render3d/model_gltf.hpp"
 
 #include "render3d/model_anim.hpp"
+#include "render3d/model_levels.hpp"
 
 #include <SDL3/SDL.h>
 #include <cgltf.h>
 
+#include "../../third_party/stb/stb_image.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace d2k::render3d {
@@ -208,6 +214,201 @@ struct Json {
     }
 };
 
+// The files of tools/models beside KEY.glb (KEY.sides, KEY.lods) name the geometry they were made for: a model that was
+// replaced without them would get holes or somebody else's surface, so then they do not count.
+struct Geometry {
+    std::uint64_t hash = 0xcbf29ce484222325ull;  // FNV-1a over 32-bit words: every primitive's positions, then its indices
+    std::size_t triangles = 0;
+    std::vector<std::pair<const cgltf_primitive*, std::size_t>> first;  // each primitive's first triangle
+
+    explicit Geometry(const cgltf_data& data) {
+        auto mix = [&](const std::vector<std::uint32_t>& words) {
+            for (const std::uint32_t w : words) hash = (hash ^ w) * 0x100000001b3ull;
+        };
+        std::vector<std::uint32_t> words;
+        for (cgltf_size m = 0; m < data.meshes_count; ++m)
+            for (cgltf_size p = 0; p < data.meshes[m].primitives_count; ++p) {
+                const cgltf_primitive& prim = data.meshes[m].primitives[p];
+                const cgltf_accessor* pos = nullptr;
+                for (cgltf_size a = 0; a < prim.attributes_count; ++a)
+                    if (prim.attributes[a].type == cgltf_attribute_type_position) pos = prim.attributes[a].data;
+                if (prim.type != cgltf_primitive_type_triangles || !pos) continue;
+                first.emplace_back(&prim, triangles);
+                triangles += (prim.indices ? prim.indices->count : pos->count) / 3;
+                std::vector<float> xyz(pos->count * 3);
+                cgltf_accessor_unpack_floats(pos, xyz.data(), xyz.size());
+                words.resize(xyz.size());
+                std::memcpy(words.data(), xyz.data(), xyz.size() * sizeof(float));
+                mix(words);
+                if (!prim.indices) continue;
+                words.resize(prim.indices->count);
+                cgltf_accessor_unpack_indices(prim.indices, words.data(), sizeof(std::uint32_t), words.size());
+                mix(words);
+            }
+    }
+};
+
+// Reads KEY<ext>; empty = there is none, or it is not for this model.
+std::string readBeside(const std::string& model, const char* ext, const char* magic, const cgltf_data& data, std::optional<Geometry>& geo) {
+    std::string bytes;
+    if (!model.ends_with(".glb")) return bytes;
+    readFile(model.substr(0, model.size() - 4) + ext, bytes);
+    if (bytes.empty()) return bytes;
+    if (!geo) geo.emplace(data);
+    std::uint64_t made = 0;
+    if (bytes.size() >= 56) std::memcpy(&made, &bytes[16], 8);  // (then 32 bytes for the tool alone)
+    if (bytes.compare(0, 8, magic) == 0 && made == geo->hash) return bytes;
+    SDL_Log("3D models: the %s file of %s is not for this model: not used", ext, model.c_str());
+    return {};
+}
+
+// KEY.sides (tools/models/visible_sides.py, docs/3d-models.md "Visible sides"): "D2KSIDE1", u32 triangles, u32 0, u64 geometry, 32
+// bytes, then which sides of each triangle can ever be seen: a byte per triangle of every primitive in the file's order.
+struct SidesFile {
+    std::string bytes;
+    std::vector<std::pair<const cgltf_primitive*, std::size_t>> at;  // each primitive's first byte
+
+    SidesFile(const std::string& model, const cgltf_data& data, std::optional<Geometry>& geo) {
+        bytes = readBeside(model, ".sides", "D2KSIDE1", data, geo);
+        std::uint32_t count = 0;
+        if (bytes.size() >= 56) std::memcpy(&count, &bytes[8], 4);
+        if (bytes.empty() || count != geo->triangles || bytes.size() != 56 + geo->triangles) return;
+        for (const auto& [prim, first] : geo->first) at.emplace_back(prim, 56 + first);
+    }
+    const char* of(const cgltf_primitive& prim) const {
+        for (const auto& [q, first] : at)
+            if (q == &prim) return &bytes[first];
+        return nullptr;
+    }
+};
+
+// A JPEG of a .lods file -> RGBA8 (R in the lowest byte).
+struct Sheet {
+    int w = 0, h = 0;
+    std::vector<std::uint32_t> px;
+    bool decode(const char* data, std::size_t size) {
+        int n = 0;
+        stbi_uc* p = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(data), int(size), &w, &h, &n, 4);
+        if (!p) return false;
+        px.resize(std::size_t(w) * std::size_t(h));
+        std::memcpy(px.data(), p, px.size() * 4);
+        stbi_image_free(p);
+        return true;
+    }
+    std::uint32_t at(int x, int y, int ofW, int ofH) const {  // of a picture that may be larger
+        return px[std::size_t(y * h / ofH) * std::size_t(w) + std::size_t(x * w / ofW)];
+    }
+};
+
+// KEY.lods (tools/models/model_levels.py, docs/3d-models.md "Levels of detail"). Corner::from is still the number of a vertex of
+// the file here (node after node, primitive after primitive). false = damaged: none of it counts.
+bool readLevels(const std::string& bytes, const TexCaps& caps, std::vector<formats::Model3D::Level>& out) {
+    std::size_t at = 56;
+    const auto take = [&](std::size_t n) -> const char* {
+        if (n > bytes.size() - at) return nullptr;
+        const char* p = &bytes[at];
+        at += n;
+        return p;
+    };
+    const auto align = [&] { at = std::min(bytes.size(), (at + 3) / 4 * 4); };
+    std::uint32_t count = 0;
+    std::memcpy(&count, &bytes[8], 4);
+    if (count > 16) return false;
+    for (std::uint32_t l = 0; l < count; ++l) {
+        struct Head {
+            float size;
+            std::uint32_t corners, body, turret;
+            std::uint16_t w, h;
+            std::uint32_t pictures;
+        } head;
+        struct Corner {
+            std::uint32_t from;
+            std::int8_t nrm[3];
+            std::uint8_t plain, a[4], house, metal, zero[2];
+        };
+        static_assert(sizeof(Head) == 24 && sizeof(Corner) == 16);
+        const char* p = take(sizeof head);
+        if (!p) return false;
+        std::memcpy(&head, p, sizeof head);
+        if (!(head.size > 0) || head.corners > (1u << 24) || head.body > (1u << 24) || head.turret > (1u << 24) || !head.w || !head.h || head.pictures > 8)
+            return false;
+        formats::Model3D::Level& level = out.emplace_back();
+        level.size = head.size;
+        if (!(p = take(std::size_t(head.corners) * sizeof(Corner)))) return false;
+        level.corners.resize(head.corners);
+        for (std::uint32_t c = 0; c < head.corners; ++c) {
+            Corner q;
+            std::memcpy(&q, p + c * sizeof q, sizeof q);
+            auto& to = level.corners[c];
+            to.from = q.from;
+            for (int k = 0; k < 3; ++k) to.nrm[k] = float(q.nrm[k]) / 127.0f;
+            to.textured = !q.plain;
+            if (q.plain) {
+                for (int k = 0; k < 3; ++k) to.rgb[k] = float(q.a[k]) / 255.0f;
+                to.gloss = std::clamp(1.0f - float(q.a[3]) / 255.0f, 0.02f, 1.0f);
+                to.metal = float(q.metal) / 255.0f;
+            } else {
+                std::uint16_t uv[2];
+                std::memcpy(uv, q.a, 4);
+                for (int k = 0; k < 2; ++k) to.uv[k] = float(uv[k]) / 65535.0f;
+                to.gloss = -1;  // (the full corner's own: models without maps)
+            }
+            to.house = float(q.house) / 255.0f;
+        }
+        const std::size_t wide = head.corners > 65535 ? 4 : 2, indices = (std::size_t(head.body) + head.turret) * 3;
+        if (!(p = take(indices * wide))) return false;
+        align();
+        for (std::size_t i = 0; i < indices; ++i) {
+            std::uint32_t v = 0;
+            std::memcpy(&v, p + i * wide, wide);
+            if (v >= head.corners) return false;
+            (i < std::size_t(head.body) * 3 ? level.body : level.turret).push_back(v);
+        }
+        Sheet colour, lamps, orm, house, relief;
+        for (std::uint32_t k = 0; k < head.pictures; ++k) {
+            std::uint32_t kind = 0, size = 0;
+            if (!(p = take(8))) return false;
+            std::memcpy(&kind, p, 4), std::memcpy(&size, p + 4, 4);
+            if (!(p = take(size))) return false;
+            align();
+            Sheet* to = kind == 0 ? &colour : kind == 1 ? &lamps : kind == 2 ? &orm : kind == 3 ? &house : kind == 4 ? &relief : nullptr;
+            if (to && (!to->decode(p, size) || to->w > head.w * (kind == 4 ? 2 : 1) || to->h > head.h)) return false;
+        }
+        if (!relief.px.empty()) {
+            // Its two directions lie side by side (JPEG keeps grey far better than colour). What is as small as JPEG's own noise
+            // goes: on a flat mirror it would show.
+            const int w = relief.w / 2;
+            if (!w) return false;
+            std::vector<std::uint32_t> px(std::size_t(w) * std::size_t(relief.h));
+            for (int y = 0; y < relief.h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const std::uint32_t* const row = &relief.px[std::size_t(y) * std::size_t(relief.w)];
+                    const float a = float(row[x] & 0xFF) - 127.5f, b = float(row[x + w] & 0xFF) - 127.5f;
+                    float t = std::clamp((std::hypot(a, b) - 2.0f) / 3.0f, 0.0f, 1.0f);
+                    t *= t * (3 - 2 * t);
+                    const auto byte = [&](float v) { return std::uint32_t(std::lround(v * t + 127.5f)); };
+                    px[std::size_t(y) * std::size_t(w) + std::size_t(x)] = byte(a) | byte(b) << 8 | 0xFF800000u;
+                }
+            relief.px = std::move(px), relief.w = w;
+        }
+        if (colour.w != head.w || colour.h != head.h) return false;
+        if (!lamps.px.empty() && (lamps.w != colour.w || lamps.h != colour.h)) return false;
+        for (std::size_t i = 0; i < lamps.px.size(); ++i)  // (as foldEmission)
+            colour.px[i] = (colour.px[i] & 0x00FFFFFFu) | ((255u - (lamps.px[i] & 0xFF) * 127u / 255u) << 24);
+        level.colorTex = prepareTexture(colour.px, colour.w, colour.h, TexKind::Color, 0, caps);
+        if (orm.px.empty() || relief.px.empty()) continue;
+        const Sheet& large = house.px.empty() ? orm : house;  // (occlusion, roughness and metal are half as fine as the paint)
+        std::vector<std::uint32_t> data(large.px.size());
+        for (int y = 0; y < large.h; ++y)
+            for (int x = 0; x < large.w; ++x)
+                data[std::size_t(y) * std::size_t(large.w) + std::size_t(x)] =
+                    (orm.at(x, y, large.w, large.h) & 0x00FFFFFFu) | (house.px.empty() ? 0u : (house.px[std::size_t(y) * std::size_t(large.w) + std::size_t(x)] & 0xFF) << 24);
+        level.pbrTex = prepareTexture(data, large.w, large.h, TexKind::Data, 0, caps);
+        level.nrmTex = prepareTexture(relief.px, relief.w, relief.h, TexKind::Normal, 0, caps);
+    }
+    return true;
+}
+
 }  // namespace
 
 bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Model3D& out, std::string& err) {
@@ -256,6 +457,19 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
     }
     if (texMat) out.emissiveInAlpha = foldEmission(*texMat, out);
     if (texMat) loadPbrMaps(*texMat, out);
+    std::optional<Geometry> geometry;
+    const SidesFile sides(path, *data, geometry);
+    // The levels: read first, their corners found while the full model's are made (firstVertex: the numbers of a primitive's).
+    std::vector<std::uint32_t> cornerOf;
+    std::size_t firstVertex = 0;
+    if (adj.levels)
+        if (const std::string lods = readBeside(path, ".lods", "D2KLODS1", *data, geometry); !lods.empty() && !readLevels(lods, adj.texCaps, out.levels)) {
+            SDL_Log("3D models: the .lods file of %s is damaged: not used", path.c_str());
+            out.levels.clear();
+        }
+    // While the simpler versions are drawn the model's own textures wait half as sharp (ModelRenderer::sharpen).
+    TexCaps caps = adj.texCaps;
+    if (!out.levels.empty() && caps.detail < kNearFull * out.levels[0].size) caps.detail *= 0.5f;
     const float yaw = adj.yawDeg * 3.14159265f / 180.0f, cy = std::cos(yaw), sy = std::sin(yaw);
     auto place = [&](const float p[3], float o[3], bool dir) {
         const float x = p[0] * adj.scale, z = p[2] * adj.scale;
@@ -451,6 +665,7 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
             }
             const cgltf_size n = prim.indices ? prim.indices->count : pos->count;
             const std::size_t first = part.tris.size();
+            if (!out.levels.empty()) cornerOf.resize(firstVertex + pos->count, ~0u);
             for (cgltf_size k = 0; k < n; ++k) {
                 const cgltf_size vi = prim.indices ? cgltf_accessor_read_index(prim.indices, k) : k;
                 if (vi >= pos->count) continue;  // (cgltf_validate refuses these; never read past the vertices)
@@ -506,8 +721,12 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
                 v.metal = metal;
                 v.lit = lit;
                 v.textured = textured ? 1.0f : 0.0f;
+                if (!cornerOf.empty()) cornerOf[firstVertex + vi] = std::uint32_t(part.tris.size()) | (turret ? formats::Model3D::Level::kTurret : 0u);
                 part.tris.push_back(v);
             }
+            firstVertex += pos->count;
+            if (const char* marks = sides.of(prim))
+                for (std::size_t t = 0; t < n / 3; ++t) part.sides.push_back(std::uint8_t(marks[t] & 3));
             if (!nrm)  // flat normals
                 for (std::size_t t = first; t + 2 < part.tris.size(); t += 3) {
                     float* a = part.tris[t].pos;
@@ -527,6 +746,20 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
         err = "no triangles in " + path;
         return false;
     }
+    const auto findCorners = [&] {
+        for (auto& level : out.levels)
+            for (auto& c : level.corners) {
+                if (c.from >= cornerOf.size() || cornerOf[c.from] == ~0u) return false;  // (not a corner of any triangle)
+                c.from = cornerOf[c.from];
+                const float n[3] = {c.nrm[0], c.nrm[1], c.nrm[2]};
+                place(n, c.nrm, true);
+            }
+        return true;
+    };
+    if (!findCorners()) {
+        SDL_Log("3D models: the .lods file of %s is damaged: not used", path.c_str());
+        out.levels.clear();
+    }
     out.anchor = formats::Model3D::Anchor::Centre;
     if (adj.prepareTextures && !out.texture.empty() && out.texW > 0 && out.texH > 0) {
         // The base colour map's average texels per world px over the textured triangles (which levels the
@@ -544,13 +777,13 @@ bool loadGltfModel(const std::string& path, const GltfAdjust& adj, formats::Mode
                                          double(b.uv[1] - a.uv[1]) * double(c.uv[0] - a.uv[0]));
             }
         const float density = worldArea > 1e-6 && uvArea > 1e-9 ? float(std::sqrt(uvArea * out.texW * out.texH / worldArea)) : 0.0f;
-        out.colorTex = render3d::prepareTexture(out.texture, out.texW, out.texH, TexKind::Color, density, adj.texCaps);
+        out.colorTex = render3d::prepareTexture(out.texture, out.texW, out.texH, TexKind::Color, density, caps);
         std::vector<std::uint32_t>().swap(out.texture);
         if (!out.pbrTexture.empty() && !out.normalTexture.empty()) {
             out.pbr = true;
             const float k = out.texW > 0 ? density / float(out.texW) : 0.0f;
-            out.pbrTex = render3d::prepareTexture(out.pbrTexture, out.pbrW, out.pbrH, TexKind::Data, k * float(out.pbrW), adj.texCaps);
-            out.nrmTex = render3d::prepareTexture(out.normalTexture, out.nrmW, out.nrmH, TexKind::Normal, k * float(out.nrmW), adj.texCaps);
+            out.pbrTex = render3d::prepareTexture(out.pbrTexture, out.pbrW, out.pbrH, TexKind::Data, k * float(out.pbrW), caps);
+            out.nrmTex = render3d::prepareTexture(out.normalTexture, out.nrmW, out.nrmH, TexKind::Normal, k * float(out.nrmW), caps);
             std::vector<std::uint32_t>().swap(out.pbrTexture);
             std::vector<std::uint32_t>().swap(out.normalTexture);
         }

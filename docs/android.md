@@ -137,3 +137,10 @@ On Meta Quest the system composes the side-by-side frame into the two eyes itsel
 - Scale: SDL's window coordinates are pixels on Android; the density is the display scale.
   `pointer.hpp`: `windowToPixels()` (window coordinates -> pixels, 1 here) vs `pixelsPerPoint()` (UI scale =
   the density here); identical on the other platforms. Phone layout below 600 dp short side.
+
+## Test switches
+
+An app on a phone gets no command line and no environment. For measuring, put them into `test-args.txt` in the app's external files folder
+(`/sdcard/Android/data/com.opend2k.app/files/`), one per line: `D2K_NAME=value`, or one word of the command line (`--map`, then `6PLAY4.MAP`).
+The log says "Test switches: N words". `adb push` cannot write there on Android 14; stream it: `adb exec-in "cat > .../test-args.txt" < file`.
+Delete the file afterwards. Art packs in `artpacks/` in that folder are found too (also for players: copied with a cable).

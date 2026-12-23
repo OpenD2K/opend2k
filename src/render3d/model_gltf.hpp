@@ -54,6 +54,7 @@ struct GltfAdjust {
     // Loader flag (not models.ini): geometry only, no texture decode (pose variants that only
     // swap the body mesh, e.g. variants/HARVESTER_unloadNN.glb).
     bool geometryOnly = false;
+    bool levels = true;  // read KEY.lods too (Model3D::levels); false = read again for sharper textures only
     // Loader flags (not models.ini): turn the decoded images into GPU-ready textures (Model3D::colorTex /
     // pbrTex / nrmTex: mip chains, block-compressed when texCaps allows, levels the closest zoom never
     // reaches dropped) and free the decoded copies (render3d/model_texture.hpp; docs/memory.md).

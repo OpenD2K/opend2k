@@ -574,7 +574,7 @@ bool World::buildingTypeExistsFor(int side, int type) const {
     auto has = [&](int sd) {
         const Side& s = sides_[static_cast<std::size_t>(sd & 7)];
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-            if (s.buildings[i].type == type) return true;
+            if (s.buildings[i].type == type && !isSite(s.buildings[i])) return true;
         return false;
     };
     if (has(side)) return true;
@@ -870,7 +870,7 @@ void World::coopHarvesterReplacement() {
         Side& S = sides_[h];
         int refinery = -1;
         for (int i = S.firstBuilding; i != -1 && refinery < 0; i = S.nextObject(i))
-            if (buildingTemplate(S.buildings[i]).specialBehavior == building_behaviour::kRefinery) refinery = i;
+            if (!isSite(S.buildings[i]) && buildingTemplate(S.buildings[i]).specialBehavior == building_behaviour::kRefinery) refinery = i;
         if (refinery < 0) continue;
         bool have = false;
         for (int i = S.firstUnit; i != -1 && !have; i = S.nextObject(i))
@@ -917,7 +917,7 @@ void World::freeHarvesterCheck() {
     if (S.participates)
         for (int i = S.firstBuilding; i != -1 && refinery < 0; i = S.nextObject(i)) {
             const Building& b = S.buildings[static_cast<std::size_t>(i)];
-            if (b.state != 17 && buildingTemplate(b).specialBehavior == building_behaviour::kRefinery) refinery = i;
+            if (b.state != 17 && !isSite(b) && buildingTemplate(b).specialBehavior == building_behaviour::kRefinery) refinery = i;
         }
     if (refinery < 0 || harvesterOnItsWay(S) || (!skirmish && scriptedHarvesterPeriod(s) != 0)) {
         since = 0;

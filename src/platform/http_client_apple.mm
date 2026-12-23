@@ -8,6 +8,7 @@
 
 #import <Foundation/Foundation.h>
 
+#include <algorithm>
 #include <string>
 
 using d2k::platform::http::Callbacks;
@@ -23,7 +24,7 @@ using d2k::platform::http::Response;
     const std::atomic<bool>* cancel;
     Response* resp;
     dispatch_semaphore_t done;
-    bool writeFailed, aborted, badRedirect, uploading;
+    bool writeFailed, aborted, badRedirect, stay, wantError, inError;  // stay: no redirects (uploads, keys)
 }
 
 - (void)URLSession:(NSURLSession*)session
@@ -32,7 +33,7 @@ using d2k::platform::http::Response;
                     newRequest:(NSURLRequest*)request
              completionHandler:(void (^)(NSURLRequest*))completionHandler {
     const bool https = [[[request.URL scheme] lowercaseString] isEqualToString:@"https"];
-    if (uploading || !https) badRedirect = true;
+    if (stay || !https) badRedirect = true;
     completionHandler(badRedirect ? nil : request);  // nil: the redirect response becomes the final one
 }
 
@@ -45,7 +46,8 @@ using d2k::platform::http::Response;
     resp->partial = status == 206;
     resp->contentLength = response.expectedContentLength >= 0 ? std::int64_t(response.expectedContentLength) : -1;
     if (status < 200 || status >= 300 || cancel->load()) {
-        completionHandler(NSURLSessionResponseCancel);
+        inError = wantError && !cancel->load() && status >= 400;
+        completionHandler(inError ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
         return;
     }
     if (cb->onStart && !cb->onStart(status, resp->partial, resp->contentLength)) {
@@ -61,6 +63,16 @@ using d2k::platform::http::Response;
         [dataTask cancel];
         return;
     }
+    if (inError) {
+        const std::size_t room = d2k::platform::http::kMaxErrorBody - resp->errorBody.size();
+        const std::size_t n = std::min<std::size_t>(room, data.length);
+        if (n > 0) {
+            NSData* part = [data subdataWithRange:NSMakeRange(0, n)];
+            resp->errorBody.append(static_cast<const char*>(part.bytes), n);
+        }
+        if (n == room) [dataTask cancel];
+        return;
+    }
     __block bool ok = true;
     [data enumerateByteRangesUsingBlock:^(const void* bytes, NSRange range, BOOL* stop) {
         if (cb->onData && !cb->onData(bytes, range.length)) {
@@ -74,6 +86,14 @@ using d2k::platform::http::Response;
     }
 }
 
+- (void)URLSession:(NSURLSession*)session
+                        task:(NSURLSessionTask*)task
+             didSendBodyData:(int64_t)bytesSent
+              totalBytesSent:(int64_t)totalBytesSent
+    totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
+    if (cb->onSent && totalBytesSent > 0) cb->onSent(std::size_t(totalBytesSent));
+}
+
 - (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didCompleteWithError:(NSError*)error {
     if (cancel->load()) {
         resp->cancelled = true;
@@ -83,7 +103,7 @@ using d2k::platform::http::Response;
     } else if (aborted) {
         resp->error = "aborted";
     } else if (badRedirect) {
-        resp->error = uploading ? "refused an upload redirect" : "refused a redirect to a non-https URL";
+        resp->error = stay ? "refused a redirect" : "refused a redirect to a non-https URL";
     } else if (resp->status != 0 && (resp->status < 200 || resp->status >= 300)) {
         resp->error = "HTTP " + std::to_string(resp->status);
     } else if (error) {
@@ -128,7 +148,9 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
         d->resp = &r;
         d->done = dispatch_semaphore_create(0);
         d->writeFailed = d->aborted = d->badRedirect = false;
-        d->uploading = !body.empty();
+        d->stay = !body.empty() || !req.bearer.empty();
+        d->wantError = req.wantErrorBody;
+        d->inError = false;
         NSOperationQueue* q = [[NSOperationQueue alloc] init];
         q.maxConcurrentOperationCount = 1;
         NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg delegate:d delegateQueue:q];
@@ -141,6 +163,8 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
         }
         [rq setValue:[NSString stringWithUTF8String:userAgent().c_str()] forHTTPHeaderField:@"User-Agent"];
         [rq setValue:@"*/*" forHTTPHeaderField:@"Accept"];
+        if (!req.bearer.empty())
+            [rq setValue:[NSString stringWithUTF8String:("Bearer " + req.bearer).c_str()] forHTTPHeaderField:@"Authorization"];
         if (req.rangeEnd >= 0)
             [rq setValue:[NSString stringWithFormat:@"bytes=%lld-%lld", (long long)req.resumeFrom, (long long)req.rangeEnd]
                 forHTTPHeaderField:@"Range"];

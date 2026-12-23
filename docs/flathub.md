@@ -17,7 +17,7 @@ at their own copy of Dune 2000 from the data page, through the desktop's file ch
 - **App id** `com.opend2k.OpenD2K` (the project owns `opend2k.com`; Flathub checks that the domain answers over HTTPS).
 - **Runtime** `org.freedesktop.Platform` / `Sdk` **26.08** (the current stable branch, December 2026). The runtime has
   SDL 3.4.14, but the manifest builds **SDL 3.4.20** (the version of every OpenD2K release, `cmake/FetchSDL.cmake`) with
-  OpenD2K's Vulkan swapchain patch (`cmake/patches/sdl-vulkan-fse-disallowed.patch`) as its own module into `/app/lib`,
+  OpenD2K's Vulkan swapchain patches (`cmake/patches/sdl-vulkan-*.patch`) as its own module into `/app/lib`,
   which wins over the runtime's copy.
 - **No network during the build** (Flathub builds offline): SDL is a manifest source, zlib and libcurl come from the
   runtime (libcurl is loaded with `dlopen` for the art pack / update downloads), the SPIR-V shader blobs are committed,
@@ -98,7 +98,7 @@ and the `D2K_FLATPAK` CMake option (0.0.6 or later).
    `com.opend2k.OpenD2K`; publish it as `https://opend2k.com/.well-known/org.flathub.VerifiedApps.txt` (a plain text
    file with the token on one line; Laravel `website/public/.well-known/`). This gives the "verified" check mark.
 4. Fork `github.com/flathub/flathub`, create a branch from **`new-pr`**, add the manifest
-   `com.opend2k.OpenD2K.yml` and a copy of `cmake/patches/sdl-vulkan-fse-disallowed.patch` at the top of the branch,
+   `com.opend2k.OpenD2K.yml` and a copy of both `cmake/patches/sdl-vulkan-*.patch` files at the top of the branch,
    and open a pull request against `new-pr` titled "Add com.opend2k.OpenD2K". Also copy `packaging/flatpak/flathub.json`
    (`{"only-arches": ["x86_64"]}`: x86_64 only for the first submission, owner 2026-12-06; see aarch64 below).
 5. Comment `bot, build` on the pull request for a test build, answer the reviewers (permissions, licences, the

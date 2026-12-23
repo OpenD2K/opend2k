@@ -30,10 +30,12 @@
 #include "render/vehicle_motion.hpp"
 #include "render3d/cargo_hang.hpp"
 #include "render3d/flight.hpp"
+#include "render3d/ab_test.hpp"
 #include "render3d/gpu.hpp"
 #include "render3d/model_anim.hpp"
 #include "render3d/model_gltf.hpp"
 #include "render3d/shader_blobs.hpp"
+#include "render3d/visible_sides.hpp"
 
 #include <cstddef>
 #include <future>
@@ -481,6 +483,17 @@ Mat4 axisAngleM(const Vec3& k, float a) {
 float facingAngle(int facing) { return float(facing & 31) * (kTwoPi / 32); }
 float facingAngle(float facing) { return facing * (kTwoPi / 32); }
 
+// D2K_FRAME_LOG (docs/performance.md): the triangles and vertices of the models in one pass, as counts.
+struct GeometryCount {
+    const char *tris, *verts;
+    std::uint64_t t = 0, v = 0;
+    ~GeometryCount() {
+        if (!render::FrameProbe::get().on) return;
+        render::FrameProbe::get().add(tris, t * 1000000);
+        render::FrameProbe::get().add(verts, v * 1000000);
+    }
+};
+
 }  // namespace
 
 ModelRenderer::ModelRenderer(const formats::Templates& t, const formats::HouseColours& colours)
@@ -510,6 +523,7 @@ void ModelRenderer::account() {
         for (const auto& p : m.bodyPoses) part(p);
         img += std::int64_t((m.texture.capacity() + m.pbrTexture.capacity() + m.normalTexture.capacity()) * 4);
         img += std::int64_t(m.colorTex.data.capacity() + m.pbrTex.data.capacity() + m.nrmTex.data.capacity());
+        for (const auto& l : m.levels) img += std::int64_t(l.colorTex.data.capacity() + l.pbrTex.data.capacity() + l.nrmTex.data.capacity());
     }
     using render::mem::Cat;
     render::mem::add(Cat::ModelCpuGeometry, geom - countedCpuGeom_);
@@ -537,7 +551,8 @@ ModelRenderer::~ModelRenderer() {
         if (viewDepthPipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, viewDepthPipe_);
         if (walkPipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, walkPipe_);
         if (meshOpaquePipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, meshOpaquePipe_);
-        for (SDL_GPUGraphicsPipeline* p : {pbrPipe_, pbrOpaquePipe_, pbrWalkPipe_})
+        for (SDL_GPUGraphicsPipeline* p : {pbrPipe_, pbrOpaquePipe_, pbrWalkPipe_, silPipe_, meshShellPipe_, pbrShellPipe_, meshSolidPipe_, pbrSolidPipe_, depthShellPipe_,
+                                           viewDepthShellPipe_, walkShellPipe_, pbrWalkShellPipe_})
             if (p) SDL_ReleaseGPUGraphicsPipeline(dev_, p);
         if (nearest_) SDL_ReleaseGPUSampler(dev_, nearest_);
         if (linear_) SDL_ReleaseGPUSampler(dev_, linear_);
@@ -547,10 +562,15 @@ ModelRenderer::~ModelRenderer() {
 
 void ModelRenderer::releaseGpu() {
     if (!dev_) return;
-    for (auto& g : gpu_)
+    for (auto& g : gpu_) {
         for (SDL_GPUTexture* t : {g.tex, g.pbrTex, g.nrmTex})
             if (t) SDL_ReleaseGPUTexture(dev_, t);
+        for (auto& l : g.levels)
+            for (SDL_GPUTexture* t : {l.tex, l.pbrTex, l.nrmTex})
+                if (t) SDL_ReleaseGPUTexture(dev_, t);
+    }
     gpu_.clear();
+    levelMemory_.clear();
     hangPair_.clear();
     for (const Page& pg : pages_)
         for (SDL_GPUBuffer* b : {pg.vb, pg.ib})
@@ -1004,6 +1024,7 @@ void ModelRenderer::readAhead(const std::vector<std::pair<std::string, std::stri
             GltfAdjust a = adjustFor(todo[j].first, todo[j].second);
             a.prepareTextures = true;
             a.texCaps = texCaps_;
+            a.levels = drawsLevels();
             r.ok = loadGltfModel(todo[j].first, a, r.m, r.err);
             r.done = true;
         }
@@ -1026,6 +1047,7 @@ int ModelRenderer::getModel(const char* kind, const std::string& key, const std:
     GltfAdjust adj = adjustFor(f, adjustKey.empty() ? key : adjustKey);
     adj.prepareTextures = true;
     adj.texCaps = texCaps_;
+    adj.levels = drawsLevels();
     const bool overlay = isOverlay(f);
     bool ok = false;
     if (auto p = pre_.find(f); p != pre_.end() && p->second.done) {
@@ -1045,7 +1067,7 @@ int ModelRenderer::getModel(const char* kind, const std::string& key, const std:
     if (overlay) {  // its simplified version: same nodes, UVs and textures (geometry only)
         ++overlayModels_;
         const fs::path lf = fs::path(f).parent_path() / (key + "_lod1.glb");
-        if (fs::exists(lf, ec)) {
+        if (m.levels.empty() && fs::exists(lf, ec)) {
             GltfAdjust ga = adj;
             ga.geometryOnly = true;
             formats::Model3D l;
@@ -1058,9 +1080,10 @@ int ModelRenderer::getModel(const char* kind, const std::string& key, const std:
                 SDL_Log("3D models: %s", lerr.c_str());
             }
         }
+        std::string simple = m.lodBody.empty() ? "" : ", simplified " + std::to_string((m.lodBody.tris.size() + m.lodTurret.tris.size() + m.lodHouse.tris.size()) / 3);
+        for (const auto& l : m.levels) simple += (&l == &m.levels.front() ? ", levels " : " / ") + std::to_string((l.body.size() + l.turret.size()) / 3);
         SDL_Log("3D models: %s from the %s pack (%zu triangles%s%s)", key.c_str(), underDir(f, prevOverlayRoot_) ? "previous Reimagined" : "Reimagined",
-                (m.body.tris.size() + m.turret.tris.size() + m.house.tris.size()) / 3, m.hasPbrMaps() ? ", PBR maps" : "",
-                m.lodBody.empty() ? "" : (", simplified " + std::to_string((m.lodBody.tris.size() + m.lodTurret.tris.size() + m.lodHouse.tris.size()) / 3)).c_str());
+                (m.body.tris.size() + m.turret.tris.size() + m.house.tris.size()) / 3, m.hasPbrMaps() ? ", PBR maps" : "", simple.c_str());
     }
     models_.push_back(std::move(m));
     const int mi = int(models_.size()) - 1;
@@ -1234,8 +1257,8 @@ int ModelRenderer::modelOf(const game::Building& b) const {
     const int mi = emp ? empBarracks_[0] : buildingModel_[std::size_t(b.type)];
     const int dm = emp ? empBarracks_[1] : buildingDamaged_[std::size_t(b.type)];
     // The original's damaged frame rule (health below half), not while it dies (state 17), is built up or sold.
-    if (dm >= 0 && dm < int(models_.size()) && b.state != 17 && !(b.flags & 0x6) &&
-        b.health * 2 < std::int32_t(t_.bin.buildings[b.type].hitPoints))
+    if (dm >= 0 && dm < int(models_.size()) && b.state != 17 && !(b.flags & game::building_flags::kRising) &&
+        b.health * 2 < game::wholeHealth(b, std::int32_t(t_.bin.buildings[b.type].hitPoints)))
         return dm;
     return mi;
 }
@@ -1630,6 +1653,10 @@ bool ModelRenderer::loadVariants(int mi, const std::string& packDir, const std::
         }
         if (m.bodyPoses.size() < std::size_t(count)) m.bodyPoses.resize(std::size_t(count));
         m.bodyPoses[std::size_t(k)] = std::move(v.body);
+        if (!v.levels.empty()) {
+            m.poseLevels.resize(std::size_t(count));
+            m.poseLevels[std::size_t(k)] = std::move(v.levels);
+        }
         ++meshVariants;
     }
     if (nodeVariants) {
@@ -1992,7 +2019,7 @@ InfantryMotion* ModelRenderer::easeInfantryYaw(const ModelFrame& f, const game::
 int ModelRenderer::buildingPose(const game::World& w, const game::Building& b, int mi) const {
     if (mi < 0 || std::size_t(mi) >= anim_.size()) return -1;
     const AnimInfo& ai = anim_[std::size_t(mi)];
-    if (ai.poseCount <= 0 || (b.flags & 0x6)) return -1;
+    if (ai.poseCount <= 0 || (b.flags & game::building_flags::kRising)) return -1;
     const auto& t = t_.bin.buildings[b.type];
     auto pick = [&](const std::vector<int>& map, int k) {
         const int p = map.empty() ? k - 1 : (k >= 0 && std::size_t(k) < map.size() ? map[std::size_t(k)] : -1);
@@ -2214,8 +2241,10 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
     if (walkPipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, walkPipe_);
     if (meshOpaquePipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, meshOpaquePipe_);
     if (silPipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, silPipe_);
-    for (SDL_GPUGraphicsPipeline* p : {pbrPipe_, pbrOpaquePipe_, pbrWalkPipe_})
+    for (SDL_GPUGraphicsPipeline* p : {pbrPipe_, pbrOpaquePipe_, pbrWalkPipe_, meshShellPipe_, pbrShellPipe_, meshSolidPipe_, pbrSolidPipe_, depthShellPipe_, viewDepthShellPipe_,
+                                       walkShellPipe_, pbrWalkShellPipe_})
         if (p) SDL_ReleaseGPUGraphicsPipeline(dev_, p);
+    meshShellPipe_ = pbrShellPipe_ = meshSolidPipe_ = pbrSolidPipe_ = depthShellPipe_ = viewDepthShellPipe_ = walkShellPipe_ = pbrWalkShellPipe_ = nullptr;
     meshPipe_ = shadowPipe_ = projShadowPipe_ = depthPipe_ = viewDepthPipe_ = walkPipe_ = meshOpaquePipe_ = silPipe_ = nullptr;
     pbrPipe_ = pbrOpaquePipe_ = pbrWalkPipe_ = nullptr;
     depthPipeFmt_ = SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -2293,6 +2322,25 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
             pi.target_info.color_target_descriptions = &opaque;
             meshOpaquePipe_ = createPipeline(dev_, pi, "models meshOpaquePipe");
             withPbr(pbrOpaquePipe_);
+            if (!sheet_) {  // the same for the models whose visible sides are known (Draw::shell)
+                pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+                meshShellPipe_ = createPipeline(dev_, pi, "models meshShellPipe");
+                withPbr(pbrShellPipe_);
+                // (No write mask either: the scene is opaque under every model, and a tile GPU can only leave out the ground
+                // under a pixel that is replaced as a whole.)
+                opaque.blend_state = {};
+                const auto solid = [&](ShaderId id, SDL_GPUGraphicsPipeline*& out, Uint32 samplers, Uint32 uniforms) {
+                    if (SDL_GPUShader* fs = createShader(dev_, id, samplers, uniforms, 1)) {
+                        pi.fragment_shader = fs;
+                        out = createPipeline(dev_, pi, "models solidPipe");
+                        pi.fragment_shader = fsM;
+                        SDL_ReleaseGPUShader(dev_, fs);
+                    }
+                };
+                solid(ShaderId::ModelSolidFs, meshSolidPipe_, 4, 2);
+                if (fsP) solid(ShaderId::ModelPbrSolidFs, pbrSolidPipe_, 6, 3);
+                pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            }
             pi.target_info.color_target_descriptions = &ctd;
         }
         if (stencil) {
@@ -2304,6 +2352,10 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
             walkPipe_ = createPipeline(dev_, pi, "models walkPipe");
             if (!walkPipe_) SDL_Log("3D models: walkable-cell pipeline failed: %s", SDL_GetError());
             withPbr(pbrWalkPipe_);
+            pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;  // (for the simpler versions: Draw::level)
+            walkShellPipe_ = createPipeline(dev_, pi, "models walkShellPipe");
+            withPbr(pbrWalkShellPipe_);
+            pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
             pi.depth_stencil_state.enable_stencil_test = false;
             pi.depth_stencil_state.compare_mask = pi.depth_stencil_state.write_mask = 0;
         }
@@ -2385,6 +2437,7 @@ bool ModelRenderer::upload(SDL_GPUDevice* dev) {
 struct StagedTexture {
     std::size_t model = 0;
     int map = 0;                                 // 0 colour, 1 PBR, 2 normals
+    int level = 0;                               // GpuModel::levels[level - 1]'s sheet; 0 = the model's own
     const std::vector<std::uint32_t>* px = nullptr;  // raw RGBA8 (level 0)
     int w = 0, h = 0;
     PreparedTexture* prep = nullptr;             // or every level of this
@@ -2469,6 +2522,7 @@ void ModelRenderer::buildPage() {
     };
     auto vertexEq = [&](std::uint32_t a, std::uint32_t b) { return std::memcmp(&v[a], &v[b], sizeof(PackedVertex)) == 0; };
     std::unordered_set<std::uint32_t, decltype(vertexHash), decltype(vertexEq)> seen(0, vertexHash, vertexEq);
+    std::size_t backs = 0;  // vertices of turned copies (putShell)
     // plan: the model's Assemble parts (buildings; nullptr = none); body: p is the body the plan was
     // made from (its triangles' parts are known), else each triangle goes to the part that holds it.
     // gear: the running gear of the part's corners (vehicles; render3d/model_drive.hpp), in the same
@@ -2476,6 +2530,7 @@ void ModelRenderer::buildPage() {
     auto put = [&](const formats::MeshPart& mesh, const AssemblyPlan* plan = nullptr, bool body = false,
                    const std::vector<DriveAttr>* gear = nullptr) {
         Range r{std::uint32_t(idx.size()), std::uint32_t(mesh.tris.size())};
+        const std::size_t firstVertex = v.size();
         seen.clear();
         seen.reserve(mesh.tris.size());
         float pa[4] = {};
@@ -2513,7 +2568,76 @@ void ModelRenderer::buildPage() {
             if (!added) v.pop_back();  // an equal corner is there already
             idx.push_back(*it);
         }
+        r.verts = std::uint32_t(v.size() - firstVertex);
         return r;
+    };
+    // The sides of `mesh` (already put as `all`) that can be seen, as a range of its own (render3d/visible_sides.hpp).
+    std::vector<std::uint32_t> usedBy;  // per vertex: the last shell that uses it (counted for D2K_FRAME_LOG)
+    std::uint32_t shells = 0;
+    auto putShell = [&](const formats::MeshPart& mesh, const Range& all) {
+        Range r{std::uint32_t(idx.size()), 0};
+        if (sheet_ || mesh.sides.size() * 3 != mesh.tris.size()) return r;
+        const std::size_t own = v.size();
+        seen.clear();
+        visibleCorners(mesh.sides, [&](std::size_t corner, bool back) {
+            const std::uint32_t i = idx[all.first + corner];
+            if (!back) return idx.push_back(i);
+            PackedVertex p = v[i];
+            for (int c = 0; c < 3; ++c) p.nrm[c] = std::int16_t(-p.nrm[c]);
+            v.push_back(p);
+            const auto [it, added] = seen.insert(std::uint32_t(v.size() - 1));
+            if (!added) v.pop_back();
+            idx.push_back(*it);
+        });
+        r.count = std::uint32_t(idx.size()) - r.first;
+        usedBy.resize(v.size(), 0);
+        ++shells;
+        for (std::size_t i = r.first; i < idx.size(); ++i)
+            if (std::uint32_t& u = usedBy[idx[i]]; u != shells) u = shells, ++r.verts;
+        backs += v.size() - own;
+        return r;
+    };
+    // A level of detail (Model3D::Level): corners of the full part `all` / `upper` (place, joints, running gear) with a surface of their own.
+    std::size_t levelTris = 0, levelBytes = 0, withLevels = 0;
+    auto putLevel = [&](formats::Model3D::Level& l, const Range& all, const Range& upper, bool maps) {
+        GpuModel::Level out;
+        out.size = l.size;
+        const auto base = std::uint32_t(v.size());
+        for (const auto& c : l.corners) {
+            PackedVertex p = v[idx[(c.from & formats::Model3D::Level::kTurret ? upper : all).first + (c.from & ~formats::Model3D::Level::kTurret)]];
+            for (int k = 0; k < 3; ++k) p.nrm[k] = std::int16_t(std::lround(std::clamp(c.nrm[k], -1.0f, 1.0f) * 32767.0f));
+            std::copy_n(c.uv, 2, p.uv);
+            for (int k = 0; k < 3; ++k) p.rgba[k] = std::uint8_t(std::lround(std::clamp(c.rgb[k], 0.0f, 1.0f) * 255.0f));
+            p.rgba[3] = 255;
+            p.params[0] = halfFloat(maps && c.textured ? 0.0f : c.house);  // (maps: the paint is in the sheet)
+            p.params[2] = halfFloat(c.textured ? 1.0f : 0.0f), p.params[3] = halfFloat(0.0f);
+            if (c.gloss >= 0) p.pbr[0] = halfFloat(c.gloss), p.pbr[1] = halfFloat(c.metal);
+            v.push_back(p);
+        }
+        for (auto [tris, range] : {std::pair{&l.body, &out.body}, std::pair{&l.turret, &out.turret}}) {
+            *range = {std::uint32_t(idx.size()), std::uint32_t(tris->size()), 0};
+            std::vector<bool> used(l.corners.size());
+            for (const std::uint32_t i : *tris) {
+                idx.push_back(base + i);
+                range->verts += !used[i];
+                used[i] = true;
+            }
+            levelTris += tris->size() / 3;
+        }
+        return out;
+    };
+    auto putLevels = [&](std::vector<formats::Model3D::Level>& from, GpuModel& g, std::size_t mi, const Range& all, const Range& upper, bool maps) {
+        const int first = int(g.levels.size());
+        if (maps && std::any_of(from.begin(), from.end(), [](const auto& l) { return l.pbrTex.empty() || l.nrmTex.empty(); })) from.clear();
+        for (auto& l : from) {
+            g.levels.push_back(putLevel(l, all, upper, maps));
+            PreparedTexture* sheets[3] = {&l.colorTex, &l.pbrTex, &l.nrmTex};
+            for (int k = 0; k < (maps ? 3 : 1); ++k) {
+                st.tex.push_back({mi, k, int(g.levels.size()), nullptr, sheets[k]->w, sheets[k]->h, sheets[k]});
+                levelBytes += sheets[k]->bytes();
+            }
+        }
+        return std::pair{first, int(g.levels.size()) - first};
     };
     // Assemble build-up (render/building_assemble.hpp): the parts of every building model.
     assembly_.resize(models_.size());
@@ -2564,6 +2688,8 @@ void ModelRenderer::buildPage() {
         g.anchor = m.anchor;
         g.body = put(m.body, plan, true, gearOf(gear, 0));
         g.turret = put(m.turret, plan);
+        g.shellBody = putShell(m.body, g.body);
+        g.shellTurret = putShell(m.turret, g.turret);
         g.shadow = put(m.shadow);
         g.house = put(m.house, plan, false, gearOf(gear, 1));
         // Once for the Devastator. Cut at upload so every frame, paint variant
@@ -2584,6 +2710,11 @@ void ModelRenderer::buildPage() {
             break;
         }
         for (const auto& bp : m.bodyPoses) g.bodyPoses.push_back(put(bp, plan));
+        const bool maps = m.hasPbrMaps();
+        g.ownLevels = putLevels(m.levels, g, mi, g.body, g.turret, maps).second;
+        for (std::size_t k = 0; k < m.poseLevels.size() && k < g.bodyPoses.size(); ++k)
+            g.poseLevels.push_back(putLevels(m.poseLevels[k], g, mi, g.bodyPoses[k], g.turret, maps));
+        withLevels += g.ownLevels > 0;
         std::memcpy(g.pivot, m.turretPivot, sizeof g.pivot);
         g.point = m.pointSample;
         g.houseOnTurret = m.houseOnTurret;
@@ -2601,11 +2732,14 @@ void ModelRenderer::buildPage() {
         if (!m.turret.empty()) g.radius += 2 * std::hypot(m.turretPivot[0], m.turretPivot[2]);
         if (isUnit[mi] && anyVertex) buildProfile(g, {&m.body, &m.turret, &m.house});
         const auto texture = [&](int map, PreparedTexture& ready, const std::vector<std::uint32_t>& raw, int w, int h) {
-            if (!ready.empty()) st.tex.push_back({mi, map, nullptr, ready.w, ready.h, &ready});
-            else if (!raw.empty() && w > 0 && h > 0) st.tex.push_back({mi, map, &raw, w, h});
+            if (!ready.empty()) st.tex.push_back({mi, map, 0, nullptr, ready.w, ready.h, &ready});
+            else if (!raw.empty() && w > 0 && h > 0) st.tex.push_back({mi, map, 0, &raw, w, h});
             else return false;
             return true;
         };
+        const auto cutOut = [](const std::vector<std::uint32_t>& t) { return std::any_of(t.begin(), t.end(), [](std::uint32_t p) { return p >> 24 < 0x80; }); };
+        const auto oneSided = [](const formats::MeshPart& p) { return std::any_of(p.tris.begin(), p.tris.end(), [](const auto& x) { return x.oneSided > 0.5f; }); };
+        g.solid = g.shellBody.count && !(m.colorTex.empty() ? cutOut(m.texture) : m.colorTex.cut) && !oneSided(m.body) && !oneSided(m.turret) && !oneSided(m.house);
         // Reimagined models: also the PBR maps (model_pbr_fs) and the simplified version.
         if (texture(0, m.colorTex, m.texture, m.texW, m.texH) && m.hasPbrMaps()) {
             texture(1, m.pbrTex, m.pbrTexture, m.pbrW, m.pbrH);
@@ -2614,6 +2748,8 @@ void ModelRenderer::buildPage() {
         if (!m.lodBody.empty()) {
             g.lodBody = put(m.lodBody, plan, false, gearOf(lodGear, 0));
             g.lodTurret = put(m.lodTurret, plan);
+            g.lodShellBody = putShell(m.lodBody, g.lodBody);
+            g.lodShellTurret = putShell(m.lodTurret, g.lodTurret);
             g.lodHouse = put(m.lodHouse, plan, false, gearOf(lodGear, 1));
             g.hasLod = true;
         }
@@ -2627,6 +2763,16 @@ void ModelRenderer::buildPage() {
     if (!v.empty() && !idx.empty())
         SDL_Log("3D models: %zu triangles, %zu vertices after sharing equal corners (%.1f MB)", idx.size() / 3, v.size(),
                 double(v.size() * sizeof(PackedVertex) + idx.size() * 4) / 1048576.0);
+    std::size_t known = 0, all = 0, visible = 0;
+    for (std::size_t mi = firstModel; mi < gpu_.size(); ++mi)
+        if (const GpuModel& g = gpu_[mi]; g.shellBody.count)
+            ++known, all += g.body.count + g.turret.count, visible += g.shellBody.count + g.shellTurret.count;
+    if (known)
+        SDL_Log("3D models: visible sides known for %zu of %zu models: %zu of %zu triangles (%zu vertices for backs)", known,
+                gpu_.size() - firstModel, visible / 3, all / 3, backs);
+    if (withLevels)
+        SDL_Log("3D models: levels of detail for %zu of %zu models: %zu triangles, sheets of %.1f MB", withLevels, gpu_.size() - firstModel, levelTris,
+                double(levelBytes) / 1048576.0);
     stagePieces(st);
     // (A batch cannot know whether the game has a repair pad: always.)
     if (part_ || !serviceRigs_.empty()) sampleServices(firstModel);
@@ -2685,6 +2831,11 @@ bool ModelRenderer::sendPage(std::uint32_t maxBytes, bool wait) {
     }
     const auto use = [&](StagedTexture& x) {
         GpuModel& g = gpu_[x.model];
+        if (x.level) {
+            GpuModel::Level& l = g.levels[std::size_t(x.level - 1)];
+            (x.map == 0 ? l.tex : x.map == 1 ? l.pbrTex : l.nrmTex) = x.tex;
+            return;
+        }
         SDL_GPUTexture*& slot = x.map == 0 ? g.tex : x.map == 1 ? g.pbrTex : g.nrmTex;
         GpuModel::Map& map = g.maps[std::size_t(x.map)];
         if (slot) {
@@ -2794,6 +2945,8 @@ bool ModelRenderer::sendPage(std::uint32_t maxBytes, bool wait) {
         auto& m = models_[mi];
         for (auto* t : {&m.texture, &m.pbrTexture, &m.normalTexture}) std::vector<std::uint32_t>().swap(*t);
         for (auto* t : {&m.colorTex, &m.pbrTex, &m.nrmTex}) std::vector<std::uint8_t>().swap(t->data);
+        std::vector<formats::Model3D::Level>().swap(m.levels);
+        std::vector<std::vector<formats::Model3D::Level>>().swap(m.poseLevels);
     }
     staged_.reset();
     return true;
@@ -2806,6 +2959,7 @@ void ModelRenderer::noteTextureNeed(const ModelFrame& f) {
         const float zoom = f.mapView.zoom > 0 ? f.mapView.zoom
                                               : f.camera ? f.camera->pixelsPerUnit(f.camera->depthOf(Vec3{d.bodyM.m[12], d.bodyM.m[13], d.bodyM.m[14]})) : 0;
         GpuModel& g = gpu_[std::size_t(d.model)];
+        if (d.level && g.levels[std::size_t(d.level - 1)].tex && farFromFull(g, zoom * f.pixelScale)) continue;  // (drawn with its level's sheet)
         g.texNeed = std::max(g.texNeed, kTexelsPerPixel * zoom);
     }
 }
@@ -2822,7 +2976,7 @@ void ModelRenderer::sharpen(const ModelFrame& f) {
             for (auto& [mi, m] : sharper_->models) {
                 PreparedTexture* maps[3] = {&m.colorTex, &m.pbrTex, &m.nrmTex};
                 for (int k = 0; k < 3; ++k)
-                    if (!maps[k]->empty()) staged_->tex.push_back({std::size_t(mi), k, nullptr, maps[k]->w, maps[k]->h, maps[k]});
+                    if (!maps[k]->empty()) staged_->tex.push_back({std::size_t(mi), k, 0, nullptr, maps[k]->w, maps[k]->h, maps[k]});
             }
             stagePieces(*staged_);
             sharper_->sending = true;
@@ -2862,6 +3016,7 @@ void ModelRenderer::sharpen(const ModelFrame& f) {
     for (const auto& [by, mi] : coarse) {
         Read r{mi, origin_[std::size_t(mi)].first, adjustFor(origin_[std::size_t(mi)].first, origin_[std::size_t(mi)].second)};
         r.adjust.prepareTextures = true;
+        r.adjust.levels = false;
         r.adjust.texCaps = texCaps_;
         r.adjust.texCaps.detail = by * gpu_[std::size_t(mi)].texDensity;
         reads.push_back(std::move(r));
@@ -2918,6 +3073,7 @@ void ModelRenderer::soften(GpuModel& g, int levels) {
 void ModelRenderer::prepare(SDL_GPUDevice* dev, SDL_GPUCommandBuffer* cmd, const ModelFrame& f) {
     draws_.clear();
     if (!active() || !ensurePipelines(dev, f)) return;
+    if (!f.camera) abNextFrame();  // (Enhanced: Renderer3D counts its own frames)
     // Types that appeared since (pending, docs/memory.md): read now, uploaded below as a page of their own.
     if (f.world && !streaming_) loadPending(*f.world, f.breaches);
     upload(dev);
@@ -2927,6 +3083,7 @@ void ModelRenderer::prepare(SDL_GPUDevice* dev, SDL_GPUCommandBuffer* cmd, const
     beginPalettes();
     const Uint64 t0 = SDL_GetTicksNS();
     const std::uint64_t made = poses_.made();
+    levelMemory_.nextFrame();
     collect(f);
     noteTextureNeed(f);
     sortDraws();
@@ -3432,6 +3589,8 @@ float ModelRenderer::flyerHang(const game::World& w, const game::Unit& u, int ty
 // model, 9999 = always the simplified one).
 bool ModelRenderer::smallOnScreen(const ModelFrame& f, const GpuModel& g, const Vec3& at) const {
     if (!g.hasLod) return false;
+    if (abTest("simple")) return true;
+    if (abTest("full")) return false;
     if (f.mapView.zoom > 0) return 32 * f.mapView.zoom < lodPxPerTile_;
     float x0, y0, x1, y1, x2, y2;
     if (!f.camera->project(at, x0, y0) || !f.camera->project(Vec3{at.x + 32, at.y, at.z}, x1, y1) ||
@@ -3439,6 +3598,32 @@ bool ModelRenderer::smallOnScreen(const ModelFrame& f, const GpuModel& g, const 
         return false;
     const float px = std::max(std::hypot(x1 - x0, y1 - y0), std::hypot(x2 - x0, y2 - y0));
     return px < lodPxPerTile_;
+}
+
+void ModelRenderer::chooseLevel(const ModelFrame& f, Draw& d, const Vec3& at, std::uint64_t key) {
+    const GpuModel& g = gpu_[std::size_t(d.model)];
+    std::pair<int, int> own{0, g.ownLevels};
+    if (d.bodyPose >= 0) own = std::size_t(d.bodyPose) < g.poseLevels.size() ? g.poseLevels[std::size_t(d.bodyPose)] : std::pair{0, 0};
+    const auto [first, count] = own;
+    if (!g.ownLevels) d.lod = d.bodyPose < 0 && smallOnScreen(f, g, at);
+    // The full model: what goes up, is sold, falls or is carried shows more than the sides a standing one shows.
+    const bool map = f.mapView.zoom > 0;  // (Enhanced: the sheet of the vehicles and workshops, drawn anew in every frame)
+    if (!count || (!map && (sheet_ || !f.camera)) || d.whole || d.build[1] != 0 || d.unfold[0] > 0 || d.unfold[2] > 0 || lodPxPerTile_ <= 0) return;
+    if (abTest("full")) return;
+    const float* m = d.bodyM.m;
+    const float scale = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+    LevelView view{f.pixelScale, closest_ * scale, detail_ * 44.0f / lodPxPerTile_};
+    const float px = (map ? f.mapView.zoom : f.camera->pixelsPerUnit(std::max(1.0f, f.camera->depthOf(at)))) * scale;
+    const auto size = [&, start = std::size_t(first)](int l) { return g.levels[start + std::size_t(l)].size; };
+    const bool simplest = lodPxPerTile_ >= 9999 || abTest("simple");
+    int l = simplest ? count : levelMemory_.pick(key, LevelMemory::Picture, count, size, view.of(px));
+    // (The camera came closer in a hurry: the finest version stays until the full model's sharp textures are there.)
+    if (l == 0 && streaming_ && g.texFuller && g.texDensity > 0 && g.texDensity < 0.6f * kTexelsPerPixel * px) l = 1;
+    // The shadow map and the depth (half as fine as the picture) never need a finer one than the picture has.
+    const int s = f.shadowScale > 0 ? levelMemory_.pick(key, LevelMemory::Shadow, count, size, f.shadowScale * scale * view.detail) : l;
+    const int z = levelMemory_.pick(key, LevelMemory::Depth, count, size, 0.5f * view.pixels * px * view.detail);
+    const auto place = [&, start = first](int k) { return std::int16_t(k ? start + k : 0); };
+    d.level = place(l), d.shadowLevel = place(std::max(l, s)), d.depthLevel = place(std::max(l, z));
 }
 
 void ModelRenderer::ageFacings() {
@@ -3593,7 +3778,8 @@ void ModelRenderer::addUnit(const ModelFrame& f, const game::World& w, int sideI
     d.house[1] = float((c >> 8) & 0xFF) / 255.0f;
     d.house[2] = float((c >> 16) & 0xFF) / 255.0f;
     if (models_[std::size_t(d.model)].ps1) ps1Light(models_[std::size_t(d.model)], house, false, false, d.house, d.ps1Amb);
-    d.lod = d.bodyPose < 0 && smallOnScreen(f, g, at);
+    d.whole = flying && (type != u.type || !(u.flags & 0x40));  // (cargo leans with its carryall: seen from below)
+    chooseLevel(f, d, at, objectKey(Kind::Unit, mi, u.side, u.index));
     if (!flying && !d.shadowOnly && !serviceBays_.empty()) serviceUnit(w, u, d);
     if (silOn_ && sideIdx == silSide_ && !flying && !d.shadowOnly && d.alpha >= 1 && !silNear_.empty()) {
         const int cx = u.posX >> 21, cy = u.posY >> 21;
@@ -3638,7 +3824,9 @@ float ModelRenderer::buildingDropIn(const game::World& w, int side, int building
 // Rise from rock (render/building_rise.hpp): the build-up / sale progress of a building whose model rises out of
 // the ground (the setting on, a model, not a concrete slab), else < 0.
 float ModelRenderer::riseProgress(const game::Building& b) const {
-    if (!rise_ || dropIn_ || assemble_ || !active() || b.type < 0 || b.type >= int(buildingModel_.size()) ||
+    // (a wall on its site rises too, whatever the setting: the crane is for buildings only)
+    const bool wallSite = b.type >= 0 && game::isSite(b) && !render::dropInType(t_.bin.buildings[b.type]);
+    if ((!wallSite && (!rise_ || dropIn_ || assemble_)) || !active() || b.type < 0 || b.type >= int(buildingModel_.size()) ||
         buildingModel_[std::size_t(b.type)] < 0)
         return -1;
     if (!render::riseType(t_.bin.buildings[b.type])) return -1;
@@ -4484,7 +4672,7 @@ void ModelRenderer::collect(const ModelFrame& f) {
             const Vec3 at{d.bodyM.m[12], groundY, d.bodyM.m[14]};
             d.plane[3] = groundY;
             ModelBounds bounds{g.radius, g.bottom, g.top};
-            if (onSite_ && (b.flags & 0x6) && render::dropInType(t)) {
+            if (onSite_ && (b.flags & game::building_flags::kRising) && render::dropInType(t)) {
                 // Both the camera and the shadow map must keep the bridge
                 // until it too leaves the frame, even at maximum zoom.
                 const auto r = render::buildupFootprint(t, b.tileX, b.tileY);
@@ -4566,6 +4754,7 @@ void ModelRenderer::collect(const ModelFrame& f) {
                 d.turretM = sink * d.turretM;
                 if (dissolve > 0.55f) d.alpha = 0.999f;  // (mostly crumbled: out of the shadow casters, like a hulk)
                 d.emit *= 1.0f - sstep(0.0f, 0.5f, prog);
+                d.whole = true;
             }
             // Building life (docs/3d-mode.md "Building life"; models_life.cpp): spinning parts by node name (a dish
             // replaces the original animation's stepped pose), the idle turret's scan.
@@ -4582,7 +4771,7 @@ void ModelRenderer::collect(const ModelFrame& f) {
             }
             if (life) {
                 const bool turns = d.turret && (t.barrelArt >= 0 || t.actLikeTurret);
-                const bool building = (b.flags & 0x6) || d.unfold[0] > 0 || d.unfold[2] > 0 || d.build[1] != 0;
+                const bool building = (b.flags & game::building_flags::kRising) || d.unfold[0] > 0 || d.unfold[2] > 0 || d.build[1] != 0;
                 float off = 0;
                 const int pal = buildingLife(w, int(si), bi, b, mi, building, turns, off);
                 if (pal >= 0 && d.palette < 0) d.palette = pal;
@@ -4599,12 +4788,12 @@ void ModelRenderer::collect(const ModelFrame& f) {
             d.house[1] = float((c >> 8) & 0xFF) / 255.0f;
             d.house[2] = float((c >> 16) & 0xFF) / 255.0f;
             if (models_[std::size_t(mi)].ps1)
-                ps1Light(models_[std::size_t(mi)], colour, true, b.health * 2 < std::int32_t(t.hitPoints), d.house, d.ps1Amb);
-            d.lod = d.bodyPose < 0 && smallOnScreen(f, g, Vec3{d.bodyM.m[12], groundY, d.bodyM.m[14]});
+                ps1Light(models_[std::size_t(mi)], colour, true, b.health * 2 < game::wholeHealth(b, std::int32_t(t.hitPoints)), d.house, d.ps1Amb);
+            chooseLevel(f, d, Vec3{d.bodyM.m[12], groundY, d.bodyM.m[14]}, objectKey(Kind::Building, mi, int(si), bi));
             const auto firstPiece = draws_.size();
             if (launchFrame >= 0 && !machineryOnly_) drawLaunch(d, int(si), launchFrame);
             if (onSite_ && pa >= 0 && b.state != 17) drawSite(b, d, pa);
-            if (!d.shadowOnly && life && !animOff_ && d.palette >= 0 && b.state != 17 && !(b.flags & 0x6)
+            if (!d.shadowOnly && life && !animOff_ && d.palette >= 0 && b.state != 17 && !(b.flags & game::building_flags::kRising)
                 && d.unfold[0] == 0 && d.unfold[2] == 0 && d.build[1] == 0) {
                 if (workshop_.contains(mi)) factoryDraw(f, b, d);
                 if (serviceRigs_.contains(mi)) servicePad(f, b, d);
@@ -4930,6 +5119,7 @@ void ModelRenderer::addSwallowed(const ModelFrame& f, const sandworm::Strike& st
     const auto& model = models_[std::size_t(mi)];
     if (model.ps1) ps1Light(model, house, false, false, d.house, d.ps1Amb);
     const float crush = carried.crush;
+    d.whole = true;
     d.bodyM = carried.body;
     d.turret = g.turret.count > 0;
     if (d.turret) d.turretM = carried.turret;
@@ -5000,6 +5190,7 @@ void ModelRenderer::addDecor(const ModelFrame& f) {
         d.plane[3] = gy;
         d.house[0] = 0.55f, d.house[1] = 0.52f, d.house[2] = 0.48f;  // (no house: a weathered neutral)
         d.dustBand = 0;
+        chooseLevel(f, d, Vec3{x, gy, z}, objectKey(Kind::Prop, d.model, 0, in.y * 4096 + in.x));
         d.lod = false;
         draws_.push_back(d);
     }
@@ -5167,6 +5358,7 @@ void ModelRenderer::addWrecks(const ModelFrame& f) {
             // hull's middle), then lying askew on the ground where it came down. One draw: nothing comes off.
             if (p.dissolve >= 0.999f) continue;
             Draw d;
+            d.whole = true;
             d.cullReach = margin;
             d.model = mi;
             d.turret = g.turret.count > 0;
@@ -5192,7 +5384,7 @@ void ModelRenderer::addWrecks(const ModelFrame& f) {
                 if (h.bodyPose >= 0 && std::size_t(h.bodyPose) < g.bodyPoses.size() && g.bodyPoses[std::size_t(h.bodyPose)].count)
                     d.bodyPose = h.bodyPose;
             }
-            d.lod = d.bodyPose < 0 && smallOnScreen(f, g, at);
+            chooseLevel(f, d, at, 0);  // (whole: only the simplified version of older packs)
             if (p.dissolve > 0.35f) d.alpha = 0.999f;
             draws_.push_back(d);
             continue;
@@ -5209,7 +5401,7 @@ void ModelRenderer::addWrecks(const ModelFrame& f) {
         std::memcpy(d.house, h.house, sizeof d.house);
         d.wreck[0] = p.charK;
         d.wreck[1] = p.dissolve > 0 ? -p.dissolve : p.ember;
-        d.lod = smallOnScreen(f, g, at);
+        chooseLevel(f, d, at, objectKey(Kind::Hulk, mi, h.side, int(h.x) * 4096 + (int(h.y) & 4095)));
         // (A hulk that is crumbling away casts no shadow any more: alpha just under 1 keeps it out of the casters
         // and of the opaque group; the shader discards what is gone.)
         if (p.dissolve > 0.35f) d.alpha = 0.999f;
@@ -5228,12 +5420,33 @@ void ModelRenderer::addWrecks(const ModelFrame& f) {
     }
 }
 
+bool ModelRenderer::shellOnly(const Draw& d) const {
+    const GpuModel& g = gpu_[std::size_t(d.model)];
+    return d.intact && (d.lod ? g.lodShellBody : g.shellBody).count > 0 && d.bodyPose < 0 && !abTest("whole");
+}
+
 void ModelRenderer::sortDraws() {
+    for (Draw& d : draws_) {
+        if (d.alpha < 1) d.level = 0;  // (one sees through to the far side, which the simpler versions leave out)
+        d.intact = meshShellPipe_ && !sheet_ && !d.whole && d.alpha >= 1 && !d.piece.count && d.parts == 3 && d.build[1] == 0 && d.unfold[0] == 0 &&
+                   d.unfold[2] == 0 && d.wreck[0] == 0 && d.wreck[1] == 0;
+        d.shell = shellOnly(d);
+    }
+    if (render::FrameProbe::get().on) {  // D2K_FRAME_LOG: how many objects are drawn as what (0 = the full model)
+        static const char* const names[3][4] = {{"obj:scene0", "obj:scene1", "obj:scene2", "obj:scene3"},
+                                                {"obj:shadow0", "obj:shadow1", "obj:shadow2", "obj:shadow3"},
+                                                {"obj:depth0", "obj:depth1", "obj:depth2", "obj:depth3"}};
+        std::uint64_t n[3][4] = {};
+        for (const Draw& d : draws_)
+            for (int k = 0; k < 3; ++k) ++n[k][std::clamp<int>(k == 0 ? d.level : k == 1 ? d.shadowLevel : d.depthLevel, 0, 3)];
+        for (int k = 0; k < 3; ++k)
+            for (int l = 0; l < 4; ++l) render::FrameProbe::get().add(names[k][l], n[k][l] * 1000000);
+    }
     // (PBR as draw() picks it, without the shadow map, which is bound after prepare: a frame without one draws every
     // model through the plain pipelines, still grouped by model.)
     auto pbrMaps = [&](const Draw& d) {
         const GpuModel& g = gpu_[std::size_t(d.model)];
-        return g.pbrTex && g.nrmTex && pbrPipe_ && pbrOpaquePipe_;
+        return g.pbrTex && g.nrmTex && pbrPipe_ && pbrOpaquePipe_ && pbrShellPipe_;
     };
     std::stable_sort(draws_.begin(), draws_.end(), [&](const Draw& a, const Draw& b) {
         const int ga = drawGroup(a), gb = drawGroup(b);
@@ -5241,7 +5454,10 @@ void ModelRenderer::sortDraws() {
         if (ga != 0) return false;
         const bool pa = pbrMaps(a), pb = pbrMaps(b);
         if (pa != pb) return pa < pb;
-        return a.model < b.model;
+        const bool ca = culled(a, a.level), cb = culled(b, b.level);
+        if (ca != cb) return ca < cb;
+        if (const bool sa = solid(a), sb = solid(b); sa != sb) return sa < sb;
+        return a.model != b.model ? a.model < b.model : a.level < b.level;
     });
 }
 
@@ -5252,6 +5468,8 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
     }
     // (a pipeline that failed to create: nothing drawn - binding nullptr and drawing crashes SDL)
     if (draws_.empty() || pages_.empty() || pipelineFailed_ || !meshPipe_ || !shadowPipe_ || !projShadowPipe_ || !palette_) return 0;
+    if (abTest("skip-scene")) return 0;
+    GeometryCount geometry{"tri:scene", "vtx:scene"};
     int calls = 0;
     // Stereo (ModelFrame::viewCull): the frame's one list holds what either eye may see; this eye skips the draws whose
     // origin lies beyond its own view by more than the margin their collect cull used (the eyes differ horizontally only).
@@ -5302,7 +5520,9 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
     SDL_GPUBufferBinding vb{pages_.front().vb, 0}, ib{pages_.front().ib, 0};
     // Reimagined models with PBR maps go through model_pbr_fs (it needs the shadow map bound, which the 3D
     // renderer always does; without one they fall back to model_fs).
-    auto pbr = [&](const GpuModel& g) { return g.pbrTex && g.nrmTex && f.shadowMap && pbrPipe_ && pbrOpaquePipe_; };
+    auto pbr = [&](const GpuModel& g) {
+        return g.pbrTex && g.nrmTex && f.shadowMap && pbrPipe_ && pbrOpaquePipe_ && (pbrShellPipe_ || sheet_);
+    };
     auto clipTile = [&](const Draw& d, bool shadow) {
         const auto xy = sheet_->source(d.tile, shadow);
         const int size = sheet_->pitch * d.tileCells;
@@ -5310,9 +5530,13 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         SDL_SetGPUScissor(pass, &clip);  // a clear texel between neighbours, also on unusual poses
     };
     const GpuModel* lastBoundModel = nullptr;
-    auto bind = [&](const GpuModel& g) {
-        if (&g == lastBoundModel) return;
+    int lastBoundLevel = 0;
+    auto bind = [&](const GpuModel& g, int level = 0) {
+        if (&g == lastBoundModel && level == lastBoundLevel) return;
         lastBoundModel = &g;
+        lastBoundLevel = level;
+        const GpuModel::Level* l = level ? &g.levels[std::size_t(level - 1)] : nullptr;
+        SDL_GPUTexture *tex = l ? l->tex : g.tex, *pbrTex = l ? l->pbrTex : g.pbrTex, *nrmTex = l ? l->nrmTex : g.nrmTex;
         if (g.vb && g.vb != vb.buffer) {
             vb.buffer = g.vb;
             ib.buffer = g.ib;
@@ -5323,25 +5547,20 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         // (model_fs 3, model_pbr_fs 5); a white stand-in, unread, without it.
         const SDL_GPUTextureSamplerBinding ao{f.ssao && f.ssaoSampler ? f.ssao : white_, f.ssao && f.ssaoSampler ? f.ssaoSampler : linear_};
         if (pbr(g)) {
-            SDL_GPUTextureSamplerBinding sb[6] = {{g.tex ? g.tex : white_, g.point ? nearest_ : linear_},
+            SDL_GPUTextureSamplerBinding sb[6] = {{tex ? tex : white_, g.point ? nearest_ : linear_},
                                                   {f.shroud ? f.shroud : white_, f.linearClamp ? f.linearClamp : linear_},
                                                   {f.shadowMap, f.shadowSampler},
-                                                  {g.pbrTex, linear_},
-                                                  {g.nrmTex, linear_},
+                                                  {pbrTex ? pbrTex : white_, linear_},
+                                                  {nrmTex ? nrmTex : white_, linear_},
                                                   ao};
             SDL_BindGPUFragmentSamplers(pass, 0, sb, 6);
         } else {
-            SDL_GPUTextureSamplerBinding sb[4] = {{g.tex ? g.tex : white_, g.point ? nearest_ : linear_},
+            SDL_GPUTextureSamplerBinding sb[4] = {{tex ? tex : white_, g.point ? nearest_ : linear_},
                                                   {f.shroud ? f.shroud : white_, f.linearClamp ? f.linearClamp : linear_},
                                                   {f.shadowMap, f.shadowSampler},
                                                   ao};
             SDL_BindGPUFragmentSamplers(pass, 0, sb, f.shadowMap ? 4 : 2);
         }
-    };
-    // The parts drawn for a draw: the simplified version when it is small on screen.
-    auto bodyOf = [&](const GpuModel& g, const Draw& d) -> const Range& {
-        if (d.piece.count) return d.piece;
-        return d.lod ? g.lodBody : d.bodyPose >= 0 ? g.bodyPoses[std::size_t(d.bodyPose)] : g.body;
     };
     auto drawRange = [&](const Range& r, const Mat4& m, int palette, const float* unfold = nullptr, const float* drive = nullptr) {
         if (!r.count) return;
@@ -5354,6 +5573,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof vu);
         SDL_DrawGPUIndexedPrimitives(pass, r.count, 1, r.first, 0, 0);
         ++calls;
+        geometry.t += r.count / 3, geometry.v += r.verts;
     };
     // Vertex storage buffer 0 of every model vertex shader: the joint palette; fragment storage buffer 0 of
     // model_fs: the light grid (render3d/lights.hpp).
@@ -5427,8 +5647,10 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
             fr.map[2] *= d.buildK * d.buildK;
             SDL_PushGPUFragmentUniformData(cmd, 0, &fr, sizeof fr);
         }
-        if (d.parts & 1) one(bodyOf(g, d), sq * d.bodyM, d.palette, true);
-        if (d.turret && (d.parts & 2)) one(d.lod ? g.lodTurret : g.turret, sq * d.turretM, -1);
+        // (Whole in 3D: the flat triangles of one shadow lie in one plane and fight for its depth, so leaving some out shows.)
+        const int level = sheet_ ? d.level : 0;
+        if (d.parts & 1) one(bodyRange(g, d, false, level), sq * d.bodyM, d.palette, true);
+        if (d.turret && (d.parts & 2)) one(turretRange(g, d, false, level), sq * d.turretM, -1);
         if (d.riseSink > 0) SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
     }
     SDL_BindGPUGraphicsPipeline(pass, meshPipe_);
@@ -5459,7 +5681,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         fu.dust[1] = d.wreck[0] > 0 ? 0.25f : 1.0f;  // (a hulk: soot, hardly any sand yet)
         fu.dust[2] = d.wreck[0];  // vehicle wrecks: a hulk's char / embers (0, 0 = a live model)
         fu.dust[3] = d.wreck[1];
-        bind(g);
+        bind(g, d.level);
         if (d.piece.count && d.build[2] < 0.f) {
             // Same mesh, camera and lighting. Store the depths below the
             // opening between the shaft bed and the lip, then restore the
@@ -5474,18 +5696,19 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
             fu.walkMode[3] = 0;
         }
         SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
-        const bool houseOnTurret = g.houseOnTurret && d.turret;
-        if (d.parts & 1) drawRange(bodyOf(g, d), d.bodyM, d.palette, d.unfold, d.drive);
+        const bool houseOnTurret = g.houseOnTurret && d.turret, shell = d.shell && walkMode == 0;
+        if (d.parts & 1) drawRange(bodyRange(g, d, shell, d.level), d.bodyM, d.palette, d.unfold, d.drive);
         if (d.ghost) return;  // (flyer motion's faint wing: the wing triangles only)
         if (!d.piece.count && (d.parts & (houseOnTurret ? 2 : 1)))
             drawRange(d.lod ? g.lodHouse : g.house, houseOnTurret ? d.turretM : d.bodyM, houseOnTurret ? -1 : d.palette, d.unfold,
                       houseOnTurret ? nullptr : d.drive);
-        if (d.turret && (d.parts & 2)) drawRange(d.lod ? g.lodTurret : g.turret, d.turretM, -1, d.unfold);
+        if (d.turret && (d.parts & 2)) drawRange(turretRange(g, d, shell, d.level), d.turretM, -1, d.unfold);
     };
     // Walkable cells (docs/3d-models.md "Walkable cells"; the original draws units over the building
     // sprite): a building with units on its walkable cells (walkRef > 0, walk[2] = its cell mask)
     // leaves out its parts above those cells here; every mesh writes its stencil reference (such
     // units: their building's, the rest 0), so the stencil ends up naming the front-most unit.
+    // (Whole, not its visible sides: with those parts left out one looks into the building there.)
     bool walking = false;
     int ref = -1;
     auto stencilRef = [&](int r) {
@@ -5501,8 +5724,8 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         bindPalette();
     }
     // model_pbr_fs tuning: fragment uniform buffer 2 (only pushed when such a model is drawn).
-    bool anyPbr = false;
-    for (const Draw& d : draws_) anyPbr |= pbr(gpu_[std::size_t(d.model)]);
+    bool anyPbr = false, anyShell = false;
+    for (const Draw& d : draws_) anyPbr |= pbr(gpu_[std::size_t(d.model)]), anyShell |= culled(d, d.level);
     if (anyPbr) SDL_PushGPUFragmentUniformData(cmd, 2, pbrK_, sizeof pbrK_);
     SDL_GPUGraphicsPipeline* bound = meshOpaquePipe_ ? meshOpaquePipe_ : nullptr;
     auto use = [&](SDL_GPUGraphicsPipeline* p) {
@@ -5533,11 +5756,14 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
                 bound = meshPipe_;
                 lastBoundModel = nullptr;
             }
-            if (anyPbr) {  // (Reimagined) switch between the plain and the PBR pipeline of the group
-                const bool p = pbr(gpu_[std::size_t(d.model)]);
-                use(group == 0 ? (p ? pbrOpaquePipe_ : meshOpaquePipe_) : (p ? pbrPipe_ : meshPipe_));
-            }
             const bool walkBuilding = d.walkRef > 0 && d.walk[2] > 0;
+            if (anyPbr || anyShell) {  // (Reimagined) switch between the plain and the PBR pipeline of the group
+                // (A level has both sides of a flag or an awning as triangles of their own: without culling the wrong one shows.)
+                const bool p = pbr(gpu_[std::size_t(d.model)]), shell = culled(d, d.level) && (d.level || !walkBuilding);
+                SDL_GPUGraphicsPipeline* const solidPipe =
+                    shell && !walkBuilding && solid(d) && !abTest("discard") ? (p ? pbrSolidPipe_ : meshSolidPipe_) : nullptr;
+                use(group > 0 ? (p ? pbrPipe_ : meshPipe_) : solidPipe ? solidPipe : shell ? (p ? pbrShellPipe_ : meshShellPipe_) : (p ? pbrOpaquePipe_ : meshOpaquePipe_));
+            }
             walking |= walkBuilding;
             stencilRef(d.walkRef > 0 && !walkBuilding ? d.walkRef : 0);
             drawMesh(d, walkBuilding ? 1.0f : 0.0f);
@@ -5567,11 +5793,11 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
             su.house[3] = outlinePx;
             su.sunDir[3] = 0.12f;  // (front layers of body, turret and house parts overlap: ~15-20 % in all)
             su.map[3] = 0.9f;
-            bind(g);
+            bind(g, d.level);
             SDL_PushGPUFragmentUniformData(cmd, 0, &su, sizeof su);
-            if (d.parts & 1) drawRange(bodyOf(g, d), lift * d.bodyM, d.palette, d.unfold, d.drive);
+            if (d.parts & 1) drawRange(bodyRange(g, d, false, d.level), lift * d.bodyM, d.palette, d.unfold, d.drive);
             if (d.parts & 1) drawRange(d.lod ? g.lodHouse : g.house, lift * d.bodyM, d.palette, d.unfold, d.drive);
-            if (d.turret && (d.parts & 2)) drawRange(d.lod ? g.lodTurret : g.turret, lift * d.turretM, -1, d.unfold);
+            if (d.turret && (d.parts & 2)) drawRange(turretRange(g, d, false, d.level), lift * d.turretM, -1, d.unfold);
         }
         // Back to the mesh pipelines for the units themselves (opaque first, as above; their groups are in order).
         SDL_GPUGraphicsPipeline* p = meshOpaquePipe_ ? meshOpaquePipe_ : meshPipe_;
@@ -5597,9 +5823,10 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         lastBoundModel = nullptr;
         for (const Draw& d : draws_) {
             if (skipped(d)) continue;
-        if (skipped(d)) continue;
             if (d.walkRef <= 0 || d.walk[2] <= 0 || d.shadowOnly) continue;
-            if (anyPbr) use(pbr(gpu_[std::size_t(d.model)]) && pbrWalkPipe_ ? pbrWalkPipe_ : walkPipe_);
+            const bool p = pbr(gpu_[std::size_t(d.model)]) && pbrWalkPipe_;
+            SDL_GPUGraphicsPipeline* const shellPipe = d.level ? (p ? pbrWalkShellPipe_ : walkShellPipe_) : nullptr;
+            use(shellPipe ? shellPipe : p ? pbrWalkPipe_ : walkPipe_);
             stencilRef(d.walkRef);
             drawMesh(d, 2.0f);
         }
@@ -5612,8 +5839,10 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
 // opaque models only (stealthed ones cast nothing).
 int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const ModelFrame& f) {
     if (draws_.empty() || pages_.empty() || !meshPipe_ || !dev_ || !palette_) return 0;
+    if (abTest(f.depthBias ? "skip-shadow" : "skip-depth")) return 0;
+    GeometryCount geometry{f.depthBias ? "tri:shadow" : "tri:depth", f.depthBias ? "vtx:shadow" : "vtx:depth"};
     if (!depthPipe_ || depthPipeFmt_ != f.shadowFormat) {
-        for (SDL_GPUGraphicsPipeline** p : {&depthPipe_, &viewDepthPipe_}) {
+        for (SDL_GPUGraphicsPipeline** p : {&depthPipe_, &viewDepthPipe_, &depthShellPipe_, &viewDepthShellPipe_}) {
             if (*p) SDL_ReleaseGPUGraphicsPipeline(dev_, *p);
             *p = nullptr;
         }
@@ -5641,10 +5870,14 @@ int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer
             pi.target_info.has_depth_stencil_target = true;
             depthPipe_ = createPipeline(dev_, pi, "models depthPipe");
             if (!depthPipe_) SDL_Log("3D models: shadow pipeline failed: %s", SDL_GetError());
+            pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;  // (Draw::shell)
+            depthShellPipe_ = createPipeline(dev_, pi, "models depthShellPipe");
             // The same without the bias, for a depth seen from the camera (ModelFrame::depthBias false).
             pi.rasterizer_state.enable_depth_bias = false;
             pi.rasterizer_state.depth_bias_constant_factor = 0;
             pi.rasterizer_state.depth_bias_slope_factor = 0;
+            viewDepthShellPipe_ = createPipeline(dev_, pi, "models viewDepthShellPipe");
+            pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
             viewDepthPipe_ = createPipeline(dev_, pi, "models viewDepthPipe");
         }
         for (SDL_GPUShader* s2 : {vs, fs})
@@ -5652,11 +5885,18 @@ int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer
     }
     SDL_GPUGraphicsPipeline* pipe = f.depthBias || !viewDepthPipe_ ? depthPipe_ : viewDepthPipe_;
     if (!pipe) return 0;
-    SDL_BindGPUGraphicsPipeline(pass, pipe);
+    SDL_GPUGraphicsPipeline* const shellPipe = pipe == viewDepthPipe_ ? viewDepthShellPipe_ : depthShellPipe_;
+    SDL_GPUGraphicsPipeline* bound = nullptr;
     SDL_GPUBufferBinding vb{pages_.front().vb, 0}, ib{pages_.front().ib, 0};
-    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-    SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-    SDL_BindGPUVertexStorageBuffers(pass, 0, &palette_, 1);
+    auto use = [&](SDL_GPUGraphicsPipeline* p) {
+        if (p == bound) return;
+        bound = p;
+        SDL_BindGPUGraphicsPipeline(pass, p);
+        SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+        SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &palette_, 1);
+    };
+    use(pipe);
     auto usePage = [&](const GpuModel& g) {
         if (!g.vb || g.vb == vb.buffer) return;
         vb.buffer = g.vb;
@@ -5678,6 +5918,7 @@ int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof vu);
         SDL_DrawGPUIndexedPrimitives(pass, r.count, 1, r.first, 0, 0);
         ++calls;
+        geometry.t += r.count / 3, geometry.v += r.verts;
     };
     const bool cull = f.depthCull[0] <= f.depthCull[2];
     for (const Draw& d : draws_) {
@@ -5686,16 +5927,16 @@ int ModelRenderer::drawShadowDepth(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer
                      d.bodyM.m[14] > f.depthCull[3]))
             continue;
         const GpuModel& g = gpu_[std::size_t(d.model)];
+        const int level = f.depthBias ? d.shadowLevel : d.depthLevel;
+        use(culled(d, level) && shellPipe ? shellPipe : pipe);
         usePage(g);
         const Mat4 sq = squashAbove(d.plane[3], d.buildK) * translate(0, d.riseSink, 0), body = sq * d.bodyM, turret = sq * d.turretM;
         const bool houseOnTurret = g.houseOnTurret && d.turret;
-        if (d.parts & 1)
-            drawRange(d.piece.count ? d.piece : d.lod ? g.lodBody : d.bodyPose >= 0 ? g.bodyPoses[std::size_t(d.bodyPose)] : g.body, body, d.palette, d.unfold,
-                      d.drive);
+        if (d.parts & 1) drawRange(bodyRange(g, d, d.shell, level), body, d.palette, d.unfold, d.drive);
         if (!d.piece.count && (d.parts & (houseOnTurret ? 2 : 1)))
             drawRange(d.lod ? g.lodHouse : g.house, houseOnTurret ? turret : body, houseOnTurret ? -1 : d.palette, d.unfold,
                       houseOnTurret ? nullptr : d.drive);
-        if (d.turret && (d.parts & 2)) drawRange(d.lod ? g.lodTurret : g.turret, turret, -1, d.unfold);
+        if (d.turret && (d.parts & 2)) drawRange(turretRange(g, d, d.shell, level), turret, -1, d.unfold);
     }
     return calls;
 }

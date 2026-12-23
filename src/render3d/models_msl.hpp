@@ -4,6 +4,9 @@
 // model_vs/model_fs: lit, textured meshes (house colour, shroud, fog, flash, alpha);
 // shadow_fs: the flat shadow polygons as a darkening of what is below; model_shadow_vs: a glTF
 // mesh flattened onto its ground plane along the sun (projected shadow, drawn with shadow_fs).
+// With MODEL_SOLID model_fs / model_pbr_fs become modelsolid_fs / modelpbrsolid_fs: the same look for a model of which
+// nothing is cut out, built up, burnt or left out. They cannot throw a pixel away, so the graphics chip need not work out
+// what such a model hides (docs/performance.md).
 // Both vertex shaders skin animated models from the joint palette (storage buffer 0 = [[buffer(1)]]).
 
 #include "render3d/lights_msl.hpp"
@@ -15,6 +18,11 @@ inline constexpr auto kModelBuffer = join( FIXSTR(R"MSL(
 #include <metal_stdlib>
 using namespace metal;
 )MSL"), FIXSTR<D2K_MSL_POINT_LIGHTS.size()>(D2K_MSL_POINT_LIGHTS), FIXSTR( R"MSL(
+
+#ifdef MODEL_SOLID
+#define model_fs modelsolid_fs
+#define model_pbr_fs modelpbrsolid_fs
+#endif
 
 struct VIn {
     float3 pos [[attribute(0)]];
@@ -230,7 +238,7 @@ vertex VOut model_shadow_vs(VIn in [[stage_in]], constant VU& u [[buffer(0)]], c
     return o;
 }
 
-struct FU {
+)MSL"), FIXSTR(R"MSL(struct FU {
     float4 house;     // rgb house colour, a = flash
     float4 sunDir;    // xyz towards the sun, w = alpha
     float4 light;     // ambient, diffuse, 1 / flat-ground light, shroud (0 off, 1 on, 2 a flyer: along the view ray)
@@ -285,18 +293,23 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
                          depth2d<float> shadowMap [[texture(2)]], texture2d<float> ssaoTex [[texture(3)]],
                          sampler texSamp [[sampler(0)]], sampler shroudSamp [[sampler(1)]],
                          sampler shadowSamp [[sampler(2)]], sampler ssaoSamp [[sampler(3)]]) {
+#ifndef MODEL_SOLID
     if (in.params.w > 0.5 && !front) discard_fragment();  // PS1 back curtains: only from behind
     if (u.walkMode.x > 0.5 && walkPart(in.wpos, u.walk) != (u.walkMode.x > 1.5)) discard_fragment();
+#endif
     float4 c = in.color;
     float emit = 0.0;  // glTF emission folded into the texture alpha (docs/3d-models.md "Emission")
     if (in.params.z > 0.5) {
         const float4 t = tex.sample(texSamp, in.uv);
+#ifndef MODEL_SOLID
         if (t.a < 0.5) discard_fragment();
+#endif
         c.rgb *= t.rgb;
         if (u.map.w > 0.0) emit = saturate((1.0 - t.a) * 2.0) * u.map.w;
     }
     // Build-up / selling: the part above the cut is a hologram of cyan scan lines, a warm band glows below it.
     float band = 0.0, rockK = 0.0, liftLight = 1.0;
+#ifndef MODEL_SOLID
     if (u.walkMode.w < 0.0 && u.walkMode.z < 0.0) {
         liftLight = wellLight(in.wpos, u.fog.xyz, u.walk, u.walkMode);
     } else if (u.walkMode.z < 0.0) {  // Rise from rock (render/building_rise.hpp): y = the ground clip, -z = the rock dust band, w = its share
@@ -316,6 +329,7 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
     }
     if (in.pbr.z > 0.5) band = max(band, 0.55 * saturate(1.0 - (in.pbr.z - 1.0) / 2.5));  // Assemble: the cut edge ...
     band = max(band, in.pbr.w);                                                   // ... and the weld seams
+#endif
     const float3 glow = c.rgb / max(max(c.r, max(c.g, c.b)), 0.05);  // the albedo's hue at full brightness
     // Realistic grade (docs/3d-mode.md): the albedo darker; the house colour keeps its strength (an accent).
     const float gk = pl.grade.x > 0.0 ? pl.grade.x : 1.0;
@@ -327,12 +341,14 @@ fragment float4 model_fs(VOut in [[stage_in]], bool front [[front_facing]], cons
         c.rgb = mix(c.rgb, clamp(u.house.rgb * l * 1.8, 0.0, 1.0), in.params.x);
     }
     float ember = 0.0;  // vehicle wrecks: a hulk is burnt black-brown, embers glow in it
+#ifndef MODEL_SOLID
     if (u.dust.z > 0.0) {
         const float4 wk = wreckChar(c.rgb, u.dust.zw, in.params.z > 0.5 ? in.uv * 55.0 : in.wpos.xz * 0.9 + in.wpos.y * 0.7, 0.0);
         if (wk.a < 0.0) discard_fragment();
         c.rgb = wk.rgb;
         ember = wk.a;
     }
+#endif
     // Ambient occlusion (docs/3d-mode.md "Ambient occlusion"): broad + creases; x on the sky light, y (a smaller
     // share) on the sun's - and on the pre-lit parts (the buildings' baked bodies), whose texture holds the sun.
     if (rockK > 0.0) c.rgb = mix(c.rgb, float3(0.50, 0.41, 0.31) * gk, rockK);  // Rise from rock: rock dust on the walls

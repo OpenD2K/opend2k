@@ -114,6 +114,7 @@ struct FaithU {
     float reliefLight[4];  // ambient, diffuse, 1 / flat-ground light of the broken rock (lit by sunDir), w unused
     float reim[4][4];      // "Reimagined" (docs/3d-mode.md): see terrain_v3_msl.hpp F3U::reim
     float photo[9][4];     // "Photo terrain" (docs/3d-mode.md): see terrain_v3_msl.hpp F3U::photo
+    float tiles[2][4];     // the ground cache (render3d/ground_cache.*): see terrain_v3_msl.hpp F3U::tiles
 };
 enum { kFGuide, kFLevel0, kFCragTex = kFLevel0 + 5, kFRoughTex, kFShade, kFFace, kFSlab, kFSeamLight, kFSeamDark, kFMapRows };
 
@@ -278,7 +279,8 @@ DesignedTerrain::~DesignedTerrain() {
         if (b) SDL_ReleaseGPUBuffer(dev_, b);
     for (SDL_GPUTexture* t : {albedoArr_, normalArr_, rockArr_, splatATex_, splatBTex_, spiceTex_, guideTex_})
         if (t) SDL_ReleaseGPUTexture(dev_, t);
-    if (faithPipe_) SDL_ReleaseGPUGraphicsPipeline(dev_, faithPipe_);
+    for (SDL_GPUGraphicsPipeline* pipe : {faithPipe_, litPipe_, bakePipe_})
+        if (pipe) SDL_ReleaseGPUGraphicsPipeline(dev_, pipe);
     if (guideSampler_) SDL_ReleaseGPUSampler(dev_, guideSampler_);
     if (guideMirror_) SDL_ReleaseGPUSampler(dev_, guideMirror_);
     for (SDL_GPUBuffer* b : {rockVB_, instVB_})
@@ -527,24 +529,27 @@ bool DesignedTerrain::init(SDL_GPUTextureFormat color, SDL_GPUTextureFormat dept
     if (caps.bc && !plain) {
         const Uint64 t0 = SDL_GetTicksNS();
         std::atomic<int> next{0};
+        const auto pack = [&](std::vector<std::uint32_t>& from, PreparedTexture& to, TexKind kind) {
+            if (!from.empty()) to = prepareTexture(from, texSize, texSize, kind, 0, caps);
+            std::vector<std::uint32_t>().swap(from);
+        };
         const auto work = [&] {
-            for (int k; (k = next.fetch_add(1)) < kLayers + kRockTypes;) {
-                auto& from = k < kLayers ? albedoCpu_[k] : rockTexCpu_[k - kLayers];
-                if (from.empty()) continue;
-                (k < kLayers ? albedoBc_[std::size_t(k)] : rockBc_[std::size_t(k - kLayers)]) =
-                    prepareTexture(from, texSize, texSize, k < kLayers ? TexKind::Data : TexKind::Color, 0, caps);
-                std::vector<std::uint32_t>().swap(from);
+            for (int k; (k = next.fetch_add(1)) < 2 * kLayers + kRockTypes;) {
+                if (k < kLayers) pack(albedoCpu_[k], albedoBc_[std::size_t(k)], TexKind::Data);
+                else if (k < 2 * kLayers) pack(normalCpu_[k - kLayers], normalBc_[std::size_t(k - kLayers)], TexKind::Normal);
+                else pack(rockTexCpu_[k - 2 * kLayers], rockBc_[std::size_t(k - 2 * kLayers)], TexKind::Color);
             }
         };
         std::vector<std::thread> pool;
         for (unsigned t = 1; t < std::clamp(std::thread::hardware_concurrency(), 1u, 8u); ++t) pool.emplace_back(work);
         work();
         for (auto& t : pool) t.join();
-        SDL_Log("3D terrain: Designed - colours compressed in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+        SDL_Log("3D terrain: Designed - materials compressed in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
     }
     albedoArr_ = makeTexture(dev_, albedoBc_[0].empty() ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM,
                              texSize, texSize, kLayers, levels);
-    normalArr_ = makeTexture(dev_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, texSize, texSize, kLayers, levels);
+    normalArr_ = makeTexture(dev_, normalBc_[0].empty() ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM,
+                             texSize, texSize, kLayers, levels);
     // (Without rock meshes nothing reads their colours: one texel stands in for the binding.)
     const bool rocks = !rockVerts_.empty(), rockBc = std::any_of(rockBc_.begin(), rockBc_.end(), [](const PreparedTexture& t) { return !t.empty(); });
     rockArr_ = makeTexture(dev_, rockBc ? SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
@@ -614,14 +619,15 @@ std::uint64_t DesignedTerrain::crossingsPending(const game::World& w, const rend
     }, cell);
 }
 
-bool DesignedTerrain::ensureFaithPipeline() {
-    if (faithPipe_) return true;
-    if (faithPipeFailed_) return false;
+// terrain_vs and one of the ground's fragment shaders; the scene's targets, or several without a depth buffer (the tiles).
+SDL_GPUGraphicsPipeline* DesignedTerrain::groundPipeline(ShaderId shader, Uint32 samplers, std::initializer_list<SDL_GPUTextureFormat> targets, const char* name) {
     SDL_GPUShader* vs = createShader(dev_, ShaderId::TerrainVs, 0, 1);
-    SDL_GPUShader* fs = createShader(dev_, ShaderId::Terrain3Fs, 13, 3, 1);
+    SDL_GPUShader* fs = createShader(dev_, shader, samplers, 3, 1);
+    SDL_GPUGraphicsPipeline* pipe = nullptr;
     if (vs && fs) {
-        SDL_GPUColorTargetDescription ctd{};
-        ctd.format = colorFormat_;
+        SDL_GPUColorTargetDescription ctd[4] = {};
+        for (std::size_t i = 0; i < targets.size(); ++i) ctd[i].format = targets.begin()[i];
+        const bool scene = targets.size() == 1;
         SDL_GPUGraphicsPipelineCreateInfo pi{};
         pi.vertex_shader = vs;
         pi.fragment_shader = fs;
@@ -634,19 +640,37 @@ bool DesignedTerrain::ensureFaithPipeline() {
         pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         pi.rasterizer_state.enable_depth_clip = gpuDepthClip();
-        pi.multisample_state.sample_count = samples_;
-        pi.depth_stencil_state.enable_depth_test = true;
-        pi.depth_stencil_state.enable_depth_write = true;
-        pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-        pi.target_info.color_target_descriptions = &ctd;
-        pi.target_info.num_color_targets = 1;
-        pi.target_info.depth_stencil_format = depthFormat_;
-        pi.target_info.has_depth_stencil_target = true;
-        faithPipe_ = createPipeline(dev_, pi, "terrain_v2 faithPipe");
-        if (!faithPipe_) SDL_Log("3D terrain: faithful pipeline failed: %s", SDL_GetError());
+        pi.multisample_state.sample_count = scene ? samples_ : SDL_GPU_SAMPLECOUNT_1;
+        pi.target_info.color_target_descriptions = ctd;
+        pi.target_info.num_color_targets = Uint32(targets.size());
+        if (scene) {
+            pi.depth_stencil_state.enable_depth_test = true;
+            pi.depth_stencil_state.enable_depth_write = true;
+            pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+            pi.target_info.depth_stencil_format = depthFormat_;
+            pi.target_info.has_depth_stencil_target = true;
+        }
+        pipe = createPipeline(dev_, pi, name);
     }
     for (SDL_GPUShader* sh : {vs, fs})
         if (sh) SDL_ReleaseGPUShader(dev_, sh);
+    return pipe;
+}
+
+bool DesignedTerrain::ensureTiledPipelines(SDL_GPUTextureFormat a, SDL_GPUTextureFormat b) {
+    if (!tiledTried_) {
+        tiledTried_ = true;
+        litPipe_ = groundPipeline(ShaderId::GroundFs, 13, {colorFormat_}, "terrain_v2 litPipe");
+        bakePipe_ = litPipe_ ? groundPipeline(ShaderId::GroundBakeFs, 13, {a, b}, "terrain_v2 bakePipe") : nullptr;
+    }
+    return litPipe_ && bakePipe_;
+}
+
+bool DesignedTerrain::ensureFaithPipeline() {
+    if (faithPipe_) return true;
+    if (faithPipeFailed_) return false;
+    faithPipe_ = groundPipeline(ShaderId::Terrain3Fs, 13, {colorFormat_}, "terrain_v2 faithPipe");
+    if (!faithPipe_) SDL_Log("3D terrain: faithful pipeline failed: %s", SDL_GetError());
     if (faithPipe_ && !guideSampler_) {
         SDL_GPUSamplerCreateInfo si{};
         si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -1565,7 +1589,8 @@ bool DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
         for (int m = 0; m < kLayers; ++m) {
             if (!albedoBc_[std::size_t(m)].empty()) uploadBlocks(albedoArr_, albedoBc_[std::size_t(m)], m);
             else uploadTex(albedoArr_, albedoCpu_[m].data(), bytes, texSize, texSize, m);
-            uploadTex(normalArr_, normalCpu_[m].data(), bytes, texSize, texSize, m);
+            if (!normalBc_[std::size_t(m)].empty()) uploadBlocks(normalArr_, normalBc_[std::size_t(m)], m);
+            else uploadTex(normalArr_, normalCpu_[m].data(), bytes, texSize, texSize, m);
         }
         for (int r = 0; r < kRockTypes; ++r)
             if (!rockBc_[std::size_t(r)].empty()) uploadBlocks(rockArr_, rockBc_[std::size_t(r)], r);
@@ -1599,7 +1624,7 @@ bool DesignedTerrain::prepare(SDL_GPUCommandBuffer* cmd) {
     if (!ok) return false;
     const bool rawRocks = std::any_of(std::begin(rockTexCpu_), std::end(rockTexCpu_), [](const auto& t) { return !t.empty(); });
     if (firstUpload)
-        for (SDL_GPUTexture* t : {albedoBc_[0].empty() ? albedoArr_ : nullptr, normalArr_, rawRocks ? rockArr_ : nullptr})
+        for (SDL_GPUTexture* t : {albedoBc_[0].empty() ? albedoArr_ : nullptr, normalBc_[0].empty() ? normalArr_ : nullptr, rawRocks ? rockArr_ : nullptr})
             if (t) SDL_GenerateMipmapsForGPUTexture(cmd, t);
     if (guideUpload) SDL_GenerateMipmapsForGPUTexture(cmd, guideTex_);
     uploadRecorded_ = true;
@@ -1614,7 +1639,8 @@ void DesignedTerrain::finishUpload(bool submitted) {
         for (auto& v : albedoCpu_) std::vector<std::uint32_t>().swap(v);
         for (auto& v : normalCpu_) std::vector<std::uint32_t>().swap(v);
         for (auto& v : rockTexCpu_) std::vector<std::uint32_t>().swap(v);
-        for (auto& t : albedoBc_) t = {};
+        for (auto* set : {&albedoBc_, &normalBc_})
+            for (auto& t : *set) t = {};
         for (auto& t : rockBc_) t = {};
         staticUploaded_ = true;
     }
@@ -1628,154 +1654,184 @@ float DesignedTerrain::surroundFog2(const Frame& f) {
     return f.bake ? 2.0f : f.surround > 0 ? (f.shroudOn ? 3.0f : 2.0f) : f.shroudOn ? 1.0f : 0.0f;
 }
 
-int DesignedTerrain::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, SDL_GPUBuffer* vb, SDL_GPUBuffer* ib,
-                          std::uint32_t indexCount, const Frame& f0, std::uint32_t firstIndex, const RockSet* rocks) {
-    // Reimagined (round 2): more contrast - less sky light, more sun (sunlit level ground keeps its
-    // brightness: the light is normalised by the flat-ground light), so cast shadows read deep.
-    Frame fr = f0;
-    if (fr.reimagined) {
-        fr.ambient = 0.42f;
-        fr.diffuse = 0.98f;
+// Reimagined (round 2): more contrast - less sky light, more sun (sunlit level ground keeps its
+// brightness: the light is normalised by the flat-ground light), so cast shadows read deep.
+static DesignedTerrain::Frame groundLight(DesignedTerrain::Frame f) {
+    if (f.reimagined) {
+        f.ambient = 0.42f;
+        f.diffuse = 0.98f;
     }
-    const Frame& f = fr;
-    {  // dynamic point lights (fragment uniform buffer 1 of terrain2_fs / rock_fs)
-        static PointLightsU none{};
-        SDL_PushGPUFragmentUniformData(cmd, 1, f.lights ? f.lights : &none, sizeof(PointLightsU));
-    }
-    if ((!staticUploaded_ && !uploadRecorded_) || !splatATex_ || !splatBTex_ || !spiceTex_) return 0;
-    int calls = 0;
+    return f;
+}
+
+// What terrain_vs / terrain3_fs and the stones have in common.
+static void commonUniforms(const DesignedTerrain::Frame& f, float* sunDir, float* light, float* fogColor, float* fog, float* fog2) {
+    const float s[4] = {f.sun.x, f.sun.y, f.sun.z, 0}, l[4] = {f.ambient, f.diffuse, 1.0f / (f.ambient + f.diffuse * f.sun.y), f.darkest},
+                fc[4] = {f.fogColor[0], f.fogColor[1], f.fogColor[2], 1}, fo[4] = {f.eye.x, f.eye.y, f.eye.z, f.fogStart},
+                f2[4] = {f.fogEnd, f.mapW, f.mapH, DesignedTerrain::surroundFog2(f)};
+    std::memcpy(sunDir, s, sizeof s);
+    std::memcpy(light, l, sizeof l);
+    std::memcpy(fogColor, fc, sizeof fc);
+    std::memcpy(fog, fo, sizeof fo);
+    std::memcpy(fog2, f2, sizeof f2);
+}
+
+static void pushLights(SDL_GPUCommandBuffer* cmd, const DesignedTerrain::Frame& f) {
+    static PointLightsU none{};  // dynamic point lights (fragment uniform buffer 1 of terrain2_fs / rock_fs)
+    SDL_PushGPUFragmentUniformData(cmd, 1, f.lights ? f.lights : &none, sizeof(PointLightsU));
+}
+
+bool DesignedTerrain::bindGround(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const Frame& f0, GroundPass which, const GroundTiled* tiled) {
+    const Frame f = groundLight(f0);
+    if ((!staticUploaded_ && !uploadRecorded_) || !splatATex_ || !splatBTex_ || !spiceTex_) return false;
+    const bool faith = faithfulActive() && faithPipe_ && guideTex_;
+    SDL_GPUGraphicsPipeline* pipe = which == GroundPass::Lit ? litPipe_ : which == GroundPass::Bake ? bakePipe_ : faith ? faithPipe_ : terrainPipe_;
+    if (!pipe || (which != GroundPass::Direct && (!faith || !tiled))) return false;
+    SDL_BindGPUGraphicsPipeline(pass, pipe);
+    bindLightGrid(pass, f.lightGrid, lightFallback_, dev_);
+    pushLights(cmd, f);
     TerrainVU vu;
     std::memcpy(vu.viewProj, f.viewProj.m, sizeof vu.viewProj);
-    const float flat = 1.0f / (f.ambient + f.diffuse * f.sun.y);
-    auto common = [&](float* sunDir, float* light, float* fogColor, float* fog, float* fog2) {
-        const float s[4] = {f.sun.x, f.sun.y, f.sun.z, 0}, l[4] = {f.ambient, f.diffuse, flat, f.darkest},
-                    fc[4] = {f.fogColor[0], f.fogColor[1], f.fogColor[2], 1}, fo[4] = {f.eye.x, f.eye.y, f.eye.z, f.fogStart},
-                    f2[4] = {f.fogEnd, f.mapW, f.mapH, surroundFog2(f)};
-        std::memcpy(sunDir, s, sizeof s);
-        std::memcpy(light, l, sizeof l);
-        std::memcpy(fogColor, fc, sizeof fc);
-        std::memcpy(fog, fo, sizeof fo);
-        std::memcpy(fog2, f2, sizeof f2);
-    };
-    const bool faith = faithfulActive() && faithPipe_ && guideTex_;
-    if (vb && ib && indexCount > 0) {
-        SDL_BindGPUGraphicsPipeline(pass, faith ? faithPipe_ : terrainPipe_);
-        bindLightGrid(pass, f.lightGrid, lightFallback_, dev_);
-        SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof vu);
-        Terrain2FU fu{};
-        common(fu.sunDir, fu.light, fu.fogColor, fu.fog, fu.fog2);
-        for (int m = 0; m < kMaterials; ++m) {
-            std::memcpy(fu.tint[m], tint_[m], sizeof tint_[m]);
-            std::memcpy(fu.lum[m], lum_[m], sizeof lum_[m]);
+    SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof vu);
+    Terrain2FU fu{};
+    commonUniforms(f, fu.sunDir, fu.light, fu.fogColor, fu.fog, fu.fog2);
+    for (int m = 0; m < kMaterials; ++m) {
+        std::memcpy(fu.tint[m], tint_[m], sizeof tint_[m]);
+        std::memcpy(fu.lum[m], lum_[m], sizeof lum_[m]);
+    }
+    std::memcpy(fu.tint[7], concreteLook_[0], sizeof concreteLook_[0]);
+    std::memcpy(fu.lum[7], concreteLook_[1], sizeof concreteLook_[1]);
+    fu.params[1] = 0.22f;  // height-blend depth
+    fu.params[2] = 0.16f;  // macro variation
+    fu.params[3] = 0.5f;   // half of the colour lock by luminance (unifies the scans' hues)
+    std::memcpy(fu.lightVP, f.lightVP.m, sizeof fu.lightVP);
+    std::memcpy(fu.shadow, f.shadow, sizeof fu.shadow);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
+    // The world beyond the map: the map's layout textures through mirror samplers (the same texels inside
+    // the map; across the edge the land beyond continues them), the far texture in slot 8.
+    const bool mirror = faith && f.surround > 0 && f.linearMirror && guideMirror_;
+    SDL_GPUSampler* lay = mirror ? f.linearMirror : f.linearClamp;
+    // Photo terrain (slots 9 - 11: the scans' arrays; the old arrays stand in, unread, without it) and the
+    // screen-space ambient occlusion (slot 12; a stand-in, unread, when off).
+    const bool photo = faith && f.reimagined && f.photo && photo_;
+    const SDL_GPUTextureSamplerBinding photos[3] = {{photo ? photo_->albedo() : albedoArr_, photo ? photo_->sampler() : matSampler_},
+                                                    {photo ? photo_->normal() : normalArr_, photo ? photo_->sampler() : matSampler_},
+                                                    {photo ? photo_->orh() : albedoArr_, photo ? photo_->sampler() : matSampler_}};
+    SDL_GPUTextureSamplerBinding sb[13] = {{albedoArr_, matSampler_}, {normalArr_, matSampler_},
+                                           {splatATex_, lay}, {splatBTex_, lay},
+                                           {spiceTex_, lay}, {f.shroud, f.linearClamp},
+                                           {f.shadowMap, f.shadowSampler}, {guideTex_, mirror ? guideMirror_ : guideSampler_},
+                                           {f.surround == 2 && f.surroundFar ? f.surroundFar : splatATex_, f.linearClamp},
+                                           photos[0], photos[1], photos[2],
+                                           {f.ssao && f.ssaoSampler ? f.ssao : splatATex_, f.ssao && f.ssaoSampler ? f.ssaoSampler : f.linearClamp}};
+    if (which == GroundPass::Lit) {  // (the tiles instead of what they are made from)
+        sb[0] = {tiled->a, tiled->sampler};
+        sb[1] = {tiled->b, tiled->sampler};
+        sb[4] = {tiled->page, f.linearClamp};
+    }
+    SDL_BindGPUFragmentSamplers(pass, 0, sb, faith ? 13 : 7);
+    if (!faith) return true;
+    FaithU u3{};
+    static_assert(sizeof faithU_ == kFMapRows * 4 * sizeof(float) && sizeof faithU_ <= sizeof(FaithU));
+    std::memcpy(&u3, faithU_, sizeof faithU_);
+    const Vec3 ds = f.detailSun.y > 0 ? f.detailSun : f.sun;
+    const float ra = f.reliefAmbient > 0 ? f.reliefAmbient : f.ambient, rd = f.reliefDiffuse > 0 ? f.reliefDiffuse : f.diffuse;
+    const float dsU[4] = {ds.x, ds.y, ds.z, 1.0f / (f.ambient + f.diffuse * ds.y)};
+    const float rlU[4] = {ra, rd, 1.0f / (ra + rd * f.sun.y), 0};
+    std::memcpy(u3.detailSun, dsU, sizeof dsU);
+    std::memcpy(u3.reliefLight, rlU, sizeof rlU);
+    if (f.reimagined) {  // docs/3d-mode.md "Reimagined"
+        // [3]: the shadow map's world px per texel (its x extent is 2 / |row 0| of lightVP, an
+        // orthographic view; shadow[1] = 1 / texels across), the penumbra growth, sandstone cliffs.
+        const Mat4& L = f.lightVP;
+        const float rx = std::sqrt(L.m[0] * L.m[0] + L.m[4] * L.m[4] + L.m[8] * L.m[8]);
+        const float texW = rx > 0 ? 2.0f / rx * f.shadow[1] : 1.0f;
+        const bool ring = f.surround == 2 && f.surroundFar && mirror;
+        // (Realistic grade: the spice's orange glow mostly gone - rust does not shine; [3].w switches the
+        // graded palette, the ground occlusion and the sand over the slabs' edges.)
+        const bool ng = f.naturalGrade;
+        const float r[4][4] = {{1.0f, ng ? 0.07f : 0.22f, 1.0f, 1.0f},
+                               {0.8f, 0.6f, 1.0f, 0.55f},
+                               {f.time, ring ? f.surroundMargin : 0.0f, 1.6f, ring ? 2.0f : f.surround == 1 ? 1.0f : 0.0f},
+                               {texW, 0.03f, 1.0f, ng ? 1.0f : 0.0f}};
+        std::memcpy(u3.reim, r, sizeof r);
+        // D2K_GROUND_PLAIN (checks), in the picture only: 1 = no sandstone on the mesh's steep faces, 2 = plain shadow edges.
+        static const int plain = std::getenv("D2K_GROUND_PLAIN") ? std::atoi(std::getenv("D2K_GROUND_PLAIN")) : 0;
+        if (which == GroundPass::Lit && (plain & 1)) u3.reim[3][2] = 0;
+        if (which == GroundPass::Lit && (plain & 2)) u3.reim[3][1] = 0;
+        if (photo) {  // docs/3d-mode.md "Photo terrain"; D2K_PHOTO_LOOK="share,normal,sheen" (tuning)
+            static const struct Look {
+                float share = 1.0f, normal = 0.85f, sheen = 0.5f;
+                Look() {
+                    if (const char* e = std::getenv("D2K_PHOTO_LOOK")) std::sscanf(e, "%f,%f,%f", &share, &normal, &sheen);
+                }
+            } look;
+            const float p0[4] = {1.0f, look.share, look.normal, look.sheen};
+            std::memcpy(u3.photo[0], p0, sizeof p0);
+            for (int i = 0; i < PhotoTerrain::kLayers; ++i) std::memcpy(u3.photo[2 + i], photo_->layerU(i), 4 * sizeof(float));
         }
-        std::memcpy(fu.tint[7], concreteLook_[0], sizeof concreteLook_[0]);
-        std::memcpy(fu.lum[7], concreteLook_[1], sizeof concreteLook_[1]);
-        fu.params[1] = 0.22f;  // height-blend depth
-        fu.params[2] = 0.16f;  // macro variation
-        fu.params[3] = 0.5f;   // half of the colour lock by luminance (unifies the scans' hues)
-        std::memcpy(fu.lightVP, f.lightVP.m, sizeof fu.lightVP);
-        std::memcpy(fu.shadow, f.shadow, sizeof fu.shadow);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
+    }
+    if (tiled) std::memcpy(u3.tiles, tiled->u, sizeof u3.tiles);
+    SDL_PushGPUFragmentUniformData(cmd, 2, &u3, sizeof u3);
+    return true;
+}
+
+int DesignedTerrain::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, SDL_GPUBuffer* vb, SDL_GPUBuffer* ib,
+                          std::uint32_t indexCount, const Frame& f, std::uint32_t firstIndex, const RockSet* rocks) {
+    int calls = 0;
+    if (vb && ib && indexCount > 0) {
+        if (!bindGround(pass, cmd, f, GroundPass::Direct)) return 0;
         SDL_GPUBufferBinding vbb{vb, 0};
         SDL_BindGPUVertexBuffers(pass, 0, &vbb, 1);
         SDL_GPUBufferBinding ibb{ib, 0};
         SDL_BindGPUIndexBuffer(pass, &ibb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        // The world beyond the map: the map's layout textures through mirror samplers (the same texels inside
-        // the map; across the edge the land beyond continues them), the far texture in slot 8.
-        const bool mirror = faith && f.surround > 0 && f.linearMirror && guideMirror_;
-        SDL_GPUSampler* lay = mirror ? f.linearMirror : f.linearClamp;
-        // Photo terrain (slots 9 - 11: the scans' arrays; the old arrays stand in, unread, without it) and the
-        // screen-space ambient occlusion (slot 12; a stand-in, unread, when off).
-        const bool photo = faith && f.reimagined && f.photo && photo_;
-        SDL_GPUSampler* ssaoSamp = f.ssao && f.ssaoSampler ? f.ssaoSampler : f.linearClamp;
-        SDL_GPUTextureSamplerBinding sb[13] = {{albedoArr_, matSampler_}, {normalArr_, matSampler_},
-                                               {splatATex_, lay}, {splatBTex_, lay},
-                                               {spiceTex_, lay}, {f.shroud, f.linearClamp},
-                                               {f.shadowMap, f.shadowSampler}, {guideTex_, mirror ? guideMirror_ : guideSampler_},
-                                               {f.surround == 2 && f.surroundFar ? f.surroundFar : splatATex_, f.linearClamp},
-                                               {photo ? photo_->albedo() : albedoArr_, photo ? photo_->sampler() : matSampler_},
-                                               {photo ? photo_->normal() : normalArr_, photo ? photo_->sampler() : matSampler_},
-                                               {photo ? photo_->orh() : albedoArr_, photo ? photo_->sampler() : matSampler_},
-                                               {f.ssao && f.ssaoSampler ? f.ssao : splatATex_, ssaoSamp}};
-        if (faith) {
-            FaithU u3{};
-            static_assert(sizeof faithU_ == kFMapRows * 4 * sizeof(float) && sizeof faithU_ <= sizeof(FaithU));
-            std::memcpy(&u3, faithU_, sizeof faithU_);
-            const Vec3 ds = f.detailSun.y > 0 ? f.detailSun : f.sun;
-            const float ra = f.reliefAmbient > 0 ? f.reliefAmbient : f.ambient, rd = f.reliefDiffuse > 0 ? f.reliefDiffuse : f.diffuse;
-            const float dsU[4] = {ds.x, ds.y, ds.z, 1.0f / (f.ambient + f.diffuse * ds.y)};
-            const float rlU[4] = {ra, rd, 1.0f / (ra + rd * f.sun.y), 0};
-            std::memcpy(u3.detailSun, dsU, sizeof dsU);
-            std::memcpy(u3.reliefLight, rlU, sizeof rlU);
-            if (f.reimagined) {  // docs/3d-mode.md "Reimagined"
-                // [3]: the shadow map's world px per texel (its x extent is 2 / |row 0| of lightVP, an
-                // orthographic view; shadow[1] = 1 / texels across), the penumbra growth, sandstone cliffs.
-                const Mat4& L = f.lightVP;
-                const float rx = std::sqrt(L.m[0] * L.m[0] + L.m[4] * L.m[4] + L.m[8] * L.m[8]);
-                const float texW = rx > 0 ? 2.0f / rx * f.shadow[1] : 1.0f;
-                const bool ring = f.surround == 2 && f.surroundFar && mirror;
-                // (Realistic grade: the spice's orange glow mostly gone - rust does not shine; [3].w switches the
-                // graded palette, the ground occlusion and the sand over the slabs' edges.)
-                const bool ng = f.naturalGrade;
-                const float r[4][4] = {{1.0f, ng ? 0.07f : 0.22f, 1.0f, 1.0f},
-                                       {0.8f, 0.6f, 1.0f, 0.55f},
-                                       {f.time, ring ? f.surroundMargin : 0.0f, 1.6f, ring ? 2.0f : f.surround == 1 ? 1.0f : 0.0f},
-                                       {texW, 0.03f, 1.0f, ng ? 1.0f : 0.0f}};
-                std::memcpy(u3.reim, r, sizeof r);
-                if (photo) {  // docs/3d-mode.md "Photo terrain"; D2K_PHOTO_LOOK="share,normal,sheen" (tuning)
-                    static const struct Look {
-                        float share = 1.0f, normal = 0.85f, sheen = 0.5f;
-                        Look() {
-                            if (const char* e = std::getenv("D2K_PHOTO_LOOK")) std::sscanf(e, "%f,%f,%f", &share, &normal, &sheen);
-                        }
-                    } look;
-                    const float p0[4] = {1.0f, look.share, look.normal, look.sheen};
-                    std::memcpy(u3.photo[0], p0, sizeof p0);
-                    for (int i = 0; i < PhotoTerrain::kLayers; ++i) std::memcpy(u3.photo[2 + i], photo_->layerU(i), 4 * sizeof(float));
-                }
-            }
-            SDL_PushGPUFragmentUniformData(cmd, 2, &u3, sizeof u3);
-        }
-        SDL_BindGPUFragmentSamplers(pass, 0, sb, faith ? 13 : 7);
         SDL_DrawGPUIndexedPrimitives(pass, indexCount, 1, firstIndex, 0, 0);
         ++calls;
         if (f.surround != 2) calls += f.patch.draw(pass);
     }
+    return calls + drawRocks(pass, cmd, f, rocks);
+}
+
+int DesignedTerrain::drawRocks(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const Frame& f0, const RockSet* rocks) {
+    const Frame f = groundLight(f0);
     SDL_GPUBuffer* ivb = rocks ? rocks->vb : instVB_;
     const std::uint32_t* ifirst = rocks ? rocks->first : instFirst_;
     const std::uint32_t* icount = rocks ? rocks->count : instCount_;
-    if (!inst_.empty() && ivb && rockVB_ && f.surround != 2) {
-        SDL_BindGPUGraphicsPipeline(pass, rockPipe_);
-        bindLightGrid(pass, f.lightGrid, lightFallback_, dev_);
-        SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof vu);
-        RockFU fu{};
-        common(fu.sunDir, fu.light, fu.fogColor, fu.fog, fu.fog2);
-        for (int r = 0; r < kRockTypes; ++r) {
-            std::memcpy(fu.tint[r], rockTint_[r], sizeof rockTint_[r]);
-            if (f.reimagined) {  // the reimagined palette (terrain3_fs reimagine): the stones greyer, a warm tan
-                const float m = (fu.tint[r][0] + fu.tint[r][1] + fu.tint[r][2]) / 3.0f;
-                static constexpr float kTan[3] = {1.05f, 0.98f, 0.86f}, kTanGraded[3] = {1.03f, 0.985f, 0.9f};
-                if (f.naturalGrade)  // the graded palette: greyer still, a touch darker than the paler ground
-                    for (int k = 0; k < 3; ++k) fu.tint[r][k] = (m + (fu.tint[r][k] - m) * 0.36f) * kTanGraded[k] * 1.06f;
-                else
-                    for (int k = 0; k < 3; ++k) fu.tint[r][k] = (m + (fu.tint[r][k] - m) * 0.45f) * kTan[k] * 1.15f;
-            }
+    if ((!staticUploaded_ && !uploadRecorded_) || inst_.empty() || !ivb || !rockVB_ || f.surround == 2) return 0;
+    SDL_BindGPUGraphicsPipeline(pass, rockPipe_);
+    bindLightGrid(pass, f.lightGrid, lightFallback_, dev_);
+    pushLights(cmd, f);
+    TerrainVU vu;
+    std::memcpy(vu.viewProj, f.viewProj.m, sizeof vu.viewProj);
+    SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof vu);
+    RockFU fu{};
+    commonUniforms(f, fu.sunDir, fu.light, fu.fogColor, fu.fog, fu.fog2);
+    for (int r = 0; r < kRockTypes; ++r) {
+        std::memcpy(fu.tint[r], rockTint_[r], sizeof rockTint_[r]);
+        if (f.reimagined) {  // the reimagined palette (terrain3_fs reimagine): the stones greyer, a warm tan
+            const float m = (fu.tint[r][0] + fu.tint[r][1] + fu.tint[r][2]) / 3.0f;
+            static constexpr float kTan[3] = {1.05f, 0.98f, 0.86f}, kTanGraded[3] = {1.03f, 0.985f, 0.9f};
+            if (f.naturalGrade)  // the graded palette: greyer still, a touch darker than the paler ground
+                for (int k = 0; k < 3; ++k) fu.tint[r][k] = (m + (fu.tint[r][k] - m) * 0.36f) * kTanGraded[k] * 1.06f;
+            else
+                for (int k = 0; k < 3; ++k) fu.tint[r][k] = (m + (fu.tint[r][k] - m) * 0.45f) * kTan[k] * 1.15f;
         }
-        std::memcpy(fu.lightVP, f.lightVP.m, sizeof fu.lightVP);
-        std::memcpy(fu.shadow, f.shadow, sizeof fu.shadow);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
-        SDL_GPUBufferBinding vbs[2] = {{rockVB_, 0}, {ivb, 0}};
-        SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
-        SDL_GPUTextureSamplerBinding sb[4] = {{rockArr_, matSampler_}, {f.shroud, f.linearClamp},
-                                              {f.shadowMap, f.shadowSampler},
-                                              {f.ssao && f.ssaoSampler ? f.ssao : splatATex_,
-                                               f.ssao && f.ssaoSampler ? f.ssaoSampler : f.linearClamp}};
-        SDL_BindGPUFragmentSamplers(pass, 0, sb, 4);
-        for (int r = 0; r < kRockTypes; ++r) {
-            if (icount[r] == 0 || rockCount_[r] == 0) continue;
-            SDL_DrawGPUPrimitives(pass, rockCount_[r], icount[r], rockFirst_[r], ifirst[r]);
-            ++calls;
-        }
+    }
+    std::memcpy(fu.lightVP, f.lightVP.m, sizeof fu.lightVP);
+    std::memcpy(fu.shadow, f.shadow, sizeof fu.shadow);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
+    SDL_GPUBufferBinding vbs[2] = {{rockVB_, 0}, {ivb, 0}};
+    SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
+    SDL_GPUTextureSamplerBinding sb[4] = {{rockArr_, matSampler_}, {f.shroud, f.linearClamp},
+                                          {f.shadowMap, f.shadowSampler},
+                                          {f.ssao && f.ssaoSampler ? f.ssao : splatATex_,
+                                           f.ssao && f.ssaoSampler ? f.ssaoSampler : f.linearClamp}};
+    SDL_BindGPUFragmentSamplers(pass, 0, sb, 4);
+    int calls = 0;
+    for (int r = 0; r < kRockTypes; ++r) {
+        if (icount[r] == 0 || rockCount_[r] == 0) continue;
+        SDL_DrawGPUPrimitives(pass, rockCount_[r], icount[r], rockFirst_[r], ifirst[r]);
+        ++calls;
     }
     return calls;
 }

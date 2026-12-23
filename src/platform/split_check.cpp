@@ -10,12 +10,14 @@
 #include "platform/split_screen.hpp"
 #include "render/mem_stats.hpp"
 #include "render3d/flight.hpp"
+#include "render3d/gpu.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <set>
 #include <string>
+#include <string_view>
 
 namespace d2k::platform {
 
@@ -179,6 +181,13 @@ void SplitScreen::runCheck() {
         if (frame_ == 110) checkMouse(SDL_EVENT_MOUSE_BUTTON_UP, 200, 200);
         if (frame_ == 112) EXPECT(!half(0).boxSelecting());
         if (frame_ == 150) half(1).setPaused(true);  // a menu is open while the window changes
+        // (Vulkan: a hidden window gets no swapchain image, so the renderer's backbuffer would keep its old size, and reading
+        // the new size back below would lose the device.)
+        if (frame_ == 190 && render3d::gpuDeviceOf(env_.renderer) &&
+            std::string_view(SDL_GetGPUDeviceDriver(render3d::gpuDeviceOf(env_.renderer))) == "vulkan") {
+            SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+            SDL_ShowWindow(env_.window);
+        }
         if (frame_ == 200) SDL_SetWindowSize(env_.window, 1200, 700);
         if (frame_ == 205) EXPECT(size(0, 1200, 350) && colours(rects_.half[1]) > 50 && state_.menuOf == 1);
         if (frame_ == 250) half(1).setPaused(false);
@@ -256,7 +265,8 @@ void SplitScreen::runCheck() {
         if (frame_ == last) {
             const auto* a = half(0).terrain3d();
             const auto* b = half(1).terrain3d();
-            EXPECT(a && b && &a->flight() != &b->flight());
+            EXPECT(a && b);  // (null: the game fell back to 2D, its log says why)
+            EXPECT(checkError_.empty() && &a->flight() != &b->flight());
             EXPECT(colours(rects_.half[0]) > 50 && colours(rects_.half[1]) > 50 && sameWorlds());
             checkDone_ = checkError_.empty();
         }

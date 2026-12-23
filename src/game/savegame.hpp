@@ -35,9 +35,12 @@ namespace d2k::game {
 class World;
 
 inline constexpr char kSaveMagic[8] = {'D', '2', 'K', 'S', 'A', 'V', 'E', '\0'};
-inline constexpr std::uint32_t kSaveVersion = 44;
-                                                  // 45 is reserved for the replay work after 0.0.8
-                                                  // 44: 0.0.8. The optional MODS metadata (the active mods), the bit 32
+inline constexpr std::uint32_t kSaveVersion = 45;
+                                                  // 46 is reserved for the replay work after 0.0.8
+                                                  // 45: 0.0.8. "Construction: On site": the SITE world tail, only
+                                                  //     when the rule is on; the WALL tail of 44 is gone (read and
+                                                  //     dropped)
+                                                  // 44: 0.0.8, test build 4. The optional MODS metadata (the active mods), the bit 32
                                                   //     of the third rules byte (a computer Emperor), and marked world
                                                   //     tails, each written only when it is used: LIFT "Repair Pad
                                                   //     airlift", SPCE "Smarter harvesters", PLAY the Play as commander,

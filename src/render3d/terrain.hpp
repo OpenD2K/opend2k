@@ -135,6 +135,26 @@ public:
                    : std::pair<std::uint32_t, std::uint32_t>{0u, nearCount_};
     }
 
+    // Reimagined: both ranges go block by block (kBlockCells x kBlockCells cells, row by row), the bridges at their ends, so
+    // a part of the ground can be drawn by itself (render3d/ground_cache.*). No blocks on the other terrain styles.
+    static constexpr int kBlockCells = 8;
+    int blocksX() const { return blocksX_; }
+    int blocksY() const { return blocksY_; }
+    std::pair<std::uint32_t, std::uint32_t> blockRange(int bx, int by, bool far) const {  // (first, count) in indices()
+        const std::uint32_t* at = &blockAt_[std::size_t(far ? blocksX_ * blocksY_ + 1 : 0) + std::size_t(by * blocksX_ + bx)];
+        return {at[0], at[1] - at[0]};
+    }
+    std::pair<std::uint32_t, std::uint32_t> bridgeRange(bool far) const {
+        const auto all = drawRange(far);
+        const std::uint32_t from = blockAt_.empty() ? all.first + all.second : blockAt_[std::size_t(blocksX_ * blocksY_) * (far ? 2 : 1) + (far ? 1 : 0)];
+        return {from, all.first + all.second - from};
+    }
+    // The parts of the ground whose heights changed since the last call (world px: x0, z0, x1, z1), and forgets them.
+    struct Rect {
+        float x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    };
+    std::vector<Rect> takeChanges() { return std::exchange(changes_, {}); }
+
     // Reimagined (4 px grid): is the 8 px quad (qx, qy) drawn with all its 4 px vertices in the near range
     // (buildAdaptiveIndices)? The world beyond the map (render3d/surround.*) stitches to the map's edge with it.
     bool quadFine(int qx, int qy) const {
@@ -247,6 +267,10 @@ private:
     BridgeMesh bridges_;
     std::vector<std::uint32_t> idx_;
     std::uint32_t nearCount_ = 0;     // Reimagined: indices of the near range (drawRange)
+    int blocksX_ = 0, blocksY_ = 0;
+    std::vector<std::uint32_t> blockAt_;  // the first index of every block and the end of the last, near then far (blockRange)
+    std::vector<Rect> changes_;           // takeChanges
+    void noteChange(int gx0, int gy0, int gx1, int gy1);  // vertices whose height or normal is new
     std::vector<std::uint8_t> fineQuad_;  // Reimagined: per 8 px quad, 1 = drawn fine in the near range (quadFine)
 };
 

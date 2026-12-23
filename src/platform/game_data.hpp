@@ -135,7 +135,7 @@ struct GameStart {
         infantryTurnsRule = factoryQueuesRule = veterancyRule = movement = starportRetryRule = buildTopRowRule = modernAiRule = -1;
         wallRepairRule = starportLimitRule = lastEnemiesRule = thumperRule = freeHarvesterRule = decayRule = fireMoveRule = -1;
         buildSpeedRule = mpUnitsRule = idleHarvestersRule = repairAirliftRule = smarterHarvestersRule = imperialGuardRule = -1;
-        wallLinesRule = -1;
+        onSiteRule = -1;
     }
     // "Firing on the move" (not original, Slon; World::fireOnTheMove): -1 = from Settings, 0 Original, 1 On. Saved.
     int fireMoveRule = -1;
@@ -159,8 +159,8 @@ struct GameStart {
     int smarterHarvestersRule = -1;
     int imperialGuardRule = -1;
     bool pushInfantry() const { return pushInfantryRule == 1; }
-    // "Wall placement" (TheVekToR and CTLN7, Discord; World::wallLines): 0 Original, 1 Line. Carried in the world on load.
-    int wallLinesRule = -1;
+    // "Construction" (the owner; docs/on-site-construction.md; World::onSite): 0 Original, 1 On site. Carried in the world on load.
+    int onSiteRule = -1;
     // "Ready bases" (not original; docs/map-generator.md, SkirmishSetup::readyBases): 0 none, 1 Outpost, 2 Base, 3 Full base.
     // Chosen by the host for skirmishes. Missions use their own objects.
     int readyBasesRule = 0;

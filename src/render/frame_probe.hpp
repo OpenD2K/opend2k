@@ -11,7 +11,7 @@
 namespace d2k::render {
 
 struct FrameProbe {
-    static constexpr int kMax = 48;
+    static constexpr int kMax = 96;  // names beyond this are left out of the log without a word
     struct Section {
         const char* name = nullptr;
         Uint64 ns = 0;

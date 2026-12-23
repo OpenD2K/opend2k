@@ -14,7 +14,11 @@ inline ClassicFiles sample(bool mission, int side = 20) {
     formats::MapFile m;
     m.width = m.height = side;
     m.cells.resize(side * side, formats::MapCell{48, 0});
-    m.cells[1].special = m.cells[m.cells.size() - 3].special = 23;
+    // Two starts, each in the middle of 3 x 3 cells of plain rock.
+    for (const int at : {5 * side + 4, (side - 6) * side + side - 6}) {
+        for (int i = 0; i < 9; ++i) m.cells[std::size_t(at + (i / 3 - 1) * side + i % 3 - 1)].tile = 256;
+        m.cells[std::size_t(at)].special = 23;
+    }
     m.cells[25].special = 2;
     f.map = formats::writeMap(m);
     f.mis = formats::MisImage::blank("BLOXBGBS", "TILEATR3").bytes();

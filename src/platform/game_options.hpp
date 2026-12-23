@@ -56,8 +56,8 @@ std::string starportLimitName(int limit);
 inline constexpr int kBuildSpeedChoices[4] = {100, 150, 200, 300};
 std::vector<std::string> buildSpeedNames();
 int buildSpeedIndex(int percent);
-// The other 0.0.7 rules rows (Options -> Game rules; the lobby has its own rows): Build speed, Multiplayer-only units,
-// Idle harvesters, Start positions and Wall placement (0.0.8). Returns the rows used (kRules007Rows).
+// The other 0.0.7 rules rows (Options -> Game rules; the lobby has its own rows): Construction (0.0.8), Build speed,
+// Multiplayer-only units, Idle harvesters and Start positions. Returns the rows used (kRules007Rows).
 inline constexpr int kRules007Rows = 5;
 int rules007Choices(Ui& ui, Settings& settings, const std::function<SDL_FRect(int)>& row, int first);
 // The tab names (untranslated), in OptionsTab order.

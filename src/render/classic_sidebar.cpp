@@ -349,7 +349,7 @@ void ClassicSidebar::updateButtons(const game::World& w, int side) {
         vis[kUpgrade] = !w.upgradableBuildings(side).empty();
         const auto& s = w.sides()[side];
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-            if (w.buildingTemplate(s.buildings[i]).specialBehavior == game::building_behaviour::kStarport) vis[kStarport] = true;
+            if (!game::isSite(s.buildings[i]) && w.buildingTemplate(s.buildings[i]).specialBehavior == game::building_behaviour::kStarport) vis[kStarport] = true;
     } else if (page_ == Page::Starport) {
         // STARPORT click (0x4433a0): the scroll arrows and STARPORT give way to MAIN / PURCHASE.
         vis[kMainStarport] = vis[kPurchase] = true;
@@ -616,7 +616,7 @@ void ClassicSidebar::drawStrips(const game::World& w, int side) {
                 const auto& opt = list[std::size_t(idx)];
                 const int pending = anim ? 0 : w.buildingCountQueued(side, opt.type);
                 if (!q.active || q.type != opt.type) {
-                    blitClipped(icon(opt.iconFrame, house, buildingIconGreyed(q, opt.type, extendedQueue)), x, y);
+                    blitClipped(icon(opt.iconFrame, house, buildingIconGreyed(q, opt.type, extendedQueue || w.onSite())), x, y);
                     if (pending) drawCount({pending}, house, x, y);
                     continue;
                 }
@@ -752,7 +752,7 @@ void ClassicSidebar::drawRingIcon(const BuildRingItem& it, int x, int y, const g
         const game::QueueState q = w.buildingQueue(side);
         const int pending = w.buildingCountQueued(side, it.type);
         if (!q.active || q.type != it.type) {
-            blit(icon(it.iconFrame, house, buildingIconGreyed(q, it.type, extendedQueue)), x, y);
+            blit(icon(it.iconFrame, house, buildingIconGreyed(q, it.type, extendedQueue || w.onSite())), x, y);
             if (pending) drawCount({pending}, house, x, y);
             break;
         }
@@ -1168,6 +1168,7 @@ ClassicAction ClassicSidebar::mouseDown(float sx, float sy, int button, const ga
             const game::QueueState q = w.buildingQueue(side);
             if (button == SDL_BUTTON_RIGHT)
                 return idx < int(list.size()) ? A{A::CancelBuilding, list[std::size_t(idx)].type} : A{};
+            if (w.onSite()) return idx < int(list.size()) ? A{A::BeginPlacement, list[std::size_t(idx)].type} : A{};
             if (q.active && q.ready && (!extendedQueue || (idx < int(list.size()) && list[std::size_t(idx)].type == q.type)))
                 return {A::BeginPlacement, q.type};
             return idx < int(list.size()) ? A{A::BuildBuilding, list[std::size_t(idx)].type} : A{};

@@ -125,7 +125,7 @@ std::uint32_t parseMpRules(const std::string& list) {
         else if (k == "idle-harvesters") v |= r::kIdleHarvesters;
         else if (k == "shared-starts") v |= r::kSharedStarts;
         else if (k == "fog") v |= r::kFogOfWar;
-        else if (k == "push-infantry" || k == "repair-airlift" || k == "smarter-harvesters" || k == "imperial-guard" || k == "wall-lines") {}  // (the second rules word: parseMpRules2)
+        else if (k == "push-infantry" || k == "repair-airlift" || k == "smarter-harvesters" || k == "imperial-guard" || k == "on-site") {}  // (the second rules word: parseMpRules2)
         else if (k.rfind("build-speed=", 0) == 0) v = r::withBuildSpeed(v, std::atoi(k.c_str() + 12));  // 100 / 150 / 200 / 300
         else if (k.rfind("transfers=", 0) == 0) {  // transfers=off|units|all ("Transfers to allies")
             const std::string n = k.substr(10);
@@ -156,7 +156,7 @@ std::uint32_t parseMpRules2(const std::string& list) {
         if (list.compare(p, q - p, "imperial-guard") == 0) v |= game::mp_rules2::kImperialGuard;
         if (list.compare(p, q - p, "smarter-harvesters") == 0) v |= game::mp_rules2::kSmarterHarvesters;
         if (list.compare(p, q - p, "repair-airlift") == 0) v |= game::mp_rules2::kRepairAirlift;
-        if (list.compare(p, q - p, "wall-lines") == 0) v |= game::mp_rules2::kWallLines;
+        if (list.compare(p, q - p, "on-site") == 0) v |= game::mp_rules2::kOnSite;
         p = q + 1;
     }
     return v;
@@ -198,7 +198,7 @@ GameStart gameStartOf(const game::MpStart& m) {
     g.repairAirliftRule = (m.rules2 & game::mp_rules2::kRepairAirlift) ? 1 : 0;
     g.imperialGuardRule = (m.rules2 & game::mp_rules2::kImperialGuard) ? 1 : 0;
     g.smarterHarvestersRule = (m.rules2 & game::mp_rules2::kSmarterHarvesters) ? 1 : 0;
-    g.wallLinesRule = (m.rules2 & game::mp_rules2::kWallLines) ? 1 : 0;
+    g.onSiteRule = (m.rules2 & game::mp_rules2::kOnSite) ? 1 : 0;
     g.pushInfantryRule = (m.rules2 & game::mp_rules2::kPushInfantry) ? 1 : 0;
     // The 1998 CD's data: the rules the fingerprint was made of (formats::rulesFingerprint; equal on every peer).
     g.cdRules106Rule = formats::installedDataIsCd() && formats::cdRules106() ? 1 : 0;
@@ -214,6 +214,7 @@ std::unique_ptr<game::World> makeMpWorld(const GameData& g, const game::MpStart&
         return std::make_unique<game::World>(g.map, g.mission, g.tileAtr, g.tileData, rules, game::skirmishSetupOf(m, techPos));
     }
     rules.unlimitedObjects = (m.rules & game::mp_rules::kUnlimitedUnits) != 0;
+    rules.onSite = (m.rules2 & game::mp_rules2::kOnSite) != 0;
     rules.concreteNotNeeded = (m.rules & game::mp_rules::kNoBuildingDecay) != 0;  // before the mission's buildings spawn
     auto w = std::make_unique<game::World>(g.map, g.mission, g.tileAtr, g.tileData, rules, m.missionSide, -1, std::clamp(m.difficulty, 0, 2));
     game::applyMpCampaign(*w, m, g.haveTechPos ? &g.techPos : nullptr);

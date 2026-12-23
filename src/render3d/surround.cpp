@@ -73,6 +73,7 @@ void Surround::clear() {
     idx_.clear();
     tex_.clear();
     hFar_.clear();
+    blocks_.clear();
     seedA_.clear();
     seedB_.clear();
     cw_ = ch_ = ew_ = eh_ = 0;
@@ -399,24 +400,43 @@ void Surround::buildIndices(const Terrain& t) {
         edge.push_back({m_ + w4_, j, t.quadFine(w4_ - 1, k), V(m_ + w4_, j), V(m_ + w4_, j + 1), V(m_ + w4_ + 1, j),
                         V(m_ + w4_ + 1, j + 1), midFirst_ + std::uint32_t(2 * w4_ + h4_ + k)});
     }
+    // (block by block: Surround::blocks)
+    constexpr int kB = Terrain::kBlockCells * 4;
+    const auto blockOf = [&](int i) { return (i - m_ + 64 * kB) / kB - 64; };
+    const auto before = [&](const EdgeQuad& a, const EdgeQuad& b) {
+        return std::pair(blockOf(a.j), blockOf(a.i)) < std::pair(blockOf(b.j), blockOf(b.i));
+    };
+    std::stable_sort(edge.begin(), edge.end(), before);
+    blocks_.clear();
+    for (int by = blockOf(0); by <= blockOf(eh_ - 2); ++by)
+        for (int bx = blockOf(0); bx <= blockOf(ew_ - 2); ++bx) blocks_.push_back({bx, by, {}, {}, {}});
+    const int bw = blockOf(ew_ - 2) - blockOf(0) + 1;
+    const auto blockAt = [&](int i, int j) -> Block& { return blocks_[std::size_t((blockOf(j) - blockOf(0)) * bw + blockOf(i) - blockOf(0))]; };
+    const auto grow = [&](std::pair<std::uint32_t, std::uint32_t>& r, std::size_t from) {
+        if (!r.second) r.first = std::uint32_t(from);
+        r.second += std::uint32_t(idx_.size() - from);
+    };
     auto isEdgeQuad = [&](int i, int j) {
         const bool inX = i >= m_ && i < m_ + w4_, inZ = j >= m_ && j < m_ + h4_;
         return (inX && (j == m_ - 1 || j == m_ + h4_)) || (inZ && (i == m_ - 1 || i == m_ + w4_));
     };
     // Near: the inner side split at its 4 px vertex where the map draws that quad fine.
     for (const EdgeQuad& e : edge) {
+        const std::size_t from = idx_.size();
         if (e.fine) idx_.insert(idx_.end(), {e.p, e.mid, e.o1, e.mid, e.o2, e.o1, e.mid, e.q, e.o2});
         else quad(idx_, e.i, e.j);
+        grow(blockAt(e.i, e.j).edgeNear, from);
     }
     nearEdge_ = std::uint32_t(idx_.size());
-    for (int j = 0; j + 1 < eh_; ++j)
-        for (int i = 0; i + 1 < ew_; ++i) {
-            if (i >= m_ && i < m_ + w4_ && j >= m_ && j < m_ + h4_) {  // the map itself
-                i = m_ + w4_ - 1;
-                continue;
+    for (Block& b : blocks_) {
+        const std::size_t from = idx_.size();
+        for (int j = std::max(0, b.by * kB + m_); j < std::min(eh_ - 1, (b.by + 1) * kB + m_); ++j)
+            for (int i = std::max(0, b.bx * kB + m_); i < std::min(ew_ - 1, (b.bx + 1) * kB + m_); ++i) {
+                const bool map = i >= m_ && i < m_ + w4_ && j >= m_ && j < m_ + h4_;
+                if (!map && !isEdgeQuad(i, j)) quad(idx_, i, j);
             }
-            if (!isEdgeQuad(i, j)) quad(idx_, i, j);
-        }
+        grow(b.rest, from);
+    }
     {  // the apron: four trapezoids (inner corners 0..3, outer 4..7, clockwise from the north-west)
         const std::uint32_t a = gridVerts_ + std::uint32_t(2 * (w4_ + h4_));
         for (std::uint32_t k = 0; k < 4; ++k) {
@@ -425,7 +445,12 @@ void Surround::buildIndices(const Terrain& t) {
         }
     }
     farEdge_ = std::uint32_t(idx_.size());
-    for (const EdgeQuad& e : edge) quad(idx_, e.i, e.j);
+    for (const EdgeQuad& e : edge) {
+        const std::size_t from = idx_.size();
+        quad(idx_, e.i, e.j);
+        grow(blockAt(e.i, e.j).edgeFar, from);
+    }
+    std::erase_if(blocks_, [](const Block& b) { return !b.rest.second && !b.edgeNear.second; });  // (inside the map)
     indexCount_ = std::uint32_t(idx_.size());
 }
 

@@ -98,6 +98,7 @@ void World::updateStorage() {
         updateCashDrip(s);
         s.maxStorage = 0;
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
+            if (isSite(s.buildings[i])) continue;
             const int beh = buildingTemplate(s.buildings[i]).specialBehavior;
             if (beh == building_behaviour::kRefinery) s.maxStorage += 2000;
             if (beh == building_behaviour::kSilo) s.maxStorage += 1500;
@@ -121,6 +122,7 @@ void World::updatePower() {
         if (s.firstBuilding == -1) continue;
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
             const Building& b = s.buildings[i];
+            if (isSite(b)) continue;
             const auto& t = buildingTemplate(b);
             const std::int32_t p = t.powerConsumption;
             if (p < 0) {
@@ -150,7 +152,7 @@ void World::powerSpeech(int side) {
     if (me.powerPercentPrev != 0xffff) {
         auto hasOutpost = [&] {
             for (int i = me.firstBuilding; i != -1; i = me.nextObject(i))
-                if (buildingTemplate(me.buildings[i]).specialBehavior == building_behaviour::kOutpost) return true;
+                if (!isSite(me.buildings[i]) && buildingTemplate(me.buildings[i]).specialBehavior == building_behaviour::kOutpost) return true;
             return false;
         };
         if (me.powerPercent < 100 && me.powerPercentPrev > 99) speechFor(side, "S_POWERDOWN", false);
@@ -213,7 +215,7 @@ int World::getRefineryIndex(int side) {
     Side& s = sides_[side];
     bool any = false;
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-        if (buildingTemplate(s.buildings[i]).specialBehavior == building_behaviour::kRefinery) {
+        if (!isSite(s.buildings[i]) && buildingTemplate(s.buildings[i]).specialBehavior == building_behaviour::kRefinery) {
             s.buildings[i].reloadDelay = 0;
             any = true;
         }
@@ -228,7 +230,7 @@ int World::getRefineryIndex(int side) {
     std::uint8_t fewest = 0xff;
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
         const Building& b = s.buildings[i];
-        if (buildingTemplate(b).specialBehavior == building_behaviour::kRefinery && b.reloadDelay < fewest) {
+        if (!isSite(b) && buildingTemplate(b).specialBehavior == building_behaviour::kRefinery && b.reloadDelay < fewest) {
             best = i;
             fewest = b.reloadDelay;
         }
@@ -245,7 +247,7 @@ Building* World::nearestBuildingWithBehaviour(int x, int y, int side, int beh, i
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
         Building& b = s.buildings[i];
         const auto& t = buildingTemplate(b);
-        if (t.specialBehavior != beh) continue;
+        if (t.specialBehavior != beh || isSite(b)) continue;
         if (operationalOnly && (!b.alive || b.health <= 0 || b.state == 17 ||
                                 (b.flags & (building_flags::kSelling | building_flags::kBuildup)))) continue;
         const int d = std::abs(coords().t8(b.maxY) - coords().t8(y)) + std::abs(coords().t8(b.maxX) - coords().t8(x));
@@ -639,7 +641,7 @@ void World::updateHarvesting(Unit& u) {
 
 void World::updateMovingToRefinery(Unit& u) {
     Building* r = building(u.side, u.refineryIndex);
-    if (!r || buildingTemplate(*r).specialBehavior != building_behaviour::kRefinery) {
+    if (!r || isSite(*r) || buildingTemplate(*r).specialBehavior != building_behaviour::kRefinery) {
         int ox = 0, oy = 0;
         r = nearestBuildingWithBehaviour(u.blockFromX, u.blockFromY, u.side, building_behaviour::kRefinery, ox, oy);
         if (!r) {
@@ -1779,7 +1781,7 @@ void World::starportPurchase(int side) {
 void World::splitStarportPurchase(Side& s, int first, int n) {
     std::vector<int> ports{s.primaryBuilding[7]};
     for (int b = s.firstBuilding; b != -1; b = s.nextObject(b))
-        if (b != s.primaryBuilding[7] && buildingTemplate(s.buildings[b]).specialBehavior == building_behaviour::kStarport) ports.push_back(b);
+        if (b != s.primaryBuilding[7] && !isSite(s.buildings[b]) && buildingTemplate(s.buildings[b]).specialBehavior == building_behaviour::kStarport) ports.push_back(b);
     Delivery& head = s.deliveries[first];
     const std::array<std::uint8_t, 40> all = head.units;
     int load = 0, from = 0, slot = first;
@@ -1826,7 +1828,7 @@ int World::starportCount(int side) const {
     const Side& s = sides_[side];
     int n = 0;
     for (int b = s.firstBuilding; b != -1; b = s.nextObject(b))
-        if (buildingTemplate(s.buildings[b]).specialBehavior == building_behaviour::kStarport) ++n;
+        if (!isSite(s.buildings[b]) && buildingTemplate(s.buildings[b]).specialBehavior == building_behaviour::kStarport) ++n;
     return n;
 }
 

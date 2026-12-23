@@ -15,6 +15,7 @@
 #include "platform/ping_gesture.hpp"
 #include "platform/ally_panel.hpp"
 #include "platform/resolution3d.hpp"
+#include "render3d/model_texture.hpp"
 #include "platform/saves.hpp"
 #include "platform/key_bindings_page.hpp"
 #include "platform/mod_options.hpp"
@@ -278,7 +279,16 @@ public:
     void cancelRadarDrag();
     // The battlefield's rectangle in window coordinates (the touch buttons sit inside it).
     SDL_FRect touchBattlefield() const;
+    bool sitePlacing() const { return world_ && world_->onSite() && placingType_ >= 0; }
+    bool placingWalls() const;            // a wall on the pointer, laid by dragging ("Construction: On site")
     bool touchPlacing() const;            // a building / cheat spawn follows the pointer
+    bool touchInput() const { return touchInput_; }
+    // The building being placed stands on the map, not on the finger (touch_controls.cpp "Placing"): the ground under a window
+    // point; where a ground point is in the window, with the footprint's box there; whether it may be built there.
+    void touchPlaceGround(float x, float y, float& wx, float& wy) const;
+    bool touchPlaceScreen(float wx, float wy, float& x, float& y, SDL_FRect& foot) const;
+    bool touchPlaceOk(float x, float y) const;
+    void touchCancelPlacing();
     bool touchZoomable() const { return !classicUi(); }  // Original graphics: fixed scale
     // While on, clicks follow the Original mouse scheme whatever Settings::controls says
     // (the touch scheme is built on it: tap = select / move / attack).
@@ -506,6 +516,7 @@ private:
     bool classicUi() const { return appliedGraphics_ == Settings::Graphics::Original && classic_ != nullptr; }
     bool handleClassicEvent(SDL_Event& e);  // Original UI input; translates map events to map coords
     void classicAction(const render::ClassicAction& a, BuildInput input);
+    void beginPlacement(int type);
     bool buildingIconClick(int type, bool cancel, BuildInput input = {});
     // A unit icon click from either sidebar: the original pick / cancel orders, or with
     // Settings::productionQueue Extended the counted queue (re/notes/economy.md §10).
@@ -516,11 +527,23 @@ private:
     bool repairBoxEnabled() const { return cursorMode_ == 2 && (!originalControls() || touchInput_ || gamepadInput_); }
     void classicMapClick(float mx, float my);  // repair / sell / weapon-target cursor modes
     void drawPlacement(const game::World& world);
-    // "Wall placement: Line" (session_walls.cpp).
-    void drawWallLines(Ui& ui, const game::World& world);
-    bool cancelWallLineAt(float mx, float my);
+    // "Construction: On site" (session_sites.cpp). The rule brings its own building animation: the crane, by the work done.
+    Settings::BuildingPlacement buildingAnimation() const {
+        return world_ && world_->onSite() ? Settings::BuildingPlacement::Site : settings_.buildingPlacement;
+    }
+    void pressSite(float x, float y);
+    void releaseSite(float x, float y);
+    void sitePlaced();
+    bool cancelSiteAt(float mx, float my);
     bool nothingSelected() const;
-    void wallLineDemo(game::World& world, bool beforeTicks);  // screenshots
+    void groundMark(float x0, float y0, float x1, float y1, SDL_FColor fill, SDL_FColor line);
+    void groundLabel(Ui& ui, float x, float y, float above, const std::string& text, SDL_Color colour);
+    void drawSites(Ui& ui, const game::World& world);
+    void drawWallDrag(Ui& ui, const game::World& world);
+    void onSiteDemo(game::World& world, bool beforeTicks);  // screenshots
+    void onSiteInputCheck();                                 // D2K_INPUT_CHECK=onsite
+    bool wallDrag_ = false;  // the button is held: a wall line from this cell to the pointer
+    int wallX_ = 0, wallY_ = 0;
     bool rightPressIdle_ = false;  // nothing was selected when the right button went down
     void unitResponse(bool order);
     void unitVoice(int type, bool order);  // one unit type's select / order voice (speech queue)
@@ -549,6 +572,7 @@ private:
     void selectNextUnit();     // N: SelectNextUnit 0x4a5de0, then centre on it
 
     std::pair<int, int> placementTile(float sx, float sy) const;
+    render3d::TexCaps modelCaps() const;
     bool centreFromMinimap(float sx, float sy);
     SDL_FRect radarToolRect(int button) const;
     int radarToolAt(float x, float y) const;
@@ -994,7 +1018,7 @@ private:
         int localSide = -1;
         std::optional<awards::Battle> battle;
         std::filesystem::path file;
-        awards::Mask announced, earned;
+        awards::Mask announced, earned, kept;  // kept: written to the profile during the battle
         std::uint64_t until = 0;
         int notice = -1;
     } awards_;

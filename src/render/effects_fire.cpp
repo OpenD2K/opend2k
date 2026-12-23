@@ -228,7 +228,7 @@ void Effects::updateBurns(const game::World& w, float dt, const Camera& cam, int
                 if (b.alive && b.type == s.type && b.tileX == s.tileX && b.tileY == s.tileY && b.state != 17) {
                     s.alive = true;
                     const auto& tp = t_.bin.buildings[s.type];
-                    s.hp = tp.hitPoints ? std::clamp(float(b.health) / float(tp.hitPoints), 0.0f, 1.0f) : 0.3f;
+                    s.hp = tp.hitPoints ? std::clamp(float(b.health) / float(game::wholeHealth(b, std::int32_t(tp.hitPoints))), 0.0f, 1.0f) : 0.3f;
                 }
             }
         }

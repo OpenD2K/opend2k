@@ -219,6 +219,7 @@ std::uint32_t World::unitBuildSpeedPercent(int type, int side) const {
         const std::uint8_t g = static_cast<std::uint8_t>(t.prereq1BuildingGroup);
         const std::uint8_t g2 = g == gid(T, group_ids::kAtHiTechQueue) ? gid(T, group_ids::kHiTechQueue) : g;
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
+            if (isSite(s.buildings[i])) continue;
             const std::uint8_t bg = buildingTemplate(s.buildings[i]).buildingGroup;
             if (bg == g || bg == g2) v = countBonus(v);
         }
@@ -249,7 +250,8 @@ std::uint32_t World::buildingBuildSpeedPercent(int side) const {
     const Side& s = sides_[side];
     std::uint32_t v = 0;
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-        if (buildingTemplate(s.buildings[i]).specialBehavior == building_behaviour::kConstructionYard) v = countBonus(v);
+        if (!isSite(s.buildings[i]) && buildingTemplate(s.buildings[i]).specialBehavior == building_behaviour::kConstructionYard)
+            v = countBonus(v);
     v = powerScale(v, s.powerPercent);
     return (difficultySpeedPercent(side) * v) / 100;
 }
@@ -299,6 +301,7 @@ void World::updateIcons(int side) {
     } else {
         for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
             const Building& b = s.buildings[i];
+            if (isSite(b)) continue;  // (not original)
             const auto& t = buildingTemplate(b);
             if (t.techLevelBuild == 9) conyard = true;  // the construction yard marker
             houses[t.buildingGroup % formats::kMaxBuildingTypes] |= t.ownerHouse;
@@ -368,8 +371,8 @@ void World::updateIcons(int side) {
     for (int i = 0; i < formats::kMaxBuildingTypes; ++i) {
         if (!s.buildable[i]) continue;
         const int v = sideVersionOfBuilding(s, T.buildings[i].buildingGroup, true);
-        // Not original: "Concrete: Not needed" offers no concrete slabs (every side; the AI then never orders any).
-        if (v >= 0 && noBuildingDecay_ && T.buildings[v].specialBehavior == building_behaviour::kConcrete) continue;
+        // Not original: "Concrete: Not needed" and "Construction: On site" offer no concrete slabs (every side; the AI then never orders any).
+        if (v >= 0 && concreteNotNeeded() && T.buildings[v].specialBehavior == building_behaviour::kConcrete) continue;
         if (v >= 0 && s.buildingIcons.size() < 60) s.buildingIcons.push_back(v);  // AddBuildingIcon 0x46c680
     }
     for (int i = 0; i < T.unitCount; ++i) {
@@ -507,7 +510,7 @@ const Building* World::findUnitExitBuilding(int type, int side, int& sx, int& sy
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i)) {
         const Building& b = s.buildings[i];
         const auto& bt = buildingTemplate(b);
-        if (bt.buildingGroup == g && (ut.prereq1OwnerHouse & bt.ownerHouse) && exits(b)) return &b;
+        if (bt.buildingGroup == g && !isSite(b) && (ut.prereq1OwnerHouse & bt.ownerHouse) && exits(b)) return &b;
     }
     return nullptr;
 }
@@ -909,10 +912,15 @@ bool World::footprintFree(int type, int x, int y) const {
 }
 
 // ProcessOrder case 0x26 (place the finished building).
-void World::placeBuilding(int side, int type, int x, int y) {
+void World::placeBuilding(int side, int type, int x, int y, bool script) {
     if (type < 0 || type >= formats::kMaxBuildingTypes) return;  // (-1: nothing picked)
     const auto& t = rules_.templates->bin.buildings[type];
     Side& s = sides_[side];
+    // Not original: "Construction: On site". A mission script still builds in the queue and places from it.
+    if (onSite_ && !script) {
+        placeSite(side, type, x, y);
+        return;
+    }
     // Multiple clicks (or two co-op partners) can request the same ready
     // structure in one turn, even when it was the last queued item.
     if (s.buildingQueue.type != type) return;
@@ -932,7 +940,6 @@ void World::placeBuilding(int side, int type, int x, int y) {
         const int placed = addBuilding(side, type, x, y, false, false, false);
         if (placed >= 0) battleEvents_[side].placed(t.specialBehavior == building_behaviour::kWall);
         playNamedFor(side, "S_BUILDUP", 0, x, y);
-        if (wallLines_ && placed >= 0) startWallLines(side, type, x, y);  // not original (wall_line.cpp)
     } else if (startPush(side, type, x, y)) {
         // "Building placement: Push infantry" (not original): own soldiers on the spot walk off; the building goes up
         // once they have left (updatePendingPlacements).
@@ -950,6 +957,7 @@ void World::placeBuilding(int side, int type, int x, int y) {
 }
 
 bool World::repairable(const Building& b) const {
+    if (isSite(b)) return false;
     const auto& t = buildingTemplate(b);
     return (t.flags & building_flags::kSelectable) || (wallRepair_ && t.specialBehavior == building_behaviour::kWall);
 }
@@ -967,7 +975,7 @@ int World::damagedWallAt(int side, int tileX, int tileY) const {
 // SetBuildingAsPrimary 0x44b1f0 (order 0x20).
 void World::setBuildingAsPrimary(int side, int index) {
     Building* b = building(side, index);
-    if (!b) return;
+    if (!b || isSite(*b)) return;
     if (factoryQueues_ && (b->state == 17 || (b->flags & (building_flags::kSelling | building_flags::kSold)))) return;
     Side& s = sides_[side];
     int slot = -1;
@@ -999,6 +1007,15 @@ void World::setBuildingAsPrimary(int side, int index) {
 void World::sellBuilding(int side, int index) {
     Building* b = building(side, index);
     if (!b || (b->flags & 0x1000000) || b->state == 17) return;
+    if (isSite(*b)) {  // not original: a building on its site is cancelled, not sold
+        const auto& list = sites(side);
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (list[i].building == index) {
+                cancelSiteIndex(side, static_cast<int>(i));
+                break;
+            }
+        return;
+    }
     dropFactory(side, index);
     const std::uint8_t c = static_cast<std::uint8_t>(rules_.templates->bin.buildupArtFrames[b->type] * 3);
     b->buildupCounter = c;
@@ -1072,6 +1089,7 @@ void World::updateProduction() {
     const auto& T = rules_.templates->bin;
     for (int side = 0; side < kMaxSides; ++side) {
         Side& s = sides_[side];
+        if (!sites_[side].empty()) updateSites(side);  // not original: "Construction: On site"
         if (!construction_[side].empty()) advanceConstruction(side);
         if (!s.autoQueue.empty()) updateAutoQueue(side);  // not original (extended queue)
         auto& lines = factoryLines_[side];
@@ -1285,7 +1303,7 @@ bool World::radarActive(int side) const {
     const Side& s = sides_[side & 7];
     if (s.powerPercent < 100) return false;
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-        if (buildingTemplate(s.buildings[i]).specialBehavior == building_behaviour::kOutpost) return true;
+        if (!isSite(s.buildings[i]) && buildingTemplate(s.buildings[i]).specialBehavior == building_behaviour::kOutpost) return true;
     return false;
 }
 
@@ -1326,12 +1344,12 @@ std::vector<BuildOption> World::upgradableBuildings(int side) const {
 }
 
 namespace {
-QueueState stateOf(const ProductionSlot& q, int cost, int slot) {
+QueueState stateOf(const ProductionSlot& q, int type, int cost, int slot) {
     QueueState st;
     st.slot = slot;
-    if (q.type < 0) return st;
+    if (type < 0) return st;
     st.active = true;
-    st.type = q.type;
+    st.type = type;
     st.progress = q.progress;
     st.fraction = static_cast<float>(q.progress) / static_cast<float>(kBuildDone);
     st.paid = q.paid;
@@ -1340,9 +1358,16 @@ QueueState stateOf(const ProductionSlot& q, int cost, int slot) {
     st.ready = q.progress == kBuildDone;
     return st;
 }
+QueueState stateOf(const ProductionSlot& q, int cost, int slot) { return stateOf(q, q.type, cost, slot); }
 }  // namespace
 
+// With "Construction: On site" the sidebars see the site in work here and the waiting ones in buildingCountQueued.
 QueueState World::buildingQueue(int side) const {
+    if (onSite_ && sides_[side & 7].buildingQueue.type < 0) {
+        for (const Site& l : sites(side))
+            if (l.building != kNoIndex) return stateOf(l.slot, l.type, static_cast<int>(buildingCost(l.type, 0, side)), -1);
+        return {};
+    }
     const ProductionSlot& q = sides_[side & 7].buildingQueue;
     return stateOf(q, q.type >= 0 ? static_cast<int>(buildingCost(q.type, 0, side)) : 0, -1);
 }
@@ -1392,6 +1417,13 @@ QueueState World::upgradeQueue(int side) const {
 // and free (no unit, building or crate; concrete also no concrete yet), and some own building
 // or own concrete must lie within 2 tiles of a footprint tile.
 bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 16>* tileOk) const {
+    return placementCheck(side, type, x, y, tileOk, Placement::Mark, false);
+}
+
+// `mode` and `chained` matter with "Construction: On site" only (on_site.cpp): Mark = a new site, which may not lie over one
+// that waits and, for a wall, may stand next to a wall still to be built (`chained`: next to the last cell of the same line);
+// Build = its turn has come; Reach = only whether the base is near enough.
+bool World::placementCheck(int side, int type, int x, int y, std::array<bool, 16>* tileOk, Placement mode, bool chained) const {
     if (tileOk) tileOk->fill(false);
     if (type < 0 || type >= formats::kMaxBuildingTypes || x < 0) return false;
     if (y < 1 && !buildTopRow_) y = 1;  // the cursor row is clamped to 1 (top row never buildable; community patch: rule on)
@@ -1416,14 +1448,16 @@ bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 
                 for (int xx = x0; xx < x1; ++xx) {  // GetOwnershipStatusOfCell 0x428c30
                     if (yy <= 0 && !buildTopRow_) continue;
                     const std::uint32_t f = cell(xx, yy).flags;
-                    if ((f & kBuilding) && static_cast<int>(f & kOwnerMask) == side) status |= 1;
+                    if ((f & kBuilding) && static_cast<int>(f & kOwnerMask) == side && !(onSite_ && siteCell(xx, yy))) status |= 1;
                     if ((f & kConcrete) && static_cast<int>((f >> kConcreteOwnerShift) & 7) == side) status |= 2;
                 }
         }
+    if (onSite_ && !status && mode == Placement::Mark && isWallType(type) && (chained || wallSiteNear(side, x, y))) status = 4;
     const bool near = status != 0 && !offMap;
+    if (mode == Placement::Reach) return near;
     // "Building placement: Push infantry" (not original): a cell that holds only this side's infantry is accepted when
     // every soldier on the footprint has somewhere to go (pushPlan, below).
-    const bool push = !concrete && pushesInfantry(side);
+    const bool push = !concrete && pushesInfantry(side) && mode == Placement::Mark;
     std::uint32_t pushed = 0;
     bool all = true, any = false;
     bit = 1;
@@ -1436,7 +1470,7 @@ bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 
                 const std::uint32_t f = cell(cx, cy).flags;
                 ok = (f & (kOccupied | kCrate)) == 0 && (f & kBuildOn) && near && (cy >= 1 || buildTopRow_) && (!concrete || !(f & kConcrete));
                 // "Wall repair" (not original): a wall may go onto an own damaged wall (placeBuilding restores it).
-                if (!ok && wallRepair_ && t.specialBehavior == building_behaviour::kWall && near && damagedWallAt(side, cx, cy) != kNoIndex) ok = true;
+                if (!ok && wallRepair_ && !onSite_ && t.specialBehavior == building_behaviour::kWall && near && damagedWallAt(side, cx, cy) != kNoIndex) ok = true;
                 if (!ok && push && near && (f & kBuildOn) && (cy >= 1 || buildTopRow_) && (f & kInfantryMask) &&
                     (f & (kOccupied | kCrate)) == (f & kInfantryMask) &&
                     static_cast<int>((f & kInfantryOwnerMask) >> kInfantryOwnerShift) == (side & 7)) {
@@ -1444,6 +1478,7 @@ bool World::canPlaceBuilding(int side, int type, int x, int y, std::array<bool, 
                     pushed |= bit;
                 }
             }
+            if (ok && onSite_ && mode == Placement::Mark && siteAt(side, cx, cy) >= 0) ok = false;
             if (tileOk) (*tileOk)[static_cast<std::size_t>(r * 4 + c)] = ok;
             all = all && ok;
             any = any || ok;
@@ -1547,7 +1582,6 @@ void World::updatePendingPlacements() {
                 if (placed >= 0)
                     battleEvents_[si].placed(rules_.templates->bin.buildings[q.type].specialBehavior == building_behaviour::kWall);
                 playNamedFor(si, "S_BUILDUP", 0, q.x, q.y);
-                if (wallLines_ && placed >= 0) startWallLines(si, q.type, q.x, q.y);
             }
             continue;
         }
@@ -1574,12 +1608,16 @@ void World::updatePendingPlacements() {
 // Public API: orders (with the filters the original sidebar / click handler applies)
 
 int World::buildingCountQueued(int side, int type) const {
+    if (onSite_) {
+        const auto& list = sites(side);
+        return int(std::count_if(list.begin(), list.end(), [type](const Site& l) { return l.type == type && l.building == kNoIndex; }));
+    }
     const auto& pending = pendingBuildings(side);
     return int(std::count(pending.begin(), pending.end(), type));
 }
 
 bool World::orderQueueBuilding(int side, int type, int count) {
-    if (side < 0 || side >= kMaxSides || count < 1 || !constructionListed(sides_[side], type)) return false;
+    if (onSite_ || side < 0 || side >= kMaxSides || count < 1 || !constructionListed(sides_[side], type)) return false;
     orders_.push_back({Order::QueueBuilding, side, kNoIndex, type, std::min(count, kAutoMaxCount)});
     return true;
 }
@@ -1593,6 +1631,7 @@ bool World::orderUnqueueBuilding(int side, int type, bool allowHead) {
 }
 
 bool World::orderBuildBuilding(int side, int type) {
+    if (onSite_) return false;  // (placed first: orderPlaceBuilding)
     const Side& s = sides_[side & 7];
     const bool listed = std::find(s.buildingIcons.begin(), s.buildingIcons.end(), type) != s.buildingIcons.end();
     if (!listed && !(s.buildingQueue.type >= 0 && s.buildingQueue.onHold)) return false;
@@ -1729,7 +1768,7 @@ bool World::orderCancelUpgrade(int side, int buildingType) {
 
 bool World::orderPlaceBuilding(int side, int type, int tileX, int tileY) {
     const ProductionSlot& q = sides_[side & 7].buildingQueue;
-    if (q.type != type || q.progress != kBuildDone) return false;
+    if (onSite_ ? !siteListed(side, type) || sites(side).size() >= kMaxSites : q.type != type || q.progress != kBuildDone) return false;
     if (!canPlaceBuilding(side, type, tileX, tileY)) return false;  // "CANTBUILD"
     if (tileY < 1 && !buildTopRow_) tileY = 1;
     orders_.push_back({Order::PlaceBuilding, side, kNoIndex, tileX, tileY, 0, type});
@@ -1738,7 +1777,7 @@ bool World::orderPlaceBuilding(int side, int type, int tileX, int tileY) {
 
 bool World::orderSetPrimary(int side, int buildingIndex) {
     const Building* b = building(side, buildingIndex);
-    if (!b || (b->flags & building_flags::kPrimary)) return false;
+    if (!b || isSite(*b) || (b->flags & building_flags::kPrimary)) return false;
     // MoreProductionBuildingsOfSameGroupExist 0x4432f0
     const auto& t = buildingTemplate(*b);
     if (sides_[side].buildingsExistPerGroup[t.buildingGroup] < 2) return false;
@@ -1799,7 +1838,7 @@ int World::orderRepairs(int side, RepairGroup group, const std::vector<int>& ski
     for (int i = s.firstBuilding; i >= 0; i = s.nextObject(i)) {
         const auto& b = s.buildings[i];
         if (!b.alive || b.health <= 0 || b.state == 17 ||
-            (b.flags & (building_flags::kSelling | building_flags::kSold | building_flags::kBuildup))) continue;
+            (b.flags & (building_flags::kSelling | building_flags::kSold | building_flags::kBuildup | building_flags::kSite))) continue;
         if (vehicles) {
             if (buildingTemplate(b).specialBehavior == building_behaviour::kRepairPad) {
                 pad = true;
@@ -1865,7 +1904,7 @@ bool World::orderRepairUnit(int side, int unitIndex, int repairPadIndex) {
 
 bool World::orderEnterBuilding(int side, int buildingIndex) {
     const Building* b = building(side, buildingIndex);
-    if (!b) return false;
+    if (!b || isSite(*b)) return false;
     const int bb = buildingTemplate(*b).specialBehavior;
     bool anyUnit = false, allHarvesters = true, anyVehicle = false;
     for (int i = sides_[side].firstUnit; i != -1; i = sides_[side].nextObject(i)) {
@@ -1903,7 +1942,8 @@ int World::orderRepairModeUnit(int side, int pixelX, int pixelY) {
     if (!u || us != side || unitTemplate(*u).isInfantry) return -1;
     bool pad = false;  // IsBuildingWithBehaviorBuilt(MySideID, 6)
     for (int i = sides_[side].firstBuilding; i != -1 && !pad; i = sides_[side].nextObject(i))
-        pad = buildingTemplate(sides_[side].buildings[i]).specialBehavior == building_behaviour::kRepairPad;
+        pad = !isSite(sides_[side].buildings[i]) &&
+              buildingTemplate(sides_[side].buildings[i]).specialBehavior == building_behaviour::kRepairPad;
     if (!pad || u->health >= std::int32_t(unitTemplate(*u).hitPoints)) return -1;
     if (!orderRepairUnit(side, ui, kNoIndex)) return -1;
     sides_[side].units[ui].flicker = 7;  // SetUnitToFlicker
@@ -1912,7 +1952,7 @@ int World::orderRepairModeUnit(int side, int pixelX, int pixelY) {
 
 bool World::orderDockAtRefinery(int side, int unitIndex, int refineryIndex) {
     const Building* r = building(side, refineryIndex);
-    if (!r || buildingTemplate(*r).specialBehavior != building_behaviour::kRefinery || !unit(side, unitIndex)) return false;
+    if (!r || isSite(*r) || buildingTemplate(*r).specialBehavior != building_behaviour::kRefinery || !unit(side, unitIndex)) return false;
     orders_.push_back({Order::DockRefinery, side, unitIndex, 0, 0, side, refineryIndex});
     return true;
 }

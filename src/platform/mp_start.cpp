@@ -44,7 +44,7 @@ std::uint32_t lobbyRules2Of(const Settings& s) {
     if (s.repairAirlift) v |= game::mp_rules2::kRepairAirlift;
     if (s.imperialGuard) v |= game::mp_rules2::kImperialGuard;
     if (s.smarterHarvesters) v |= game::mp_rules2::kSmarterHarvesters;
-    if (s.wallLines) v |= game::mp_rules2::kWallLines;
+    if (s.onSite) v |= game::mp_rules2::kOnSite;
     return v;
 }
 

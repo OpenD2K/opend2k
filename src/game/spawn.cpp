@@ -555,9 +555,31 @@ void World::buildingConcreteCount(int type, int x, int y, int& total, int& onCon
     if (total == 0) total = 1;  // DebugFatal "buildTileCount = 0"; avoid dividing by zero
 }
 
+// ModelAddBuilding step 5: the first building of its kind is the primary one.
+void World::assignPrimary(Side& s, Building& b) {
+    int slot = -1;
+    switch (buildingTemplate(b).specialBehavior) {
+    case 2: slot = 0; break;
+    case 7: slot = 1; break;
+    case 8: slot = 2; break;
+    case 9: slot = 3; break;
+    case 10: slot = 4; break;
+    case 11: slot = 5; break;
+    case 12: slot = 6; break;
+    case 13: slot = 7; break;
+    case 0x13: slot = 8; break;
+    case 0x11: slot = 9; break;
+    case 0x12: slot = 10; break;
+    default: break;
+    }
+    if (slot < 0 || s.primaryBuilding[slot] != kNoIndex) return;
+    s.primaryBuilding[slot] = b.index;
+    b.flags |= 0x80;  // primary
+}
+
 // ModelAddBuilding 0x4563b0.
 int World::addBuilding(int side, int type, int x, int y, bool placeConcrete, bool noFreeHarvester,
-                       bool noConyardAnim) {
+                       bool noConyardAnim, bool site) {
     const auto& T = *rules_.templates;
     if (side < 0 || side >= kMaxSides || type < 0 || type >= formats::kMaxBuildingTypes) return -1;
     Side& s = sides_[side];
@@ -568,8 +590,10 @@ int World::addBuilding(int side, int type, int x, int y, bool placeConcrete, boo
         return -1;
     }
     const auto& t = T.bin.buildings[type];
-    ++s.buildingsBuilt;
-    ++s.buildingsBuiltPerType[type];
+    if (!site) {
+        ++s.buildingsBuilt;
+        ++s.buildingsBuiltPerType[type];
+    }
     Building& b = s.buildings[idx];
     b = Building{};
     b.alive = true;
@@ -586,12 +610,12 @@ int World::addBuilding(int side, int type, int x, int y, bool placeConcrete, boo
     b.attackerIndex = kNoIndex;
     b.attackerSide = 0xFF;
     // (Not original: "Concrete: Not needed" lays no concrete under start / mission buildings or a free refinery.)
-    if (!(t.flags & 0x400000) && (placeConcrete || (t.specialBehavior == 2 && !noFreeHarvester)) && !noBuildingDecay_)
+    if (!(t.flags & 0x400000) && (placeConcrete || (t.specialBehavior == 2 && !noFreeHarvester)) && !concreteNotNeeded())
         addConcrete(side, type, x, y, t.tilesOccupiedAll);
     int total = 0, onConcrete = 0;
     buildingConcreteCount(type, x, y, total, onConcrete);
-    b.flags = t.flags;
-    if (!(t.flags & 0x400000) && !noBuildingDecay_) {  // (not original: "Concrete: Not needed" keeps full health)
+    b.flags = t.flags & ~building_flags::kSite;
+    if (!(t.flags & 0x400000) && !concreteNotNeeded()) {  // (not original: "Concrete: Not needed" keeps full health)
         const std::uint32_t hp = static_cast<std::uint32_t>(b.health);
         b.health = static_cast<std::int32_t>(((static_cast<std::uint32_t>(onConcrete) * hp) >> 1) /
                                              static_cast<std::uint32_t>(total)) +
@@ -619,27 +643,12 @@ int World::addBuilding(int side, int type, int x, int y, bool placeConcrete, boo
         b.buildupTick = gameTicks_;
         b.flags |= building_flags::kBuildup;
     }
-    ++s.buildingsExistPerGroup[t.buildingGroup];
+    if (site) beginSite(b);  // not original: counted and put to work by finishSite
+    else ++s.buildingsExistPerGroup[t.buildingGroup];
     s.linkObject(idx, SlotKind::Building);
-    updateIcons(side);
-    int slot = -1;
-    switch (t.specialBehavior) {
-    case 2: slot = 0; break;
-    case 7: slot = 1; break;
-    case 8: slot = 2; break;
-    case 9: slot = 3; break;
-    case 10: slot = 4; break;
-    case 11: slot = 5; break;
-    case 12: slot = 6; break;
-    case 13: slot = 7; break;
-    case 0x13: slot = 8; break;
-    case 0x11: slot = 9; break;
-    case 0x12: slot = 10; break;
-    default: break;
-    }
-    if (slot >= 0 && s.primaryBuilding[slot] == kNoIndex) {
-        s.primaryBuilding[slot] = idx;
-        b.flags |= 0x80;  // primary
+    if (!site) {
+        updateIcons(side);
+        assignPrimary(s, b);
     }
     if (!placeConcrete && s.primaryBuilding[0] != kNoIndex && !noConyardAnim)
         s.buildings[s.primaryBuilding[0]].flags |= 0x20;  // conyard animates once

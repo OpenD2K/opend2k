@@ -107,7 +107,9 @@ constexpr std::uint32_t kHouseFiltersMagic = 0x544c4648;  // "HFLT": house pair 
 constexpr std::uint32_t kPlayAsCommanderMagic = 0x59414c50;  // "PLAY": AI on the former player's side
 constexpr std::uint32_t kSmarterHarvestersMagic = 0x45435053;  // "SPCE": choose spice after unloading
 constexpr std::uint32_t kRepairAirliftMagic = 0x5446494c;  // "LIFT": repair return flights enabled
-constexpr std::uint32_t kWallLinesMagic = 0x4C4C4157;     // "WALL": "Wall placement: Line" + the planned lines
+constexpr std::uint32_t kWallLinesMagic = 0x4C4C4157;     // "WALL": "Wall placement: Line" of test build 4 (v44): read and dropped
+constexpr std::uint32_t kOnSiteMagic = 0x45544953;        // "SITE": "Construction: On site" + the sites of every side
+constexpr std::uint32_t kOnSiteVersion = 45;
 constexpr std::uint32_t kPushInfantryMagic = 0x48535550;  // "PUSH": "Building placement: Push infantry" + pending placements
 // "AI: Modern" 0.0.7 (ModernAiArmy: flank attacks, fallbacks, home defence, allied waves, raids, scaling), in the
 // armies the rules tail already holds when the rule is on; older saves load these fields as their defaults.
@@ -454,7 +456,7 @@ struct SaveAccess {
                                                     (ar.version >= kRules008SaveVersion && w.smarterHarvesters_) ||
                                                     (ar.version >= kRules008SaveVersion && w.imperialGuardType() >= 0) ||
                                                     (ar.version >= kRules008SaveVersion && w.playAsCommander_) ||
-                                                    (ar.version >= kRules008SaveVersion && w.wallLines_));  // absent when empty (Original)
+                                                    (ar.version >= kOnSiteVersion && w.onSite_));  // absent when empty (Original)
         else w.attackMoves_.clear();
         // v10: Modern movement (not original): present only in Modern games, so an Original
         // game saves and hashes exactly as before.
@@ -657,17 +659,21 @@ struct SaveAccess {
                 if (guard && w.imperialGuardType() < 0) throw SaveError("Imperial Guard unavailable");
             }
         }
-        // WALL: the rule and the planned lines, only when the rule is on.
-        const bool lines = ar.version >= kRules008SaveVersion && ar.markedTail(kWallLinesMagic, w.wallLines_);
-        if (lines) ar(w.wallPlans_);
+        // WALL: only in saves of 0.0.8's test build 4 ("Wall placement: Line", since removed). Planned cells had cost nothing
+        // yet, so they are simply dropped.
         if constexpr (std::is_same_v<Ar, InAr>) {
-            w.wallLines_ = lines;
-            if (!lines) w.wallPlans_.clear();
-            for (const World::WallLine& l : w.wallPlans_)
-                if (l.side < 0 || l.side >= kMaxSides || l.type < 0 || l.type >= w.rules_.templates->bin.buildingCount || l.left < 0 ||
-                    l.left > World::kWallLineReach || std::abs(l.dx) + std::abs(l.dy) != 1)
-                    throw SaveError("save file: bad wall line");
+            if (ar.version == 44 && ar.markedTail(kWallLinesMagic, false)) {
+                std::vector<OldWallLine> dropped;
+                ar(dropped);
+            }
         }
+        // SITE: the rule and the sites, only when the rule is on.
+        const bool onSite = ar.version >= kOnSiteVersion && ar.markedTail(kOnSiteMagic, w.onSite_);
+        if constexpr (std::is_same_v<Ar, InAr>) {
+            w.onSite_ = onSite;
+            for (auto& list : w.sites_) list.clear();
+        }
+        if (onSite) ar(w.sites_);
     }
     template <class Ar> static constexpr void io(Ar& ar, AllyPlan& p) {
         ar(p.task, p.by, p.x, p.y, p.group, p.leader, p.since, p.training, p.trainFor, p.remaining, p.trainSince, p.lastAid, p.aidSent, p.recalled);
@@ -681,8 +687,15 @@ struct SaveAccess {
         }
     }
     template <class Ar> static constexpr void io(Ar& ar, World::PendingPlacement& p) { ar(p.type, p.x, p.y, p.since); }
-    template <class Ar> static constexpr void io(Ar& ar, World::WallLine& l) {
+    struct OldWallLine {  // (v44, test build 4)
+        std::int32_t side = 0, type = -1, x = 0, y = 0, dx = 0, dy = 0, left = 0;
+        std::uint32_t progress = 0, waited = 0;
+    };
+    template <class Ar> static constexpr void io(Ar& ar, OldWallLine& l) {
         ar(l.side, l.type, l.x, l.y, l.dx, l.dy, l.left, l.progress, l.waited);
+    }
+    template <class Ar> static constexpr void io(Ar& ar, World::Site& l) {
+        ar(l.type, l.x, l.y, l.building, l.line, l.waited, l.slot);
     }
     template <class Ar> static constexpr void io(Ar& ar, ModernAiArmy& a) {
         ar(a.phase, a.group, a.targetSide, a.targetX, a.targetY, a.stageX, a.stageY, a.rallyX, a.rallyY, a.leg, a.legs, a.legsToStage, a.phaseTick,
@@ -814,6 +827,25 @@ struct SaveAccess {
             for (auto type : queue)
                 if (type >= w.rules_.templates->bin.buildingCount)
                     throw SaveError("save game: invalid queued building");
+        }
+        // Sites: the list and the unfinished buildings belong together, one at most per side.
+        for (std::size_t side = 0; side < w.sites_.size(); ++side) {
+            const Side& sd = w.sides_[side];
+            int standing = 0, listed = 0;
+            for (int i = sd.firstBuilding; i != -1; i = sd.nextObject(i))
+                standing += isSite(sd.buildings[std::size_t(i)]) && sd.buildings[std::size_t(i)].state != 17;
+            if (w.sites_[side].size() > World::kMaxSites) throw SaveError("save game: too many sites");
+            for (const World::Site& l : w.sites_[side]) {
+                if (l.type < 0 || l.type >= w.rules_.templates->bin.buildingCount || !w.inBounds(l.x, l.y) || l.line < 0 ||
+                    l.slot.progress >= kBuildDone || l.slot.paid < 0)
+                    throw SaveError("save game: bad site");
+                if (l.building == kNoIndex) continue;
+                if (l.building < 0 || l.building >= sd.poolSize() || sd.links[std::size_t(l.building)].kind != SlotKind::Building ||
+                    !isSite(sd.buildings[std::size_t(l.building)]) || sd.buildings[std::size_t(l.building)].type != l.type)
+                    throw SaveError("save game: bad site");
+                listed += sd.buildings[std::size_t(l.building)].state != 17;
+            }
+            if (standing != listed || listed > 1) throw SaveError("save game: a site without its entry");
         }
         auto validateRuns = [&](int side, int factory, const std::vector<AutoBuildEntry>& runs) {
             std::array<int, formats::kMaxUnitTypes> count{};
@@ -1063,7 +1095,7 @@ D2K_SAVE_FIELDS(QueuedOrder);
 D2K_SAVE_FIELDS(ModernAiArmy);
 D2K_SAVE_FIELDS(ModernAiArmy::Flank);
 D2K_SAVE_FIELDS(World::PendingPlacement);
-D2K_SAVE_FIELDS(World::WallLine);
+D2K_SAVE_FIELDS(World::Site);
 D2K_SAVE_FIELDS(ExtVariable);
 D2K_SAVE_FIELDS(ExtMission);
 D2K_SAVE_FIELDS(SaveAccess::MpState);
@@ -1083,9 +1115,9 @@ D2K_SAVE_SIZE(Side, 5120);  // (links: a vector since v8)
 D2K_SAVE_SIZE(PathFinder, 24068);
 // +24 for wormMeals_, a transient pose log cleared on load. Save and sync bytes stay unchanged.
 // +192 bytes for the eight local battle event summaries, cleared on load, never serialized.
-// +24: wallPlans_ ("Wall placement: Line", the WALL tail); wallLines_ fits the padding.
+// +192: sites_ ("Construction: On site", the SITE tail); onSite_ fits the padding.
 // +416 for eight optional ally plans (v41). Empty plans write no tail.
-D2K_SAVE_SIZE(World, 195928);  // (+128: pendingPlacement_ ("Building placement: Push infantry"), pushInfantry_ in padding, the PUSH tail; +736: ModernAiArmy 0.0.7 fields (flanks, fallbacks, home defence, allies, raids, scaling), saved with the armies (v32); +60864: AiState::hi, the large-map tail (v31); +32: buildSpeedPercent_ + noMpOnlyUnits_ + idleHarvesters_ + idleHarvesterSince_, saved in the 0.0.7 rules tail (v30) when not Original; +24: orderQueue_ (Shift-queued orders, saved in the SHQU tail when a list exists) + dispatchingQueue_ (never set between ticks); +8: noBuildingDecay_ + fireOnTheMove_, saved in the Slon rules tail (v29) when on; +192: Construction Yard queues, +200: independent factory lines in v28, +24: ownTemplates_ + sardaukarDropType_ / sardaukarIconType_, not saved - rebuilt from the setup (the Sardaukar drop); +24: transfers_, the render-only transfer events of the last tick, not saved; +32: freeHarvester_ + freeHarvesterSince_, saved in the rules tail (v24) when on; +8: starportOrderLimit_, saved in the rules tail (v21) when not 6; +8: sideDifficulty_, saved in the v17 difficulty tail; +736: modernAi_ + modernArmies_, saved in the rules tail (v15); +8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
+D2K_SAVE_SIZE(World, 196096);  // (+128: pendingPlacement_ ("Building placement: Push infantry"), pushInfantry_ in padding, the PUSH tail; +736: ModernAiArmy 0.0.7 fields (flanks, fallbacks, home defence, allies, raids, scaling), saved with the armies (v32); +60864: AiState::hi, the large-map tail (v31); +32: buildSpeedPercent_ + noMpOnlyUnits_ + idleHarvesters_ + idleHarvesterSince_, saved in the 0.0.7 rules tail (v30) when not Original; +24: orderQueue_ (Shift-queued orders, saved in the SHQU tail when a list exists) + dispatchingQueue_ (never set between ticks); +8: noBuildingDecay_ + fireOnTheMove_, saved in the Slon rules tail (v29) when on; +192: Construction Yard queues, +200: independent factory lines in v28, +24: ownTemplates_ + sardaukarDropType_ / sardaukarIconType_, not saved - rebuilt from the setup (the Sardaukar drop); +24: transfers_, the render-only transfer events of the last tick, not saved; +32: freeHarvester_ + freeHarvesterSince_, saved in the rules tail (v24) when on; +8: starportOrderLimit_, saved in the rules tail (v21) when not 6; +8: sideDifficulty_, saved in the v17 difficulty tail; +736: modernAi_ + modernArmies_, saved in the rules tail (v15); +8: netWorms_, not saved - from the setup; +248: MpState, saved in the multiplayer tail; viewSide_: presentation, not saved; Modern movement scratch: not saved; +8: Rules::ext and Rules::unlimitedObjects, not saved - set by the loader; orderUnitLimit_: a UI setting, not saved)
 #undef D2K_SAVE_SIZE
 #endif
 

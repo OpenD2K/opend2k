@@ -134,7 +134,7 @@ Built on the Original mouse scheme (left-click semantics), `platform/touch_contr
 | long press on the battlefield, released without dragging, with own armed units selected | **attack-move** there (on an enemy unit / building: attack it), as the Attack-move button + tap; a ring, the attack cursor and "Release to attack-move" / "Release to attack" show while the finger rests; drag or a second finger cancels. Nothing but the tooltip on an own unit / building, on the panel / radar, while placing / repair / sell / targeting / a button is armed, or in a multiplayer game whose lobby turned attack-move off. Options → Controls → *Long press: Attack-move* (On; the row shows with a touch screen; settings.ini `longPressAttackMove`). Not original; Tempgame, Discord |
 | long press on the panel | popup: Build, Build x10, Hold/Cancel (Extended queue: Repeat/Cancel), One fewer |
 | two-finger drag / pinch / twist | scroll / zoom (Enhanced, 3D) / turn the camera (3D) |
-| building placement | first tap shows the footprint, a second tap on it places |
+| building placement | the building stands on the map at once, with two buttons at it: **V** builds, **X** cancels. Drag it, or tap the map to put it there; a drag elsewhere scrolls the map |
 | buttons (bottom left) | Menu (= Esc: cancels placement / click modes / an armed Attack-move or Rally point, else pause menu), Stop, Deploy, Guard, the context buttons below, X (deselect all), **1998** (Enhanced / 3D: the classic view, original 1998 graphics - Options "Classic view": Hold = while the finger is down, Toggle = a tap switches it), groups 1-5 (tap selects, hold assigns) |
 | **Attack-move** button (own armed units selected; whatever Options → *Attack-move* says - that option only guards the desktop A key, which collides with the original's alliance key; a multiplayer game follows its lobby rule) | tap = armed (button lit), the next tap on the battlefield (or the radar) is the attack-move order there, as the A key + click (an enemy under the finger is attacked); tap the button again, X or Menu = disarm |
 | **Rally point** button (exactly one own factory selected, no units: barracks, light / heavy factory, high-tech, WOR, starport; *Factory rally points* on) | tap = armed, the next tap on the ground sets the factory's rally point (a tap on the factory itself clears it), as Alt+click; the flag and dashed line show as on the Mac. **Clear rally** (shown when the factory has a point) removes it |
@@ -180,7 +180,7 @@ layout** (`render/phone_hud.*`, wired in `Session::layoutPhone` / `renderPhoneUi
 - **Drawer**: the full Enhanced sidebar (tabs, buildings, units, upgrades, starport, the power meter) on the right
   edge with a row of the command buttons on top (repair, sell, guard, retreat, upgrades, starport). Open / close:
   tap the pull tab (right edge, middle) or swipe it left / swipe the drawer right. Picking a finished building
-  closes it while you place the building (first tap shows the footprint, a second tap on it builds) and opens it
+  closes it while you place the building (drag the building, then V) and opens it
   again afterwards; repair / sell / air-strike modes close it (the chip in the bar cancels them).
 - **Hide UI**: everything but a tiny eye tab in the top-right corner (tap = back).
 - **Command buttons** (stop, deploy, guard, the context buttons Attack-move / Rally point / Clear rally - crosshair, flag,

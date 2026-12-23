@@ -30,6 +30,8 @@ enum class ShaderId {
     Haze3dPuffVs, Haze3dPuffFs, Haze3dPuffcFs,  // the sand smoke (Reimagined default): puffs, their OIT resolve
     Haze3dSmFs,                                 // ... and its time-eased mask
     Haze3dPfzFs,                                // ... and the resolve's depth per low-res texel
+    GroundFs, GroundBakeFs, GroundPackFs,       // the ground lit from its cached tiles; baking and packing them (terrain_v3_msl.hpp)
+    ModelSolidFs, ModelPbrSolidFs,              // ModelFs, ModelPbrFs that cannot discard pixels (models_msl.hpp MODEL_SOLID)
     SilhouetteFs                                // own unit models seen through what hides them (models_msl.hpp)
 };
 

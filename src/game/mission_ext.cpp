@@ -1231,7 +1231,7 @@ bool ExtEventRunner::evaluateCondition(int ci) {
                 if (c[cd::kSide] != 8 && c[cd::kSide] != sd) continue;
                 Side& ss = w.sides_[sd];
                 for (int i = ss.firstBuilding; i != -1; i = ss.nextObject(i))
-                    if (!visit(buildingMatches(f, ss.buildings[i], sd))) return;
+                    if (!visit(!isSite(ss.buildings[i]) && buildingMatches(f, ss.buildings[i], sd))) return;  // (a site is no building yet)
             }
         });
     case CT_CHECKCRATES:
@@ -1494,7 +1494,8 @@ void ExtEventRunner::executeEvent(int i) {
             if (et == ET_SELECT_BUILDING) selectionBackup(sd, false, true);
             for (int b = s.firstBuilding; b != -1;) {
                 const int nextB = s.nextObject(b);
-                if (buildingMatches(f, s.buildings[b], sd)) {
+                const bool sitesToo = et != ET_GET_BUILDING_COUNT && et != ET_LOOP_BUILDINGS;
+                if ((sitesToo || !isSite(s.buildings[b])) && buildingMatches(f, s.buildings[b], sd)) {
                     if (skip) {
                         --skip;
                     } else {
@@ -2047,6 +2048,7 @@ void ExtEventRunner::executeAction(int ei, int type, std::array<int, 4>& cx, std
         }
         break;
     case ET_LEAVE: {  // CSide__BlowupAll_surrender 0x46e6b0
+        w.dropWaitingSites(side);
         for (int i = s.firstBuilding; i != -1;) {
             const int nx = s.nextObject(i);
             if (s.buildings[i].state != 17) w.destroyBuilding(s.buildings[i], true);
@@ -2383,21 +2385,21 @@ void ExtEventRunner::executeAction(int ei, int type, std::array<int, 4>& cx, std
     case ET_DAMAGE_HEAL_BUILDING: {
         Building* b = w.building(side, obj);
         if (!b || b->state == 17) break;
-        const int hpMax = static_cast<int>(TT.buildings[b->type].hitPoints);
+        const int hpMax = wholeHealth(*b, static_cast<std::int32_t>(TT.buildings[b->type].hitPoints));  // (a site: of what stands)
         const int hp = (bo ? (hpMax * val1) / 100 : val1) * (en ? 1 : -1);
         b->health = std::clamp(b->health + hp, 0, hpMax);
         if (!b->health) w.destroyBuilding(*b, false);
         break;
     }
     case ET_CHANGE_BUILDING_OWNER:
-        if (Building* b = w.building(side, obj)) {
+        if (Building* b = w.building(side, obj); b && !isSite(*b)) {
             b->flags |= 0x1000000;  // BFLAGS_1000000_INFILTRATED
             w.captureBuilding(side, item, obj);
         }
         break;
     case ET_CHANGE_BUILDING_TYPE: {
         Building* b = w.building(side, obj);
-        if (!b || item < 0 || item >= formats::kMaxBuildingTypes) break;
+        if (!b || item < 0 || item >= formats::kMaxBuildingTypes || isSite(*b)) break;
         const auto& from = TT.buildings[b->type];
         const auto& to = TT.buildings[item];
         b->health = llimit(b->health + static_cast<int>(to.hitPoints) - static_cast<int>(from.hitPoints), 1);
@@ -2406,13 +2408,18 @@ void ExtEventRunner::executeAction(int ei, int type, std::array<int, 4>& cx, std
         break;
     }
     case ET_SET_BUILDING_FLAG:
-        if (Building* b = w.building(side, obj)) b->flags = flagOperation(b->flags, val1, en);
+        if (Building* b = w.building(side, obj)) {
+            const std::uint32_t site = b->flags & building_flags::kSite;  // (ours: no script may set or clear it)
+            b->flags = (flagOperation(b->flags, val1, en) & ~building_flags::kSite) | site;
+        }
         break;
     case ET_SET_BUILDING_PROPERTY:
         if (Building* b = w.building(side, obj)) {
             const Building before = *b;
             buildingField(*b, amount, item, setter(en, val1));
             if (!buildingIndexesValid(*b) && buildingIndexesValid(before)) *b = before;
+            b->flags = (b->flags & ~building_flags::kSite) | (before.flags & building_flags::kSite);
+            if (isSite(before)) b->type = before.type, b->buildupTick = before.buildupTick;  // (its entry in World::sites)
         }
         break;
     case ET_SELECT_BUILDING:
@@ -2555,13 +2562,16 @@ void ExtEventRunner::executeAction(int ei, int type, std::array<int, 4>& cx, std
         restoreUnitSelection(side, bo);
         restoreBuildingSelection(side, bo);
         break;
-    case ET_ORDER_BUILD_BUILDING_PICK: w.orders_.push_back({World::Order::BuildingPick, side, kNoIndex, item, 0}); break;
+    case ET_ORDER_BUILD_BUILDING_PICK:
+        if (w.onSite_) w.buildingPick(side, item);  // (the script's own queue, beside the sites)
+        else w.orders_.push_back({World::Order::BuildingPick, side, kNoIndex, item, 0}); break;
     case ET_ORDER_BUILD_BUILDING_CANCEL:
         if (bo) s.buildingQueue.onHold = true;
         w.orders_.push_back({World::Order::BuildingCancel, side, kNoIndex, s.buildingQueue.type, 0});
         break;
     case ET_ORDER_BUILD_PLACE_BUILDING:
-        w.orders_.push_back({World::Order::PlaceBuilding, side, kNoIndex, cx[0], cy[0], side, s.buildingQueue.type});
+        if (w.onSite_) w.placeBuilding(side, s.buildingQueue.type, cx[0], cy[0], true);
+        else w.orders_.push_back({World::Order::PlaceBuilding, side, kNoIndex, cx[0], cy[0], side, s.buildingQueue.type});
         break;
     case ET_ORDER_BUILD_UNIT_PICK: w.orders_.push_back({World::Order::UnitPick, side, kNoIndex, item, 0}); break;
     case ET_ORDER_BUILD_UNIT_CANCEL: {

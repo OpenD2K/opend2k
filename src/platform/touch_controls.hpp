@@ -12,7 +12,9 @@
 //                            attack cursor show it while the finger rests (Options > Controls, not original)
 //   long press on panel    = popup: Build / x10 / Hold-Cancel(-infinite) / One fewer
 //   two fingers            = scroll; pinch = zoom (Enhanced / 3D); twist = turn (3D)
-//   building placement     = the first tap shows the footprint there, a second tap on it builds
+//   building placement     = the footprint stands on the map with two buttons at it: V builds, X cancels. Drag it, or tap the
+//                            map to put it there; a drag elsewhere scrolls the map under it. (A wall with "Construction:
+//                            On site" is drawn with the finger; X cancels it.)
 //   three-finger tap       = deselect all (like the original's right click)
 //   four-finger tap        = frame-time overlay on / off (Settings::perfOverlay)
 //   phone layout           = long press on a quick-build icon: its menu (+ Pin / Unpin); a
@@ -57,7 +59,7 @@ public:
     bool longPressAim(float& x, float& y) const;
 
 private:
-    enum class State { Idle, Pending, Pan, Hold, Ping, Box, RadarDrag, RadarPan, PanelScroll, Swipe, Two, Multi, Button, Popup, Consumed };
+    enum class State { Idle, Pending, Pan, Hold, Ping, Box, Walls, RadarDrag, RadarPan, PanelScroll, Swipe, Place, Two, Multi, Button, Popup, Consumed };
     struct Finger {
         SDL_FingerID id = 0;
         float x0 = 0, y0 = 0, x = 0, y = 0;
@@ -67,7 +69,7 @@ private:
         SDL_FRect r{};
         std::string label;
         int kind = 0;  // 0 menu, 1 stop, 2 deploy, 3 guard, 4 deselect, 5 classic view, 6 tactical pause,
-                       // 7 attack-move, 8 rally point, 9 clear rally, 10+n group n
+                       // 7 attack-move, 8 rally point, 9 clear rally, 10+n group n; -1 build here (V), -2 cancel (X)
         SDL_FRect t{};  // touch area (phone layout: larger than the small button)
     };
     struct PopupItem {
@@ -85,7 +87,11 @@ private:
     static bool buttonLit(Session& s, int kind);  // the outline lit: group used, peek / pause / attack-move / rally on
     void tap(Session& s, Ui& ui, float x, float y, Uint64 now);
     void layoutButtons(Session& s, Ui& ui);
+    void layoutPlaceButtons(Session& s, Ui& ui);
+    void updatePlace(Session& s, Ui& ui);
+    void drawPlaceButton(Ui& ui, const Btn& b, bool pressed, bool ok);
     int buttonAt(float x, float y) const;
+    bool grabsPlace(float x, float y) const;  // a finger there takes hold of the building being placed
     void openPopup(Session& s, Ui& ui, float x, float y, int quickType = -1);
     Finger* find(SDL_FingerID id);
     LongPressOrder longPress(const Session& s, const Finger& f, Uint64 now, bool cancelled) const;
@@ -101,7 +107,12 @@ private:
     LongPressOrder aim_ = LongPressOrder::None;  // the resting long press (State::Hold)
     Uint64 lastTapAt_ = 0;
     float lastTapX_ = -1e4f, lastTapY_ = -1e4f;
-    float placeX_ = -1e4f, placeY_ = -1e4f;  // where the placement footprint was last shown
+    // Placing a building: it stands at a point of the map (placeW*), in the window at placeX_, placeY_ with its footprint's box.
+    bool placeOn_ = false;
+    float placeWX_ = 0, placeWY_ = 0;
+    float placeX_ = -1e4f, placeY_ = -1e4f;
+    float grabX_ = 0, grabY_ = 0;  // State::Place: from the finger to that point
+    SDL_FRect placeFoot_{};
     bool used_ = false;
     // Multi-finger taps (3 = deselect, 4 = overlay): most fingers down in this gesture, whether
     // any moved, when the first went down.

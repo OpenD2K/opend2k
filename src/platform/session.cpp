@@ -356,7 +356,7 @@ Session::Session(SDL_Renderer* r, std::unique_ptr<GameData> data, Settings& sett
     phoneRadar_ = page("radar-large") ? 1 : page("radar-off") ? 2 : 0;
     hudIdleForced_ = page("idle");
     hudAwakeForced_ = page("awake");  // never fades (Simulator screenshots taken a while after the start)
-    wallLineDemo(*world_, false);  // (D2K_WALL_LINE_DEMO, screenshots)
+    onSiteDemo(*world_, false);  // (D2K_ONSITE_DEMO, screenshots)
     if (page("place")) {
         const auto b = world_->buildableBuildings(playerSide_);
         if (!b.empty()) placingType_ = b.size() > 2 ? b[2].type : b.front().type;
@@ -444,6 +444,7 @@ void Session::createWorld() {
     // "Unit limit" (not original): chosen for new games; a loaded game keeps its own (applySave).
     rules.unlimitedObjects = settings_.unlimitedUnits;
     // "Concrete: Not needed" (not original; Slon): known before the map objects spawn (no start concrete, full health).
+    rules.onSite = g.start.onSiteRule < 0 ? settings_.onSite : g.start.onSiteRule == 1;
     rules.concreteNotNeeded = g.start.decayRule < 0 ? settings_.noBuildingDecay : g.start.noBuildingDecay();
     // A restart replaces the World: the renderers that remember the last one (by address) forget it first - the
     // 3D picking read the freed World's cells right after "Restart mission" (a crash to the desktop on Windows).
@@ -497,7 +498,7 @@ void Session::createWorld() {
     world.setIdleHarvesters(g.start.idleHarvestersRule < 0 ? settings_.idleHarvesters : g.start.idleHarvesters());
     world.setRepairAirlift(g.start.repairAirliftRule < 0 ? settings_.repairAirlift : g.start.repairAirliftRule == 1);
     world.setSmarterHarvesters(g.start.smarterHarvestersRule < 0 ? settings_.smarterHarvesters : g.start.smarterHarvestersRule == 1);
-    world.setWallLines(g.start.wallLinesRule < 0 ? settings_.wallLines : g.start.wallLinesRule == 1);
+    world.setOnSite(g.start.onSiteRule < 0 ? settings_.onSite : g.start.onSiteRule == 1);
     world.setPushInfantry(g.start.pushInfantryRule < 0 ? settings_.pushInfantry : g.start.pushInfantry());  // (GitHub #90)
     // The rules this game runs with (the pause options tag the rows whose Options value differs: "next game").
     rulesRef_ = settings_;
@@ -525,7 +526,7 @@ void Session::createWorld() {
     rulesRef_.repairAirlift = world.repairAirlift();
     if (world.sardaukarDropType() >= 0) rulesRef_.imperialGuard = world.imperialGuardType() >= 0;
     rulesRef_.smarterHarvesters = world.smarterHarvesters();
-    rulesRef_.wallLines = world.wallLines();
+    rulesRef_.onSite = world.onSite();
     // Screenshot runs use default settings. Force sight memory either
     // across the map (1) or only where explored (local + D2K_REVEAL_AT).
     if (const char* e = std::getenv("D2K_FOG_DEMO"); e && *e && *e != '0') {
@@ -604,7 +605,7 @@ void Session::createWorld() {
                     unsigned(t.hitPoints), unsigned(world.buildingCost(b.type, 0, playerSide_)), ordered ? "ordered" : "no");
         }
     }
-    wallLineDemo(world, true);
+    onSiteDemo(world, true);
     // D2K_LAST_ENEMIES_DEMO="n" (check; "Show last enemies" shots, with --ticks 40+ so the buildings' death sequence ends):
     // every computer side hostile to the player loses its buildings, its MCVs and all but its first n other ground
     // units; the markers are shown whatever the setting.
@@ -1294,9 +1295,9 @@ void Session::applySave(const game::SaveMeta& meta, std::span<const std::uint8_t
     rulesRef_.repairAirlift = world_->repairAirlift();
     if (world_->sardaukarDropType() >= 0) rulesRef_.imperialGuard = world_->imperialGuardType() >= 0;
     rulesRef_.smarterHarvesters = world_->smarterHarvesters();
-    rulesRef_.wallLines = world_->wallLines();
+    rulesRef_.onSite = world_->onSite();
     // (These rules live in the world section, not in the save's header: Restart keeps the save's rules.)
-    data_->start.wallLinesRule = world_->wallLines() ? 1 : 0;
+    data_->start.onSiteRule = world_->onSite() ? 1 : 0;
     data_->start.repairAirliftRule = world_->repairAirlift() ? 1 : 0;
     data_->start.smarterHarvestersRule = world_->smarterHarvesters() ? 1 : 0;
     if (world_->sardaukarDropType() >= 0) data_->start.imperialGuardRule = world_->imperialGuardType() >= 0 ? 1 : 0;
@@ -1718,7 +1719,7 @@ void Session::syncModels() {
                                                          ps1 = settings_.ps1ModelImage(), pack, overlay, previous,
                                                          want = render3d::ModelRenderer::wantedFor(data_->viewTemplates(), *world_, mapRenderer_->showShroud),
                                                          stream = !cfg_.waitForModels, zoom = textureZoom(),
-                                                         caps = render3d::modelTextureCaps(render3d::gpuDeviceOf(r_))] {
+                                                         caps = modelCaps()] {
                 const Uint64 t0 = SDL_GetTicks();
                 auto m = std::make_unique<render3d::ModelRenderer>(*t, *c);
                 m->setModelKeys(ma->unitKeyName, ma->unitKeyGroup, ma->buildingKeyName, ma->buildingKeyGroup);  // (as below)
@@ -1757,7 +1758,7 @@ void Session::syncModels() {
     const Uint64 t0 = SDL_GetTicks();
     models3d_->setOverlayPack(overlay);
     models3d_->setPreviousPack(previous);
-    models3d_->setTextureCaps(render3d::modelTextureCaps(render3d::gpuDeviceOf(r_)));
+    models3d_->setTextureCaps(modelCaps());
     models3d_->setTextureZoom(textureZoom());
     models3d_->setWanted(render3d::ModelRenderer::wantedFor(data_->viewTemplates(), *world_, mapRenderer_->showShroud));
     models3d_->setStreaming(!cfg_.waitForModels);
@@ -2535,14 +2536,14 @@ void Session::selectInRect(float x0, float y0, float x1, float y1, bool additive
         const float cx = cam_.x + (x0 + x1) / 2 / cam_.zoom, cy = cam_.y + (y0 + y1) / 2 / cam_.zoom;
         int us = -1, ui = -1;
         if (world_->buildingAt(int(cx) / 32, int(cy) / 32, bs, bi) && bs == playerSide_) {
-            me.buildings[bi].selected = true;
+            me.buildings[bi].selected = !game::isSite(me.buildings[bi]);  // (a site: a right click cancels it)
         } else if (!additive) {
             // Another side's unit or building: select it for viewing only (as in the original).
             const game::Unit* u = world_->unitAt(int(cx), int(cy), us, ui);
             // (a cloaked enemy is not there for us: as the original click, 0x4433a0)
             if (u && (u->flags & game::unit_flags::kCloaked) && world_->diplomacy(playerSide_, us) != 0) u = nullptr;
             if (u && !(u->flags & game::unit_flags::kExcluded)) world_->sides()[us].units[ui].selected = true;
-            else if (bs >= 0) world_->sides()[bs].buildings[bi].selected = true;
+            else if (bs >= 0 && !game::isSite(world_->sides()[bs].buildings[bi])) world_->sides()[bs].buildings[bi].selected = true;
         }
     }
 }
@@ -2891,7 +2892,7 @@ void Session::originalLeftClick(float sx, float sy) {
                 if (b->selected) {
                     if (world.orderPrimaryClick(side, tx, ty)) mentatSpeech("PRIMARY", false);
                 }
-                else if (!(b->flags & (game::building_flags::kBuildup | game::building_flags::kSelling))) {
+                else if (!(b->flags & (game::building_flags::kBuildup | game::building_flags::kSelling | game::building_flags::kSite))) {
                     deselectAll();
                     me.buildings[bi].selected = true;
                 }
@@ -2907,7 +2908,7 @@ void Session::originalLeftClick(float sx, float sy) {
         const bool selectIt = r == game::SmartOrder::Friendly ||
                               (r == game::SmartOrder::None && (!anySel || world.selectedBarrelBuilding(side)));
         if (selectIt && (bt.flags & game::building_flags::kSelectable) &&
-            !(b->flags & (game::building_flags::kBuildup | game::building_flags::kSelling))) {
+            !(b->flags & (game::building_flags::kBuildup | game::building_flags::kSelling | game::building_flags::kSite))) {
             deselectAll();
             world.sides()[bs].buildings[bi].selected = true;
         }
@@ -3262,7 +3263,10 @@ void Session::layout() {
     float autoScale = render::UiSkin::scaleFor(ptW, ptH);
     if (const SDL_Point full = Ui::fullWindow(); cfg_.split && full.x > 0)  // a half: not much smaller than in the full window
         autoScale = splitScaleFloor(autoScale, render::UiSkin::scaleFor(int(std::lround(full.x / ppp_)), int(std::lround(full.y / ppp_))));
-    const float scale = Settings::uiScaleFor(settings_.uiScale, autoScale, ptW) * ppp_ * (settings_.tvControls() ? 1.25f : 1.0f);
+    float scale = Settings::uiScaleFor(settings_.uiScale, autoScale, ptW) * ppp_ * (settings_.tvControls() ? 1.25f : 1.0f);
+    // The panel needs 432 of its px in height for the radar, the buttons and two rows of cards (1080 rows: 2.5, a TV's own size).
+    // Above that the cards were gone: 175 % from a phone's settings on a TV (the owner's TCL, 2026-12-23).
+    if (!cfg_.split) scale = std::max(std::min(scale, float(outH_) / 432.0f), 1.0f);
     compactSidebar_ = settings_.compactSidebar() && settings_.desktopSidebar() && !cfg_.presetPreview;
     const auto compact = render::CompactHud::layout(outW_, outH_, scale);
     skin_->setScale(compactSidebar_ ? compact.scale : scale);
@@ -3537,9 +3541,27 @@ bool Session::handleClassicEvent(SDL_Event& e) {
     }
 }
 
+// The building is on the pointer until it is placed (or a right click / Esc drops it).
+void Session::beginPlacement(int type) {
+    placingType_ = type;
+    cursorMode_ = 0;
+    if (world_->onSite()) {  // ("Repeat build": the click on the card was the whole order)
+        lastBuildType_ = type;
+        lastBuildBuilding_ = true;
+    }
+}
+
 bool Session::buildingIconClick(int type, bool cancel, BuildInput input) {
     auto& w = *world_;
     const int side = playerSide_;
+    if (w.onSite()) {  // not original: placed first (a click gives BeginPlacement); cancelled from the last one placed on
+        if (cancel) {
+            if (placingType_ == type) placingType_ = -1;
+            return w.orderCancelSiteType(side, type);
+        }
+        beginPlacement(type);
+        return true;
+    }
     const auto q = w.buildingQueue(side);
     const int waiting = w.buildingCountQueued(side, type);
     const auto click = input.yard(ruleExtendedQueue(), cancel, q.active && q.type == type && q.onHold, waiting > 0);
@@ -3620,7 +3642,7 @@ void Session::sidebarAction(const render::SidebarAction& act, int target, BuildI
     switch (act.kind) {
     case A::BuildBuilding: buildingIconClick(act.type, false, input); break;
     case A::CancelBuilding: buildingIconClick(act.type, true, input); break;
-    case A::BeginPlacement: placingType_ = act.type; cursorMode_ = 0; break;
+    case A::BeginPlacement: beginPlacement(act.type); break;
     case A::BuildUnit: unitIconClick(act.type, false, target, input); break;
     case A::CancelUnit: unitIconClick(act.type, true, target, input); break;
     case A::SpecialWeapon: world.orderSpecialWeapon(side, act.type); break;
@@ -3653,7 +3675,7 @@ void Session::classicAction(const render::ClassicAction& a, BuildInput input) {
     switch (a.kind) {
     case A::BuildBuilding: buildingIconClick(a.type, false, input); break;
     case A::CancelBuilding: buildingIconClick(a.type, true, input); break;
-    case A::BeginPlacement: placingType_ = a.type; cursorMode_ = 0; break;
+    case A::BeginPlacement: beginPlacement(a.type); break;
     case A::BuildUnit: unitIconClick(a.type, false, game::kNoIndex, input); break;
     case A::CancelUnit: unitIconClick(a.type, true, game::kNoIndex, input); break;
     case A::SpecialWeapon: world.orderSpecialWeapon(side, a.type); break;
@@ -3695,6 +3717,8 @@ void Session::classicMapClick(float mx, float my) {
         cursorMode_ = 0;
         return;
     }
+    // (not original: a site is cancelled. Not by the sell order, which would sell it if it is finished meanwhile.)
+    if (cursorMode_ == 3 && cancelSiteAt(mx, my)) return;
     int bs = -1, bi = -1;
     if (world.buildingAt(tx, ty, bs, bi)) {  // (a building on the tile: only it counts, as in 0x4433a0)
         if (bs != side) return;
@@ -3702,7 +3726,6 @@ void Session::classicMapClick(float mx, float my) {
         else world.orderSellBuilding(side, bi);
         return;
     }
-    if (cursorMode_ == 3 && cancelWallLineAt(mx, my)) return;  // (not original: a planned wall line)
     if (cursorMode_ == 2) {  // own damaged vehicle with a repair pad: GenerateRepairSingleUnitOrder (nearest pad / carryall)
         const int type = world.orderRepairModeUnit(side, wx, wy);
         if (type >= 0) {
@@ -3762,6 +3785,8 @@ void Session::commandAction(const render::CommandAction& ca) {
 }
 
 void Session::handleEvent(const SDL_Event& ev) {
+    // Only a press that reaches the map with nothing selected may cancel a site on its release, never an earlier one.
+    if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_RIGHT) rightPressIdle_ = false;
     if (allyOrdersOpen() && handleAllyEvent(ev)) return;
     if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) cancelRadarDrag();
     if (keyCaptureActive() && (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP)) return;  // the key is the page's
@@ -4014,6 +4039,8 @@ void Session::handleEvent(const SDL_Event& ev) {
         if (placingType_ >= 0 && e.button.x < mapInputWidth()) {
             if (e.button.button == SDL_BUTTON_LEFT && beyondMap(e.button.x, e.button.y)) {
                 mentatSpeech("CANTBUILD", true);
+            } else if (e.button.button == SDL_BUTTON_LEFT && world.onSite()) {
+                pressSite(e.button.x, e.button.y);
             } else if (e.button.button == SDL_BUTTON_LEFT) {
                 const auto [px, py] = placementTile(e.button.x, e.button.y);
                 if (world.canPlaceBuilding(side, placingType_, px, py) && world.orderPlaceBuilding(side, placingType_, px, py))
@@ -4022,6 +4049,7 @@ void Session::handleEvent(const SDL_Event& ev) {
                     mentatSpeech("CANTBUILD", true);  // 0x4433a0 placement mode
             } else if (e.button.button == SDL_BUTTON_RIGHT) {
                 placingType_ = -1;
+                wallDrag_ = false;
             }
             break;
         }
@@ -4064,6 +4092,11 @@ void Session::handleEvent(const SDL_Event& ev) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button == SDL_BUTTON_MIDDLE) middleDrag_ = false;
+        if (wallDrag_ && e.button.button == SDL_BUTTON_LEFT) {
+            if (ended) wallDrag_ = false;
+            else releaseSite(e.button.x, e.button.y);
+            break;
+        }
         if (!classicUi()) {
             const auto action = command_->mouseUp(e.button.x, e.button.y);
             if (!ended && !phone_ && e.button.button == SDL_BUTTON_LEFT && action.kind != render::CommandAction::None)
@@ -4076,8 +4109,8 @@ void Session::handleEvent(const SDL_Event& ev) {
                 camSmooth_.dragRelease(double(SDL_GetTicksNS()) / 1e9, 6000.0f / cam_.zoom);
             dragging_ = false;
             if (!rightMoved_ && inMapColumn(e.button.x, e.button.y) && !ended && !beyondMap(e.button.x, e.button.y)) {
-                if (rightPressIdle_ && cancelWallLineAt(e.button.x, e.button.y)) {
-                    // "Wall placement: Line" (not original): the planned line is dropped
+                if (rightPressIdle_ && cancelSiteAt(e.button.x, e.button.y)) {
+                    // "Construction: On site" (not original): the site is cancelled
                 } else if (originalControls()) {
                     // Original: a plain right click (no drag-scroll) deselects (already done on the press if the
                     // "Right-drag keeps selection" setting is off)
@@ -4607,7 +4640,73 @@ SDL_FRect Session::touchBattlefield() const {
     return {0, 0, float(viewW_), float(viewH_)};
 }
 
+// How large the models' textures may be: the device's limit and the quality level's, the smaller one.
+render3d::TexCaps Session::modelCaps() const {
+    render3d::TexCaps c = render3d::modelTextureCaps(render3d::gpuDeviceOf(r_));
+    if (const int most = settings_.detailValues().textureLimit; most > 0) c.maxDim = c.maxDim > 0 ? std::min(c.maxDim, most) : most;
+    return c;
+}
+
 bool Session::touchPlacing() const { return placingType_ >= 0 || (cheatMenu_ && cheatMenu_->placing()); }
+
+void Session::touchPlaceGround(float x, float y, float& wx, float& wy) const {
+    if (classicUi()) {
+        toGame(x, y);
+        y -= float(mapTop_);
+    }
+    screenToWorld(x, y, wx, wy, false);
+}
+
+bool Session::touchPlaceScreen(float wx, float wy, float& x, float& y, SDL_FRect& foot) const {
+    const auto at = [&](float px, float py, float& sx, float& sy) {
+        sx = (px - cam_.x) * cam_.zoom;
+        sy = (py - cam_.y) * cam_.zoom;
+        if (view3d() && view3d()->ready()) return view3d()->worldToScreen(px, py, 0, sx, sy);
+        if (classicUi() && gameW_ > 0 && gameH_ > 0) {
+            sx = present_.x + sx * present_.w / float(gameW_);
+            sy = present_.y + (sy + float(mapTop_)) * present_.h / float(gameH_);
+        }
+        return true;
+    };
+    if (!at(wx, wy, x, y)) return false;
+    int tx = int(wx) / 32, ty = int(wy) / 32, w = 1, h = 1;
+    if (placingType_ >= 0) {
+        float gx = x, gy = y;
+        if (classicUi()) {
+            toGame(gx, gy);
+            gy -= float(mapTop_);
+        }
+        std::tie(tx, ty) = placementTile(gx, gy);
+        const auto& t = data_->templates.bin.buildings[placingType_];
+        w = std::max(1, t.artWidth / 32);
+        h = std::max(1, t.artHeight / 32);
+    }
+    float x0 = x, y0 = y, x1 = x, y1 = y;
+    for (int i = 0; i < 4; ++i) {
+        float sx = 0, sy = 0;
+        if (!at(float(tx + ((i & 1) ? w : 0)) * 32, float(ty + ((i & 2) ? h : 0)) * 32, sx, sy)) continue;
+        x0 = std::min(x0, sx), x1 = std::max(x1, sx), y0 = std::min(y0, sy), y1 = std::max(y1, sy);
+    }
+    foot = {x0, y0, x1 - x0, y1 - y0};
+    return true;
+}
+
+bool Session::touchPlaceOk(float x, float y) const {
+    if (placingType_ < 0) return true;
+    if (classicUi()) {
+        toGame(x, y);
+        y -= float(mapTop_);
+    }
+    if (beyondMap(x, y)) return false;
+    const auto [px, py] = placementTile(x, y);
+    return world_->canPlaceBuilding(playerSide_, placingType_, px, py);
+}
+
+void Session::touchCancelPlacing() {
+    if (cheatMenu_ && cheatMenu_->placing()) cheatMenu_->cancelPlacing();
+    placingType_ = -1;
+    wallDrag_ = false;
+}
 
 void Session::touchPan(float dx, float dy) {
     if (classicUi()) {  // window pixels -> game pixels (the original view is 1:1 with the world)
@@ -5706,8 +5805,11 @@ void Session::update() {
     // on the cursor (a co-op stream, 2026-12-09).
     if (placingType_ >= 0 && world_ && !placeForced_) {
         const auto q = world_->buildingQueue(playerSide_);
-        if (!q.active || !q.ready || q.type != placingType_) placingType_ = -1;
+        const auto& icons = world_->sides()[playerSide_].buildingIcons;
+        if (world_->onSite() ? std::find(icons.begin(), icons.end(), placingType_) == icons.end()
+                             : !q.active || !q.ready || q.type != placingType_) placingType_ = -1;
     }
+    if (placingType_ < 0 || paused_) wallDrag_ = false;
     if (world_ && !world_->multiplayer()) {  // (multiplayer: lobby rules, kept by the World)
         world_->rallyPointsEnabled = settings_.rallyPoints;  // "Factory rally points" (not original)
         // "Order limit" (not original): applies to the next order at once.
@@ -5967,7 +6069,7 @@ void Session::simulateTick(game::World& world) {
 // Placement cursor: per footprint cell, the original DATA.R16 markers (Display__DrawPlacementMarkers
 // 0x4285c0: buildable / non-buildable stripes) in Original mode, tinted squares in Enhanced.
 void Session::drawPlacement(const game::World& world) {
-    if (placingType_ < 0 || !inMapColumn(mouseX_, mouseY_) || mouseY_ < 0) return;
+    if (placingType_ < 0 || !inMapColumn(mouseX_, mouseY_) || mouseY_ < 0 || placingWalls()) return;  // (walls: drawWallDrag)
     const GameData& g = *data_;
     const auto [px, py] = placementTile(mouseX_, mouseY_);
     std::array<bool, 16> ok{};
@@ -6114,7 +6216,9 @@ void Session::render(Ui& ui) {
     renderFrame(ui);
     if (render3d::gpuDeviceLost()) return;
     static const bool inputCheckOn = [] { const char* e = std::getenv("D2K_INPUT_CHECK"); return e && *e && *e != '0'; }();
-    if (inputCheckOn) inputCheck();
+    static const bool onSiteOn = inputCheckOn && std::string_view(std::getenv("D2K_INPUT_CHECK")) == "onsite";
+    if (onSiteOn) onSiteInputCheck();
+    else if (inputCheckOn) inputCheck();
     // (split screen: no notices over the own open menu)
     if (net_ && !(cfg_.split && paused_ && net_->session->state() == net::NetSession::State::Running)) drawNetOverlay(ui);
     else if (!net_) drawCoopNotices(ui);
@@ -6211,7 +6315,8 @@ void Session::renderFrame(Ui& ui) {
             // The queue takes the newest first, so the least urgent comes first: the rest of the map while there is room
             // (a jump of the camera), then what the camera moves into - its movement over these 8 frames x 4 (about half a
             // second at 60 fps), at most a screen - so the art is ready before it scrolls in, then the view itself.
-            if (artFillBytes_ > sprites_->textureBytes()) mapRenderer_->prefetchArt(world, nullptr, poses, asModel);
+            // (Not in 3D on a phone or TV: a hundred MB of pictures for the few things without a model.)
+            if (!(kDevicePlatform && view3d()) && artFillBytes_ > sprites_->textureBytes()) mapRenderer_->prefetchArt(world, nullptr, poses, asModel);
             const float dx = cam_.x - artPrefetchCamX_, dy = cam_.y - artPrefetchCamY_;
             artPrefetchCamX_ = cam_.x, artPrefetchCamY_ = cam_.y;
             if (dx != 0.0f || dy != 0.0f) {
@@ -6425,6 +6530,7 @@ void Session::renderFrame(Ui& ui) {
         o3.infantryScale = infantryScaleDrawn();
         if (models3d_) {
             models3d_->setInfantryScale(o3.infantryScale);  // also read by the model picking
+            models3d_->setClosestZoom(render::kMaxZoom3D * ppp_);
             models3d_->setMotionSmoothing(smooth);
         }
         o3.infantrySprites = infantrySprites3d();
@@ -6449,6 +6555,12 @@ void Session::renderFrame(Ui& ui) {
         // Photo terrain / ambient occlusion (docs/3d-mode.md; the renderer applies them on a Reimagined terrain only
         // and reads D2K_PHOTO_OFF / D2K_SSAO_OFF itself).
         o3.photoTerrain = settings_.photoTerrain;
+        // The quality level (Settings::detailValues); phones, tablets and TV boxes never go above their own limits.
+        const Settings::DetailValues level = settings_.detailValues();
+        o3.groundSoft = kDevicePlatform || level.softGround;
+        o3.modelDetail = kDevicePlatform ? std::min(level.modelDetail, 0.7f) : level.modelDetail;
+        o3.shadowSize = kDevicePlatform ? std::min(level.shadowSize, 2048) : level.shadowSize;
+        o3.groundCache = settings_.groundCache != "off";  // (Android too since groundSoft)
         o3.ambientOcclusion = settings_.ambientOcclusion;
         o3.epicSandworm = settings_.epicSandworm;
         {  // Vehicle wrecks (docs/3d-mode.md "Vehicle wrecks"; D2K_WRECKS_OFF=1: off whatever the setting says)
@@ -6456,7 +6568,7 @@ void Session::renderFrame(Ui& ui) {
             o3.vehicleWrecks = settings_.vehicleWrecks && !wrecksOff;
         }
         o3.paused = battleHeld();
-        o3.dropInPlacement = models3d_ && models3d_->active() && settings_.buildingPlacement == Settings::BuildingPlacement::DropIn;
+        o3.dropInPlacement = models3d_ && models3d_->active() && buildingAnimation() == Settings::BuildingPlacement::DropIn;
         o3.packAnchors = packAnchors_.empty() ? nullptr : &packAnchors_;  // building sprites from the pack
         o3.snapCamera = snapCamera_;
         snapCamera_ = false;
@@ -6471,11 +6583,13 @@ void Session::renderFrame(Ui& ui) {
             const bool measure = cfg_.liveTiming && fixedStep_ <= 0 && !paused_ && !snapCamera_ && !throttled;
             // (the share of the window's real pixels the whole drawing already has - Resolution (fullscreen) / Render: Half
             // on Windows: Auto's floor is half of the REAL pixels, so it does not halve an already halved drawing; #7)
-            const float share = renderScaleFactor();
+            static const bool oldGpu = kAndroid ? deviceTier() != DeviceTier::Standard : !render3d::modelTextureCaps(render3d::gpuDeviceOf(r_)).bc;
+            const float share = renderScaleFactor(), budget = (cfg_.split ? 0.5f : 1.0f) * level.pixelShare * (!kDevicePlatform ? 1.0f : oldGpu ? Resolution3D::kOldDeviceShare : Resolution3D::kDeviceShare);
+            if constexpr (kDevicePlatform) targetMs = std::max(targetMs, 1000.0 / 60);  // (a 120 Hz phone would only get blurry and hot)
             o3.renderScale = res3d_.update(settings_.resolution3d, viewW, viewH, settings_.msaa, double(frameDt) * 1000.0,
-                                           double(frameCpuNs_) / 1e6, targetMs, measure, share, cfg_.split ? 0.5f : 1.0f);
+                                           double(frameCpuNs_) / 1e6, targetMs, measure, share, budget);
             o3.renderScaleMax =
-                settings_.resolution3d > 0 ? o3.renderScale : Resolution3D::cap(viewW, viewH, settings_.msaa, share, cfg_.split ? 0.5f : 1.0f);
+                settings_.resolution3d > 0 ? o3.renderScale : Resolution3D::cap(viewW, viewH, settings_.msaa, share, budget);
             o3.sharpUpscale = settings_.upscale3d == Settings::Upscale3D::Sharp;
         }
         view3d()->constrainPose(camYaw_, camTilt_);
@@ -6490,9 +6604,9 @@ void Session::renderFrame(Ui& ui) {
             models3d_->setFlyerMotion(settings_.reimagined && settings_.vehicleAnimation == Settings::VehicleAnimation::Modern &&
                                           settings_.effects == Settings::Effects::Modern,
                                       !battleHeld());
-            models3d_->setDropIn(settings_.buildingPlacement == Settings::BuildingPlacement::DropIn);
-            models3d_->setAssemble(settings_.buildingPlacement == Settings::BuildingPlacement::Assemble,
-                                   settings_.buildingPlacement == Settings::BuildingPlacement::Site);
+            models3d_->setDropIn(buildingAnimation() == Settings::BuildingPlacement::DropIn);
+            models3d_->setAssemble(buildingAnimation() == Settings::BuildingPlacement::Assemble,
+                                   buildingAnimation() == Settings::BuildingPlacement::Site);
             models3d_->setRise(false);  // the new rise (render/building_rise.hpp) waits for 0.0.7 (owner 2026-12-11): Rise = the 0.0.5 look
         }
         const float shownTilt = camTilt_ + tiltZoomDelta();  // Tilt with zoom: the zoom's curve, the manual tilt on top
@@ -6684,7 +6798,7 @@ void Session::renderFrame(Ui& ui) {
                 return;
             }
         }
-        mapRenderer_->onSite = settings_.enhanced() && settings_.buildingPlacement == Settings::BuildingPlacement::Site;
+        mapRenderer_->onSite = settings_.enhanced() && buildingAnimation() == Settings::BuildingPlacement::Site;
         mapRenderer_->packAnchors = packAnchors2D();  // weld flashes / sparks in the redesigned works
         if (render::Effects* fx = mapRenderer_->effects()) {
             fx->recordEvents(false);
@@ -6799,7 +6913,7 @@ void Session::renderFrame(Ui& ui) {
     };
     auto groundMarkers = [&] {
         drawPlacement(world);
-        drawWallLines(ui, world);
+        drawSites(ui, world);
         // Co-op awareness (session_coop.cpp): the allies' placement footprints and the map pings, in every graphics mode.
         drawPartnerPlacements(ui, world);
         if (!peek) {
@@ -7574,7 +7688,9 @@ void Session::drawPauseOptions(Ui& ui) {
             rulesOptionRows(ui, settings_, [&](int i) { return row(i + 1); });
             setRunningRules(nullptr);
         } else {
+            setRunningRules(&rulesRef_, cfg_.split != nullptr);  // ("Building animation" with "Construction: On site")
             pauseGraphicsRows_ = inGameGraphicsRows(ui, settings_, row);
+            setRunningRules(nullptr);
         }
         ui.endScroll();
     }

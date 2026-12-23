@@ -214,6 +214,7 @@ private:
     int awardPick_ = 0;
     bool awardReadFailed_ = false, awardsFromOptions_ = false;
     void openWorkshop(bool campaign, bool local = false);
+    void showWorkshopPage(const std::string& name);  // screenshots (openByName)
     bool returnToWorkshop(const GameStart& start, bool won);
     std::shared_ptr<WorkshopScreen> workshop_;
     MenuResult pageCommunity();          // tabs: Campaigns / Maps & missions

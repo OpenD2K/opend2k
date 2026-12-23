@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <strings.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -101,6 +102,7 @@ struct Ctx {
     bool started = false, aborted = false, writeFailed = false, partial = false;
     std::int64_t contentLength = -1;
     std::int64_t resumeFrom = 0;
+    std::string* errorBody = nullptr;
 };
 
 // Header lines of every response in the redirect chain: track the last status line and its
@@ -132,7 +134,10 @@ bool start(Ctx* c) {
 std::size_t onWrite(char* p, std::size_t size, std::size_t n, void* user) {
     auto* c = static_cast<Ctx*>(user);
     if (c->cancel->load()) return 0;
-    if (c->status < 200 || c->status >= 300) return size * n;  // error body: drop (FAILONERROR off)
+    if (c->status < 200 || c->status >= 300) {  // error body: its start, when asked for (FAILONERROR off)
+        if (c->errorBody && c->status >= 400) c->errorBody->append(p, std::min(size * n, kMaxErrorBody - c->errorBody->size()));
+        return size * n;
+    }
     if (!start(c)) return 0;
     if (c->cb->onData && !c->cb->onData(p, size * n)) {
         c->writeFailed = true;
@@ -141,8 +146,10 @@ std::size_t onWrite(char* p, std::size_t size, std::size_t n, void* user) {
     return size * n;
 }
 
-int onProgress(void* user, std::int64_t, std::int64_t, std::int64_t, std::int64_t) {
-    return static_cast<Ctx*>(user)->cancel->load() ? 1 : 0;
+int onProgress(void* user, std::int64_t, std::int64_t, std::int64_t, std::int64_t sent) {
+    auto* c = static_cast<Ctx*>(user);
+    if (sent > 0 && c->cb->onSent) c->cb->onSent(std::size_t(sent));
+    return c->cancel->load() ? 1 : 0;
 }
 
 }  // namespace
@@ -167,6 +174,7 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
     }
     Ctx c{&cb, &cancel};
     c.resumeFrom = req.resumeFrom;
+    if (req.wantErrorBody) c.errorBody = &r.errorBody;
     char errbuf[256] = {};
     const std::string ua = userAgent();
     const bool local = req.url.rfind("http://", 0) == 0;  // urlAllowed: localhost only
@@ -174,15 +182,23 @@ Response perform(const Request& req, std::span<const std::uint8_t> body, const C
     l.setopt(h, OPT_ERRORBUFFER, errbuf);
     l.setopt(h, OPT_USERAGENT, ua.c_str());
     SList* headers = nullptr;
-    if (body.empty()) {
+    if (body.empty() && req.bearer.empty()) {
         l.setopt(h, OPT_FOLLOWLOCATION, 1L);
     } else {
-        if (l.append && l.freeList) headers = l.append(nullptr, "Content-Type: application/octet-stream");
-        if (!headers || l.setopt(h, OPT_FOLLOWLOCATION, 0L) != E_OK || l.setopt(h, OPT_HTTPHEADER, headers) != E_OK ||
-            l.setopt(h, OPT_POSTFIELDSIZE, long(body.size())) != E_OK || l.setopt(h, OPT_POSTFIELDS, body.data()) != E_OK) {
+        const auto add = [&](const std::string& line) {
+            SList* next = l.append && l.freeList ? l.append(headers, line.c_str()) : nullptr;
+            if (next) headers = next;
+            return next != nullptr;
+        };
+        bool ready = l.setopt(h, OPT_FOLLOWLOCATION, 0L) == E_OK;
+        if (!body.empty())
+            ready = ready && add("Content-Type: application/octet-stream") && l.setopt(h, OPT_POSTFIELDSIZE, long(body.size())) == E_OK &&
+                    l.setopt(h, OPT_POSTFIELDS, body.data()) == E_OK;
+        if (!req.bearer.empty()) ready = ready && add("Authorization: Bearer " + req.bearer);
+        if (!ready || l.setopt(h, OPT_HTTPHEADER, headers) != E_OK) {
             l.cleanup(h);
             if (headers) l.freeList(headers);
-            r.error = "could not prepare upload";
+            r.error = "could not prepare the request";
             return r;
         }
     }

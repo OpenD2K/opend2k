@@ -29,6 +29,7 @@
 #include "render3d/lights.hpp"
 #include "render3d/math3d.hpp"
 #include "render3d/model_texture.hpp"
+#include "render3d/shader_blobs.hpp"
 #include "render3d/terrain_guide.hpp"
 
 #include <SDL3/SDL.h>
@@ -36,6 +37,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -106,6 +108,7 @@ public:
     // Designed or Designed (faithful). Before prepareGuide() / build().
     void setStyle(TerrainStyle s) { style_ = s; }
     TerrainStyle style() const { return style_; }
+    int aniso() const { return aniso_; }  // of the ground's textures, 1 = off (Quality)
     // Faithful: reads the layout guide from the map's tiles - call it before Terrain::build,
     // which takes its relief from the guide. nullptr for Designed, or when the tiles cannot be
     // classified (the map then gets the Designed layout). reimagined (3D): the guide's heights for the
@@ -219,6 +222,18 @@ public:
     // draw calls.
     int draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, SDL_GPUBuffer* vb, SDL_GPUBuffer* ib,
              std::uint32_t indexCount, const Frame& f, std::uint32_t firstIndex = 0, const RockSet* rocks = nullptr);
+    // The ground in parts (render3d/ground_cache.*), the faithful terrain only. bindGround: the pipeline, its uniforms and
+    // textures for f; the caller binds the mesh and draws what it wants of it. Direct = as draw(); Lit = the look from the
+    // cached tiles, lit as ever; Bake = the look without light, into the tiles (seen from above: f.viewProj).
+    enum class GroundPass { Direct, Lit, Bake };
+    struct GroundTiled {
+        SDL_GPUTexture *a = nullptr, *b = nullptr, *page = nullptr;
+        SDL_GPUSampler* sampler = nullptr;
+        float u[2][4] = {};  // F3U::tiles
+    };
+    bool ensureTiledPipelines(SDL_GPUTextureFormat a, SDL_GPUTextureFormat b);  // of the tiles' two textures
+    bool bindGround(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const Frame& f, GroundPass which, const GroundTiled* tiled = nullptr);
+    int drawRocks(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const Frame& f, const RockSet* rocks);
     // fog2.w of the terrain / rock / clutter fragment blocks: 0 no shroud, 1 shroud, 2 no shroud and no edge
     // fade (the 2D bake), 3 shroud without the edge fade (the world beyond the map is drawn there).
     static float surroundFog2(const Frame& f);
@@ -254,14 +269,17 @@ private:
     void computeTints(const game::World& w, const std::vector<float>& tileRgb);
     void faithfulLook(const std::vector<float>& tileRgb);  // faithful: colour targets + the F3U block
     bool ensureFaithPipeline();
+    SDL_GPUGraphicsPipeline* groundPipeline(ShaderId shader, Uint32 samplers, std::initializer_list<SDL_GPUTextureFormat> targets, const char* name);
+    SDL_GPUGraphicsPipeline *litPipe_ = nullptr, *bakePipe_ = nullptr;  // ensureTiledPipelines
+    bool tiledTried_ = false;
 
 
     SDL_GPUDevice* dev_;
     // CPU data waiting for the first upload.
     std::vector<std::uint32_t> albedoCpu_[kLayers], normalCpu_[kLayers], rockTexCpu_[kRockTypes];
-    // The colours of both in blocks where the GPU has them (init): a quarter, and an eighth, of the memory. The normals stay:
-    // the shaders read all three of their channels.
-    std::array<PreparedTexture, kLayers> albedoBc_;
+    // The same in blocks where the GPU has them (init): a quarter, of the rocks an eighth, of the memory. (The normals as two
+    // channels: no shader uses the third.)
+    std::array<PreparedTexture, kLayers> albedoBc_, normalBc_;
     std::array<PreparedTexture, kRockTypes> rockBc_;
     std::vector<float> rockVerts_;  // pos3 nrm3 uv2 per vertex, triangle lists of all types
     std::uint32_t rockFirst_[kRockTypes] = {}, rockCount_[kRockTypes] = {};

@@ -446,6 +446,13 @@ editor::ShareInfo EditorScreen::measureShare() const {
         si.changedPercent = cc.changedPercent;
         si.nearCopy = cc.refused;
     }
+    if (si.shareable()) {
+        editor::workshop::Package p;
+        editor::workshop::Place place;
+        std::string err;
+        if (!editor::workshop::fromEditor(editor::exportClassic(d, view_.specials()), p, err, &place))
+            si.workshopProblem = placedMessage(err, place, p);
+    }
     return si;
 }
 
@@ -676,8 +683,8 @@ void EditorScreen::handleRequests() {
         break;
     case editor::EditorRequest::Workshop: {
         core_.revalidate(true);
-        if (!measureShare().shareable()) {
-            core_.showError(render::tr("This map cannot be shared yet."));
+        if (const auto si = measureShare(); !si.shareable() || !si.workshopProblem.empty()) {
+            core_.showError(si.shareable() ? si.workshopProblem : render::tr("This map cannot be shared yet."));
             break;
         }
         // Snapshot the clean document the author can see. A file replaced externally after

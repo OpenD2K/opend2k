@@ -71,7 +71,9 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                 const float last = a->lastP;
                 a->lastP = p;
                 if (dt <= 0 || !a->visible) continue;
-                const bool building = (b.flags & game::building_flags::kBuildup) != 0;
+                const bool building = (b.flags & (game::building_flags::kBuildup | game::building_flags::kSite)) != 0;
+                // A long work on a site ("Construction: On site") rests between its steps: no dust or sparks then.
+                const bool onSite = game::isSite(b), moving = !onSite || (last >= 0 && std::abs(p - last) > 1e-6f);
                 // Barracks are not welded together (owner, 2026-12-03): their parts seat with dust only - no sparks
                 // along the cut, no seat sparks, no weld flash (docs/3d-mode.md "Assemble build-up").
                 const int grp = t_.bin.buildings[b.type].buildingGroup;
@@ -129,7 +131,7 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                     add(q);
                 };
                 // The site is marked out: dust rising along the footprint as the work starts.
-                if (building && last < 0 && p < 0.08f) {
+                if (building && last < 0 && p < (onSite ? 0.105f : 0.08f)) {
                     const int n = int(std::clamp((W + H) / 4.0f, 24.0f, 70.0f) * std::max(detail_, 0.5f));
                     for (int j = 0; j < n; ++j) {
                         float x, y, nx, ny;
@@ -139,8 +141,8 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                     }
                 }
                 // Light dust drifting round the base while the work goes on.
-                if (p > 0.03f && p < 0.92f) {
-                    a->dustAcc += dt * 12.0f * k * load() * std::max(detail_, 0.5f);
+                if (moving && p > 0.03f && p < 0.92f) {
+                    a->dustAcc += dt * (onSite ? 6.0f : 12.0f) * k * load() * std::max(detail_, 0.5f);
                     while (a->dustAcc >= 1) {
                         a->dustAcc -= 1;
                         float x, y, nx, ny;
@@ -174,13 +176,12 @@ void Effects::updateAssemblies(const game::World& w, const TileAtlas& atlas, flo
                     }
                     // Sparks along the glowing cut of a growing part / round the ring a part telescopes out of.
                     if (welded && (pt.motion == AssembleMotion::Extrude || pt.motion == AssembleMotion::Telescope) &&
-                        p > pt.t0 &&
-                        p < pt.t1) {
+                        moving && p > pt.t0 && p < pt.t1) {
                         const float s01 = (p - pt.t0) / span;
                         const float z = pt.motion == AssembleMotion::Extrude
                                             ? pt.z + pt.h * (1 - (1 - s01) * (1 - s01))
                                             : pt.z;
-                        const float want = dt * std::clamp((sw + sd) * 0.5f, 10.0f, 34.0f) * load();
+                        const float want = dt * std::clamp((sw + sd) * 0.5f, 10.0f, 34.0f) * load() * (onSite ? 0.4f : 1.0f);
                         int n = int(want);
                         if (rnd() < want - float(n)) ++n;
                         for (int j = 0; j < n; ++j) {

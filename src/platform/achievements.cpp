@@ -116,7 +116,7 @@ bool Book::read(const fs::path& path, std::string& error) {
 
 void Battle::watch(const Sample& now) {
     // Unlock conditions can occur long before the player uses a cheat.
-    // Keep them provisional until the battle has a clean result.
+    // What was earned before it is already in the profile (keep()); nothing more is added.
     if (now.cheats || cheated_) {
         cheated_ = true;
         pending_.reset();
@@ -196,6 +196,22 @@ Book Battle::complete(bool win, const std::string& today) const {
     Book book = original_;
     apply(book, win, today);
     return book;
+}
+
+bool Battle::keep(const fs::path& path, const std::string& today, std::string& error) const {
+    if (cheated_ || pending_.none()) return true;
+    if (!validDate(today)) {
+        error = "No local date";
+        return false;
+    }
+    Book disk;
+    if (!disk.read(path, error)) return false;
+    Book next = disk;
+    for (int i = 0; i < kCount; ++i)
+        if (pending_[i] && !next.has(Award(i))) next.dates[std::size_t(i)] = today;
+    if (next == disk) return true;
+    const auto text = next.serialize();
+    return safefs::writeFileVerified(path, {text.begin(), text.end()}, error);
 }
 
 bool Battle::save(const fs::path& path, bool win, const std::string& today, std::string& error) const {

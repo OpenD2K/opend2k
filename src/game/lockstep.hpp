@@ -19,8 +19,10 @@ namespace d2k::game {
 
 // Version of the start description + order encoding; peers with another one cannot play together.
 // 39 (0.0.7): the 0.0.7 rules (mp_rules bits 26..30) and Shift-queued orders (Order::QueueOrder).
-inline constexpr std::uint32_t kMpProtocol = 59;
-// 60 is reserved for the replay work after 0.0.8 (as is save version 45).
+inline constexpr std::uint32_t kMpProtocol = 60;
+// 61 is reserved for the replay work after 0.0.8 (as is save version 46).
+// 60 (0.0.8): bit 5 "Construction: On site" of the second rules word (Order::CancelSite, Order::PlaceWalls); bit 4 "Wall
+//     placement: Line" and Order::CancelWallLine are gone. 59 was test build 4.
 // 59 (0.0.8), everything since 0.0.7's 50: HELLO / REJOIN name the active rules mods; the second rules word gets bit 1
 //     "Repair Pad airlift", bit 2 "Smarter harvesters", bit 3 "Imperial Guard tank", bit 4 "Wall placement: Line"
 //     (Order::CancelWallLine); MCVs in unit transfers of team skirmishes; Order::AskAlly; the extended queue builds single

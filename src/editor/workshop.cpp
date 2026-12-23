@@ -1,6 +1,7 @@
 #include "editor/workshop.hpp"
 
 #include "editor/share_rule.hpp"
+#include "editor/workshop_text.hpp"
 #include "formats/ini_doc.hpp"
 #include "formats/language.hpp"
 #include "formats/mission_ini.hpp"
@@ -32,6 +33,13 @@ int languageIndex(std::string_view s) {
     return 0;
 }
 
+std::string terrainName(const std::string& tileset) {
+    static constexpr const char* names[][2] = {{"BLOXBGBS", "Desert"}, {"BLOXBASE", "Base"},      {"BLOXBAT", "Battlefield"}, {"BLOXICE", "Ice"},
+                                               {"BLOXTREE", "Trees"},  {"BLOXWAST", "Wasteland"}, {"BLOXXMAS", "Christmas"}};
+    for (const auto& n : names) if (tileset == n[0]) return n[1];
+    return tileset;
+}
+
 namespace {
 int integer(const std::string& value, int fallback = -1) {
     if (value.empty()) return fallback;
@@ -49,7 +57,9 @@ std::string oneLine(std::string s) {
 }
 }  // namespace
 
-bool fromEditor(const ClassicFiles& files, Package& out, std::string& error) {
+bool fromEditor(const ClassicFiles& files, Package& out, std::string& error, Place* place) {
+    error.clear();
+    if (place) *place = {};
     const formats::IniDoc ini(files.ini);
     Package p;
     const auto kind = ini.get("OpenD2K", "Kind");
@@ -66,8 +76,6 @@ bool fromEditor(const ClassicFiles& files, Package& out, std::string& error) {
     p.kind = kind == "Mission" ? Kind::Mission : Kind::Map;
     p.author = localText(ini.get("Basic", "Author"));
     auto& c = p.chapters.emplace_back();
-    c.map = files.map;
-    c.mis = files.mis;
     c.side = integer(ini.get("Basic", "SideId"), 0);
     c.players = p.kind == Kind::Map ? integer(ini.get("OpenD2K", "Players"), 2) : 1;
     c.basic = ini.get("OpenD2K", "Script") == "Basic";
@@ -88,17 +96,19 @@ bool fromEditor(const ClassicFiles& files, Package& out, std::string& error) {
     }
     p.title = c.texts[0].title;
     p.description = c.texts[0].briefing;
+    if (!pack(c, p.kind, files.map, files.mis, error, place)) return false;
     // Use the same validation and derived fields for local and downloaded packages.
     Bytes wire;
-    return encode(p, wire, error) && decode(wire, out, error);
+    return encode(p, wire, error, place) && decode(wire, out, error);
 }
 
 ClassicFiles gameFiles(const Package& p, int index) {
     ClassicFiles f;
     if (index < 0 || index >= int(p.chapters.size())) return f;
     const auto& c = p.chapters[index];
-    f.map = c.map;
-    f.mis = c.mis;
+    auto records = unpack(c);
+    f.map = std::move(records.map);
+    f.mis = std::move(records.mis);
     f.hasIni = true;
     const bool skirmish = p.kind == Kind::Map;
     for (int i = 0; i < kTextLanguages; ++i) {
@@ -180,18 +190,19 @@ bool unlocked(const Package& p, int index, const std::set<int>& won) {
     return open[index];
 }
 
-bool canShare(const Package& p, const std::string& dataDir, std::string& error) {
+bool canShare(const Package& p, const std::string& dataDir, std::string& error, Place* place) {
     error.clear();
+    if (place) *place = {};
     if (dataDir.empty() || p.chapters.empty()) {
         error = "Choose your game data folder first.";
         return false;
     }
     try {
-        for (const auto& chapter : p.chapters) {
-            if (checkAgainstOriginals(formats::parseMap(chapter.map), dataDir).refused) {
-                error = "More than 95% of a map is unchanged from the original.";
-                return false;
-            }
+        for (int i = 0; i < int(p.chapters.size()); ++i) {
+            if (!checkAgainstOriginals(formats::parseMap(unpack(p.chapters[std::size_t(i)]).map), dataDir).refused) continue;
+            error = "A map in this file is more than 95% the same as an original map. Change it more before you share it.";
+            if (place) place->chapter = i;
+            return false;
         }
         return true;
     } catch (const std::exception&) {
@@ -200,33 +211,45 @@ bool canShare(const Package& p, const std::string& dataDir, std::string& error) 
     }
 }
 
+// The website has the same table (app/Workshop/Grid.php TYPES, made from this function): it is the same for every
+// tileset, because they all share the layout of BLOXBGBS.
+char terrainClass(std::uint16_t word) {
+    static const auto classes = [] {
+        std::array<char, 800> out{};
+        const auto& d = mapgen::TilesetDescription::get(mapgen::Tileset::Bgbs);
+        for (std::uint16_t t = 0; t < out.size(); ++t) {
+            const int group = d.pieceGroupOf(t);
+            out[t] = group == mapgen::kRockCliff || group == mapgen::kSandCliff ? 'c'
+                   : group == mapgen::kRockEdge || d.isPlainRock(t)             ? 'r'
+                   : group == mapgen::kDuneEdge || d.isPlainDune(t)             ? 'd'
+                                                                                : 's';
+        }
+        return out;
+    }();
+    const std::size_t tile = word & 4095;
+    return tile < classes.size() ? classes[tile] : 's';
+}
+
 Overview overview(const Chapter& c, int limit) {
-    const auto m = formats::parseMap(c.map);
-    mapgen::Tileset t{};
-    mapgen::tilesetByName(c.terrain, t);
-    const auto& d = mapgen::TilesetDescription::get(t);
+    Overview o;
+    const auto records = unpack(c);
+    if (records.map.empty()) return o;
+    const auto m = formats::parseMap(records.map);
     const int size = std::max(m.width, m.height);
     limit = std::clamp(limit, 1, 128);
     const int step = std::max(1, (size + limit - 1) / limit);
-    Overview o;
     o.width = (m.width + step - 1) / step;
     o.height = (m.height + step - 1) / step;
     // s sand, d dunes, r rock, c cliffs, p spice, b bloom, x start. Preserve point features on large maps.
-    o.cells.assign(std::size_t(o.width) * o.height, 's');
+    o.cells.assign(std::size_t(o.width) * std::size_t(o.height), 's');
     for (int y = 0; y < m.height; ++y)
         for (int x = 0; x < m.width; ++x) {
             const auto& cell = m.at(x, y);
-            auto& out = o.cells[std::size_t(y / step) * o.width + x / step];
+            auto& out = o.cells[std::size_t(y / step) * std::size_t(o.width) + std::size_t(x / step)];
             if (cell.special == 23) out = 'x';
             else if (out != 'x' && cell.special >= 41 && cell.special <= 45) out = 'b';
             else if (out != 'x' && out != 'b' && (cell.special == 1 || cell.special == 2)) out = 'p';
-            else if (out == 's' && (x % step == 0 && y % step == 0)) {
-                const auto tile = std::uint16_t(cell.tile & 4095);
-                const int group = d.pieceGroupOf(tile);
-                if (group == mapgen::kRockCliff || group == mapgen::kSandCliff) out = 'c';
-                else if (group == mapgen::kRockEdge || d.isPlainRock(tile)) out = 'r';
-                else if (group == mapgen::kDuneEdge || d.isPlainDune(tile)) out = 'd';
-            }
+            else if (out == 's' && (x % step == 0 && y % step == 0)) out = terrainClass(cell.tile);
         }
     return o;
 }

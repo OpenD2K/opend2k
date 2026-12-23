@@ -19,6 +19,10 @@
 // sampling, shadows, the organic spice) is shared with terrain2_fs: the source is the head of
 // msl::kTerrain2 + kTerrain3Body (render3d/shader_blobs.cpp), so the Designed shader's own
 // fragment function stays as it is.
+//
+// The fragment function exists three times (render3d/shader_blobs.cpp puts the #define in front; docs/3d-mode.md "Ground
+// cache"): terrain3_fs = all of it; GROUND_BAKE: groundbake_fs = its first half, the look of the ground at a place, into the
+// cache's tiles; GROUND_LIT: ground_fs = its second half, the light, over the look read from the tiles.
 
 namespace d2k::render3d::msl {
 
@@ -51,6 +55,10 @@ struct F3U {
     float4 photo[9];    // "Photo terrain" (docs/3d-mode.md): [0] x on, y the scans' share in the colour, z normal strength,
                         // w sun sheen; [1] unused; [2 + layer] rgb = 1 / the scan's mean colour, a = world px per repeat
                         // (layers: 0 sand, 1 ripples, 2 gravel, 3 rock, 4 rough rock, 5 cliff, 6 concrete)
+    float4 tiles[2];    // the ground cache (render3d/ground_tiles.hpp). ground_fs: [0] view depth = dot(xyz, world) + w,
+                        // [1] x pixels per world px at depth 1 x the wanted sharpness, y the filter's footprint, z the code of 0 in
+                        // a tile's normal, w that of 1 above it;
+                        // groundbake_fs: [1] x a tile texel's size as the pixel size the detail fades by, y the scans' footprint
 };
 
 // Reimagined: the macro relief's height (in kCliffHeight units) for the guide's height gg - taller
@@ -840,7 +848,31 @@ float4 crossingSurface(float2 p, int tag, float px) {
     return float4(col, alpha);
 }
 )MSL" R"MSL(
+// What is baked for a tile (render3d/ground_cache.*; kGroundPack below packs it). a: rgb = the colour x its cavity light, a =
+// open sand (the sand drift). b: xy = the normal's x and z, z = the gloss, w = the spice's glow (positive) or, on slopes the
+// sandstone cliffs cover, how dark the cavity is (negative: the cliff has a colour of its own).
+struct TileOut {
+    float4 a [[color(0)]];
+    float4 b [[color(1)]];
+};
+#ifdef GROUND_LIT
+fragment float4 ground_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], constant PointLights& pl [[buffer(1)]],
+                          constant F3U& u3 [[buffer(2)]], const device uint4* plg [[buffer(3)]],
+                          texture2d_array<float> tileA [[texture(0)]], texture2d_array<float> tileB [[texture(1)]],
+                          texture2d<float> splatA [[texture(2)]], texture2d<float> splatB [[texture(3)]],
+                          texture2d<float> tilePage [[texture(4)]], texture2d<float> shroud [[texture(5)]],
+                          depth2d<float> shadowMap [[texture(6)]], texture2d_array<float> phAlb [[texture(9)]],
+                          texture2d_array<float> phNor [[texture(10)]], texture2d_array<float> phOrh [[texture(11)]],
+                          texture2d<float> ssaoTex [[texture(12)]],
+                          sampler tileSamp [[sampler(0)]], sampler splatSamp [[sampler(2)]], sampler splatSamp2 [[sampler(3)]],
+                          sampler shroudSamp [[sampler(5)]], sampler shadowSamp [[sampler(6)]], sampler phSamp [[sampler(9)]],
+                          sampler ssaoSamp [[sampler(12)]]) {
+#else
+#ifdef GROUND_BAKE
+fragment TileOut groundbake_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], constant PointLights& pl [[buffer(1)]],
+#else
 fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], constant PointLights& pl [[buffer(1)]],
+#endif
                             constant F3U& u3 [[buffer(2)]], const device uint4* plg [[buffer(3)]],
                             texture2d_array<float> alb [[texture(0)]], texture2d_array<float> nor [[texture(1)]],
                             texture2d<float> splatA [[texture(2)]], texture2d<float> splatB [[texture(3)]],
@@ -855,6 +887,7 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
                             sampler shadowSamp [[sampler(6)]], sampler guideSamp [[sampler(7)]],
                             sampler farSamp [[sampler(8)]], sampler phSamp [[sampler(9)]], sampler phSamp2 [[sampler(10)]],
                             sampler phSamp3 [[sampler(11)]], sampler ssaoSamp [[sampler(12)]]) {
+#endif
     const float2 p = in.wpos.xz;
     const float2 mapSize = u.fog2.yz;
     // The world beyond the map (docs/3d-mode.md): sk = its margin (px), the mode (2 = this draw is the land
@@ -862,14 +895,19 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     // procedural desert by its weight wF). fog2.w 3 = shroud without the edge fade (2: neither).
     float4 sk = float4(u3.reim[2].yw, 0.5, 0.0);
     const bool ring = sk.y > 1.5;
+#ifndef GROUND_LIT
     // (The procedural rock's tone and ruggedness: mottled like the map's own broken rock, in patches.)
     if (ring) sk.zw = float2(0.5 + (vnoise(p / 15.0 + 3.0) * 0.6 + vnoise(p / 4.5 + 9.0) * 0.4 - 0.5) * 0.55,
                              smoothstep(0.38, 0.7, vnoise(p / 70.0 + 17.0)) * 0.75);
+#endif
     const float2 outXZ = max(max(-p, p - mapSize), float2(0.0));
     const float dOut = length(outXZ);
+#ifndef GROUND_LIT
     float4 fr = float4(0.0);
     if (ring) fr = farMap.sample(farSamp, (p + sk.x + 4.0) / (mapSize + 2.0 * sk.x + 8.0), level(0.0));
     const float wF = fr.b;
+#endif
+#ifndef GROUND_BAKE
     // Shroud / the map's edge (fog2.w: 0 no shroud, 1 shroud, 2 baked for the Enhanced 2D view: no
     // shroud, no edge fade). Black under full shroud: a whole SIMD group of such pixels leaves here
     // (the result is the same: the end multiplies by 1 - s; the others' derivatives stay intact).
@@ -885,14 +923,66 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
 #endif
     // (D2K_LITE, older GPUs without SIMD-group functions - the A10X: no early-out, the same picture: the end
     // multiplies by 1 - s.)
+#endif
     // Per cell (DesignedTerrain::buildSpiceTex): b > 0 = spice within reach of spiceField, a > 0 =
     // relief (guide height) within reach of the slope / rim taps below. Without them those reads
     // are all zeros: they are skipped (the same result, a fraction of the work on open sand).
+#ifndef GROUND_LIT
     const float4 near = spiceMap.sample(spiceSamp, p / mapSize);
+#endif
+#ifdef GROUND_BAKE
+    const float3 dpx = dfdx(in.wpos) * u3.tiles[1].y, dpy = dfdy(in.wpos) * u3.tiles[1].y;
+#else
     const float3 dpx = dfdx(in.wpos), dpy = dfdy(in.wpos);
+#endif
     const float3 gn = normalize(in.nrm);
     const bool bake = u3.guide.z > 0.5;
 
+#ifdef GROUND_LIT
+    float4 b = splatB.sample(splatSamp2, p / mapSize);
+    if (ring) b.y = 0.0;
+    const float cfw = max(fwidth(b.y), 1e-3);
+    const float cw = smoothstep(0.5 - cfw, 0.5 + cfw, b.y);
+    const float pxWorld = max(length(dpx.xz), length(dpy.xz));
+    const bool reim = true;
+    const float slopeW = 0.0, rockW = 0.0, reliefW = 0.0;  // (all rock is lit alike in the Reimagined picture)
+    // The tile this pixel reads: its level by the view depth (GroundTiles::levelFor), one coarser or finer where it is not there yet,
+    // then the base (GroundTiles::baseLevel).
+    float4 ta = float4(0.3, u3.tiles[1].z, u3.tiles[1].z, 1.0), tb = float4(0.45, 128.0 / 255.0, 0.0, 128.0 / 255.0);
+    {
+        const float z = dot(u3.tiles[0].xyz, in.wpos) + u3.tiles[0].w;
+        const int want = int(clamp(ceil(2.0 * log2(u3.tiles[1].x / max(z, 1.0))), -6.0, 8.0));
+        for (int k = 0; k < 5; ++k) {
+            const int l = k == 4 ? (want < -4 ? -6 : (want + 4) / 4 * 4 - 6) : want + (k == 1 ? -1 : k == 2 ? 1 : k == 3 ? 2 : 0);
+            if (l < -6 || l > 8) continue;
+            const float d = exp2(0.5 * float(l));  // texels per world px
+            const float2 q = p * (d / 256.0), t = floor(q);
+            const int2 ti = int2(t) & 63;
+            const float4 e = tilePage.read(uint2(uint(ti.x), uint(ti.y + 64 * (l + 6))));
+            if (e.a < 0.5) continue;
+            const uint slot = uint(e.r * 255.0 + 0.5) + 256u * uint(e.g * 255.0 + 0.5);
+            const float2 uv = ((q - t) * 256.0 + 8.0) / 272.0;
+            const float g = d / 272.0 * u3.tiles[1].y;
+            ta = tileA.sample(tileSamp, uv, slot, gradient2d(dpx.xz * g, dpy.xz * g));
+            tb = tileB.sample(tileSamp, uv, slot, gradient2d(dpx.xz * g, dpy.xz * g));
+            break;
+        }
+    }
+    const float co = tb.x * 1.6 - 0.25, cg = (tb.y * 255.0 - 128.0) / 255.0;
+    float3 albedo = max(float3(1.0 - cg + co, 1.0 + cg, 1.0 - cg - co), 0.0) * (ta.r * 2.0);  // (its cavity light is in it)
+    float3 n;
+    n.xz = (ta.gb - u3.tiles[1].z) / u3.tiles[1].w;
+    n.y = sqrt(max(1.0 - dot(n.xz, n.xz), 0.0));
+    const float gloss = tb.z, tw = (tb.w * 255.0 - 128.0) / 127.0, glow = max(tw, 0.0) * 0.6, sandDry = ta.a;
+    float ao = 1.0;
+    // The mesh's steep faces in sandstone, with every pixel's own detail (terrain3_fs, below).
+    const float cliffGeo = (1.0 - smoothstep(0.42, 0.78, gn.y)) * (1.0 - cw) * u3.reim[3].z;
+    if (cliffGeo > 0.004) {
+        ao = max(1.0 + min(tw, 0.0), 0.1);
+        albedo /= ao;
+        reimCliff(in.wpos, gn, pxWorld, cliffGeo, u3.reim[3].w > 0.5, albedo, n, ao, u3, phAlb, phNor, phOrh, phSamp, dpx, dpy);
+    }
+#else
     float4 a = splatA.sample(splatSamp, p / mapSize);
     float4 b = splatB.sample(splatSamp2, p / mapSize);
     if (ring) {  // beyond the map: dunes and the far texture's cliff mask further out; no concrete
@@ -901,12 +991,16 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     }
     const float cfw = max(fwidth(b.y), 1e-3);
     const float cw = smoothstep(0.5 - cfw, 0.5 + cfw, b.y);
+#ifdef GROUND_BAKE
+    const float pxWorld = u3.tiles[1].x * length(dfdx(in.wpos).xz);
+#else
     const float pxWorld = max(length(dpx.xz), length(dpy.xz));
+#endif
     // The cells no vehicle can use (splat A.a: binary per cell, crisp at the cell borders): the
     // only place for the raised cliff look. Rock vehicles can use is always drawn low and light.
     const float cliffM = smoothstep(0.3, 0.7, a.w);
 
-    // ---- the guide: rock outline, relief, tone ---------------------------------------------
+)MSL" R"MSL(    // ---- the guide: rock outline, relief, tone ---------------------------------------------
     const float lod = max(0.0, log2(pxWorld * u3.guide.y));
     const float tpp = u3.guide.y;
     // A slight warp (under half a guide texel, at about 3 texels) bends the original's pixel
@@ -1189,9 +1283,11 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
         }
         n = normalize(n);
         // Round 2: the mesh's steep faces in world-space sandstone, lit by their own relief.
+#ifndef GROUND_BAKE
         const float cliffGeo = (1.0 - smoothstep(0.42, 0.78, gn.y)) * (1.0 - cw) * u3.reim[3].z;
         reimCliff(in.wpos, gn, pxWorld, cliffGeo, u3.reim[3].w > 0.5, albedo, n, ao, u3, phAlb, phNor, phOrh, phSamp, dpx, dpy);
         reliefW = mix(reliefW, 1.0, cliffGeo);
+#endif
     }
 
     // A linear sample only gates the lookup. Fetch the exact code at the cell centre.
@@ -1208,6 +1304,14 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
             gloss = mix(gloss, 0.0, coat);
         }
     }
+
+#ifdef GROUND_BAKE
+    TileOut o;
+    o.a = float4(albedo * ao, (1.0 - rockW) * (1.0 - cw) * (1.0 - spice));
+    o.b = float4(n.x, n.z, gloss, glow > 0.0 ? glow / 0.6 : gn.y < 0.8 ? ao - 1.0 : 0.0);
+    return o;
+}
+#else
 
     // The bridge shares the terrain and shadow passes. All vertices on
     // one face carry the same negative tag in the visibility channel.
@@ -1242,6 +1346,9 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
         gloss = part == 4 ? .35 : .14;
         glow = part == 6 ? .42 : 0.0;
     }
+#endif
+#endif  // GROUND_LIT
+#ifndef GROUND_BAKE
 
     // Light. Level ground: the fine detail under detailSun (sand and plain rock exactly as the
     // Designed terrain shows them), darkened by the sun shadow map. Broken rock: its small relief
@@ -1285,7 +1392,10 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     rgb = moonSilver(pl, rgb);  // night: pale ground moonlit silver, not lilac (lights_msl.hpp)
     // Drift samples the ground beneath a bridge. Do not project it up the piers or onto the vault.
     if (in.sun >= 0.0 && pl.drift.w > 0.0) {  // Reimagined: sand drift (docs/3d-mode.md "Sand drift"; 0 strength = off)
-        const float4 dr = sandDrift(pl, in.wpos, gn, u.fog.xyz, (1.0 - rockW) * (1.0 - cw) * (1.0 - spice), pxWorld);
+#ifndef GROUND_LIT
+        const float sandDry = (1.0 - rockW) * (1.0 - cw) * (1.0 - spice);
+#endif
+        const float4 dr = sandDrift(pl, in.wpos, gn, u.fog.xyz, sandDry, pxWorld);
         // Lit as grains in the air: the sun from above (not the slope's), the sky, the ground's shadow.
         const float3 lit = sunAmb(pl, u.light.x, u.light.y * max(u3.detailSun.y, 0.0) * visAll) * u3.detailSun.w;
         if (dr.y > 0.0) {
@@ -1294,7 +1404,12 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
             const float2 fq = driftFlowAt(pl, in.wpos, u.fog.xyz), fq2 = fq - pl.drift.xy * 3.0;
             float dA;
             if (reim && u3.photo[0].x > 0.5) {
+#ifdef GROUND_LIT
+                const float2 sd = splatA.sample(splatSamp, p / mapSize, level(0.0)).xy;
+                const uint li = !ring && sd.y <= sd.x ? 0u : 1u;
+#else
                 const uint li = dunes > 0.5 ? 1u : 0u;
+#endif
                 const float sc = 1.0 / u3.photo[2 + li].a;
                 const float3 c = (phAlb.sample(phSamp, fq * sc, li, gradient2d(dpx.xz * sc, dpy.xz * sc)).rgb +
                                   phAlb.sample(phSamp, fq2 * sc, li, gradient2d(dpx.xz * sc, dpy.xz * sc)).rgb) * u3.photo[2 + li].rgb;
@@ -1325,6 +1440,47 @@ fragment float4 terrain3_fs(VOut in [[stage_in]], constant FU& u [[buffer(0)]], 
     if (sk.y > 0.5) f = max(f, edgeHazeK(pl, p, mapSize));  // (beyond the map: into the haze with distance from it)
     rgb = mix(rgb, u.fogColor.rgb, f) * (1.0 - s);
     return float4(rgb, 1.0);
+}
+#endif
+)MSL";
+
+// groundpack_fs (with fxc_vs): a baked tile into the two textures the cache keeps, five bytes a texel. k.y = 0: brightness / 2 in
+// red, the normal's x and z in green and blue, open sand in alpha - at full size, a little sharpened, because the picture reads
+// them through a filter once more (k.x on sand, k2.x on rock and concrete, spice between them). k.y = 1, at half size: the colour as two ratios to the brightness (YCoCg), gloss, and
+// glow / cavity. k.zw = the codes of 0 and 1 in the normal (F3U::tiles[1]). HLSL twin: groundpack_fs in render3d/shaders.hlsl.
+inline constexpr const char* kGroundPack = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct PackIn {
+    float4 pos [[position]];
+};
+struct PackU {
+    float4 k, k2;
+};
+float3 packFine(texture2d<float> a, texture2d<float> b, int2 p) {
+    const uint2 q = uint2(clamp(p, int2(0), int2(a.get_width(), a.get_height()) - 1));
+    return float3(dot(a.read(q).rgb, float3(0.25, 0.5, 0.25)), b.read(q).xy);
+}
+fragment float4 groundpack_fs(PackIn in [[stage_in]], constant PackU& u [[buffer(0)]], texture2d<float> a [[texture(0)]],
+                              texture2d<float> b [[texture(1)]]) {
+    const int2 p = int2(in.pos.xy);
+    if (u.k.y < 0.5) {
+        const float3 c = packFine(a, b, p);
+        const float3 r = packFine(a, b, p + int2(1, 0)) + packFine(a, b, p - int2(1, 0)) + packFine(a, b, p + int2(0, 1)) + packFine(a, b, p - int2(0, 1));
+        const float sand = a.read(uint2(p)).a, spice = step(0.001, b.read(uint2(p)).w);
+        const float3 s = c + (c - 0.25 * r) * mix(u.k2.x, u.k.x, max(sand, 0.6 * spice));
+        return float4(s.x * 0.5, clamp(s.yz, -1.0, 1.0) * u.k.w + u.k.z, sand);
+    }
+    float3 rgb = float3(0.0);
+    float2 e = float2(0.0);
+    for (int i = 0; i < 4; ++i) {
+        const uint2 q = uint2(p * 2 + int2(i & 1, i >> 1));
+        rgb += a.read(q).rgb;
+        e += b.read(q).zw * 0.25;
+    }
+    const float y = max(dot(rgb, float3(0.25, 0.5, 0.25)), 1e-3);
+    const float co = 0.5 * (rgb.r - rgb.b) / y, cg = 0.25 * (2.0 * rgb.g - rgb.r - rgb.b) / y;
+    return float4((co + 0.25) / 1.6, cg + 128.0 / 255.0, e.x, clamp(e.y, -1.0, 1.0) * (127.0 / 255.0) + 128.0 / 255.0);
 }
 )MSL";
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer: the workshop key belongs to this device only, not to a backup or a new phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="workshop.key" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="workshop.key" />
+    </device-transfer>
+</data-extraction-rules>

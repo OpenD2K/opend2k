@@ -44,15 +44,19 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
                              sampler texSamp [[sampler(0)]], sampler shroudSamp [[sampler(1)]],
                              sampler shadowSamp [[sampler(2)]], sampler pbrSamp [[sampler(3)]],
                              sampler nrmSamp [[sampler(4)]], sampler ssaoSamp [[sampler(5)]]) {
+#ifndef MODEL_SOLID
     if (in.params.w > 0.5 && !front) discard_fragment();
     if (u.walkMode.x > 0.5 && walkPart(in.wpos, u.walk) != (u.walkMode.x > 1.5)) discard_fragment();
+#endif
     float4 c = in.color;
     float emit = 0.0;
     float4 orm = float4(1.0, 1.0 - in.pbr.x, in.pbr.y, 0.0);
     float3 tn = float3(0.0, 0.0, 1.0);
     if (in.params.z > 0.5) {
         const float4 t = tex.sample(texSamp, in.uv);
+#ifndef MODEL_SOLID
         if (t.a < 0.5) discard_fragment();
+#endif
         c.rgb *= t.rgb;
         if (u.map.w > 0.0) emit = saturate((1.0 - t.a) * 2.0) * u.map.w;
         orm = pbrTex.sample(pbrSamp, in.uv);
@@ -61,6 +65,7 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
         tn = float3(nxy, sqrt(saturate(1.0 - dot(nxy, nxy))));
     }
     float band = 0.0, rockK = 0.0, liftLight = 1.0;
+#ifndef MODEL_SOLID
     if (u.walkMode.w < 0.0 && u.walkMode.z < 0.0) {
         liftLight = wellLight(in.wpos, u.fog.xyz, u.walk, u.walkMode);
     } else if (u.walkMode.z < 0.0) {  // Rise from rock (render/building_rise.hpp): y = the ground clip, -z = the rock dust band, w = its share
@@ -80,6 +85,7 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
     }
     if (in.pbr.z > 0.5) band = max(band, 0.55 * saturate(1.0 - (in.pbr.z - 1.0) / 2.5));  // Assemble: cut edge, weld seams
     band = max(band, in.pbr.w);
+#endif
     const float3 glow = c.rgb / max(max(c.r, max(c.g, c.b)), 0.05);
     // Realistic grade (docs/3d-mode.md): the albedo darker; the house colour keeps its strength (an accent).
     const float gk = pl.grade.x > 0.0 ? pl.grade.x : 1.0;
@@ -94,6 +100,7 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
         c.rgb = mix(c.rgb, clamp(u.house.rgb * l * 1.8, 0.0, 1.0), hm);
     }
     float ember = 0.0;  // vehicle wrecks: a hulk is burnt black-brown, embers glow in its seams (the baked occlusion)
+#ifndef MODEL_SOLID
     if (u.dust.z > 0.0) {
         const float4 wk = wreckChar(c.rgb, u.dust.zw, in.params.z > 0.5 ? in.uv * 55.0 : in.wpos.xz * 0.9 + in.wpos.y * 0.7,
                                     saturate((0.5 - orm.r) * 3.0));
@@ -101,6 +108,7 @@ fragment float4 model_pbr_fs(VOut in [[stage_in]], bool front [[front_facing]], 
         c.rgb = wk.rgb;
         ember = wk.a;
     }
+#endif
     if (rockK > 0.0) c.rgb = mix(c.rgb, float3(0.50, 0.41, 0.31) * gk, rockK);  // Rise from rock: rock dust on the walls
     const float2 sao = ssaoModelAt(pl, ssaoTex, ssaoSamp, in.pos.xy);  // ambient occlusion: broad + creases (sky, sun)
     if (in.params.y > 0.5) {

@@ -180,6 +180,8 @@ Settings Settings::restoredDefaults() const {
     d.playerName = playerName;
     d.mpLastIp = mpLastIp;
     d.mpServers = mpServers;
+    d.workshopServer = workshopServer;
+    d.workshopServerRun = workshopServerRun;
     d.mpRoomCode = mpRoomCode;
     d.artPackManifestUrl = artPackManifestUrl;
     d.appUpdateUrl = appUpdateUrl;
@@ -197,7 +199,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
     Settings s;
     formats::skipUtf8Bom(in);  // Notepad / PowerShell 5 "UTF-8" (formats/utf8_bom.hpp)
     std::string line;
-    bool sawGraphics = false, legacyHq = false, sawShroud = false, sawLighting = false, sawQuality = false, sawCycleDefault = false, sawLimits = false, sawAttackMove = false, sawTacticalPause = false, sawAnnouncer = false, sawSmoothCamera = false, sawUpgradeReminder = false, sawSmoothDriving = false, sawPlacement = false, sawPlacementRev = false, sawReimagined = false, sawMovement = false, sawStarportRetry = false, sawBuildTopRow = false, sawWallRepair = false, sawLastHarvesters = false, sawShowLastEnemies = false, sawWormsEatThumpers = false, sawFreeHarvester = false, sawModernAiRev = false, sawWildlife = false, sawWildlifeRev = false, sawInfantryRev = false, sawFpsRev = false, sawMinimapRev = false, sawAutoSave = false, sawSkirmishTimer = false;
+    bool sawGraphics = false, legacyHq = false, sawDetail = false, sawShroud = false, sawLighting = false, sawQuality = false, sawCycleDefault = false, sawLimits = false, sawAttackMove = false, sawTacticalPause = false, sawAnnouncer = false, sawSmoothCamera = false, sawUpgradeReminder = false, sawSmoothDriving = false, sawPlacement = false, sawPlacementRev = false, sawReimagined = false, sawMovement = false, sawStarportRetry = false, sawBuildTopRow = false, sawWallRepair = false, sawLastHarvesters = false, sawShowLastEnemies = false, sawWormsEatThumpers = false, sawFreeHarvester = false, sawModernAiRev = false, sawWildlife = false, sawWildlifeRev = false, sawInfantryRev = false, sawFpsRev = false, sawMinimapRev = false, sawAutoSave = false, sawSkirmishTimer = false;
     bool sawSidebarLayout = false, sawProducerDock = false, sawProductionMenu = false;
     int legacyWorldScale = 0;  // "stereoWorldScale" (0.0.6-test1), folded into stereoSeparation at the end
     auto toF = [](const std::string& v, float def) {
@@ -271,6 +273,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
         else if (k == "vehicleWrecks") s.vehicleWrecks = v == "on" || v == "1";
         else if (k == "headlights") s.headlights = headlightsFrom(v);
         else if (k == "photoTerrain") s.photoTerrain = v == "on" || v == "1";
+        else if (k == "detail") s.detail = detailFrom(v), sawDetail = true;
         else if (k == "ambientOcclusion") s.ambientOcclusion = v == "on" || v == "1";
         else if (k == "timeOfDay") s.timeOfDay = timeOfDayFrom(v);
         else if (k == "lighting") { s.lighting = lightingFrom(v); sawLighting = true; }
@@ -295,6 +298,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
         else if (k == "uploadBands") s.uploadBands = v == "on" || v == "off" ? v : std::string("auto");
         else if (k == "msaaAmdD3d12") s.msaaAmdD3d12 = v == "on" || v == "off" ? v : std::string("auto");
         else if (k == "gpuSync3d") s.gpuSync3d = v == "off" || v == "fence" ? v : std::string("auto");
+        else if (k == "groundCache") s.groundCache = v == "off" || v == "on" ? v : std::string("auto");
         else if (k == "cursorStyle") s.cursorStyle = v == "system" || v == "game" ? v : std::string("auto");
         else if (k == "fpsLimit") { const int f = toI(v, -1); s.fpsLimit = f < 0 ? -1 : f >= 240 ? 240 : f >= 144 ? 144 : f >= 120 ? 120 : f >= 60 ? 60 : f >= 30 ? 30 : 0; }
         else if (k == "fpsLimitRev") sawFpsRev = true;
@@ -380,7 +384,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
             else if (k == "smarterHarvesters") s.smarterHarvesters = v == "1";
             else if (k == "imperialGuard") s.imperialGuard = v == "1";
             else if (k == "skirmishTimer") { s.skirmishTimer = v != "0"; sawSkirmishTimer = true; }
-            else if (k == "wallLines") s.wallLines = v == "1";
+            else if (k == "onSite") s.onSite = v == "1";
             else if (k == "fogOfWar") s.fogOfWar = v == "1";
             else if (k == "coopEnemyStrength") s.coopEnemyStrength = std::clamp(std::atoi(v.c_str()), 0, 2);
             else if (k == "modernAi") s.modernAi = v != "0";
@@ -434,6 +438,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
             else if (k == "skirmishTech") s.skirmishTech = std::clamp(toI(v, 7), 1, 9);
             else if (k == "skirmishCredits") s.skirmishCredits = std::clamp(toI(v, 5000), 0, 100000);
             else if (k == "skirmishDifficulty") s.skirmishDifficulty = std::clamp(toI(v, 1), 0, 2);
+            else if (k == "workshopServer") s.workshopServer = v;
             else if (k == "skirmishKit") {
                 const int kit = toI(v, 0);
                 s.skirmishKit = kit >= 0 && kit < game::kStartKitLevels ? kit : 0;
@@ -566,6 +571,8 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
         s.applyQuality(Quality::High);
         s.hdrOutput = true;
     }
+    // The levels reach further since 0.0.8 ("detail"): a file from before keeps the level its values say.
+    if (!sawDetail) s.detail = !s.hdr && s.msaa <= 1 && s.aniso <= 1 ? Detail::Low : s.hdr && s.msaa == 2 && s.aniso == 4 ? Detail::Medium : Detail::High;
     if (s.graphicsPreset == GraphicsPreset::Enhanced || s.graphicsPreset == GraphicsPreset::ThreeD) {
         Settings now = s;
         if (now.terrain2d == Terrain2D::Designed) now.terrain2d = Terrain2D::Faithful;
@@ -685,7 +692,7 @@ void Settings::applyPreset(GraphicsPreset p) {
         repairAirlift = false;
         smarterHarvesters = false;
         imperialGuard = false;
-        wallLines = false;  // the original places one segment at a time
+        onSite = false;  // the original builds in the sidebar and places the finished building
         pushInfantry = false;  // the original refuses a building over any unit
         fogOfWar = false;  // the original shroud only (game/fog.hpp)
         modernAi = false;  // the original computer player
@@ -719,7 +726,7 @@ void Settings::applyPreset(GraphicsPreset p) {
         buildingPlacement = BuildingPlacement::Assemble;  // 3D models are built up part by part (render/building_assemble.hpp)
         lighting = Lighting::Modern;
         vehicleAnimation = VehicleAnimation::Modern;
-        applyQuality(presetQuality());
+        applyQuality(presetQuality(), false);
         starportRetry = buildTopRow = true;  // not original (PR #44; issue #28)
         wallRepair = true;  // not original (Wolfblade / TAK02, Discord)
         ignoreLastHarvesters = true;  // not original: a hidden last harvester does not hold a mission open (owner)
@@ -759,22 +766,38 @@ Settings::PresetValues Settings::presetValues() const {
             timeOfDay, lighting, vehicleAnimation, reimagined};
 }
 
-void Settings::applyQuality(Quality q) {
+void Settings::applyQuality(Quality q, bool extras) {
     switch (q) {
-    case Quality::Low: hdr = false; msaa = 1; aniso = 1; break;
-    case Quality::Medium: hdr = true; msaa = 2; aniso = 4; break;
-    case Quality::High: hdr = true; msaa = 4; aniso = 16; break;
-    case Quality::Custom: break;
+    case Quality::Low: hdr = false; msaa = 1; aniso = 1; detail = Detail::Low; break;
+    case Quality::Medium: hdr = true; msaa = 2; aniso = 4; detail = Detail::Medium; break;
+    case Quality::High: hdr = true; msaa = 4; aniso = 16; detail = Detail::High; break;
+    case Quality::Ultra: hdr = true; msaa = 4; aniso = 16; detail = Detail::Ultra; break;
+    case Quality::Custom: return;
     }
+    if (!extras) return;
+    const bool low = q == Quality::Low, medium = q == Quality::Medium;
+    ambientOcclusion = !low;
+    aerialHaze = dustHaze = sandDrift = !low;
+    groundDetail = low ? GroundDetail::Off : medium ? GroundDetail::Sparse : GroundDetail::Dense;
 }
 
 Settings::Quality Settings::quality() const {
-    for (Quality q : {Quality::Low, Quality::Medium, Quality::High}) {
+    for (Quality q : {Quality::Low, Quality::Medium, Quality::High, Quality::Ultra}) {
         Settings t = *this;
-        t.applyQuality(q);
-        if (t.hdr == hdr && t.msaa == msaa && t.aniso == aniso) return q;
+        t.applyQuality(q, false);
+        if (t.hdr == hdr && t.msaa == msaa && t.aniso == aniso && t.detail == detail) return q;
     }
     return Quality::Custom;
+}
+
+Settings::DetailValues Settings::detailValues() const {
+    switch (detail) {
+    case Detail::Low: return {true, 0.35f, 0.7f, 512, 2048};
+    case Detail::Medium: return {true, 0.7f, 0.85f, 1024, 3072};
+    case Detail::Ultra: return {false, 2.0f, 1.4f, 0, 6144};
+    case Detail::High: break;
+    }
+    return {false, 1.0f, 1.0f, 0, 4096};
 }
 
 std::string Settings::previewCacheDir() {
@@ -796,7 +819,7 @@ void Settings::applyLiteProfile() {
     if (terrain2dBaked()) terrain2d = Terrain2D::Upscaled;  // the baked chunks need ~200 MB
     panelTransparency = PanelTransparency::Off;
     lighting = Lighting::Classic;  // no bloom (render/lighting.hpp: the lite profile has no lamps either)
-    applyQuality(Quality::Low);
+    applyQuality(Quality::Low, false);
     hdrOutput = false;
 }
 
@@ -807,7 +830,7 @@ bool Settings::moveToBasicProfile() {
     if (!preset) return false;  // the player's own mix stays
     terrain2d = presetTerrain2d();
     shroudLook = presetShroudLook();
-    if (high) applyQuality(presetQuality());
+    if (high) applyQuality(presetQuality(), false);
     hdrOutput = false;
     return true;
 }
@@ -864,6 +887,7 @@ void Settings::write(std::ostream& out) const {
         << "vehicleWrecks=" << (vehicleWrecks ? "on" : "off") << "\n"
         << "headlights=" << headlightsName(headlights) << "\n"
         << "photoTerrain=" << (photoTerrain ? "on" : "off") << "\n"
+        << "detail=" << detailName(detail) << "\n"
         << "ambientOcclusion=" << (ambientOcclusion ? "on" : "off") << "\n"
         << "timeOfDay=" << timeOfDayName(timeOfDay) << "\n"
         << "cycleDefault=1\n"
@@ -884,6 +908,7 @@ void Settings::write(std::ostream& out) const {
         << "presentMode=" << presentMode << "\n"
         << "fullscreenGap=" << fullscreenGap << "\n"
         << "gpuSync3d=" << gpuSync3d << "\n"
+        << "groundCache=" << groundCache << "\n"
         << "vkExclusiveFullscreen=" << vkExclusiveFullscreen << "\n"
         << "vkMinImages=" << vkMinImages << "\n"
         << "fullscreenTopmost=" << fullscreenTopmost << "\n"
@@ -965,7 +990,7 @@ void Settings::write(std::ostream& out) const {
         << "idleHarvesters=" << (idleHarvesters ? 1 : 0) << "\n"
         << "sharedStarts=" << (sharedStarts ? 1 : 0) << "\n"
         << "skirmishTimer=" << (skirmishTimer ? 1 : 0) << "\n"
-        << "wallLines=" << (wallLines ? 1 : 0) << "\n"
+        << "onSite=" << (onSite ? 1 : 0) << "\n"
         << "repairAirlift=" << (repairAirlift ? 1 : 0) << "\n"
         << "smarterHarvesters=" << (smarterHarvesters ? 1 : 0) << "\n"
         << "imperialGuard=" << (imperialGuard ? 1 : 0) << "\n"
@@ -1044,6 +1069,7 @@ void Settings::write(std::ostream& out) const {
                           std::to_string(a.difficulty) + "," + std::to_string(a.credits);
                return out;
            }() << "\n"
+        << (workshopServer.empty() ? "" : "workshopServer=" + workshopServer + "\n")
         << "splitScreen=" << (splitScreen ? 1 : 0) << "\n"
         << "splitLayout=" << splitLayoutName(splitLayout) << "\n"
         << "splitRole=" << splitRoleName(splitRole) << "\n"

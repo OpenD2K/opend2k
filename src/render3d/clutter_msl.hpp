@@ -122,7 +122,6 @@ fragment float4 clutter_fs(VOut in [[stage_in]], bool front [[front_facing]], co
     if (u.fog2.w > 2.5) s = shroudAt(pl, shroud, shroudSamp, p, mapSize);  // (3: no edge fade; beyond the map the fixed fog)
     const float2 e = min(p, mapSize - p);
     if (u.fog2.w < 1.5) s = max(s, 1.0 - smoothstep(0.0, 8.0, min(e.x, e.y)));
-    if (s > 0.996) discard_fragment();
     rgb *= dustHaze(pl, in.wpos);  // Reimagined: drifting dust veils
     // (The world beyond the map: its pieces darker and greyer, as its ground - terrain3_fs.)
     const float outW = smoothstep(0.0, 20.0, length(max(max(-p, p - mapSize), float2(0.0))));

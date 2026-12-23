@@ -170,9 +170,166 @@ static void testAuthor(Ui& ui, const std::string& root) {
     CHECK(false);
 }
 
-int main() {
+// No website: the page says it, stays usable, and everything local goes on.
+static void testOffline(Ui& ui, const std::string& root) {
+    Settings settings;
+    settings.workshopServer = "http://127.0.0.1:1";  // nobody listens there
+    formats::CommunityProgress progress;
+    ws::Store store(root);
+    const auto id = install(make(true),store);
+    WorkshopScreen page(nullptr,ui,settings,root,{},progress);
+    page.open(WorkshopScreen::Entry::Browse);
+    const auto settle = [&] {
+        for (int i = 0; i < 3000; ++i) {
+            ui.beginFrame();
+            page.draw(0,0,1,1);
+            ui.endFrame();
+            if (!page.waiting()) return true;
+            SDL_Delay(2);
+        }
+        return false;
+    };
+    CHECK(settle());
+    CHECK(click(ui,page,520,376).kind == MenuResult::None);  // nothing to download
+    click(ui,page,320,234);  // try again
+    CHECK(settle());
+    click(ui,page,159,55);   // the library
+    CHECK(click(ui,page,520,376).kind == MenuResult::Start);
+    click(ui,page,260,55);   // my workshop, signed out: says that nobody is there, before anybody tries to sign in
+    CHECK(settle());
+    click(ui,page,320,234);  // so this is "try again", not "sign in"
+    CHECK(settle() && page.signInCode().empty());
+    // Another screen signs in. This one notices, and signs out here although the website does not answer.
+    const fs::path pref = SDL_getenv("D2K_PREF_DIR");
+    const workshop::KeyFile keys(pref.string() + "/","http://127.0.0.1:1");
+    CHECK(keys.save({"d2k_" + std::string(64,'7'),"Paul"}));
+    click(ui,page,320,234);
+    CHECK(settle() && keys.load());
+    click(ui,page,556,376);  // sign out
+    CHECK(settle() && !keys.load());
+    // The same when the player does not wait for the answer.
+    CHECK(keys.save({"d2k_" + std::string(64,'8'),"Paul"}));
+    click(ui,page,320,234);
+    CHECK(settle());
+    click(ui,page,556,376);
+    if (page.waiting()) click(ui,page,320,212);
+    CHECK(settle() && !keys.load());
+    click(ui,page,159,55);
+    click(ui,page,240,326);  // upload...: the review needs the terms
+    CHECK(settle());
+    click(ui,page,520,376);  // publish does nothing
+    CHECK(!page.waiting() && !page.leaving());
+    click(ui,page,60,376);
+    CHECK(click(ui,page,520,376).kind == MenuResult::Start && !id.empty());
+    // Out of the library: first not, then yes.
+    click(ui,page,180,376);
+    click(ui,page,180,229);
+    CHECK(store.entries().size() == 1);
+    click(ui,page,180,376);
+    click(ui,page,450,229);
+    CHECK(store.entries().empty() && click(ui,page,520,376).kind == MenuResult::None);
+}
+
+// The whole way through the pages against the real website code (docs/workshop.md "Tests against the website"):
+// sign in, upload with the consent, see it, download it as another player would, play, delete, sign out.
+static void testWebsite(Ui& ui, const std::string& root, const std::string& server, const std::string& browser) {
+    Settings settings;
+    settings.workshopServer = server;
+    formats::CommunityProgress progress;
+    ws::Store store(root);
+    auto p = make(true);
+    p.title = "Clicked " + std::to_string(SDL_GetPerformanceCounter());
+    const auto id = install(p,store);
+    fs::create_directories(root + "-data/maps");  // the copy check wants a game folder
+    WorkshopScreen page(nullptr,ui,settings,root,root + "-data",progress);
+    const auto until = [&](auto ready) {
+        for (int i = 0; i < 6000; ++i) {
+            ui.beginFrame();
+            page.draw(0,0,1,1);
+            ui.endFrame();
+            if (ready()) return true;
+            SDL_Delay(5);
+        }
+        CHECK(false);
+        return false;
+    };
+    const auto settle = [&] { return until([&] { return !page.waiting(); }); };
+    const auto hit = [&](float x, float y) { return click(ui,page,x,y); };
+    page.open(WorkshopScreen::Entry::Installed);
+    hit(240,326);           // upload...
+    settle();
+    hit(510,376);           // sign in, from the review
+    until([&] { return !page.signInCode().empty(); });
+    CHECK(std::system((browser + " " + server + " " + page.signInCode() + " 700" + std::to_string(SDL_GetPerformanceCounter() % 100000)).c_str()) == 0);
+    until([&] { return page.signInCode().empty() && !page.waiting(); });
+    CHECK(fs::exists(fs::path(SDL_getenv("D2K_PREF_DIR")) / "workshop.key"));
+    CHECK(store.entries().size() == 1);
+    hit(520,376);           // publish without agreeing: nothing
+    CHECK(!page.waiting());
+    hit(330,307);           // I agree
+    hit(520,376);           // publish
+    CHECK(page.waiting());
+    settle();               // and the list of own creations
+    // Another player: an empty library, the newest creation, download and play.
+    ws::Store other(root + "-other");
+    WorkshopScreen guest(nullptr,ui,settings,root + "-other",{},progress);
+    guest.open(WorkshopScreen::Entry::Browse);
+    MenuResult started;
+    const auto wait = [&] {
+        for (int i = 0; i < 6000 && started.kind == MenuResult::None; ++i) {
+            ui.beginFrame();
+            started = guest.draw(0,0,1,1);
+            ui.endFrame();
+            if (!guest.waiting()) break;
+            SDL_Delay(5);
+        }
+    };
+    wait();
+    click(ui,guest,520,376);
+    wait();
+    CHECK(started.kind == MenuResult::Start && started.start.map == ws::Store::stem(id,0) + ".MAP");
+    CHECK(started.start.contentOverlay == other.directory(id,0));
+    // 455 more own creations, put straight into the test website's database: the newest 400 come at once, the
+    // others while the page is in use.
+    const char* site = SDL_getenv("WORKSHOP_DATA");
+    if (site) {
+        const std::string sql = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<455) INSERT INTO items"
+            "(id,account,file,path,bytes,kind,terrain,players,title,author,description,search,details,created,changed) "
+            "SELECT lower(hex(randomblob(8))),account,lower(hex(randomblob(32))),path||x,bytes,kind,terrain,players,'Copy '||x,author,description,search,details,created,changed "
+            "FROM items,c WHERE n=(SELECT max(n) FROM items)";
+        CHECK(std::system(("sqlite3 '" + std::string(site) + "/private/workshop.sqlite3' \"" + sql + "\"").c_str()) == 0);
+        hit(159,55);
+        hit(260,55);
+        settle();
+        CHECK(page.ownCreations() == 400 && page.loadingOlder());
+        hit(100,205);       // the list works meanwhile
+        CHECK(!page.waiting());
+        until([&] { return !page.loadingOlder(); });
+        CHECK(page.ownCreations() == 456);
+        CHECK(std::system(("sqlite3 '" + std::string(site) + "/private/workshop.sqlite3' \"DELETE FROM items WHERE title LIKE 'Copy %'\"").c_str()) == 0);
+        hit(159,55);
+        hit(260,55);
+        settle();
+        CHECK(page.ownCreations() == 1 && !page.loadingOlder());
+    }
+    // Back to the author: delete it and sign out.
+    hit(470,326);
+    hit(450,229);
+    CHECK(page.waiting());
+    settle();
+    hit(550,92);
+    settle();
+    CHECK(!fs::exists(fs::path(SDL_getenv("D2K_PREF_DIR")) / "workshop.key"));
+    guest.open(WorkshopScreen::Entry::Browse);
+    started = {};
+    wait();
+    CHECK(!guest.leaving());
+}
+
+int main(int argc, char** argv) {
     const auto root = fs::temp_directory_path() / ("d2k-workshop-ui-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    SDL_setenv_unsafe("D2K_PREF_DIR",root.string().c_str(),1);  // never the player's own key
     if (!SDL_Init(0)) return 1;
     auto* surface = SDL_CreateSurface(640,400,SDL_PIXELFORMAT_RGBA32);
     auto* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
@@ -186,6 +343,8 @@ int main() {
         testLocal(ui,(root/"maps").string(),false);
         testLocal(ui,(root/"story").string(),true);
         testAuthor(ui,(root/"author").string());
+        testOffline(ui,(root/"offline").string());
+        if (argc == 3) testWebsite(ui,(root/"site").string(),argv[1],argv[2]);
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);

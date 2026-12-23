@@ -17,7 +17,7 @@ inline BuildRingPage sitePage(const game::World& w, int side, int id, bool field
     if (s.links[id].kind != game::SlotKind::Building) return BuildRingPage::Count;
     const auto& b = s.buildings[id];
     namespace flags = game::building_flags;
-    if (!b.alive || b.state == 17 || (b.flags & (flags::kBuildup | flags::kSelling | flags::kSold))) return BuildRingPage::Count;
+    if (!b.alive || b.state == 17 || (b.flags & (flags::kBuildup | flags::kSelling | flags::kSold | flags::kSite))) return BuildRingPage::Count;
     if (field) {
         const int kind = w.rules().templates->bin.buildings[b.type].specialBehavior;
         if (kind == game::building_behaviour::kConstructionYard) return BuildRingPage::Buildings;

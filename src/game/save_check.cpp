@@ -128,8 +128,7 @@ void scriptedOrders(World& w, int side, std::uint32_t step) {
             const auto& o = units[phase % units.size()];
             if (!w.unitQueueFor(side, o.type).active) w.orderBuildUnit(side, o.type);
         }
-        const QueueState bq = w.buildingQueue(side);
-        if (bq.active && bq.ready) {
+        auto placeNear = [&](int type) {
             bool placed = false;
             for (int r = 0; r < 10 && !placed; ++r)
                 for (int bi = me.firstBuilding; bi != -1 && !placed; bi = me.nextObject(bi)) {
@@ -137,13 +136,19 @@ void scriptedOrders(World& w, int side, std::uint32_t step) {
                     for (int dy = -r; dy <= r && !placed; ++dy)
                         for (int dx = -r; dx <= r && !placed; ++dx) {
                             if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
-                            if (!w.canPlaceBuilding(side, bq.type, c.tileX + dx, c.tileY + dy)) continue;
-                            placed = w.orderPlaceBuilding(side, bq.type, c.tileX + dx, c.tileY + dy);
+                            if (!w.canPlaceBuilding(side, type, c.tileX + dx, c.tileY + dy)) continue;
+                            placed = w.orderPlaceBuilding(side, type, c.tileX + dx, c.tileY + dy);
                         }
                 }
-            if (!placed) w.orderCancelBuilding(side, bq.type);
+            return placed;
+        };
+        const auto blds = w.buildableBuildings(side);
+        const QueueState bq = w.buildingQueue(side);
+        if (w.onSite()) {  // "Construction: On site": placed first, two at a time
+            if (w.sites(side).size() < 2 && !blds.empty()) placeNear(blds[(phase / 4) % blds.size()].type);
+        } else if (bq.active && bq.ready) {
+            if (!placeNear(bq.type)) w.orderCancelBuilding(side, bq.type);
         } else if (!bq.active) {
-            const auto blds = w.buildableBuildings(side);
             if (!blds.empty()) w.orderBuildBuilding(side, blds[phase % blds.size()].type);
         }
     }

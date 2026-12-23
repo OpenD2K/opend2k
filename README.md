@@ -19,6 +19,9 @@ Current release: **0.0.7**: [download the latest release](https://github.com/Ope
 Downloads: [Releases](https://github.com/OpenD2K/opend2k/releases) · Bugs: [Issues](https://github.com/OpenD2K/opend2k/issues) ·
 Ideas and questions: [Discussions](https://github.com/OpenD2K/opend2k/discussions) · Chat: [Discord](https://discord.opend2k.com)
 
+OpenD2K is free and stays free. If you want to help with servers, test devices and time, you can
+[support its maintainer on GitHub Sponsors](https://github.com/sponsors/Alexpop2). It is voluntary, and nobody gets extra features for it.
+
 ## What's new in 0.0.7
 
 - **Map editor**: open any map (originals open as your own copy), paint terrain with automatic borders, spice, starts

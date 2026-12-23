@@ -1541,7 +1541,7 @@ void CinematicFx::placementRings(const game::World& w, const Terrain& terr, cons
             }
             if (!demoNow) {
                 if (!buildingsPrimed_ || !on) continue;
-                if (!(b.flags & game::building_flags::kBuildup) || b.buildupCounter > 12) continue;
+                if (!game::isSite(b) && (!(b.flags & game::building_flags::kBuildup) || b.buildupCounter > 12)) continue;
             }
             const float x0 = float(b.tileX) * 32, y0 = float(b.tileY) * 32;
             const float x1 = float(b.maxX + 1) * 32, y1 = float(b.maxY + 1) * 32;

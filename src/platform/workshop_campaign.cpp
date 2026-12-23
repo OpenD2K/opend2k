@@ -31,9 +31,11 @@ void WorkshopScreen::saveCampaign() {
     stopEdit();
     Bytes bytes;
     std::string err;
-    if (!ws::encode(story_,bytes,err)) {
+    ws::Place place;
+    if (!ws::encode(story_,bytes,err,&place)) {
         visit(Page::Compose);
-        message(tr(err.c_str()),true);
+        message(placedMessage(err,place,story_),true);
+        if (place.chapter >= 0) chapter_ = place.chapter;
         return;
     }
     const auto id = ws::packageId(bytes);
@@ -80,9 +82,10 @@ void WorkshopScreen::drawSources() {
         const auto& src = sources_[source_];
         Package p;
         std::string err;
+        ws::Place place;
         try {
-            if (!(src.id.empty() ? ws::fromEditor(editor::readPackage(src.dir,src.stem),p,err) : store_.open(src.id,p,err))) {
-                message(tr(err.c_str()),true);
+            if (!(src.id.empty() ? ws::fromEditor(editor::readPackage(src.dir,src.stem),p,err,&place) : store_.open(src.id,p,err))) {
+                message(placedMessage(err,place,p),true);
                 return;
             }
         } catch (const std::exception&) {
@@ -93,10 +96,11 @@ void WorkshopScreen::drawSources() {
             message(tr("Choose a mission first."),true);
             return;
         }
-        std::size_t size = p.chapters.front().map.size() + p.chapters.front().mis.size();
-        for (const auto& c : story_.chapters) size += c.map.size() + c.mis.size();
-        if (size > ws::kMaxPackage || !ws::append(story_,std::move(p.chapters[0]))) {
-            message(tr("The package is too large."),true);
+        auto& added = p.chapters.front();
+        std::size_t size = added.mapBytes + added.misBytes, packed = added.packed.size();
+        for (const auto& c : story_.chapters) size += c.mapBytes + c.misBytes, packed += c.packed.size();
+        if (size > ws::kMaxCampaign || packed > ws::kMaxPackage || !ws::append(story_,std::move(added))) {
+            message(tr("The campaign is too large. It may have up to 100 MB of maps and 32 MB as a file."),true);
             return;
         }
         chapter_ = int(story_.chapters.size()) - 1;
@@ -222,7 +226,7 @@ void WorkshopScreen::drawBriefing() {
     auto& c = story_.chapters[chapter_];
     header("Briefings",std::to_string(chapter_+1)+". "+ws::title(c,language_));
     if (ui_.choice(r(18,57,289,26),tr("Language"),language_,
-                   {"English","Français","Deutsch","Español","Русский","Українська","简体中文","Nederlands"})) {
+                   {ws::kLanguageNames.begin(),ws::kLanguageNames.end()})) {
         stopEdit();
         textScroll_ = 0;
     }

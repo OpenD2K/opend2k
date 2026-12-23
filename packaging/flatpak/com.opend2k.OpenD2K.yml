@@ -34,7 +34,7 @@ cleanup:
 
 modules:
   # SDL 3.4.20, the version every OpenD2K release is built with (cmake/FetchSDL.cmake), plus OpenD2K's Vulkan swapchain
-  # patch (cmake/patches/sdl-vulkan-fse-disallowed.patch; a copy sits next to this manifest in the Flathub repository).
+  # patches (cmake/patches/sdl-vulkan-*.patch; copies sit next to this manifest in the Flathub repository).
   # It goes to /app/lib and wins over the runtime's older SDL3.
   - name: sdl3
     buildsystem: cmake-ninja
@@ -52,6 +52,8 @@ modules:
         sha256: f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
       - type: patch
         path: sdl-vulkan-fse-disallowed.patch
+      - type: patch
+        path: sdl-vulkan-minimized-start.patch
 
   - name: opend2k
     buildsystem: cmake-ninja

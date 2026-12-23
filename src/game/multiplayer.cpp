@@ -37,8 +37,10 @@ void World::setMpRules(std::uint32_t rules, std::uint32_t rules2) {
     pushInfantry_ = (rules2 & mp_rules2::kPushInfantry) != 0;  // (a World without a Session too: checks of a replay)
     repairAirlift_ = (rules2 & mp_rules2::kRepairAirlift) != 0;
     smarterHarvesters_ = (rules2 & mp_rules2::kSmarterHarvesters) != 0;
-    wallLines_ = (rules2 & mp_rules2::kWallLines) != 0;
+    const bool rebuild = setOnSiteRule((rules2 & mp_rules2::kOnSite) != 0);
     applyMpRules();
+    if (rebuild && rules_.templates)
+        for (int s = 0; s < kMaxSides; ++s) updateIcons(s);
 }
 
 // The rules that live in plain World fields (re-applied every tick in a multiplayer game).
@@ -81,8 +83,12 @@ bool World::orderAllowed(const Order& o) const {
     case Order::CheatSpawnBuilding:
     case Order::CheatReinforce:
     case Order::CheatCancelReinforcement: return false;  // cheats: never in multiplayer
+    // (A building is placed first with "Construction: On site": no second line in the sidebar beside the sites.)
+    case Order::BuildingPick: return !(onSite_ && isHuman(o.side));  // (a mission script calls buildingPick itself)
+    case Order::PlaceWalls:
+    case Order::CancelSite: return onSite_;
     case Order::QueueBuilding:
-    case Order::UnqueueBuilding:
+    case Order::UnqueueBuilding: return !onSite_ && (mp_.rules & mp_rules::kExtendedQueue) != 0;
     case Order::AutoAdd:
     case Order::AutoInfinite:
     case Order::AutoRemove: return (mp_.rules & mp_rules::kExtendedQueue) != 0;
@@ -104,6 +110,7 @@ void World::surrender(int side) {
         return;
     }
     Side& S = sides_[side];
+    dropWaitingSites(side);  // (the one in work goes with the buildings)
     std::vector<int> units, buildings;
     for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) units.push_back(i);
     for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) buildings.push_back(i);
@@ -125,6 +132,7 @@ void World::aiTakeover(int side) {
     Side& S = sides_[side];
     for (int i = S.firstUnit; i != -1; i = S.nextObject(i)) S.units[static_cast<std::size_t>(i)].selected = false;
     for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) S.buildings[static_cast<std::size_t>(i)].selected = false;
+    dropWaitingSites(side);  // it plans one building at a time and would wait for all of a person's
     ai_[side].raw[0] = static_cast<std::uint8_t>(side);
     ai_[side].raw[1] = 1;
     if (skirmish) aiActivate(side);  // (skirmish human sides were never activated; a mission's ally was)

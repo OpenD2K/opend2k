@@ -33,7 +33,8 @@ entries=(terrain_vs:vert terrain_fs:frag sprite_vs:vert sprite_fs:frag
          terrain2_fs:frag rock_vs:vert rock_fs:frag depth_fs:frag terrain3_fs:frag tonemap_fs:frag fx_vs:vert fx_fs:frag fxc_vs:vert fxc_fs:frag model_pbr_fs:frag clutter_vs:vert clutter_fs:frag ssao_fs:frag ssaoblur_fs:frag haze2d_fs:frag haze3d_fs:frag
          haze3dmap_fs:frag haze3dvol_fs:frag haze3dcomp_fs:frag haze3dres_fs:frag
          haze3dpuff_vs:vert haze3dpuff_fs:frag haze3dpuffc_fs:frag haze3dsm_fs:frag haze3dpfz_fs:frag
-         silhouette_fs:frag)
+         silhouette_fs:frag ground_fs:frag groundbake_fs:frag groundpack_fs:frag
+         modelsolid_fs:frag modelpbrsolid_fs:frag)
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -48,7 +49,7 @@ for e in "${entries[@]}"; do
     name="${e%%:*}"
     stage="${e##*:}"
     "$glslang" -D -V --target-env vulkan1.0 --auto-sampled-textures -S "$stage" \
-        -e "$name" --source-entrypoint "$name" -o "$tmp/$name.spv" "$src" > "$tmp/log.txt" 2>&1 || {
+        --define-macro "D2K_ENTRY_$name=1" -e "$name" --source-entrypoint "$name" -o "$tmp/$name.spv" "$src" > "$tmp/log.txt" 2>&1 || {
         cat "$tmp/log.txt" >&2
         exit 1
     }

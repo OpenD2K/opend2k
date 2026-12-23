@@ -27,6 +27,10 @@ struct Request {
     std::int64_t rangeEnd = -1;
     int connectTimeoutSec = 20;
     int stallTimeoutSec = 60;     // abort when no byte arrives for this long
+    // "Authorization: Bearer <this>". A request with a key never follows a redirect, wherever it leads: the key
+    // reaches the named host only. Errors and logs never contain it.
+    std::string bearer;
+    bool wantErrorBody = false;   // Response::errorBody
 };
 
 struct Response {
@@ -36,6 +40,7 @@ struct Response {
     bool partial = false;    // 206: the body continues at resumeFrom
     std::int64_t contentLength = -1;  // of this response's body, -1 unknown
     std::string error;       // human-readable, "" when ok
+    std::string errorBody;   // wantErrorBody: the start (4 KiB) of the body of an answer that is not 2xx
 };
 
 // onStart(status, partial, contentLength) once the final response's headers arrive (false =
@@ -43,7 +48,9 @@ struct Response {
 struct Callbacks {
     std::function<bool(int, bool, std::int64_t)> onStart;
     std::function<bool(const void*, std::size_t)> onData;
+    std::function<void(std::size_t)> onSent;  // uploads: bytes of the body handed to the network so far (any thread)
 };
+inline constexpr std::size_t kMaxUpload = 32 * 1024 * 1024, kMaxErrorBody = 4096;
 
 Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& cancel);
 // Send a non-empty package as application/octet-stream. No redirects, retries, or byte ranges.

@@ -217,6 +217,19 @@ bool SoftShroud::anyDark(float x0, float y0, float x1, float y1) const {
     return false;
 }
 
+bool SoftShroud::anyLit(float x0, float y0, float x1, float y1) const {
+    const int tw = cw_ * kTexelsPerCell, th = ch_ * kTexelsPerCell;
+    const auto& px = fogOn_ ? out_ : field_.pixels();
+    if (!tex_ || tw <= 0 || th <= 0 || px.size() != std::size_t(tw) * std::size_t(th)) return true;
+    const float k = 1.0f / ShroudField::kTexelPx;
+    const int i0 = std::max(0, int(std::floor(x0 * k)) - 1), i1 = std::min(tw - 1, int(std::floor(x1 * k)) + 1);
+    const int j0 = std::max(0, int(std::floor(y0 * k)) - 1), j1 = std::min(th - 1, int(std::floor(y1 * k)) + 1);
+    for (int j = j0; j <= j1; ++j)
+        for (int i = i0; i <= i1; ++i)
+            if ((px[std::size_t(j) * std::size_t(tw) + std::size_t(i)] >> 24) < 255) return true;
+    return false;
+}
+
 bool SoftShroud::draw(const game::World& w, const Camera& cam, int viewW, int viewH, ShroudHaze2D* haze, const HazeLook* look) {
     sync(w, haze && look);
     if (!tex_) return false;

@@ -174,6 +174,7 @@ struct WorldTestAccess {
     static bool autoTarget(World& w, Unit& u) { return w.unitAutoTarget(u); }
     static int startReinforcement(World& w, int side, int x, int y, const std::uint8_t* u, int n, int a, int t) { return w.startReinforcement(side, x, y, u, n, a, t); }
     static void loadEvents(World& w, const formats::MisFile& m) { w.loadMissionEvents(m); }
+    static bool none(World& w, int side) { return w.evaluateExists(side, false); }  // no building that counts
     static void scriptHouse(World& w, int house, int unit, int building) {
         w.setupYourHouse(house);
         w.ext_.vars[7].value = unit;
@@ -3267,13 +3268,14 @@ void testBuildTopRowAndRuleSave() {
     CHECK(!d->buildTopRow() && !d->starportRetry());
 }
 
-// "Wall placement: Line" (not original; TheVekToR and CTLN7, Discord; built on site after X3M and TAK02): a wall in line
-// with an own wall plans the gap; the segments go up one by one, each in the wall's own building time and for its price.
-void testWallLines() {
+// "Construction: On site" (not original; docs/on-site-construction.md; the owner, after X3M, TAK02, TheVekToR, CTLN7,
+// Nanakio and Module, Discord): a building is placed first and then built on its place, over the original's building time.
+void testOnSite() {
     EcoFixture fx;
     constexpr int kWallT = 5;
     auto& T = fx.templates->bin;
     T.buildingCount = 6;
+    T.buildings[kWind].buildSpeedBuild = 128;  // 180 ticks
     auto& wt = T.buildings[kWallT];
     wt = T.buildings[kWind];
     wt.buildingGroup = 5;
@@ -3283,173 +3285,291 @@ void testWallLines() {
     wt.powerConsumption = 0;
     wt.artHeight = wt.artWidth = 32;
     wt.flags = 0;
-    // The yard at 5, 5, an own wall at 13, 6; the player's wall goes to 9, 6 (three free cells between them).
-    auto setup = [&](bool rule, int target = 13) {
-        auto w = fx.world(32, 32, kBuildRock);
-        w->setWallLines(rule);
+    wt.buildSpeedBuild = 512;
+    auto setup = [&](bool rule, int yards = 1) {
+        auto w = fx.world(40, 40, kBuildRock);
+        w->setOnSite(rule);
         for (int s = 0; s < 2; ++s) w->sides()[static_cast<std::size_t>(s)].cash = 5000;
         w->addBuilding(0, kYard, 5, 5, false, true);
-        w->addBuilding(1, kYard, 20, 20, false, true);
-        w->addBuilding(0, kWallT, target, 6, false, true);
+        for (int i = 1; i < yards; ++i) w->addBuilding(0, kYard, 1 + 4 * i, 1, false, true);
+        w->addBuilding(1, kYard, 30, 30, false, true);
+        w->tick();  // (the power counts from the first tick on)
         return w;
     };
-    auto wallAt = [](const World& w, int x, int y) {
-        int bs = -1, bi = -1;
-        const Building* b = w.buildingAt(x, y, bs, bi);
-        return b && bs == 0 && b->type == kWallT;
-    };
-    auto place = [&](World& w, int side, int x, int y) {
-        ProductionSlot& q = w.sides()[static_cast<std::size_t>(side)].buildingQueue;
-        q = {};
-        q.type = kWallT;
-        q.progress = kBuildDone;
-        CHECK(w.orderPlaceBuilding(side, kWallT, x, y));
-        w.tick();
-    };
     auto run = [](World& w, int n) { for (int i = 0; i < n; ++i) w.tick(); };
-    {   // Off: the original, one segment.
-        auto w = setup(false);
-        CHECK(w->wallLinePlan(0, kWallT, 9, 6).empty());
-        place(*w, 0, 9, 6);
-        CHECK(wallAt(*w, 9, 6) && w->wallPlans().empty());
-        run(*w, 300);
-        CHECK(!wallAt(*w, 10, 6));
-    }
-    const int each = [&] {
-        auto w = setup(true);
-        w->tick();  // (the power counts from the first tick on)
-        return w->buildDurationTicks(0, kWallT, true) * int(World::kWallLineTimePercent) / 100;
-    }();
-    CHECK(each > 1);
-    {   // On: three cells, one per building time, from the placed wall on; each paid when it goes up.
-        auto w = setup(true);
-        const auto plan = w->wallLinePlan(0, kWallT, 9, 6);
-        CHECK(plan.size() == 1 && plan[0].x == 10 && plan[0].y == 6 && plan[0].left == 3 && w->wallLineCost(0, kWallT) == 20);
-        place(*w, 0, 9, 6);
-        CHECK(wallAt(*w, 9, 6) && !wallAt(*w, 10, 6) && w->wallPlans().size() == 1);
-        CHECK(w->wallPlanAt(0, 10, 6) == 0 && w->wallPlanAt(0, 12, 6) == 0 && w->wallPlanAt(0, 13, 6) == -1 && w->wallPlanAt(1, 10, 6) == -1);
-        CHECK(!(w->cell(10, 6).flags & cell_flags::kOccupied));  // blocks nobody
-        std::vector<int> up;
-        const int before = w->credits(0);
-        for (int t = 2; t < each * 3 + 20 && up.size() < 3; ++t) {
-            w->tick();
-            if (wallAt(*w, 10 + int(up.size()), 6)) up.push_back(t);
-        }
-        CHECK(up.size() == 3 && up[0] == each && up[1] == 2 * each && up[2] == 3 * each);
-        CHECK(w->wallPlans().empty());
-        run(*w, 40);  // (the credits drip)
-        CHECK(w->credits(0) == before - 60);
-        std::printf("wall lines: 3 segments, %d ticks each\n", each);
-    }
-    {   // The reach: five free cells, not six. Not next to each other, not another side's wall.
-        CHECK(setup(true, 15)->wallLinePlan(0, kWallT, 9, 6).size() == 1);
-        CHECK(setup(true, 16)->wallLinePlan(0, kWallT, 9, 6).empty());
-        CHECK(setup(true, 10)->wallLinePlan(0, kWallT, 9, 6).empty());
-        CHECK(setup(true)->wallLinePlan(0, kWallT, 9, 7).empty());
-        CHECK(setup(true)->wallLinePlan(0, kWind, 9, 6).empty());
-        auto w = setup(true, 25);
-        w->addBuilding(1, kWallT, 13, 6, false, true);
-        CHECK(w->wallLinePlan(0, kWallT, 9, 6).empty());
-    }
-    {   // Rock, a building or a crate in the way: nothing beyond it. A unit is no obstacle.
-        auto w = setup(true);
-        w->cell(11, 6).flags &= ~cell_flags::kBuildOn;
-        auto plan = w->wallLinePlan(0, kWallT, 9, 6);
-        CHECK(plan.size() == 1 && plan[0].left == 1);
-        w->cell(10, 6).flags |= cell_flags::kCrate;
-        CHECK(w->wallLinePlan(0, kWallT, 9, 6).empty());
-        w = setup(true);
-        w->addUnit(0, kTank, 11, 6, 11, 6);
-        plan = w->wallLinePlan(0, kWallT, 9, 6);
-        CHECK(plan.size() == 1 && plan[0].left == 3);
-        // It stays: its cell is waited for, then skipped, unpaid; the line goes on.
-        const int before = w->credits(0);
-        place(*w, 0, 9, 6);
-        run(*w, each * 2 + int(World::kWallLineWaitTicks) - 5);
-        CHECK(wallAt(*w, 10, 6) && !wallAt(*w, 12, 6) && w->wallPlans().size() == 1);
-        run(*w, 60);
-        CHECK(!wallAt(*w, 11, 6) && wallAt(*w, 12, 6) && w->wallPlans().empty() && w->credits(0) == before - 40);
-        // It leaves in time: no gap.
-        w = setup(true);
-        const int tank = w->addUnit(0, kTank, 11, 6, 11, 6);
-        place(*w, 0, 9, 6);
-        run(*w, each * 2 + 5);
-        w->orderMove(0, tank, 11, 12);
-        run(*w, 95);
-        CHECK(wallAt(*w, 11, 6));
-    }
-    {   // A row and a column: two lines, one segment at a time.
-        auto w = setup(true);
-        w->addBuilding(0, kWallT, 9, 9, false, true);
-        place(*w, 0, 9, 6);
-        CHECK(w->wallPlans().size() == 2);
-        run(*w, each * 3 + 1);
-        CHECK(int(wallAt(*w, 10, 6)) + wallAt(*w, 11, 6) + wallAt(*w, 12, 6) + wallAt(*w, 9, 7) + wallAt(*w, 9, 8) == 3);
-        run(*w, each * 2 + 1);
-        CHECK(wallAt(*w, 12, 6) && wallAt(*w, 9, 8) && w->wallPlans().empty());
-    }
-    {   // No money: the line waits, and goes on when there is some.
-        auto w = setup(true);
-        place(*w, 0, 9, 6);
-        w->sides()[0].cash = 25;
-        run(*w, each * 4);
-        CHECK(wallAt(*w, 10, 6) && !wallAt(*w, 11, 6) && w->wallPlans().size() == 1 && w->credits(0) == 5);
-        w->sides()[0].cash = 100;
-        run(*w, each * 3);
-        CHECK(wallAt(*w, 12, 6) && w->wallPlans().empty());
-    }
-    {   // Cancelled: nothing more is built or paid. Only the owner can.
-        auto w = setup(true);
-        place(*w, 0, 9, 6);
-        run(*w, each);
-        const int before = w->credits(0);
-        CHECK(!w->orderCancelWallLine(1, 12, 6) && !w->orderCancelWallLine(0, 10, 6) && w->orderCancelWallLine(0, 12, 6));
-        run(*w, each * 3);
-        CHECK(w->wallPlans().empty() && wallAt(*w, 10, 6) && !wallAt(*w, 11, 6) && w->credits(0) >= before - 20);
-    }
-    {   // Without a construction yard the plans go.
-        auto w = setup(true);
-        place(*w, 0, 9, 6);
+    auto at = [](const World& w, int x, int y) -> const Building* {
         int bs = -1, bi = -1;
-        const Building* yard = w->buildingAt(5, 5, bs, bi);
-        CHECK(yard && w->orderSellBuilding(0, bi));
-        run(*w, 120);
-        CHECK(w->wallPlans().empty() && !wallAt(*w, 12, 6));
+        return w.buildingAt(x, y, bs, bi);
+    };
+    auto done = [&](const World& w, int type, int x, int y) {
+        const Building* b = at(w, x, y);
+        return b && b->type == type && !isSite(*b);
+    };
+    auto whole = [](const World& w, int side) { return w.credits(side) + w.economy(side).cashDrip; };
+    const auto windHp = static_cast<std::int32_t>(T.buildings[kWind].hitPoints);
+    const int windCost = int(setup(true)->buildingCost(kWind, 0, 0));
+
+    // The time from the order to the finished building is the original's: one and two yards, three difficulties, build speed.
+    for (int yards : {1, 2})
+        for (int level : {0, 1, 2})
+            for (int speed : {100, 200}) {
+                int ticks[2] = {0, 0};
+                for (bool rule : {false, true}) {
+                    auto w = setup(rule, yards);
+                    w->difficulty = level;
+                    w->setBuildSpeedPercent(speed);
+                    CHECK(rule ? w->orderPlaceBuilding(0, kWind, 9, 5) : w->orderBuildBuilding(0, kWind));
+                    const int before = whole(*w, 0);
+                    int t = 0;
+                    do { w->tick(); ++t; } while (t < 20000 && !(rule ? done(*w, kWind, 9, 5) : w->buildingQueue(0).ready));
+                    ticks[rule] = t;
+                    CHECK(t == w->buildDurationTicks(0, kWind, true));
+                    run(*w, 100);
+                    CHECK(whole(*w, 0) == before - int(w->buildingCost(kWind, 0, 0)));
+                }
+                CHECK(ticks[0] == ticks[1] && ticks[0] > 1);
+            }
+
+    {   // Off: nothing of it. The original sidebar still needs the finished building.
+        auto w = setup(false);
+        CHECK(!w->onSite() && !w->orderPlaceBuilding(0, kWind, 9, 5) && w->sites(0).empty());
+        CHECK(w->orderBuildBuilding(0, kWind));
     }
-    {   // Computer players keep the original rule.
+    {   // On: the foundation stands in the same tick, it gives nothing, health and money go with the progress.
         auto w = setup(true);
-        w->addBuilding(1, kWallT, 24, 24, false, true);
-        CHECK(w->wallLinePlan(1, kWallT, 24, 21).empty());
+        CHECK(!w->orderBuildBuilding(0, kWind) && !w->orderQueueBuilding(0, kWind, 1));
+        const std::uint32_t power = w->sides()[0].powerOutput;
+        const int built = w->sides()[0].buildingsBuilt, group = w->sides()[0].buildingsExistPerGroup[T.buildings[kWind].buildingGroup];
+        const int before = whole(*w, 0), time = w->buildDurationTicks(0, kWind, true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5));
+        w->tick();
+        const Building* b = at(*w, 9, 5);
+        CHECK(b && isSite(*b) && w->siteOf(*b) && w->sites(0).size() == 1 && w->siteState(0, 0) == World::SiteState::Building);
+        if (!b) return;
+        const int index = b->index;
+        CHECK(b->health >= windHp / 10 && b->health < windHp / 5 && (w->cell(9, 5).flags & cell_flags::kBuilding));
+        run(*w, time / 2 - 1);
+        CHECK(std::abs(int(siteProgress(*b)) - kBuildDone / 2) < kBuildDone / 50);
+        CHECK(std::abs(b->health - windHp * 55 / 100) < windHp / 40);
+        CHECK(std::abs(before - whole(*w, 0) - windCost / 2) <= windCost / 40 + 1);
+        CHECK(w->sides()[0].powerOutput == power && w->sides()[0].buildingsBuilt == built);
+        CHECK(w->sides()[0].buildingsExistPerGroup[T.buildings[kWind].buildingGroup] == group);
+        CHECK(!w->canPlaceBuilding(0, kWind, 12, 5) && !w->canPlaceBuilding(0, kWind, 9, 5));  // no building area; taken
+        CHECK(!w->orderRepairBuilding(0, index) && !w->orderSetPrimary(0, index) && !(b->flags & building_flags::kCapturable));
+        run(*w, time - time / 2 - 1);
+        CHECK(isSite(*b));
+        w->tick();
+        CHECK(!isSite(*b));
+        w->tick();  // (the power is counted before the production)
+        CHECK( b->health == windHp && w->sites(0).empty() && w->sides()[0].powerOutput > power);
+        CHECK(w->sides()[0].buildingsBuilt == built + 1 && w->canPlaceBuilding(0, kWind, 12, 5));
+        CHECK(!(b->flags & building_flags::kDecays));
     }
-    {   // Multiplayer: the lobby's bit, not this machine's setting; the cancel order on the wire.
+    {   // Several: one after another in the order placed; waiting ones block nobody and cost nothing.
+        auto w = setup(true);
+        const int time = w->buildDurationTicks(0, kWind, true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 5, 8));
+        w->tick();
+        CHECK(w->sites(0).size() == 2 && w->siteState(0, 1) == World::SiteState::Waiting && !at(*w, 5, 8));
+        CHECK(!w->canPlaceBuilding(0, kWind, 6, 8) && w->siteAt(0, 5, 8) == 1 && w->siteAt(1, 5, 8) == -1);
+        run(*w, time - 1);
+        CHECK(done(*w, kWind, 9, 5) && !at(*w, 5, 8));
+        w->tick();
+        CHECK(at(*w, 5, 8) && isSite(*at(*w, 5, 8)));
+    }
+    {   // A unit in the way: a moment's wait, then the next one first; built when the unit has gone.
+        auto w = setup(true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 5, 8) && w->orderPlaceBuilding(0, kWind, 2, 5));
+        w->tick();
+        const int tank = w->addUnit(0, kTank, 5, 9, 5, 8);
+        run(*w, w->buildDurationTicks(0, kWind, true) + 20);
+        CHECK(done(*w, kWind, 9, 5) && w->siteState(0, 0) == World::SiteState::Blocked);
+        run(*w, int(World::kSiteWaitTicks));
+        CHECK(at(*w, 2, 5) && isSite(*at(*w, 2, 5)) && w->sites(0).size() == 2);
+        w->orderMove(0, tank, 20, 12);
+        for (int i = 0; i < 6000 && !w->sites(0).empty(); ++i) w->tick();
+        CHECK(done(*w, kWind, 2, 5) && done(*w, kWind, 5, 8));
+    }
+    {   // A place that can never be built on is dropped, unpaid.
+        auto w = setup(true);
+        const int before = whole(*w, 0);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 5, 8));
+        w->tick();
+        w->addBuilding(1, kWind, 5, 8, true);
+        for (int i = 0; i < 6000 && !w->sites(0).empty(); ++i) w->tick();
+        run(*w, 100);
+        CHECK(w->sites(0).empty() && whole(*w, 0) == before - windCost);
+    }
+    {   // No money: the work pauses and goes on.
+        auto w = setup(true);
+        w->sides()[0].cash = windCost / 2;
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*w, w->buildDurationTicks(0, kWind, true) * 2);
+        CHECK(at(*w, 9, 5) && isSite(*at(*w, 9, 5)) && w->siteState(0, 0) == World::SiteState::NoMoney);
+        w->sides()[0].cash += 5000;
+        run(*w, w->buildDurationTicks(0, kWind, true));
+        CHECK(done(*w, kWind, 9, 5));
+    }
+    {   // Cancelled in the middle, by the cell, the sell order or the card: exactly what was paid comes back, the ground is free.
+        for (int how = 0; how < 3; ++how) {
+            auto w = setup(true);
+            const int before = whole(*w, 0);
+            CHECK(w->orderPlaceBuilding(0, kWind, 9, 5));
+            run(*w, w->buildDurationTicks(0, kWind, true) / 3);
+            CHECK(whole(*w, 0) < before && !w->orderCancelSite(1, 9, 5));
+            CHECK(how == 0 ? w->orderCancelSite(0, 10, 6) : how == 1 ? w->orderSellBuilding(0, at(*w, 9, 5)->index) : w->orderCancelSiteType(0, kWind));
+            run(*w, 200);
+            CHECK(w->sites(0).empty() && !at(*w, 9, 5) && whole(*w, 0) == before && w->canPlaceBuilding(0, kWind, 9, 5));
+            CHECK(w->sides()[0].unitsBuilt == 0);  // (no survivors walk out)
+        }
+    }
+    {   // Damage stays; a destroyed site is gone with its money and nobody walks out of it.
+        auto w = setup(true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*w, w->buildDurationTicks(0, kWind, true) / 2);
+        Building* b = const_cast<Building*>(at(*w, 9, 5));
+        CHECK(b != nullptr);
+        if (!b) return;
+        b->health -= windHp / 5;
+        run(*w, w->buildDurationTicks(0, kWind, true));
+        CHECK(done(*w, kWind, 9, 5) && b->health == windHp - windHp / 5);
+
+        w = setup(true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 5, 8));
+        run(*w, w->buildDurationTicks(0, kWind, true) / 2);
+        const int paid = w->sites(0)[0].slot.paid, now = whole(*w, 0);
+        CHECK(paid > 0);
+        w->destroyBuilding(*const_cast<Building*>(at(*w, 9, 5)), false);
+        w->tick();
+        w->tick();
+        CHECK(w->sites(0).size() == 1 && at(*w, 5, 8) && whole(*w, 0) <= now);
+        run(*w, 60);
+        CHECK(!at(*w, 9, 5) && w->sides()[0].unitsBuilt == 0);
+        CHECK(w->sides()[0].buildingsExistPerGroup[T.buildings[kWind].buildingGroup] == 0);
+    }
+    {   // The yard lost: the work stops, the site can be cancelled; the next yard goes on with it.
+        auto w = setup(true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*w, 20);
+        w->destroyBuilding(*const_cast<Building*>(at(*w, 5, 5)), true);
+        run(*w, 60);
+        const auto stood = siteProgress(*at(*w, 9, 5));
+        run(*w, 200);
+        CHECK(siteProgress(*at(*w, 9, 5)) == stood && stood > 0 && w->siteState(0, 0) == World::SiteState::NoYard);
+        auto w2 = setup(true);
+        loadWorldState(*w2, saveWorldState(*w));
+        CHECK(w2->orderCancelSite(0, 9, 5));
+        run(*w2, 20);
+        CHECK(w2->sites(0).empty());
+        w->addBuilding(0, kYard, 5, 12, false, true);
+        run(*w, w->buildDurationTicks(0, kWind, true) + 5);
+        CHECK(done(*w, kWind, 9, 5));
+    }
+    {   // Late orders: a place that was taken meanwhile is refused, a double click counts once.
+        auto w = setup(true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 9, 6));
+        w->tick();
+        CHECK(w->sites(0).size() == 1);
+        // From a peer: nonsense is ignored.
+        World::Order o{World::Order::PlaceWalls, 0, kNoIndex, -5, 9000, 0, 250};
+        w->injectOrders({o, {World::Order::PlaceBuilding, 0, kNoIndex, 4000, -3, 0, kWind}, {World::Order::CancelSite, 0, kNoIndex, -1, 999}});
+        o = {World::Order::PlaceWalls, 0, kNoIndex, 9, 8, 0, kWallT};
+        o.payload = {0xFF, 0xFF, 8, 0};
+        w->injectOrders({o});
+        w->tick();
+        CHECK(!w->sites(0).empty() && w->sites(0).size() < 40);
+    }
+    {   // Walls: the longer axis wins, cells that are not free are left out, one after another, each paid as it goes up.
+        auto w = setup(true);
+        using Cells = std::vector<std::pair<int, int>>;
+        CHECK((w->wallCells(0, kWallT, 9, 8, 12, 8) == Cells{{9, 8}, {10, 8}, {11, 8}, {12, 8}}));
+        CHECK((w->wallCells(0, kWallT, 9, 8, 10, 5) == Cells{{9, 8}, {9, 7}, {9, 6}, {9, 5}}));
+        CHECK((w->wallCells(0, kWallT, 9, 8, 9, 8) == Cells{{9, 8}}));
+        CHECK(w->wallCells(0, kWind, 9, 8, 12, 8).empty() && w->wallCells(0, kWallT, 20, 9, 25, 8).empty());
+        w->cell(11, 8).flags &= ~cell_flags::kBuildOn;
+        CHECK((w->wallCells(0, kWallT, 9, 8, 13, 8) == Cells{{9, 8}, {10, 8}, {12, 8}, {13, 8}}));
+        const int before = whole(*w, 0), each = w->buildDurationTicks(0, kWallT, true);
+        CHECK(w->orderPlaceWalls(0, kWallT, 9, 8, 13, 8));
+        w->tick();
+        CHECK(w->sites(0).size() == 4 && at(*w, 9, 8) && !(w->cell(10, 8).flags & cell_flags::kBuilding));
+        // A second line starts at the end of the first one, which isn't built yet.
+        CHECK((w->wallCells(0, kWallT, 13, 9, 13, 11) == Cells{{13, 9}, {13, 10}, {13, 11}}));
+        run(*w, each - 1);
+        CHECK(done(*w, kWallT, 9, 8) && !at(*w, 10, 8));
+        run(*w, each);
+        CHECK(done(*w, kWallT, 10, 8) && !at(*w, 12, 8));
+        run(*w, 2 * each);
+        CHECK(done(*w, kWallT, 13, 8) && w->sites(0).empty());
+        run(*w, 100);
+        CHECK(whole(*w, 0) == before - 4 * int(w->buildingCost(kWallT, 0, 0)));
+        // Cancelling one segment cancels the rest of its line, not another line.
+        CHECK(w->orderPlaceWalls(0, kWallT, 9, 13, 12, 13) == false);  // (too far from anything)
+        CHECK(w->orderPlaceWalls(0, kWallT, 9, 10, 12, 10) && w->orderPlaceWalls(0, kWallT, 5, 8, 5, 10));
+        w->tick();
+        CHECK(w->sites(0).size() == 7 && w->orderCancelSite(0, 11, 10));
+        w->tick();
+        CHECK(w->sites(0).size() == 3 && w->siteAt(0, 5, 9) >= 0);
+    }
+    {   // "Building placement: Push infantry": own soldiers walk off when the turn comes.
+        auto w = setup(true);
+        w->setPushInfantry(true);
+        w->addUnit(0, kInfantry, 9, 5, 9, 5);
+        CHECK(w->canPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*w, 150);
+        CHECK(at(*w, 9, 5) && isSite(*at(*w, 9, 5)));
+    }
+    {   // Multiplayer: the lobby's bit, not this machine's setting. Bit 4 (the wall lines of a test build) means nothing.
         auto w = setup(false);
         w->setHumanSides(0x3);
-        w->setWallLines(true);
-        CHECK(!w->wallLines());
-        w->setMpRules(0, mp_rules2::kWallLines);
-        CHECK(w->wallLines() && w->wallLinePlan(0, kWallT, 9, 6).size() == 1);
-        CHECK(mp_rules2::knownRules2(mp_rules2::kWallLines) == mp_rules2::kWallLines);
+        w->setOnSite(true);
+        CHECK(!w->onSite());
+        w->setMpRules(0, 1u << 4);
+        CHECK(!w->onSite() && mp_rules2::knownRules2(1u << 4) == 0 && mp_rules2::knownRules2(mp_rules2::kOnSite) == 1u << 5);
+        w->setMpRules(0, mp_rules2::kOnSite);
+        CHECK(w->onSite() && w->concreteNotNeeded() && w->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*w, 5);
+        CHECK(at(*w, 9, 5) && isSite(*at(*w, 9, 5)));
     }
-    {   // Deterministic; a save in the middle of a line goes on the same way; a rule that is off adds no bytes.
+    {   // Save and load in the middle: the same game goes on. With the rule off no byte is added.
         auto w = setup(true);
-        w->addUnit(0, kTank, 11, 6, 11, 6);
-        place(*w, 0, 9, 6);
-        run(*w, each * 2 + 20);  // waiting for the tank
-        CHECK(w->wallPlans().size() == 1 && w->wallPlans()[0].waited > 0);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceWalls(0, kWallT, 9, 8, 13, 8));
+        run(*w, 37);
         const auto saved = saveWorldState(*w);
         auto back = setup(false);
         loadWorldState(*back, saved);
-        CHECK(back->wallLines() && back->wallPlans().size() == 1 && worldStateHash(*back) == worldStateHash(*w));
-        run(*w, 400);
-        run(*back, 400);
-        CHECK(worldStateHash(*back) == worldStateHash(*w) && worldSyncHash(*back) == worldSyncHash(*w) && wallAt(*back, 12, 6));
+        CHECK(back->onSite() && back->sites(0).size() == 6 && worldStateHash(*back) == worldStateHash(*w));
+        run(*w, 1500);
+        run(*back, 1500);
+        CHECK(worldStateHash(*back) == worldStateHash(*w) && worldSyncHash(*back) == worldSyncHash(*w) && done(*back, kWallT, 13, 8));
+        // A record that points at nothing is refused.
+        auto broken = setup(true);
+        CHECK(broken->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*broken, 5);
+        const_cast<Building*>(at(*broken, 9, 5))->flags &= ~building_flags::kSite;
+        bool threw = false;
+        try { loadWorldState(*back, saveWorldState(*broken)); } catch (const SaveError&) { threw = true; }
+        CHECK(threw);
         auto off = setup(false);
         const auto plain = saveWorldState(*off);
         auto on = setup(true);
         CHECK(saveWorldState(*on).size() > plain.size());
-        // Saves from before the rule (0.0.7: v35) load, with it off.
-        loadWorldState(*on, plain, 35);
-        CHECK(!on->wallLines() && saveWorldState(*on) == plain);
+        for (std::uint32_t v : {35u, 44u}) {  // 0.0.7 and test build 4
+            loadWorldState(*on, plain, v);
+            CHECK(!on->onSite() && saveWorldState(*on) == plain);
+        }
+        // Test build 4 with "Wall placement: Line" and a line under way: the planned cells go, the rest stays as it is.
+        off->setPushInfantry(true);  // (a rule tail before it, as in a real save)
+        const auto push = saveWorldState(*off);
+        SaveWriter old;
+        old.u32(0x4C4C4157);
+        old.u32(1);
+        for (std::int32_t v : {0, kWallT, 10, 6, 1, 0, 3}) old.u32(std::uint32_t(v));
+        old.u32(500);
+        old.u32(0);
+        auto v44 = push;
+        v44.insert(v44.end(), old.data().begin(), old.data().end());
+        loadWorldState(*on, v44, 44);
+        CHECK(!on->onSite() && saveWorldState(*on) == push);
     }
 }
 
@@ -6915,15 +7035,19 @@ void testSandworm() {
             CHECK(lo < 105 && hi > 235);
             sandworm::Mesh mesh;
             for (float age : {0.35f, 1.05f, 1.7f, 2.28f, 2.67f}) {
-                mesh.clear();
-                mesh.breach(sandworm::pose(strike, age), {}, age < 1.5f);
-                CHECK(!mesh.v.empty() && mesh.idx.size() % 3 == 0);
-                CHECK(mesh.v.size() < 85000 && mesh.idx.size() < 500000);
-                for (auto i : mesh.idx) CHECK(i < mesh.v.size());
-                for (const auto& vert : mesh.v) {
-                    CHECK(std::isfinite(length(vert.p)) && length(vert.p) < 280);
-                    CHECK(std::abs(length(vert.n) - 1) < 0.001f);
-                    CHECK(std::isfinite(vert.u) && std::isfinite(vert.v) && std::isfinite(length(vert.rgb)));
+                std::size_t larger = 500000;
+                for (int level = 0; level < 3; ++level) {  // near, as it mostly is, from far away
+                    mesh.clear();
+                    mesh.breach(sandworm::pose(strike, age), {}, level);
+                    CHECK(!mesh.v.empty() && mesh.idx.size() % 3 == 0);
+                    CHECK(mesh.v.size() < 85000 && mesh.idx.size() < larger);
+                    larger = mesh.idx.size() * 6 / 10;
+                    for (auto i : mesh.idx) CHECK(i < mesh.v.size());
+                    for (const auto& vert : mesh.v) {
+                        CHECK(std::isfinite(length(vert.p)) && length(vert.p) < 280);
+                        CHECK(std::abs(length(vert.n) - 1) < 0.001f);
+                        CHECK(std::isfinite(vert.u) && std::isfinite(vert.v) && std::isfinite(length(vert.rgb)));
+                    }
                 }
             }
             // The soft inner rows meet the load, release it at the apex, catch
@@ -6932,7 +7056,7 @@ void testSandworm() {
                 mesh.clear();
                 const auto p = sandworm::pose(strike, t);
                 const auto head = p.section(0);
-                mesh.breach(p, {}, true);
+                mesh.breach(p, {}, 0);
                 float r = 100;
                 for (const auto& vert : mesh.v) {
                     if (vert.textured) continue;
@@ -7832,8 +7956,8 @@ void testTeamSkirmish() {
         // The second rules word ("Building placement: Push infantry", GitHub #90): lobby -> start -> wire; bits this
         // build does not know are dropped on decoding.
         constexpr auto both = game::mp_rules2::kPushInfantry | game::mp_rules2::kRepairAirlift | game::mp_rules2::kSmarterHarvesters |
-                              game::mp_rules2::kImperialGuard | game::mp_rules2::kWallLines;
-        static_assert(both == 0x1F && both == game::mp_rules2::kKnownRules2Mask);  // (each rule its own bit)
+                              game::mp_rules2::kImperialGuard | game::mp_rules2::kOnSite;
+        static_assert(both == 0x2F && both == game::mp_rules2::kKnownRules2Mask);  // (each rule its own bit)
         st.set.rules2 = both | 0x80000000u;
         CHECK(net::decodeLobbyState(net::encodeLobbyState(st, 0, 0)).state.set.rules2 == both);
         const game::MpStart m2 = net::startFromLobby(st, 9);
@@ -8719,7 +8843,7 @@ void testSaveRoundTrip() {
             CHECK(numbered(kSaveVersion).empty() && numbered(35).empty());
             for (std::uint32_t v = 36; v < kRules008SaveVersion; ++v) CHECK(numbered(v) == kTestBuildSaveText);
             CHECK(numbered(kSaveVersion + 1).starts_with("unsupported save game version"));
-            static_assert(kSaveVersion == 44 && kMpProtocol == 59);  // 0.0.8
+            static_assert(kSaveVersion == 45 && kMpProtocol == 60);  // 0.0.8
         }
         // Inconsistent kinds are rejected.
         bool threw = false;
@@ -10738,6 +10862,163 @@ void testExtendedEvents() {
     auto orders = [](World&, std::uint32_t) {};
     auto r = saveRoundTrip(make, 7, 40, orders, 5);
     reportRoundTrip("extended events", r);
+}
+
+// The review of "Construction: On site" (2026-12-22): sites that outlive a base, row 0, the object limit, a computer player
+// that takes over, extended mission scripts, a peer's old sidebar order.
+void testOnSiteReview() {
+    EcoFixture fx;
+    constexpr int kWallT = 5;
+    auto& T = fx.templates->bin;
+    T.buildingCount = 6;
+    T.buildings[kWind].buildSpeedBuild = 128;  // 180 ticks
+    auto& wt = T.buildings[kWallT];
+    wt = T.buildings[kWind];
+    wt.buildingGroup = 5;
+    wt.specialBehavior = building_behaviour::kWall;
+    wt.tilesOccupiedAll = wt.tilesOccupiedSolid = 0x1;
+    wt.costBuild = 20;
+    wt.powerConsumption = 0;
+    wt.artHeight = wt.artWidth = 32;
+    wt.flags = 0;
+    wt.buildSpeedBuild = 512;
+    auto setup = [&](bool people, int yardY = 5) {
+        auto w = fx.world(40, 40, kBuildRock);
+        if (people) {
+            w->skirmish = true;
+            w->setHumanSides(0x3);
+            w->setMpRules(0, mp_rules2::kOnSite);
+        } else {
+            w->setOnSite(true);
+        }
+        for (int s = 0; s < 2; ++s) w->sides()[static_cast<std::size_t>(s)].cash = 5000;
+        w->addBuilding(0, kYard, 5, yardY, false, true);
+        w->addBuilding(1, kYard, 30, 30, false, true);
+        w->tick();
+        return w;
+    };
+    auto run = [](World& w, int n) { for (int i = 0; i < n; ++i) w.tick(); };
+    auto at = [](World& w, int x, int y) -> Building* {
+        int bs = -1, bi = -1;
+        return const_cast<Building*>(w.buildingAt(x, y, bs, bi));
+    };
+    auto place3 = [&](World& w) {
+        CHECK(w.orderPlaceBuilding(0, kWind, 9, 5) && w.orderPlaceBuilding(0, kWind, 5, 8) && w.orderPlaceBuilding(0, kWind, 2, 5));
+        w.tick();
+        CHECK(w.sites(0).size() == 3);
+    };
+    {   // Surrender with sites waiting: nothing new goes up and nothing is left standing.
+        auto w = setup(true);
+        place3(*w);
+        w->surrender(0);
+        run(*w, 120);
+        CHECK(w->sides()[0].firstBuilding == -1 && w->sites(0).empty() && WorldTestAccess::none(*w, 0));
+    }
+    {   // The last yard destroyed: no new foundation by the dying yard. The site in work alone is no base any more.
+        auto w = setup(false);
+        place3(*w);
+        w->destroyBuilding(*at(*w, 9, 5), true);
+        w->destroyBuilding(*at(*w, 5, 5), true);
+        run(*w, 120);
+        CHECK(w->sides()[0].firstBuilding == -1 && w->sites(0).size() == 2 && WorldTestAccess::none(*w, 0));
+        w = setup(false);
+        place3(*w);
+        w->destroyBuilding(*at(*w, 5, 5), true);
+        run(*w, 120);
+        CHECK(at(*w, 9, 5) && isSite(*at(*w, 9, 5)) && !at(*w, 5, 8) && WorldTestAccess::none(*w, 0));
+        CHECK(!WorldTestAccess::none(*w, 1));
+        // The same for a yard that is being sold.
+        w = setup(false);
+        CHECK(w->orderSellBuilding(0, at(*w, 5, 5)->index) || true);
+        w->tick();
+        if (at(*w, 5, 5)) w->orderPlaceBuilding(0, kWind, 9, 5);
+        run(*w, 200);
+        CHECK(w->sides()[0].firstBuilding == -1);
+    }
+    {   // Row 0 can't be built on, by a horizontal or a vertical line, unless the rule for it is on.
+        auto w = setup(false, 1);
+        CHECK(w->wallCells(0, kWallT, 9, 0, 12, 0).empty() && w->wallCells(0, kWallT, 9, 0, 9, 0).empty());
+        CHECK((w->wallCells(0, kWallT, 9, 2, 9, 0) == std::vector<std::pair<int, int>>{{9, 2}, {9, 1}}));
+        CHECK((w->wallCells(0, kWallT, 9, 0, 9, 2) == std::vector<std::pair<int, int>>{{9, 1}, {9, 2}}));
+        CHECK(w->orderPlaceWalls(0, kWallT, 9, 2, 9, 0));
+        run(*w, 300);
+        CHECK(w->sites(0).empty() && at(*w, 9, 1) && !(w->cell(9, 0).flags & cell_flags::kBuilding));
+        w->setBuildTopRow(true);
+        CHECK(w->wallCells(0, kWallT, 10, 0, 12, 0).size() == 3);
+    }
+    {   // The object limit: one message, and the work goes on when there is room.
+        auto w = setup(false);
+        auto& s = w->sides()[0];
+        const auto slots = s.freeList;
+        s.freeList.clear();
+        const std::size_t before = w->messages().size();
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5));
+        run(*w, 200);
+        CHECK(w->messages().size() == before + 1 && w->sites(0).size() == 1 && !at(*w, 9, 5));
+        CHECK(w->siteState(0, 0) == World::SiteState::Waiting);
+        s.freeList = slots;
+        w->tick();
+        CHECK(at(*w, 9, 5) && isSite(*at(*w, 9, 5)));
+    }
+    {   // A computer player takes over: the person's waiting sites go, the one in work is finished.
+        auto w = setup(true);
+        CHECK(w->orderPlaceBuilding(0, kWind, 9, 5) && w->orderPlaceWalls(0, kWallT, 2, 8, 12, 8));
+        w->tick();
+        CHECK(w->sites(0).size() == 11);
+        w->aiTakeover(0);
+        CHECK(w->sites(0).size() == 1 && w->sites(0)[0].building != kNoIndex);
+        run(*w, 200);
+        CHECK(at(*w, 9, 5) && !isSite(*at(*w, 9, 5)));
+    }
+    {   // A peer's old sidebar order is dropped, in a co-op mission as well.
+        for (bool skirmish : {true, false}) {
+            auto w = setup(true);
+            w->skirmish = skirmish;
+            w->injectOrders({{World::Order::BuildingPick, 0, kNoIndex, kWind, 0}});
+            run(*w, 5);
+            CHECK(w->sides()[0].buildingQueue.type == -1);
+        }
+    }
+    using namespace ext;
+    {   // Scripts don't count a site as a building, and healing it never gives more than stands.
+        Co two = cond(15, 0, 0, 2);  // Check Buildings: side 0 has two
+        Ev heal = event(61, {1}, 0, 100);
+        heal[17] = heal[18] = 1;  // heal, percent
+        Ev win = event(10, {0}, 0, 0, 1);
+        auto w = setup(false);
+        WorldTestAccess::loadEvents(*w, mission({two, cond(3, 0, 0, 2, 0, 20)}, {heal, win}));
+        CHECK(w->extendedEvents() && w->orderPlaceBuilding(0, kWind, 9, 5));
+        const int hp = int(T.buildings[kWind].hitPoints), time = w->buildDurationTicks(0, kWind, true);
+        int top = 0;
+        bool within = true;
+        for (int t = 0; t < time - 2; ++t) {
+            w->tick();
+            const Building* b = at(*w, 9, 5);
+            within = within && b && b->health <= wholeHealth(*b, hp);
+            if (b) top = std::max(top, b->health);
+        }
+        CHECK(within && top < hp && w->gameEndState() == GameEnd::None);
+        run(*w, 6);
+        CHECK(at(*w, 9, 5)->health == hp && w->gameEndState() == GameEnd::Won);
+    }
+    {   // A script that picks a building and places it before it is ready pays once, as with the original rule.
+        int cash[2] = {0, 0};
+        for (bool rule : {false, true}) {
+            Ev pick = event(97, {0}, 0), place = event(99, {1}, 0);
+            pick[16] = kWind;
+            place[0] = 9;
+            place[4] = 5;
+            auto w = setup(false);
+            w->setOnSite(rule);
+            WorldTestAccess::loadEvents(*w, mission({cond(3, 0, 0, 2, 0, 10), cond(3, 0, 0, 2, 0, 40)}, {pick, place}));
+            run(*w, 60);
+            CHECK(at(*w, 9, 5) && !isSite(*at(*w, 9, 5)) && w->sites(0).empty() && w->sides()[0].buildingQueue.type == -1);
+            run(*w, 400);
+            cash[rule] = w->credits(0);
+        }
+        CHECK(cash[0] == cash[1]);
+    }
+    std::printf("on-site review ok\n");
 }
 
 // Check Tiles with a unit criterion (unit type on the tile) walks the tile's units with GetNextUnitOnTile from the list head.
@@ -12863,6 +13144,16 @@ void testResolution3D() {
     }
     CHECK(s == vc);
     CHECK(minSeen >= vc - 3 * Resolution3D::kStep - 1e-4f);
+
+    // A phone (iPhone 16 Pro Max, 2026-12-23) starts lower, one long frame changes nothing, a row of them does.
+    Resolution3D p;
+    s = p.update(0, 2868, 1320, 4, 16.7, 6, 16.67, true, 1.0f, Resolution3D::kDeviceShare);
+    CHECK(std::fabs(s - 0.65f) < 1e-4f);
+    p.update(0, 2868, 1320, 4, 550, 6, 16.67, true, 1.0f, Resolution3D::kDeviceShare);
+    for (int i = 0; i < 100; ++i) s = p.update(0, 2868, 1320, 4, 16.7, 6, 16.67, true, 1.0f, Resolution3D::kDeviceShare);
+    CHECK(std::fabs(s - 0.65f) < 1e-4f);
+    for (int i = 0; i < 12; ++i) s = p.update(0, 2868, 1320, 4, 550, 6, 16.67, true, 1.0f, Resolution3D::kDeviceShare);
+    CHECK(s < 0.65f);
 }
 
 // Render: Half where SDL keeps the window in real pixels (Windows / X11: pixel density 1, the desktop's scaling only in
@@ -19872,7 +20163,7 @@ void testSplitStart() {
     for (const auto* m : {&a, &r, &c}) CHECK(mp_rules::enemyStrengthOf(m->rules) == mp_rules::kEnemyNormal);
     {   // Every 0.0.8 rule of Options -> Game rules reaches both halves.
         Settings all;
-        all.wallLines = all.smarterHarvesters = all.imperialGuard = all.repairAirlift = all.pushInfantry = true;
+        all.onSite = all.smarterHarvesters = all.imperialGuard = all.repairAirlift = all.pushInfantry = true;
         CHECK(splitStartOf(g, all, 1, 0, {"One", "Two"}).rules2 == mp_rules2::kKnownRules2Mask);
         CHECK(c.rules2 == 0);
     }
@@ -21409,7 +21700,7 @@ void testMultiplayerSkirmish() {
         CHECK(n.ticks == 2000 && n.hash[0] == n.hash[1] && !n.left && !n.desync && n.orders > 0 && n.maxOrderTicks == 1);
         // Every rule of 0.0.8 on, player 1 the Emperor, a Modern computer ally that player 1 calls.
         platform::Settings all;
-        all.wallLines = all.smarterHarvesters = all.imperialGuard = all.repairAirlift = all.pushInfantry = all.idleHarvesters = true;
+        all.onSite = all.smarterHarvesters = all.imperialGuard = all.repairAirlift = all.pushInfantry = all.idleHarvesters = true;
         all.modernMovement = true;
         g.modernAiRule = 1;
         g.sk.playerHouse = 3;
@@ -21419,7 +21710,7 @@ void testMultiplayerSkirmish() {
         const MpStart rich = platform::splitStartOf(g, all, 4243, 0, {"Player 1", "Player 2"});
         int asked = 0;
         const LocalPairResult m = runLocalPair(makeFor(rich), rich, 3000, [&, one](World& w, int side, int player, std::uint32_t step) {
-            if (step == 1) CHECK(w.wallLines() && w.smarterHarvesters() && w.repairAirlift() && w.pushInfantry() && w.imperialGuardType() >= 0);
+            if (step == 1) CHECK(w.onSite() && w.smarterHarvesters() && w.repairAirlift() && w.pushInfantry() && w.imperialGuardType() >= 0);
             if (player == 0 && step % 400 == 200)
                 for (int s = 0; s < kMaxSides; ++s)
                     if (w.canAskAlly(side, s)) asked += w.orderAlly(side, s, step % 800 == 200 ? AllyCommand::Tanks : AllyCommand::Follow, 30, 30);
@@ -27269,6 +27560,139 @@ void testFogFade() {
     std::printf("fog of war fades: ramps, frozen ghosts, no fade on the first frame, dissolving ghosts ok\n");
 }
 
+// "Construction: On site" with real data: the computer players against each other with the rule off and on (they must still
+// build whole bases and attack), and two peers in lockstep that place, drag walls and cancel. D2K_TEST_ONSITE_AI=n: the long
+// comparison, n games of 20,000 ticks on each of several maps with both computer players.
+void testOnSiteGames() {
+#ifdef D2K_GAME_DATA_DIR
+    const std::string data = D2K_GAME_DATA_DIR, bin = data + "/bin", dir = data + "/maps";
+    formats::Templates templates;
+    formats::Vars vars;
+    formats::TechPos techPos;
+    std::string tables;
+    if (formats::findFileNoCase(dir, "4PLAY1.MAP").empty()) return;
+    try {
+        templates = formats::loadTemplates(formats::findFileNoCase(bin, "Templates.bin"));
+        vars = formats::loadVars(formats::findFileNoCase(bin, "VARS.BIN"));
+        techPos = formats::loadTechPos(formats::findFileNoCase(bin, "TECHPOS.BIN"));
+    } catch (const std::exception& e) {
+        std::printf("on-site games: no game data (%s)\n", e.what());
+        return;
+    }
+    tables = formats::findFileNoCase(bin, formats::loadMis(formats::findFileNoCase(dir, "_SPAWN.MIS")).tileAttributes + ".BIN");
+    const formats::TileAtr tileAtr = formats::loadTileAtr(tables);
+    const formats::TileData tileData = formats::loadTileData(formats::findFileNoCase(bin, "TILEDATA.BIN"));
+    const auto speed = formats::loadSpeed(formats::findFileNoCase(bin, "SPEED.BIN"));
+    const auto armour = formats::loadArmour(formats::findFileNoCase(bin, "ARMOUR.BIN"));
+    const auto builexp = formats::readFile(formats::findFileNoCase(bin, "BUILEXP.BIN"));
+    const auto circles = formats::readFile(formats::findFileNoCase(bin, "CIRCLES.BIN"));
+    const Rules rules{&templates, &speed, &armour, nullptr, &builexp, &vars, &circles};
+    struct Sum {
+        int built = 0, standing = 0, units = 0, kills = 0, attacks = 0, firstAttack = -1, sidesWithFactory = 0;
+    };
+    // rule: 0 Original, 1 On site, 2 Original without concrete (the fair comparison: slabs cost time and money).
+    auto play = [&](const char* name, int rule, bool modern, int ticks, std::uint32_t seed) {
+        const formats::MapFile map = formats::loadMap(formats::findFileNoCase(dir, name));
+        const formats::MisFile mis = formats::loadMis(formats::findFileNoCase(dir, "_SPAWN.MIS"));
+        SkirmishSetup k;
+        k.techPos = &techPos;
+        k.aiPlayers = std::string_view(name)[0] == '2' ? 1 : 3;
+        k.seed = seed;
+        Rules r = rules;
+        r.onSite = rule == 1;
+        r.concreteNotNeeded = rule == 2;
+        World w(map, mis, tileAtr, tileData, r, k);
+        w.setModernAi(modern);
+        Sum sum;
+        std::array<int, kMaxSides> quiet{};
+        quiet.fill(100000);
+        for (int t = 0; t < ticks; ++t) {
+            w.tick();
+            for (int s = 0; s <= k.aiPlayers; ++s) {
+                const Side& S = w.sides()[static_cast<std::size_t>(s)];
+                bool hit = false;
+                for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) hit = hit || S.buildings[std::size_t(i)].lastAttacked == 0;
+                int& q = quiet[static_cast<std::size_t>(s)];
+                if (hit) {
+                    if (q > 600) {  // a base left alone for half a minute is shot at
+                        ++sum.attacks;
+                        if (sum.firstAttack < 0) sum.firstAttack = t;
+                    }
+                    q = 0;
+                } else ++q;
+            }
+        }
+        for (int s = 1; s <= k.aiPlayers; ++s) {
+            const Side& S = w.sides()[static_cast<std::size_t>(s)];
+            sum.built += S.buildingsBuilt;
+            sum.units += S.unitsBuilt;
+            sum.kills += S.unitsKilled + S.buildingsKilled;
+            for (int i = S.firstBuilding; i != -1; i = S.nextObject(i)) sum.standing += !isSite(S.buildings[std::size_t(i)]);
+            sum.sidesWithFactory += S.buildingsBuiltPerType[41] + S.buildingsBuiltPerType[42] + S.buildingsBuiltPerType[43] > 0;
+            CHECK(w.sites(s).size() <= 1);  // (one at a time, never a heap of outlines)
+        }
+        return sum;
+    };
+    auto row = [](const char* name, bool modern, int rule, const Sum& s) {
+        std::printf("on-site AI: %-11s %-8s %-11s built %3d standing %3d units %3d kills %3d attacks %2d first %5d heavy factories at %d sides\n", name,
+                    modern ? "Modern" : "Original", rule == 1 ? "on site" : rule ? "no concrete" : "original", s.built, s.standing, s.units, s.kills, s.attacks, s.firstAttack, s.sidesWithFactory);
+    };
+    if (const char* e = std::getenv("D2K_TEST_ONSITE_AI")) {
+        const int games = std::max(1, std::atoi(e));
+        for (const char* name : {"2PLAY1.MAP", "4PLAY1.MAP", "4PLAY3.MAP", "4PLAY6.MAP"})
+            for (bool modern : {false, true}) {
+                Sum total[3];
+                for (std::uint32_t seed = 1; seed <= std::uint32_t(games); ++seed)
+                    for (int on : {0, 1, 2}) {
+                        const Sum s = play(name, on, modern, 20000, seed);
+                        Sum& t = total[on];
+                        t.built += s.built, t.standing += s.standing, t.units += s.units, t.kills += s.kills, t.attacks += s.attacks;
+                        t.firstAttack += s.firstAttack, t.sidesWithFactory += s.sidesWithFactory;
+                    }
+                for (int on : {0, 1, 2}) {
+                    total[on].firstAttack /= games;
+                    row(name, modern, on, total[on]);
+                }
+                CHECK(total[1].built * 10 >= total[0].built * 8 && total[1].units * 10 >= total[2].units * 7 && (total[1].attacks > 0 || total[0].attacks == 0));
+            }
+    } else {
+        for (bool modern : {false, true}) {
+            const Sum off = play("4PLAY1.MAP", 0, modern, 6000, 1), on = play("4PLAY1.MAP", 1, modern, 6000, 1);
+            row("4PLAY1.MAP", modern, 0, off);
+            row("4PLAY1.MAP", modern, 1, on);
+            CHECK(on.built * 10 >= off.built * 8 && on.units * 10 >= off.units * 7);
+        }
+    }
+    // Two people and a computer player: late orders, crossing places, walls, cancelling, by input delay 6.
+    const formats::MapFile map = formats::loadMap(formats::findFileNoCase(dir, "4PLAY1.MAP"));
+    const formats::MisFile mis = formats::loadMis(formats::findFileNoCase(dir, "_SPAWN.MIS"));
+    MpStart start;
+    start.map = "4PLAY1.MAP";
+    start.seed = 99;
+    start.rules = mp_rules::kRallyPoints | mp_rules::kExtendedQueue | mp_rules::kModernAi;
+    start.rules2 = mp_rules2::kOnSite | mp_rules2::kPushInfantry;
+    start.players = {{"P1", true, -1, 0, 0, 0, -1, 0}, {"P2", true, -1, 1, 1, 0, -1, 1}, {"AI", false, -1, 0, 0, 0, -1, -1}};
+    const WorldFactory make = [&]() { return std::make_unique<World>(map, mis, tileAtr, tileData, rules, skirmishSetupOf(start, &techPos)); };
+    int placed = 0, walls = 0, cancelled = 0;
+    const PeerScript script = [&](World& w, int side, int, std::uint32_t step) {
+        mpScriptedOrders(w, side, step);
+        const Side& S = w.sides()[static_cast<std::size_t>(side)];
+        if (step % 20 != std::uint32_t(side) || S.primaryBuilding[0] == kNoIndex || S.buildingIcons.empty()) return;
+        const Building& yard = S.buildings[static_cast<std::size_t>(S.primaryBuilding[0])];
+        const std::uint32_t r = step * 2654435761u + std::uint32_t(side) * 97u;
+        const int type = S.buildingIcons[(r >> 8) % S.buildingIcons.size()];
+        const int x = yard.tileX - 8 + int((r >> 13) % 17), y = yard.tileY - 8 + int((r >> 19) % 17);
+        if (step % 300 < 20 && !w.sites(side).empty()) cancelled += w.orderCancelSite(side, w.sites(side).back().x, w.sites(side).back().y);
+        else if (w.isWallType(type)) walls += w.orderPlaceWalls(side, type, x, y, x + int(r % 7) - 3, y + int((r >> 4) % 7) - 3);
+        else if (w.sites(side).size() < 6) placed += w.orderPlaceBuilding(side, type, x, y);
+    };
+    const LockstepPairReport rep = runLockstepPair(make, {0, 1}, 8000, 6, 100, script);
+    CHECK(rep.ok && rep.checks == 80 && placed > 10 && walls > 3 && cancelled > 0);
+    std::printf("on-site lockstep: %s, %d ticks, %d buildings, %d wall lines, %d cancelled, hash %016llx\n", rep.ok ? "ok" : rep.error.c_str(),
+                rep.ticks, placed, walls, cancelled, static_cast<unsigned long long>(rep.finalHash));
+#endif
+}
+
 int main() {
     if (std::getenv("D2K_TEST_AWARDS_ONLY")) {
         testStarportPurchase();
@@ -27299,7 +27723,7 @@ int main() {
         testSmarterHarvesters();
         return failures ? 1 : 0;
     }
-    if (std::getenv("D2K_TEST_WALLS_ONLY")) { testWallRepair(); testWallLines(); std::printf("%s\n", failures ? "FAILED" : "walls ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_WALLS_ONLY")) { testWallRepair(); testOnSite(); testOnSiteReview(); testOnSiteGames(); std::printf("%s\n", failures ? "FAILED" : "walls ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_RULES007_ONLY")) {
         testBuildSpeedRule();
         testNoMpOnlyUnitsRule();
@@ -27334,7 +27758,7 @@ int main() {
     if (const char* e = std::getenv("D2K_TEST_MODERNAI_SKIRMISH")) { testModernAiSkirmishSweep(std::max(1, std::atoi(e))); std::printf("%s\n", failures ? "FAILED" : "skirmish sweep done"); return failures ? 1 : 0; }
     if (const char* e = std::getenv("D2K_TEST_LASTENEMIES_SWEEP")) { testLastEnemiesCampaignSweep(std::max(1, std::atoi(e))); std::printf("%s\n", failures ? "FAILED" : "sweep done"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_WORM_ONLY")) { testSandworm(); testWormSand(); testWormCourse(); testWormsign(); testWormsEatThumpers(); testInfantryMotion(); std::printf("%s\n", failures ? "FAILED" : "worms ok"); return failures ? 1 : 0; }
-    if (std::getenv("D2K_TEST_RULES_ONLY")) { testVeterancy(); testVeteranHostility(); testVeteranBonuses(); testVeteranLifetime(); testVeteranPeers(); testVeteranIndicators(); testImperialTraining(); testInfantryTurns(); testInfantryCorners(); testStarportBlockedDelivery(); testStarportBlockedDeliveryOriginal(); testBuildTopRowAndRuleSave(); testWallRepair(); testWallLines(); testStarportOrderLimit(); testLastEnemyUnits(); testWormsEatThumpers(); testFreeHarvester(); std::printf("%s\n", failures ? "FAILED" : "rules ok"); return failures ? 1 : 0; }
+    if (std::getenv("D2K_TEST_RULES_ONLY")) { testVeterancy(); testVeteranHostility(); testVeteranBonuses(); testVeteranLifetime(); testVeteranPeers(); testVeteranIndicators(); testImperialTraining(); testInfantryTurns(); testInfantryCorners(); testStarportBlockedDelivery(); testStarportBlockedDeliveryOriginal(); testBuildTopRowAndRuleSave(); testWallRepair(); testOnSite(); testStarportOrderLimit(); testLastEnemyUnits(); testWormsEatThumpers(); testFreeHarvester(); std::printf("%s\n", failures ? "FAILED" : "rules ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_SMALLOPTS_ONLY")) { testUnitReadyOrderComplete(); std::printf("%s\n", failures ? "FAILED" : "small options ok"); return failures ? 1 : 0; }
     if (std::getenv("D2K_TEST_PANSLIDE_ONLY")) { testPanSlide(); std::printf("%s\n", failures ? "FAILED" : "panslide ok"); return failures ? 1 : 0; }
     if (const char* e = std::getenv("D2K_TEST_EMPEROR_SKIRMISH")) { testEmperorSkirmishSweep(std::max(1, std::atoi(e))); std::printf("%s\n", failures ? "FAILED" : "emperor sweep done"); return failures ? 1 : 0; }
@@ -27595,7 +28019,9 @@ int main() {
     testVeteranIndicators();
     testImperialTraining();
     testWallRepair();
-    testWallLines();
+    testOnSite();
+    testOnSiteReview();
+    testOnSiteGames();
     testStarportOrderLimit();
     testLastEnemyUnits();
     testAllyPanel();

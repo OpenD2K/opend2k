@@ -181,6 +181,7 @@ static int checkedMapSide(int v) {
 
 World::World(int width, int height, Rules rules, int mySide)
     : width_(checkedMapSide(width)), height_(checkedMapSide(height)), rules_(rules), mySide_(mySide) {
+    onSite_ = rules_.onSite;
     noBuildingDecay_ = rules_.concreteNotNeeded;  // "Concrete: Not needed" (not original)
     cells_.resize(static_cast<std::size_t>(width_) * height_);
     initSides(nullptr);
@@ -193,6 +194,7 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
              int yourHouse)
     : width_(checkedMapSide(map.width)), height_(checkedMapSide(map.height)), rules_(rules), mySide_(mySide & 7) {
     difficulty = std::clamp(difficultyLevel, 0, 2);  // gDifficultyLevel, read by ActivateAI (initEconomy)
+    onSite_ = rules_.onSite;
     noBuildingDecay_ = rules_.concreteNotNeeded;  // "Concrete: Not needed" (not original): before the map objects
     rng_.reseed(rules_.seed);     // srand 0x4480f0, before Game_Init
     cells_.resize(static_cast<std::size_t>(width_) * height_);
@@ -218,6 +220,7 @@ World::World(const formats::MapFile& map, const formats::MisFile& mission, const
              const formats::TileData& tileData, Rules rules, const SkirmishSetup& setup)
     : width_(checkedMapSide(map.width)), height_(checkedMapSide(map.height)), rules_(rules), mySide_(0) {
     skirmish = true;
+    onSite_ = rules_.onSite;
     noBuildingDecay_ = rules_.concreteNotNeeded;  // "Concrete: Not needed" (not original; multiplayer: the lobby bit below)
     // The Sardaukar drop (not original): an Emperor side in this skirmish / multiplayer game gets the palace power's
     // template (before anything reads the templates; no RNG).
@@ -409,7 +412,7 @@ const Building* World::selectedBarrelBuilding(int side) const {
     if (side < 0 || side >= kMaxSides) return nullptr;
     const Side& s = sides_[side];
     for (int i = s.firstBuilding; i != -1; i = s.nextObject(i))
-        if (s.buildings[i].selected && buildingTemplate(s.buildings[i]).barrelArt != -1) return &s.buildings[i];
+        if (s.buildings[i].selected && !isSite(s.buildings[i]) && buildingTemplate(s.buildings[i]).barrelArt != -1) return &s.buildings[i];
     return nullptr;
 }
 
@@ -542,7 +545,7 @@ SmartOrder World::smartOrder(int side, int px, int py, bool forceAttack, bool fo
 // (Building__AdjustState 0x49e120 refuses state 17).
 void World::processBuildingAttackOrder(const Order& o) {
     Building* b = building(o.side, o.unitIndex);
-    if (!b || buildingTemplate(*b).barrelArt == -1 || b->state == 17) return;
+    if (!b || buildingTemplate(*b).barrelArt == -1 || b->state == 17 || isSite(*b)) return;
     if (o.side == o.targetSide && o.unitIndex == o.targetIndex) return;
     if (o.kind == Order::BuildingAttackUnit) {
         const Unit* t = unit(o.targetSide, o.targetIndex);
@@ -562,7 +565,7 @@ void World::processOrder(const Order& o) {
     switch (o.kind) {  // economy / production orders (production.cpp)
     case Order::SetPrimary: setBuildingAsPrimary(o.side, o.unitIndex); return;  // case 0xd
     case Order::RepairBuilding:  // FUN_00456fb0
-        if (Building* b = building(o.side, o.unitIndex)) b->flags ^= building_flags::kRepairing;
+        if (Building* b = building(o.side, o.unitIndex); b && !isSite(*b)) b->flags ^= building_flags::kRepairing;
         return;
     case Order::SellBuilding: sellBuilding(o.side, o.unitIndex); return;
     case Order::BuildingPick: buildingPick(o.side, o.x); return;
@@ -591,7 +594,8 @@ void World::processOrder(const Order& o) {
     case Order::GiveUnits: processGiveUnits(o); return;        // not original (transfer.cpp)
     case Order::AskAlly: processAllyOrder(o); return;
     case Order::SendCredits: processSendCredits(o); return;    // not original (transfer.cpp)
-    case Order::CancelWallLine: cancelWallLine(o.side, o.x, o.y); return;  // not original (wall_line.cpp)
+    case Order::PlaceWalls: if (onSite_) placeWalls(o); return;  // not original (on_site.cpp)
+    case Order::CancelSite: cancelSite(o.side, o.x, o.y); return;
     case Order::RecallHarvesters:
     case Order::RetreatArmed: dispatchBaseOrders(o.side, o.kind, true); return;
     default: break;
@@ -794,7 +798,6 @@ void World::tick() {
     updateStorage();         // FUN_0044abe0
     revealUnitsSlice();      // FUN_0044cff0
     updateProduction();      // FUN_004467e0
-    if (!wallPlans_.empty()) updateWallLines();  // not original: "Wall placement: Line"
     Side& s = sides_[gameTicks_ & 7];
     if (s.participates) {
         updatePickupQueue(s);  // FUN_0046d180

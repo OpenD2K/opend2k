@@ -159,7 +159,8 @@ draft, the near-copy test above with the original's name and the changed percent
 stops the sharing ("You changed 3% of this map; change at least 5% to share it.") or that the map can be shared. It
 also says that shareable user maps are sent in a multiplayer lobby automatically. Upload... opens a
 [workshop](workshop.md) preview of the saved map. The player can save a portable file there, or confirm
-permission and publish it when the site is available.
+permission and publish it when the site is available. When the workshop would decline the map (a start without room for a
+base, a hidden character, a web address in a text), the Share dialog names the place and Upload... stays off.
 Export... (only when shareable) asks for a folder with the system's folder dialog (`SDL_ShowOpenFolderDialog`)
 and copies the package's game files to `<folder>/<STEM>/data/Missions/` (`exportPackage`: a new folder, `_2` ... when
 taken, never an original name, nothing overwritten).

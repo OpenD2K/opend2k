@@ -223,7 +223,7 @@ int ModelRenderer::buildingLife(const game::World& w, int si, int bi, const game
     const float dt = lifeDt_;
     const auto& t = t_.bin.buildings[b.type];
     const auto& sd = w.sides()[std::size_t(si)];
-    const float hk = t.hitPoints > 0 ? std::clamp(float(b.health) / float(t.hitPoints), 0.0f, 1.0f) : 1.0f;
+    const float hk = t.hitPoints > 0 ? std::clamp(float(b.health) / float(game::wholeHealth(b, std::int32_t(t.hitPoints))), 0.0f, 1.0f) : 1.0f;
     const float power = sd.powerDemand > 0 ? std::clamp(float(sd.powerPercent) / 100.0f, 0.0f, 1.0f) : 1.0f;
     // Power spinners: a power plant runs with its health (its output, World::updatePower), the others' fans also
     // with the base's power; nothing turns while it is built up / sold / dropping in / assembling.
@@ -420,9 +420,9 @@ void Renderer3D::buildingLifeFx(const game::World& w, const Options& o) {
                     if (models_->buildingAnchors(w, terrain_, int(si), bi, a.prefix, lifeAnchors_)) mask |= a.bit;
             }
             const auto& t = t_.bin.buildings[b.type];
-            const float hk = t.hitPoints > 0 ? std::clamp(float(b.health) / float(t.hitPoints), 0.0f, 1.0f) : 1.0f;
-            const bool damaged = b.health * 2 < std::int32_t(t.hitPoints);  // (fx_spark: only the damaged model has them)
-            if ((mask == 0 && !damaged) || (b.flags & 0x6)) continue;  // (building up / selling: nothing runs yet)
+            const float hk = t.hitPoints > 0 ? std::clamp(float(b.health) / float(game::wholeHealth(b, std::int32_t(t.hitPoints))), 0.0f, 1.0f) : 1.0f;
+            const bool damaged = b.health * 2 < game::wholeHealth(b, std::int32_t(t.hitPoints));  // (fx_spark: only the damaged model has them)
+            if ((mask == 0 && !damaged) || (b.flags & game::building_flags::kRising)) continue;  // (building up / selling: nothing runs yet)
             const float cx = float(b.tileX * 32) + float(t.artWidth) * 0.5f, cy = float(b.tileY * 32) + float(t.artHeight) * 0.5f;
             if (pointHidden(cx, cy)) continue;
             float sx, sy;

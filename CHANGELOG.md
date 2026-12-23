@@ -11,6 +11,26 @@ any release may change settings or save games (old saves keep loading where poss
   what letting go will do. Drag, or put down a second finger, to cancel; a drag still draws a selection box. On by
   default, also with Graphics: Original; turn it off with **Options > Controls > Long press: Attack-move** (shown with a
   touch screen).
+- **3D on phones and tablets no longer freezes when you zoom in** (the owner, on an iPhone 16 Pro Max). The game stood still for half
+  a second or longer whenever new ground came into view. Now the ground is soft for a moment and then sharp. The 3D picture is
+  also drawn with fewer pixels there (text and buttons stay sharp), and **3D resolution: Auto** now reacts when a game is very slow.
+- **Placing buildings on a touch screen: V and X** (the owner). A building stands on the map as soon as you choose it. Drag it, or
+  tap the map to put it there, and press V to build or X to cancel. A tap alone no longer builds anything.
+- **The side panel always fits the screen** (the owner, on an Android TV). With a large UI scale the building cards could be
+  pushed off the bottom, and nothing could be built.
+- **Quality: Low, Medium, High and Ultra** (the owner). The levels are now the first choice in **Options > Graphics > Display** and
+  cover the whole 3D picture: its resolution, how early simpler models are used, the size of model textures, shadows, contact shadows, haze and
+  small stones. **High** is the look you have now. **Low** and **Medium** also stop the short freezes when new ground comes into view
+  on slow graphics chips. **Ultra** draws more pixels, finer shadows and more detail on models. Texture sizes change with the next game.
+- **Art packs from the shared folder on phones and tablets**: a pack copied with a cable into `artpacks` next to the game's data is
+  found, without downloading it on the phone.
+- **3D needs much less memory on phones** (the owner, on an iPhone 12 Pro Max and a Galaxy A16, where the system closed the game).
+  Phones whose graphics chip cannot use the models' compressed textures load them in a smaller size, and Android gets back the
+  memory that was only needed for loading.
+- **No more half-second stops in 3D when the map changes** (the owner). The minimap's ground was drawn anew for the whole map after
+  every new building or harvested field: half a second each time on an iPhone. Now only the part that changed is drawn.
+- **Frame time display moved in on phones and tablets** (Tempgame, Discord): the fps line no longer starts at the very edge,
+  where a curved screen or a notch hides the first numbers.
 - **Split screen: two players on one screen** (RandyArmy, YouTube, and kruhol, Discord). In **Skirmish > Players** turn on
   *Split screen* and choose whether player 2 is your ally, your rival or shares your base. Use two gamepads, or mouse and
   keyboard for player 1 and a gamepad for player 2. The halves lie side by side or one above the other. **Multiplayer**
@@ -22,15 +42,17 @@ any release may change settings or save games (old saves keep loading where poss
   Try different sounds, music, art, maps, campaigns or rules without overwriting game files. WAV and Ogg Vorbis
   replacements work alongside AUD. Different cosmetic packs work in multiplayer. If the rules differ, the lobby
   names the packs. Saves warn about changed content and require the same rules mods.
-- **Walls in a line** (TheVekToR and CTLN7, Discord #general; piece by piece on site after X3M and TAK02, Discord, and
-  the owner). With **Options > Game rules > Wall placement: Line**, place a wall in line with one of your walls, up to five
-  free cells away, and the gap between them is marked. The pieces go up one after another in the wall's normal building
-  time, and you pay for each one as it goes up. The cells and their price show while you place. Without credits the line
-  waits. A unit in the way is given a moment to leave, then that piece is skipped. Right click a marked cell with nothing
-  selected, or sell it, to cancel. Original is the default everywhere. In multiplayer the host sets it in the lobby.
+- **Construction: On site** (the owner, after ideas from X3M, TAK02, TheVekToR, CTLN7, Nanakio and Module, Discord). A new
+  rule in **Options > Game rules**: you place a building first, then it is built there, over the original's whole building
+  time. Choose a building and its footprint hangs on the pointer at once. Place as many as you like: the construction yard
+  builds them one after another and you pay little by little. Every graphics mode shows how far the work is. Enemies can
+  shoot at a building that isn't finished; it works only when it is. Right click it with nothing selected, sell it or right
+  click its card to cancel and get your money back. No concrete is needed. **Walls are drawn as a line**: press, drag, let
+  go. With touch, drag one finger; with a gamepad, hold A and move. The computer players build the same way. Off by default
+  and in the Original preset; for skirmish, missions, split screen and multiplayer (the host sets it in the lobby).
 - **36 local achievements** (owner request). Open **Achievements** from the main menu or from
   **Options** with the original menus. Track campaign progress, drive off a worm or beat three Hard
-  opponents. Finish the battle without cheats to keep the awards. Notices stay quiet by default
+  opponents. An award is saved the moment you earn it, without cheats. Notices stay quiet by default
   in Original. [How achievements work](docs/achievements.md).
 - **Orders for computer allies** (the owner). Ask a Modern AI teammate in a skirmish to attack, defend,
   escort a harvester, follow you, retreat or build more tanks or anti-air. In multiplayer you can request troops
@@ -38,8 +60,12 @@ any release may change settings or save games (old saves keep loading where poss
   if you have human allies too. On touch hold **Guard**. On a controller use the command ring and Confirm.
   See [Ally orders](docs/ally-orders.md).
 - **Community workshop and campaign editor** (the owner). Save a campaign with branching missions, a
-  tactical cover and translated briefings. Import, play and edit local copies in either menu style. The
-  [workshop](docs/workshop.md) also supports browsing and publishing when the website service is available.
+  tactical cover and translated briefings. Import, play and edit local copies in either menu style. When the
+  online [workshop](docs/workshop.md) on opend2k.com opens, you can browse and download without an account. Sign in
+  with Discord by typing a short code on the website, from a computer, phone or TV, to upload, rate and manage your
+  own creations. Campaigns may hold up to 100 MB of maps. The game checks a map before the upload and names what
+  needs a change. Take a creation off your device with Remove in the Library. Until the online workshop opens, its page
+  says so and everything local works.
 - **On-site construction** (the owner, with ideas from X3M and TAK02 on Discord). Choose **Building
   animation → On site** in Enhanced 2D or 3D. A pair of tracked carriers lays the foundation and raises
   a crane. Watch the building go up in sections or come apart when you sell it. The animation uses the
@@ -131,6 +157,22 @@ any release may change settings or save games (old saves keep loading where poss
   look a little soft.
 - **No more short stalls in 3D when something new appears** (the owner). Each explosion or unit picture shown for the first time made
   the game wait for the graphics chip.
+- **3D no longer draws what nobody can see** (the owner's idea: "in old games the buildings were empty inside"). About a third of
+  the triangles of our buildings and vehicles are inside, underneath or always covered. With the 3D packs of this version the game
+  leaves them out, and skips the sides that face away from you. The picture is the same, and the graphics chip has 6 to 18 % less to
+  do in 3D. While a building goes up, is sold or falls apart it is still drawn whole. Older packs work as before.
+- **3D runs up to twice as fast** (the owner). In 3D with the Reimagined look, more than half of the graphics chip's work was to work out
+  sand, rock, spice and concrete again for every pixel of every picture. Now the game paints the ground once, piece by piece as the
+  camera gets there, and only the light on it is new in every picture. On the Mac we tested, the graphics chip needs about half the time in a
+  normal battle, and less than half on a 5K display; on our Windows laptop about a quarter less. So 3D is smoother and the computer
+  stays cooler. It looks the same and needs no more
+  memory. It works on Android too. (`groundCache=on` or `off` in settings.ini decides by hand.)
+- **Zoomed out, 3D draws simpler models** (the owner's rule: "zoomed out = simpler models, zoomed in = the full ones", for everything). A tank
+  has 23,500 triangles, even when it is only 40 pixels long. With the 3D packs of this version every model has up to three simpler versions:
+  vehicles, soldiers, buildings, turrets, walls, aircraft, wrecks and the sandworm. The game takes the one that fits its size on your screen, so the
+  picture stays the same: house colours, emblems, lamps, windows and moving parts are still in their places. Close up you always see the full
+  model. The graphics chip needs a sixth to a quarter less time for a 3D picture (measured on an M4 Pro Mac), most in large battles. The vehicles in
+  Enhanced follow the same rule. Older packs work as before.
 - **Much less memory in long games** (the owner). Enhanced kept every unit and building picture it had ever prepared, for the
   whole map, so a long skirmish with five computer players reached 5 GB. There is a limit now that depends on your
   computer's memory, and only what you can see and are about to see is prepared. That skirmish stays below 3 GB. 3D
@@ -168,6 +210,8 @@ any release may change settings or save games (old saves keep loading where poss
   Opening Graphics now uses saved preview pictures. Enhanced terrain draws in smaller batches and uses
   less graphics memory. If the graphics driver stops while drawing the terrain or playing in 3D, the
   game starts in Enhanced with upscaled tiles next time. You can change this in Options > Graphics.
+- **Starting minimised on Windows** (found in our own tests). With the Vulkan graphics driver, the game crashed when a shortcut
+  started it minimised. It now starts and opens normally.
 - **Windows launcher size** (the owner). The launcher follows the display scaling you set in Windows,
   including when you move it between screens. In narrow windows the buttons fit on two rows.
 - **Vehicles attacking together no longer circle on the spot** (the owner, Atreides mission 9b; Unit movement: Modern,

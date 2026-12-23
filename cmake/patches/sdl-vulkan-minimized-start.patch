@@ -1,0 +1,33 @@
+OpenD2K patch for SDL 3.4.20 (src/gpu/vulkan/SDL_gpu_vulkan.c), applied by cmake/FetchSDL.cmake after
+sdl-vulkan-fse-disallowed.patch. zlib-licensed like SDL.
+
+Why: a game started minimised (a Windows shortcut with "Run: Minimized") crashed in NVIDIA's Vulkan driver (0xC0000094,
+integer division by zero). A minimised window's surface is 0 x 0, so no swapchain can be made yet. VULKAN_ClaimWindow
+returned true for that case without registering the window: every later call saw an unclaimed window,
+SDL_GetGPUSwapchainTextureFormat gave INVALID, and SDL's GPU renderer created its backbuffer with that format.
+What it does: the window is registered as for a normal start and its swapchain is made as soon as it has a size, the way
+SDL already does it for a window minimised later. ctest start_minimized (Windows).
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -9997,7 +9997,9 @@ static bool VULKAN_ClaimWindow(
+         }
+ 
+         Uint32 createSwapchainResult = VULKAN_INTERNAL_CreateSwapchain(renderer, windowData);
+-        if (createSwapchainResult == 1) {
++        if (createSwapchainResult == 1 || createSwapchainResult == VULKAN_INTERNAL_TRY_AGAIN) {
++            // OpenD2K: a minimized window (extent 0 x 0) is claimed too, its swapchain is made when it has a size
++            windowData->needsSwapchainRecreate = (createSwapchainResult == VULKAN_INTERNAL_TRY_AGAIN);
+             SDL_SetPointerProperty(SDL_GetWindowProperties(window), WINDOW_PROPERTY_DATA, windowData);
+ 
+             SDL_LockMutex(renderer->windowLock);
+@@ -10014,9 +10016,6 @@ static bool VULKAN_ClaimWindow(
+ 
+             SDL_AddWindowEventWatch(SDL_WINDOW_EVENT_WATCH_NORMAL, VULKAN_INTERNAL_OnWindowResize, window);
+ 
+-            return true;
+-        } else if (createSwapchainResult == VULKAN_INTERNAL_TRY_AGAIN) {
+-            windowData->needsSwapchainRecreate = true;
+             return true;
+         } else {
+             // Failed to create swapchain, destroy surface and free data

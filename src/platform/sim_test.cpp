@@ -3069,7 +3069,7 @@ int runMpSelfTest(const GameData& g) {
             mine.playerName = "Paul";
             mine.language = "fr";
             mine.gameSpeed = 10;
-            mine.wallLines = mine.fullscreen = true;
+            mine.onSite = mine.fullscreen = true;
             mine.smarterHarvesters = mine.imperialGuard = mine.repairAirlift = true;
             mine.skirmishTimer = !mine.skirmishTimer;
             mine.iconStyle = Settings::IconStyle::Pixel;
@@ -3132,7 +3132,33 @@ int runMpSelfTest(const GameData& g) {
             // The presets chosen later, and the restored defaults, are the light ones too.
             classic.applyPreset(S::GraphicsPreset::Enhanced);
             ok &= light(classic) && light(own.restoredDefaults());
-            SDL_Log("mp-selftest: settings of a weak phone: %s", ok ? "ok" : "FAILED");
+            {  // The quality levels: each is recognised, kept through settings.ini, and High changes nothing of a new player's look.
+                using Q = S::Quality;
+                for (const Q q : {Q::Low, Q::Medium, Q::High, Q::Ultra}) {
+                    S l;
+                    l.applyPreset(S::GraphicsPreset::ThreeD);
+                    l.applyQuality(q);
+                    std::stringstream f;
+                    l.write(f);
+                    const S r = S::read(f);
+                    ok &= l.quality() == q && r.quality() == q && r.detail == l.detail && r.ambientOcclusion == (q != Q::Low) && l.activePreset() == S::GraphicsPreset::ThreeD;
+                }
+                S same;
+                same.applyPreset(S::GraphicsPreset::ThreeD);
+                std::ostringstream before, after;
+                same.write(before);
+                same.applyQuality(Q::High);
+                same.write(after);
+                ok &= before.str() == after.str() && same.detailValues().modelDetail == 1.0f && same.detailValues().shadowSize == 4096;
+                // A preset leaves what the player switched off alone; a file from before 0.0.8 keeps its level.
+                same.sandDrift = false;
+                same.applyPreset(S::GraphicsPreset::ThreeD);
+                ok &= !same.sandDrift;
+                std::stringstream old("graphics=3d\ngraphicsPreset=custom\nhdr=off\nmsaa=1\naniso=1\nambientOcclusion=on\n");
+                const S o = S::read(old);
+                ok &= o.quality() == Q::Low && o.ambientOcclusion;
+            }
+            SDL_Log("mp-selftest: settings of a weak phone, quality levels: %s", ok ? "ok" : "FAILED");
             layoutOk &= ok;
         }
         std::istringstream legacy("graphics=enhanced\nunitMovement=modern\n");

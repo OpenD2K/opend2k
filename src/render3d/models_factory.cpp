@@ -49,7 +49,18 @@ void ModelRenderer::uploadFactory(int mi, const GpuModel& g, bool unit, std::vec
             auto& kit = modules_[mi];
             kit[0] = factory::layouts({{{&m.body, g.body.first}, {&m.house, g.house.first, g.houseOnTurret},
                                            {&m.turret, g.turret.first, true}}}, idx);
-            if (g.hasLod) {
+            if (g.ownLevels) {  // the level for about 1.6 px per world px, in the same steps
+                const auto& l = m.levels[std::size_t(workshopLevel(g))];
+                formats::MeshPart soup[2];
+                for (int k = 0; k < 2; ++k)
+                    for (const std::uint32_t i : k ? l.turret : l.body) {
+                        const std::uint32_t from = l.corners[i].from;
+                        soup[k].tris.push_back((from & formats::Model3D::Level::kTurret ? m.turret : m.body).tris[from & ~formats::Model3D::Level::kTurret]);
+                    }
+                const auto& r = g.levels[std::size_t(workshopLevel(g))];
+                kit[1] = factory::layouts({{{&soup[0], r.body.first}, {}, {&soup[1], r.turret.first, true}}}, idx);
+                factory::matchDelivery(kit[0].split, kit[1].split);
+            } else if (g.hasLod) {
                 kit[1] = factory::layouts({{{&m.lodBody, g.lodBody.first}, {&m.lodHouse, g.lodHouse.first, g.houseOnTurret},
                                                {&m.lodTurret, g.lodTurret.first, true}}}, idx);
                 factory::matchDelivery(kit[0].split, kit[1].split);
@@ -561,7 +572,17 @@ void ModelRenderer::factoryDraw(const ModelFrame& f, const game::Building& b, Dr
     work.cullReach = d.cullReach;
     // Both detail levels have the same station timings and material maps.
     const auto& distant = found->second[1].forFloor(sliding);
-    if (vehicle.hasLod && distant.width > 0 && smallOnScreen(f, vehicle, origin)) plan = &distant;
+    if (vehicle.ownLevels) {
+        Draw as;
+        as.model = unit;
+        chooseLevel(f, as, origin, objectKey(Kind::Workshop, unit, b.side, b.index));
+        if (as.level > workshopLevel(vehicle) && distant.width > 0) {
+            plan = &distant;
+            work.level = work.shadowLevel = work.depthLevel = std::int16_t(workshopLevel(vehicle) + 1);  // (its sheet)
+        }
+    } else if (vehicle.hasLod && distant.width > 0 && smallOnScreen(f, vehicle, origin)) {
+        plan = &distant;
+    }
     Range seated{plan->parts[0].first, 0};
     for (const auto& part : plan->parts) {
         if (!part.count) continue;

@@ -1934,7 +1934,7 @@ void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& b
     // the main image (0x427d50); before that only the build-up frames show. A redesigned building
     // (Modern build-up) raises its base with the main art from the start.
     const bool modern = packBuildup(w, bld);
-    if (!modern && (bld.flags & 0x6) && bld.buildupCounter / 3 < t.buildupFramesToShow) return;
+    if (!modern && (bld.flags & kRising) && buildupFrame(templates_, bld) < t.buildupFramesToShow) return;
     const int house = sideColour(w, bld.side);
     const int first = templates_.buildingArtFirstFrame[t.buildingArt];
     const int n = templates_.bin.buildingArtDirections[t.buildingArt];
@@ -1942,7 +1942,7 @@ void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& b
     int frame = hv + first;
     // Base-only arts show their damaged frame below half health.
     const bool baseOnly = !sprites_.get(first + 1, house);
-    const bool belowHalf = bld.health * 2 < static_cast<std::int32_t>(t.hitPoints);
+    const bool belowHalf = bld.health * 2 < game::wholeHealth(bld, std::int32_t(t.hitPoints));
     if (baseOnly && belowHalf && n > 0) frame = first + 1 + n;
     // A pack base frame with its own damaged picture (ArtPack::damagedBaseFrame: a barracks' doorway cut).
     if (!baseOnly && belowHalf && sprites_.artPack() && sprites_.artPack()->hasFrame(hv + ArtPack::damagedBaseFrame(first)))
@@ -1984,7 +1984,7 @@ void MapRenderer::drawBuildingBase(const game::World& w, const game::Building& b
 // Modern build-up (render/buildup_fx.hpp): the building's main art is redesigned (an art-pack frame)
 // and the pack has no build-up frames of its own, so the original's (1998 art) are not shown.
 bool MapRenderer::packBuildup(const game::World& w, const game::Building& bld) {
-    if (!(bld.flags & 0x6) || classicSelection) return false;
+    if (!(bld.flags & kRising) || classicSelection) return false;
     const auto& t = templates_.bin.buildings[bld.type];
     if (t.buildingArt < 0 || t.buildingArt >= formats::kMaxBuildingArt) return false;
     const int house = sideColour(w, bld.side);
@@ -1996,7 +1996,7 @@ bool MapRenderer::packBuildup(const game::World& w, const game::Building& bld) {
     // supplies a custom construction sequence. Other modes keep that sequence.
     if (onSite && dropInType(t)) return true;
     if (t.buildupArt >= formats::kMaxBuildingTypes) return true;
-    const Sprite* bsp = sprites_.get(templates_.buildupArtFirstFrame[t.buildupArt] + bld.buildupCounter / 3, house);
+    const Sprite* bsp = sprites_.get(templates_.buildupArtFirstFrame[t.buildupArt] + buildupFrame(templates_, bld), house);
     return !(bsp && bsp->fromPack);
 }
 
@@ -2358,7 +2358,7 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     int mainFrame = first + 1 + f;
     // An Emperor-owned barracks: the pack's house-variant frames (main, damaged, life; houseVariant).
     const int hv = houseVariant(w, bld);
-    if (bld.health * 2 < static_cast<std::int32_t>(b.hitPoints) && sprites_.get(hv + first + 1 + n + wallFrame, house))
+    if (bld.health * 2 < game::wholeHealth(bld, std::int32_t(b.hitPoints)) && sprites_.get(hv + first + 1 + n + wallFrame, house))
         mainFrame = first + 1 + n + wallFrame;  // damaged
 
     const bool hasBarrel = b.barrelArt >= 0 && b.barrelArt < formats::kMaxBuildingArt;
@@ -2382,15 +2382,17 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     const Sprite* animSp = nullptr;
     bool animAdditive = false;
 
-    constexpr std::uint32_t kBuildupOrSelling = 0x6, kAnimPermanentOrOnce = 0x30, kHasAnimation = 0x40,
+    constexpr std::uint32_t kAnimPermanentOrOnce = 0x30, kHasAnimation = 0x40,
                             kAnimAlpha = 0x800000;
     // Modern build-up of a redesigned building: its finished art rises (buildup_fx.hpp); < 0 = none.
     const float buildP = packBuildup(w, bld) ? buildupProgress(templates_, bld, buildupTickFrac(w)) : -1.0f;
     if (buildP >= 0) {
         // no original build-up frames (1998 art): mainSp / barrelSp stay the finished art
-    } else if (bld.flags & kBuildupOrSelling) {
+    } else if (sitePlain(templates_, bld)) {
+        // (a wall on its site: no build-up art, it is cut below)
+    } else if (bld.flags & kRising) {
         // Build-up / selling: buildupImg[template.buildupArt][counter/3] (rendering.md §3 pass B).
-        const int k = bld.buildupCounter / 3;
+        const int k = buildupFrame(templates_, bld);
         const Sprite* bsp = b.buildupArt < formats::kMaxBuildingTypes
                                 ? sprites_.get(templates_.buildupArtFirstFrame[b.buildupArt] + k, house, greyFlash)
                                 : nullptr;
@@ -2459,13 +2461,27 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
         return mainSp;
     }
     glowK_ = buildingGlowK(w, bld);
+    // "Construction: On site": a wall grows from the ground up, everything above its share is cut off.
+    const bool cutWall = mainSp && sitePlain(templates_, bld);
+    SDL_Rect keepClip{};
+    const bool hadClip = cutWall && SDL_RenderClipEnabled(r_);
+    if (cutWall) {
+        if (hadClip) SDL_GetRenderClipRect(r_, &keepClip);
+        const float z = cam.zoom, top = float(anchorY + shiftY - mainSp->frame->y), share = siteShare(bld, buildupTickFrac(w));
+        const int y = int(std::round((top + float(mainSp->frame->height) * (1 - share) - cam.y) * z));
+        SDL_Rect part{int(std::floor((float(anchorX) - cam.x) * z)) - 64, y, int(std::ceil(float(b.artWidth) * z)) + 128,
+                      std::max(1, int(std::ceil((top + float(mainSp->frame->height) - cam.y) * z)) - y + 32)};
+        if (hadClip) SDL_GetRectIntersection(&part, &keepClip, &part);
+        SDL_SetRenderClipRect(r_, &part);
+    }
     if (mainSp) blit(*mainSp, float(anchorX + shiftX - mainSp->frame->x), float(anchorY + shiftY - mainSp->frame->y), cam, flash);
+    if (cutWall) SDL_SetRenderClipRect(r_, hadClip ? &keepClip : nullptr);
     glowK_ = 0;
     if (barrelSp) blit(*barrelSp, float(anchorX + shiftX - barrelSp->frame->x), float(anchorY + shiftY - barrelSp->frame->y), cam, flash);
     // Building life of a redesign pack (ArtPack::lifeFrame, docs/enhanced-graphics.md "Building life"): its fans /
     // turbines turn in a loop of overlay frames over the intact main frame while the base has power (a power plant
     // always); render only - the clock is the effect clock (game ticks), 2 ticks per frame.
-    if (mainSp && mainFrame == first + 1 + f && !(bld.flags & kBuildupOrSelling) && sprites_.artPack()) {
+    if (mainSp && mainFrame == first + 1 + f && !(bld.flags & kRising) && sprites_.artPack()) {
         const int n = sprites_.artPack()->lifeFrames(mainFrame, hv);
         const auto& sd = w.sides()[bld.side];
         const bool powered = b.powerConsumption < 0 || sd.powerDemand <= 0 || sd.powerPercent >= 100;
@@ -2483,12 +2499,12 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     // A redesigned building with fx_weld anchors (rendered pack): weld flashes in its new works
     // instead of the original overlay, which was painted for the original art.
     // (models.ini overlay = keep: the pack's own overlay frames stay, the flashes are drawn over them.)
-    const bool weld = animSp && !(bld.flags & kBuildupOrSelling) && packAnchors &&
+    const bool weld = animSp && !(bld.flags & kRising) && packAnchors &&
                       packAnchors->buildingAnchors(w, bld.side, bld.index, "fx_weld", weldTmp_) && !weldTmp_.empty();
     if (weld && !packAnchors->buildingOverlayKeep(bld.type)) animSp = nullptr;
     // models.ini `overlay = off`: the original overlay does not fit the redesigned art (and the pack
     // has no frames of its own for it); `glow = blink` lets the frame's glow layer blink instead.
-    if (animSp && !(bld.flags & kBuildupOrSelling) && packAnchors && packAnchors->buildingOverlayOff(bld.type)) animSp = nullptr;
+    if (animSp && !(bld.flags & kRising) && packAnchors && packAnchors->buildingOverlayOff(bld.type)) animSp = nullptr;
     if (animSp) {
         glowK_ = buildingGlowK(w, bld);  // overlay frames with a glow layer (the star port's landing lights)
         blit(*animSp, float(anchorX - animSp->frame->x), float(anchorY - animSp->frame->y), cam,
@@ -2497,7 +2513,7 @@ const Sprite* MapRenderer::drawBuilding(const game::World& w, const game::Buildi
     }
     if (weld) drawWeldFlashes(w, bld, cam);
     // Working lamps / launch flame of a redesigned building (fx_work*, fx_launch*: render/weld_fx.hpp).
-    if (packAnchors && !(bld.flags & kBuildupOrSelling)) drawWorkLamps(w, bld, cam);
+    if (packAnchors && !(bld.flags & kRising)) drawWorkLamps(w, bld, cam);
     // Repairing (flag 1): wrench icon DAT_006dc468 centred on the main image (or the base
     // image), blinking with (MyIndex + gGameTicks) & 0x20 (BlitVehicles, before the box).
     if (repairing) {
@@ -3289,7 +3305,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             if (!b.alive || b.state == 17 || (b.flags & 0x100000) || fogHidesBuilding(w, b)) continue;
             const auto& t = templates_.bin.buildings[b.type];
             if (t.specialBehavior == game::building_behaviour::kConcrete || t.hitPoints == 0) continue;
-            const float frac = std::clamp(float(b.health) / float(t.hitPoints), 0.f, 1.f);
+            const float frac = std::clamp(float(b.health) / float(game::wholeHealth(b, std::int32_t(t.hitPoints))), 0.f, 1.f);
             // 1/2 damaged, 3 always, 4 the hovered one (render/selection.hpp healthBarShown)
             const bool hovered = hoverBuildingSide == b.side && hoverBuilding == i;
             if (!healthBarShown(healthBars, false, b.selected, frac < 1.0f, hovered)) continue;

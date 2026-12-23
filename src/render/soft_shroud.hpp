@@ -98,6 +98,8 @@ public:
     // Whether the mask shows any darkness within the map-pixel rect (x0, y0) .. (x1, y1) as of the last mask() /
     // draw() - true without a mask. (3D: the Sandstorm pass is left out while there is none near the view.)
     bool anyDark(float x0, float y0, float x1, float y1) const;
+    // Whether it lets anything through there (true without a mask). (3D: no ground is baked where all is black.)
+    bool anyLit(float x0, float y0, float x1, float y1) const;
     // Whether the last mask() snapped (no dissolve: the first ticks, a load, a big reveal) - the 3D sand smoke's eased
     // mask snaps with it.
     bool snapped() const { return field_.snapped(); }

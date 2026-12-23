@@ -23,9 +23,12 @@ FetchContent_Declare(SDL3
     URL_HASH SHA256=f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     # Vulkan: opt the swapchain out of AMD's automatic exclusive fullscreen (issue #7); idempotent
-    # (the reverse check says "already applied"), see the patch header.
+    # (the reverse check says "already applied"), see the patch header. Second patch: a game started minimised.
     PATCH_COMMAND ${CMAKE_COMMAND}
         -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-fse-disallowed.patch
+        -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
+    COMMAND ${CMAKE_COMMAND}
+        -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-minimized-start.patch
         -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
     UPDATE_DISCONNECTED ON)
 FetchContent_MakeAvailable(SDL3)

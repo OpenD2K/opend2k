@@ -358,11 +358,11 @@ void lightingChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
         s.lighting = l == 1 ? Settings::Lighting::Modern : Settings::Lighting::Classic;
 }
 
-// Quality (docs/enhanced-graphics.md "Quality"): the Low / Medium / High shortcut, HDR rendering,
+// Quality (docs/enhanced-graphics.md "Quality"): the Low / Medium / High / Ultra shortcut, HDR rendering,
 // MSAA and anisotropic filtering (3D), the HDR / EDR display output.
 void qualityChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int q = static_cast<int>(s.quality());
-    if (ui.choice(r, tr("Quality"), q, trList({"Low", "Medium", "High", "Custom"})) && q < 3)
+    if (ui.choice(r, tr("Quality"), q, trList({"Low", "Medium", "High", "Ultra", "Custom"})) && q < 4)
         s.applyQuality(static_cast<Settings::Quality>(q));
 }
 void msaaChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
@@ -485,6 +485,26 @@ void announcerChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
 // The running game's rules (set by the pause menu only; null in the main menu): rows whose value differs from it get a
 // "next game" tag, since a game's rules are fixed when it starts.
 const Settings* g_ruleRef = nullptr;
+// "Construction: On site": the building shows how far the work is, "Building animation" has no choice (and keeps its value).
+bool followsWork(Ui& ui, const SDL_FRect& r, const Settings& s) {
+    if (!(g_ruleRef ? g_ruleRef->onSite : s.onSite)) return false;
+    int only = 0;
+    ui.choice(r, tr("Building animation"), only, trList({"Follows the work"}));
+    return true;
+}
+// Building animation: Enhanced has two looks, 3D four.
+void buildingAnimationChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    if (followsWork(ui, r, s)) return;
+    if (s.threeD()) {
+        int bp = static_cast<int>(s.buildingPlacement);
+        if (ui.choice(r, tr("Building animation"), bp, trList({"Rise from rock", "Drop-in", "Assemble", "On site"})))
+            s.buildingPlacement = static_cast<Settings::BuildingPlacement>(bp);
+        return;
+    }
+    int look = s.buildingPlacement == Settings::BuildingPlacement::Site ? 1 : 0;
+    if (ui.choice(r, tr("Building animation"), look, trList({"Rise from rock", "On site"})))
+        s.buildingPlacement = look ? Settings::BuildingPlacement::Site : Settings::BuildingPlacement::Rise;
+}
 bool g_ruleSplit = false;  // the running game is a split screen game
 SDL_FRect ruleRow(Ui& ui, const SDL_FRect& r, bool differs) {
     if (!differs) return r;
@@ -837,6 +857,9 @@ int rulesOptionRowCount(const Settings& s) {
 // skirmish setup). Also used by the skirmish Rules tab.
 int rules007Choices(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& row, int first) {
     int next = first;
+    // Not original (the owner; docs/on-site-construction.md; World::onSite): a building is placed first and built there.
+    int cs = s.onSite ? 1 : 0;
+    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.onSite != g_ruleRef->onSite), tr("Construction"), cs, trList({"Original", "On site"}))) s.onSite = cs == 1;
     int bs = buildSpeedIndex(s.buildSpeed);
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.buildSpeed != g_ruleRef->buildSpeed), tr("Build speed"), bs, buildSpeedNames())) s.buildSpeed = kBuildSpeedChoices[bs];
     int mu = s.noMpOnlyUnits ? 1 : 0;
@@ -845,8 +868,6 @@ int rules007Choices(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& ro
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.idleHarvesters != g_ruleRef->idleHarvesters), tr("Idle harvesters"), ih, trList({"Original", "Back to work"}))) s.idleHarvesters = ih == 1;
     int ss = s.sharedStarts ? 1 : 0;
     if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.sharedStarts != g_ruleRef->sharedStarts), tr("Start positions"), ss, trList({"Original", "Shared"}))) s.sharedStarts = ss == 1;
-    int wl = s.wallLines ? 1 : 0;  // (TheVekToR and CTLN7, Discord; World::wallLines)
-    if (ui.choice(ruleRow(ui, row(next++), g_ruleRef && s.wallLines != g_ruleRef->wallLines), tr("Wall placement"), wl, trList({"Original", "Line"}))) s.wallLines = wl == 1;
     return next - first;
 }
 
@@ -1019,7 +1040,9 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             ui.toggle(rightHalf(row(28)), tr("Bold selection"), s.boldSelection);
             // Decoration props (docs/decoration-props.md): our props where the original tiles paint wrecks / bones.
             ui.toggle(leftHalf(row(29)), tr("Decoration props"), s.decorProps);
-            r0 = 30;
+            // The same choice as on the Graphics page (it says so when the rule "Construction: On site" decides).
+            buildingAnimationChoice(ui, s, row(30));
+            r0 = 31;
         } else {
             // Enhanced 2D: the wildlife (docs/enhanced-graphics.md "Wildlife"; render/wildlife.*) | infantry size.
             ui.toggle(leftHalf(row(20)), tr("Wildlife"), s.wildlife);
@@ -1037,7 +1060,8 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
             modelVersionChoice(ui, s, leftHalf(row(24)));
             // Decoration props (docs/decoration-props.md): sprites of our props where the tiles paint wrecks / bones.
             ui.toggle(rightHalf(row(24)), tr("Decoration props"), s.decorProps);
-            r0 = 25;
+            buildingAnimationChoice(ui, s, row(25));
+            r0 = 26;
         }
         if (s.desktopSidebar()) {
             const auto r = row(r0++);
@@ -1096,6 +1120,11 @@ void setActiveGpuDriver(const char* driver) { gActiveGpuDriver = driver ? driver
 
 float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0, SDL_Window* window) {
     float y = y0;
+    // The quality level first, where a player with a slow computer looks (Custom has it among its own rows).
+    if (s.graphics != Settings::Graphics::Original && s.graphicsPreset != Settings::GraphicsPreset::Custom) {
+        qualityChoice(ui, s, L.rect(y, L.rowH));
+        y += L.rowH + L.gap;
+    }
     resolutionOrScale(ui, s, L.rect(y, L.rowH));
     y += L.rowH + L.gap;
     const SDL_FRect r = L.rect(y, L.rowH);
@@ -1193,9 +1222,7 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         });
         // The redesign pack can show the same travelling crane without a 3D GPU.
         if (s.graphics == Settings::Graphics::Enhanced) row([&](const SDL_FRect& r) {
-            int look = s.buildingPlacement == Settings::BuildingPlacement::Site ? 1 : 0;
-            if (ui.choice(r, tr("Building animation"), look, trList({"Rise from rock", "On site"})))
-                s.buildingPlacement = look ? Settings::BuildingPlacement::Site : Settings::BuildingPlacement::Rise;
+            buildingAnimationChoice(ui, s, r);
         });
         // Vehicle wrecks (with Modern effects): a destroyed vehicle stays a few seconds as a charred hulk - Enhanced 2D its
         // darkened sprite (docs/enhanced-graphics.md "Vehicle wrecks"), Reimagined 3D its burning model (docs/3d-mode.md
@@ -1326,9 +1353,7 @@ float graphicsOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y
         });
         // Keep the 3D selector on its usual page. The 2D choice is under Effects.
         if (s.graphics != Settings::Graphics::Enhanced || L.group == GraphicsGroup::ThreeD) row([&](const SDL_FRect& r) {
-            int bp = static_cast<int>(s.buildingPlacement);
-            if (ui.choice(r, tr("Building animation"), bp, trList({"Rise from rock", "Drop-in", "Assemble", "On site"})))
-                s.buildingPlacement = static_cast<Settings::BuildingPlacement>(bp);
+            buildingAnimationChoice(ui, s, r);
         });
     }
     if (L.group == GraphicsGroup::All || L.group == GraphicsGroup::Display) {
@@ -1363,8 +1388,8 @@ bool stepPictureOption(Settings& s, PictureOption o, int dir) {
     case P::Lighting: s.lighting = s.lighting == Settings::Lighting::Modern ? Settings::Lighting::Classic : Settings::Lighting::Modern; return true;
     case P::Quality: {
         const int q = static_cast<int>(s.quality());
-        int n = cyc(q, 4);
-        if (n == 3) n = cyc(n, 4);  // "Custom" is not a step
+        int n = cyc(q, 5);
+        if (n == 4) n = cyc(n, 5);  // "Custom" is not a step
         s.applyQuality(static_cast<Settings::Quality>(n));
         return true;
     }
@@ -1403,6 +1428,12 @@ void setPictureOption(Settings& dst, const Settings& src, PictureOption o) {
         dst.hdr = src.hdr;
         dst.msaa = src.msaa;
         dst.aniso = src.aniso;
+        dst.detail = src.detail;
+        dst.ambientOcclusion = src.ambientOcclusion;
+        dst.aerialHaze = src.aerialHaze;
+        dst.dustHaze = src.dustHaze;
+        dst.sandDrift = src.sandDrift;
+        dst.groundDetail = src.groundDetail;
         break;
     case P::Hdr: dst.hdr = src.hdr; break;
     case P::Msaa: dst.msaa = src.msaa; break;
@@ -1438,7 +1469,7 @@ std::string pictureOptionValue(const Settings& s, PictureOption o) {
     case P::Effects: return pick(static_cast<int>(s.effects), {"Classic", "Modern"});
     case P::TimeOfDay: return pick(static_cast<int>(s.timeOfDay), {"Day", "Dawn", "Dusk", "Night", "Cycle"});
     case P::Lighting: return pick(static_cast<int>(s.lighting), {"Classic", "Modern"});
-    case P::Quality: return pick(static_cast<int>(s.quality()), {"Low", "Medium", "High", "Custom"});
+    case P::Quality: return pick(static_cast<int>(s.quality()), {"Low", "Medium", "High", "Ultra", "Custom"});
     case P::Hdr: return pick(s.hdr ? 1 : 0, {"Off", "On"});
     case P::Msaa: return pick(s.msaa >= 4 ? 2 : s.msaa >= 2 ? 1 : 0, {"Off", "2x", "4x"});
     case P::Aniso: return pick(s.aniso >= 16 ? 2 : s.aniso >= 4 ? 1 : 0, {"Off", "4x", "16x"});

@@ -22,7 +22,7 @@
 #include <psapi.h>
 #elif defined(__linux__) || defined(__ANDROID__)
 #include <unistd.h>
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) || defined(__ANDROID__)
 #include <malloc.h>
 #endif
 #endif
@@ -111,6 +111,10 @@ void releaseFreeMemory() {
     _heapmin();
 #elif defined(__GLIBC__)
     malloc_trim(0);
+#elif defined(__ANDROID__)
+    // bionic keeps what was freed: over 1 GB after reading the 3D models, and a phone with 4 GB ends the game (Galaxy A16,
+    // 2026-12-23). M_PURGE_ALL is known from Android 14 on, M_PURGE from 9; an older one refuses both.
+    if (mallopt(-104 /* M_PURGE_ALL */, 0) == 0) mallopt(-101 /* M_PURGE */, 0);
 #endif
 }
 

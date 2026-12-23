@@ -325,7 +325,7 @@ bool World::findNearestEnemyBuilding(int px, int py, int side, int& ox, int& oy,
             if ((f & kBuilding) && diplomacy(side, static_cast<int>(f & kOwnerMask)) == 1 &&
                 (b = buildingAt(sp.x, sp.y, bs, bi)) != nullptr) {
                 const int beh = buildingTemplate(*b).specialBehavior;
-                if (beh != building_behaviour::kWall && (!turretsOnly || beh == building_behaviour::kTurret)) {
+                if (beh != building_behaviour::kWall && (!turretsOnly || (beh == building_behaviour::kTurret && !isSite(*b)))) {
                     const int cx = sp.x * 32 + 16, cy = sp.y * 32 + 16;
                     if (inRange(px, py, cx, cy, range)) {
                         ox = cx & 0xffff;
@@ -419,7 +419,7 @@ bool World::enemyNearStealth(int x, int y, int side, int r) const {
             } else if (f & kWall) {
                 int bs = 0, bi = 0;
                 const Building* b = buildingAt(cx, cy, bs, bi);
-                if (b && buildingTemplate(*b).primaryWeapon != -1) return true;
+                if (b && !isSite(*b) && buildingTemplate(*b).primaryWeapon != -1) return true;
             }
         }
     return false;
@@ -815,7 +815,7 @@ bool World::captureBuilding(int fromSide, int toSide, int index) {
     Side& F = sides_[fromSide & 7];
     Side& Tt = sides_[toSide & 7];
     Building& b = F.buildings[static_cast<std::size_t>(index) % F.buildings.size()];
-    if (b.flags & (building_flags::kSelling | building_flags::kSold)) return false;
+    if (b.flags & (building_flags::kSelling | building_flags::kSold | building_flags::kSite)) return false;
     const auto& bt = buildingTemplate(b);
     const int x = b.posX / 65536 / 32, y = (b.posY / 65536 - bt.artHeight) / 32;
     removeBuildingFromMap(b);
@@ -985,7 +985,7 @@ void World::damageTiles(int px, int py, std::int32_t z, int w, int side, int fir
                     if (bt.specialBehavior != building_behaviour::kWall) mentat(vs, "BUILDINGLOST", true);
                     if (w != spiceWeapon) {
                         if (veterancy_ && bt.specialBehavior != building_behaviour::kWall)
-                            creditDestruction(credit, vs, bt.costBuild);
+                            creditDestruction(credit, vs, isSite(b) ? bt.costBuild * siteProgress(b) / kBuildDone : bt.costBuild);
                         if (attacker != -1 && diplomacy(vs, sideByte) == 2) breakAlliance(vs, sideByte);
                         b.attackerIndex = firer;
                         b.attackerSide = static_cast<std::uint8_t>(attacker);
@@ -1233,7 +1233,7 @@ bool World::getRandomAdjacentTileExt(int& x, int& y) { return getRandomAdjacentT
 // in total.
 void World::releaseSurvivors(Building& b) {
     const auto& t = buildingTemplate(b);
-    if (!(t.flags & building_flags::kSelectable) || (b.flags & building_flags::kNoSurvivors)) return;
+    if (!(t.flags & building_flags::kSelectable) || (b.flags & (building_flags::kNoSurvivors | building_flags::kSite))) return;
     b.flags |= building_flags::kInfantryReleased;
     const int x0 = static_cast<std::int16_t>(div32(px16(b.posX)));
     const int y0 = static_cast<std::int16_t>(div32(px16(b.posY) - t.artHeight));

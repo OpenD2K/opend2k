@@ -34,9 +34,11 @@
 #include "render3d/ssao.hpp"
 #include "render3d/sandworm_mesh.hpp"
 #include "render3d/sandworm_fx.hpp"
+#include "render3d/ground_cache.hpp"
 #include "render3d/ground_clutter.hpp"
 #include "render3d/light_buffer.hpp"
 #include "render3d/lights.hpp"
+#include "render3d/model_levels.hpp"
 #include "render3d/surround.hpp"
 #include "render3d/terrain.hpp"
 #include "render3d/terrain_cache.hpp"
@@ -143,6 +145,9 @@ struct ModelFrame {
     // strength (render::SceneLight::lamps; 0 = none, Day + Classic) and the effect clock (s) for pulses.
     float lamps = 0;
     double time = 0;
+    // Levels of detail (render3d/model_levels.hpp): real pixels per view pixel (the 3D resolution), and the shadow map's texels per
+    // world pixel (0 = no shadow map).
+    float pixelScale = 1, shadowScale = 0;
     // Building life (docs/3d-mode.md "Building life"; Reimagined + Modern effects): spinning parts by node name,
     // the idle turrets' scan. frameDt = real seconds since the last frame (frozen while the game is paused).
     bool buildingLife = false;
@@ -253,6 +258,7 @@ public:
     virtual void setWrecks(Wrecks* /*w*/) {}
     // Decoration props (render/decor_props.hpp): the map's props with a model, drawn with the objects.
     virtual void setDecor(const render::decor::Layer* /*layer*/) {}
+    virtual void setLevelDetail(float /*k*/) {}  // models.hpp
     // Before the render pass (uploads, own copy pass on `cmd`), then inside it right after the
     // terrain (opaque, depth-writing meshes; the billboards follow). draw returns its draw calls.
     virtual void prepare(SDL_GPUDevice* /*dev*/, SDL_GPUCommandBuffer* /*cmd*/, const ModelFrame& /*f*/) {}
@@ -377,6 +383,14 @@ public:
         // ground (the photo terrain pack's CC0 scans) instead of the procedural detail; without the pack the
         // procedural look stays. D2K_PHOTO_OFF=1 switches it off.
         bool photoTerrain = true;
+        // The Reimagined ground from tiles baked round the camera (docs/3d-mode.md "Ground cache"): the same picture, faster.
+        // D2K_GROUND_CACHE=0 / 1 wins.
+        bool groundCache = true;
+        // Phones, tablets and TV boxes: ground whose tiles are not ready is soft for a moment instead of drawn the slow way.
+        // D2K_GROUND_SOFT=0 / 1 wins.
+        bool groundSoft = false;
+        float modelDetail = 1.0f;  // ModelRenderer::setLevelDetail
+        int shadowSize = 4096;     // texels of the sun's shadow map
         // Settings "Ambient occlusion" (docs/3d-mode.md "Ambient occlusion"; Reimagined terrain only): screen-space
         // ambient occlusion on the sky light of terrain, rocks and models. D2K_SSAO_OFF=1 switches it off.
         bool ambientOcclusion = true;
@@ -590,6 +604,7 @@ private:
     // shadow silhouettes, a contact blot, the thrown sand - through the sprite pipeline.
     sandworm::Sequence breaches_;
     sandworm::Mesh wormMesh_;
+    LevelMemory wormLevels_;
     sandworm::Spray wormSpray_;
     std::vector<render::wormsign::Channel> breachArcs_;
     std::vector<CinematicFx::Light> breachLights_;
@@ -685,6 +700,15 @@ private:
     std::unique_ptr<DesignedTerrain> designed_;  // created on first use ("3D terrain: Designed")
     bool designedFailed_ = false;
     bool ensureDesigned();
+    // The Reimagined ground's look, kept in tiles round the camera (nullptr: switched off or impossible here).
+    std::unique_ptr<GroundCache> ground_;
+    bool groundTried_ = false;
+    int groundLook_ = -1;           // the settings the tiles were baked with
+    std::vector<int> groundCells_;  // cells whose look changed
+    bool updateGround(SDL_GPUCommandBuffer* cmd, const game::World& w, const Options& o, SDL_GPUTexture* shroudTex);
+    bool groundFar() const;
+    bool groundSoft_ = false;  // Options::groundSoft, this frame
+    GroundCache::Meshes groundMeshes() const;
     // Reimagined ground clutter (created on first use; nullptr without its pack). Rebuilt with the terrain
     // (terrainGen_ counts the terrain builds) or a new Ground detail.
     std::unique_ptr<GroundClutter> clutter_;
@@ -692,7 +716,8 @@ private:
     int terrainGen_ = 0, clutterGen_ = -1, clutterDetail_ = -1;
     bool clutterOn_ = false;
     // Sun shadow map: an orthographic light frustum fitted to the visible ground every frame.
-    static constexpr int kShadowSize = 4096;
+    int shadowSize_ = 4096;  // Options::shadowSize
+    bool makeShadowMap();
     bool initShadows();
     Mat4 fitLight(float mapW, float mapH, float& depthRange) const;
     SDL_GPUTexture* shadowTex_ = nullptr;
@@ -800,10 +825,15 @@ private:
     SDL_GPUTexture* depthTex_ = nullptr;
     SDL_Texture* sceneSdl_ = nullptr;
     void releaseRadar();
-    void drawRadarTerrain(SDL_GPUCommandBuffer* cmd, int cellsW, int cellsH, bool designed);
+    void drawRadarTerrain(SDL_GPUCommandBuffer* cmd, int cellsW, int cellsH, bool designed, bool soft);
+    void markRadar(float x0, float z0, float x1, float z1);
+    void dirtyRadar() { radarDirty_ = true, radarFilling_ = false; }  // all of it again
     SDL_Texture* radarSdl_ = nullptr;
     SDL_GPUTexture *radarTex_ = nullptr, *radarMsaa_ = nullptr, *radarDepth_ = nullptr;
     std::vector<int> radarChanged_;
+    std::vector<std::uint8_t> radarBlocks_;  // Terrain's blocks: 1 = to be drawn again
+    int radarPending_ = 0;
+    bool radarFilling_ = false;  // a new picture comes in parts
     std::uint64_t radarRevision_ = 0;
     bool radarDirty_ = true, radarPhoto_ = false, radarGrade_ = false;
     // drawView's slot 1 (a second view shown in the same frame): its own resolved colour, made on first use.
@@ -892,6 +922,7 @@ private:
         bool drawModels = false, drawWild = false;
         std::pair<std::uint32_t, std::uint32_t> terrainRange, surroundRange;  // (Terrain / Surround::drawRange)
         bool surroundDraw = false;
+        bool ground = false;                    // the ground is drawn from its cached tiles
         Mat4 lightVP;                           // the sun shadow map's view (drawn in prepareFrame)
         float shadowU[4] = {};                  // its terrain / sprite uniforms (x 1: on)
         CinematicFx::Frame cf;                  // the cinematic particles' frame (prepared)

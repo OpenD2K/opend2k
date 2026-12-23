@@ -1421,15 +1421,21 @@ lamp in view is lit. The 2D lamps are quads (no budget: every lamp of the view +
 
 Options → Graphics → Custom → **Quality** (Enhanced / 3D; Original never reads these: a `--graphics original`
 screenshot is byte-identical with any value) and Display → VSync | Frame limit. settings.ini `hdr`, `hdrOutput`,
-`msaa`, `aniso`, `vsync`, `fpsLimit`. **Quality** Low / Medium / High is a shortcut (`Settings::applyQuality`):
+`msaa`, `aniso`, `vsync`, `fpsLimit`. **Quality** (also first under Display with a preset) is a shortcut (`Settings::applyQuality`):
 
-| level | HDR rendering | MSAA (3D) | anisotropy (3D) |
-|---|---|---|---|
-| Low (iPad lite profile) | off | 1x | off |
-| Medium | on | 2x | 4x |
-| High (Enhanced / 3D presets; new players) | on | 4x | 16x |
+| level | HDR rendering | MSAA (3D) | anisotropy (3D) | `detail` (3D, `Settings::detailValues`) | switches it sets when the player picks it |
+|---|---|---|---|---|---|
+| Low (small phones, lite profile) | off | 1x | off | 35 % of the pixel budget, models 0.7, textures 512, shadow map 2048, soft ground | ambient occlusion, haze, sand drift, clutter off |
+| Medium | on | 2x | 4x | 70 %, models 0.85, textures 1024, shadow map 3072, soft ground | clutter Sparse, the rest on |
+| High (Enhanced / 3D presets; new players) | on | 4x | 16x | 100 %, models 1, all texels, shadow map 4096 | all on |
+| Ultra (0.0.8) | on | 4x | 16x | 200 %, models 1.4, all texels, shadow map 6144 | all on |
 
-Any other mix shows as Custom. The values are not part of the preset match (like Display). The struct defaults
+The pixel budget is `Resolution3D::budgetMp` (3D resolution: Auto). "Soft ground": `GroundTiles::Params::soft` (docs/3d-mode.md "Ground cache").
+Phones, tablets and TV boxes keep their own limits on top (models 0.7, shadow map 2048, their share of the pixels). The texture size counts
+from the next game on. A preset sets the level without the switches: what the player turned off stays off. A settings.ini without
+`detail` (before 0.0.8) keeps the level its three values say. High is the picture of before 0.0.8 (compared 2026-12-23).
+
+Any other mix of the four values shows as Custom. The values are not part of the preset match (like Display). The struct defaults
 (one-frame / screenshot runs) are no HDR, 4x MSAA, 16x anisotropy: screenshots stay as before (Enhanced
 identical, 3D at most one level off on 1 pixel in 60000 - the designed terrain had a fixed 8x before).
 A settings.ini from before that names the Enhanced / 3D preset gets High and the EDR output.

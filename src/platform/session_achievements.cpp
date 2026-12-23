@@ -1,6 +1,6 @@
 // Read the local player's events only after a tick. The World never
-// reads a profile. No progress from a replay, a preview, a cheat or an
-// unfinished game gets written to the player's record.
+// reads a profile. No progress from a replay, a preview or a cheat gets
+// written to the player's record. An award is saved when it is earned.
 #include "platform/session.hpp"
 
 #include "platform/award_icon.hpp"
@@ -117,6 +117,11 @@ void Session::observeAwards() {
         a.notice = -1;
         return;
     }
+    if (a.earned != a.kept) {  // a new one: saved at once, whatever happens to the battle
+        a.kept = a.earned;     // (one try: save() writes them again at the end)
+        std::string error;
+        if (!a.battle->keep(a.file, awards::localDate(), error)) SDL_Log("Achievements: %s", error.c_str());
+    }
     const auto result = w.multiplayer() ? w.gameEndState(side) : w.gameEndState();
     if (result == game::GameEnd::None) return;
     a.done = true;
@@ -160,7 +165,7 @@ void Session::drawAwards(Ui& ui) {
     ui.outline({x, y, w, h}, theme::kEdge, std::max(1.f, k));
     awards::drawBadge(ui, {x + 4 * k, y + 4 * k, 36 * k, 36 * k}, awards::Award(a.notice), true);
     const auto title = tr(awards::kList[a.notice].title);
-    const auto hint = tr(a.done ? "Achievement unlocked" : "Finish without cheats to keep it.");
+    const auto hint = tr("Achievement unlocked");
     auto line = [&](const char* text, float offset, float scale, render::Colour colour) {
         const SDL_FRect r{x + 46 * k, y + offset * k, w - 51 * k, 17 * k};
         const float s = ui.fitScale(text, r, {scale * k, .9f * k, .77f * k, .68f * k});

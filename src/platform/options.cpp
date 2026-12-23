@@ -234,6 +234,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--replay") o.replay = next();
             else if (a == "--replay-verify") o.replayVerify = true;
             else if (a == "--server") o.mpServer = next();
+            else if (a == "--workshop-server") o.workshopServer = next();
             else if (a == "--room") { o.mpRoom = next(); o.mpHost = true; o.skirmish = true; }
             else if (a == "--room-password") o.mpRoomPassword = next();
             else if (a == "--room-name") o.mpRoomName = next();
@@ -296,6 +297,7 @@ Options parseArgs(int argc, char** argv) {
             else if (a == "--upgrade-reminder") o.upgradeReminder = next();
             else if (a == "--smooth-driving") o.smoothDriving = next();
             else if (a == "--building-placement") o.buildingPlacement = next();
+            else if (a == "--construction") o.construction = next();
             else if (a == "--effects") {
                 o.effects = next();
                 if (o.effects != "classic" && o.effects != "modern") {

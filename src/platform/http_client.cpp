@@ -81,6 +81,12 @@ static Response perform(const Request& req, std::span<const std::uint8_t> body, 
         r.error = "cancelled";
         return r;
     }
+    // A key that could break out of its header line is no key.
+    if (std::any_of(req.bearer.begin(), req.bearer.end(), [](unsigned char c) { return c <= ' ' || c >= 127; })) {
+        Response r;
+        r.error = "refused: not a key";
+        return r;
+    }
     if (!urlAllowed(req.url)) {
         Response r;
         r.error = "refused: not an https:// URL";
@@ -107,7 +113,7 @@ Response get(const Request& req, const Callbacks& cb, const std::atomic<bool>& c
 
 Response postBinary(const Request& req, std::span<const std::uint8_t> body, const Callbacks& cb,
                     const std::atomic<bool>& cancel) {
-    if (body.empty() || body.size() > 16 * 1024 * 1024 || req.rangeEnd >= 0 || req.resumeFrom != 0) {
+    if (body.empty() || body.size() > kMaxUpload || req.rangeEnd >= 0 || req.resumeFrom != 0) {
         Response r;
         r.error = "invalid upload";
         return r;

@@ -12,7 +12,7 @@ std::vector<World::LastEnemyUnit> World::lastEnemyUnits(int viewer, int maxUnits
         const Side& sd = sides_[s];
         bool base = false;
         for (int i = sd.firstBuilding; i != -1 && !base; i = sd.nextObject(i))
-            base = sd.buildings[i].alive && T.buildings[sd.buildings[i].type].specialBehavior != building_behaviour::kWall;
+            base = sd.buildings[i].alive && !isSite(sd.buildings[i]) && T.buildings[sd.buildings[i].type].specialBehavior != building_behaviour::kWall;
         // Only after the side has lost a base (owner 2026-12-11): a mission whose enemy never had buildings (A1V1's
         // few troopers) or hides a small force by design is not given away from the start.
         if (base || sd.buildingsLost <= 0) continue;

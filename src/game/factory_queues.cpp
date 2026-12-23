@@ -32,7 +32,7 @@ bool World::productionBuilding(int side, int index) const {
     const auto& s = sides_[side];
     if (s.links[index].kind != SlotKind::Building) return false;
     const auto& b = s.buildings[index];
-    if (!b.alive || b.state == 17 || (b.flags & (building_flags::kSelling | building_flags::kSold | building_flags::kBuildup)))
+    if (!b.alive || b.state == 17 || (b.flags & (building_flags::kSelling | building_flags::kSold | building_flags::kBuildup | building_flags::kSite)))
         return false;
     return productionGroup(rules_.templates->bin, buildingTemplate(b).buildingGroup);
 }

@@ -41,6 +41,7 @@ struct PreparedTexture {
     std::size_t bytes() const { return data.size(); }
     float density = 0;    // texels per world pixel of level 0 (0 = unknown)
     bool fuller = false;  // the file has a sharper level the closest zoom could show, left out for TexCaps::detail
+    bool cut = false;     // Color: some texels are cut out (alpha below one half)
 };
 
 // The texels per world pixel a model texture needs at most: the closest 3D zoom is 6 screen px per

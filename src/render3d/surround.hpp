@@ -56,6 +56,14 @@ public:
         return far ? std::pair<std::uint32_t, std::uint32_t>{nearEdge_, indexCount_ - nearEdge_}
                    : std::pair<std::uint32_t, std::uint32_t>{0u, farEdge_};
     }
+    // The same ground in blocks of Terrain::kBlockCells cells, on the map's own grid of blocks (bx, by < 0 = west / north of the
+    // map): what the near and the far range share, and the row along the map's edge for each. Then the apron, always by itself.
+    struct Block {
+        int bx = 0, by = 0;
+        std::pair<std::uint32_t, std::uint32_t> rest, edgeNear, edgeFar;  // (first, count)
+    };
+    const std::vector<Block>& blocks() const { return blocks_; }
+    std::pair<std::uint32_t, std::uint32_t> apronRange() const { return {farEdge_ - 24, 24}; }
     // The far texture: texel (i, j) = the ring's grid point (i, j); uv = (world + margin + kStep / 2) / (map
     // size + 2 margin + kStep). R rock coverage, G relief height (guide units), B blend weight, A cliff mask.
     int texW() const { return ew_; }
@@ -98,6 +106,7 @@ private:
     std::uint32_t gridVerts_ = 0, midFirst_ = 0;
     std::vector<std::uint32_t> idx_;     // [near edge row][the rest][far edge row]
     std::uint32_t nearEdge_ = 0, farEdge_ = 0, indexCount_ = 0;
+    std::vector<Block> blocks_;
 };
 
 }  // namespace d2k::render3d

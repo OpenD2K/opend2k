@@ -58,11 +58,11 @@ Throat throat(float d, const Meridian& m, const Pose& pose) {
 
 // Slightly crooked hooks set in staggered whorls. Broad dark sockets, fine polished tips.
 // Their bases follow the same soft tissue as the mesh. The points fold back when it shuts.
-void teeth(Mesh& dst, const Pose& pose, Vec3 root, bool close) {
-    const int sides = close ? 6 : 4;
-    const int arcs = close ? 4 : 3;
+void teeth(Mesh& dst, const Pose& pose, Vec3 root, int level) {
+    const int sides = level == 0 ? 6 : level == 1 ? 4 : 3;
+    const int arcs = level == 0 ? 4 : level == 1 ? 3 : 2;
     if (pose.gape < 0.05f) return;
-    for (int row = 0; row < (close ? 6 : 4); ++row) {
+    for (int row = 0; row < (level == 0 ? 6 : level == 1 ? 4 : 3); ++row) {
         const int n = 52 - row * 4;
         const float depth = sq(1 - row * 0.164f);
         const float flex = pose.grip * (row == 1 ? 1 : row == 0 ? 0.56f : row == 2 ? 0.71f : 0.0f);
@@ -161,8 +161,8 @@ std::vector<std::uint8_t> makeHide() {
     return out;
 }
 
-void Mesh::breach(const Pose& pose, Vec3 root, bool close) {
-    const int n = close ? kSides : kSides / 2;
+void Mesh::breach(const Pose& pose, Vec3 root, int level) {
+    const int n = kSides >> level;
     const int stride = n + 1;  // split the UV seam
     const auto first = std::uint32_t(v.size());
     std::array<Meridian, kSides + 1> mer;
@@ -218,8 +218,8 @@ void Mesh::breach(const Pose& pose, Vec3 root, bool close) {
             v.push_back({root + p, {}, colour, u * 3 + 0.001f * d, texV + m.fold * 0.007f, 0.075f, true});
         }
     };
-    for (int j = close ? 40 : 20; j >= 0; --j) {
-        const float d = j * (close ? 1.3f : 2.6f);
+    for (int j = 40 >> level; j >= 0; --j) {
+        const float d = j * 1.3f * float(1 << level);
         layer(d, 0, 0, 0, -d / 61);
     }
     // Thin dark inner edge, a groove where the membrane attaches, then
@@ -249,7 +249,8 @@ void Mesh::breach(const Pose& pose, Vec3 root, bool close) {
         const float pitch = 14.2f + 7.9f * sample(301 + j) + (j < 2 ? 1 : 0);
         const float hue = 0.96f + 0.12f * sample(344 + j);
         for (int k = 0; k < 12; ++k) {
-            if (!close && (k == 1 || k == 3 || k == 5 || k == 7 || k == 8 || k == 10)) continue;
+            if (level >= 1 && (k == 1 || k == 3 || k == 5 || k == 7 || k == 8 || k == 10)) continue;
+            if (level >= 2 && (k == 6 || k == 11)) continue;
             const float d = s + x[k] * pitch;
             const float radius = 30.6f + 6.4f * sat((84 - d) / 73) + 0.65f * std::sin(0.087f * d);
             layer(d, radius + r[k], t[k] * hue, 3, 0.34f + (d - 9.7f) / 64);
@@ -269,7 +270,7 @@ void Mesh::breach(const Pose& pose, Vec3 root, bool close) {
         }
         v[offset + n].n = v[offset].n;
     }
-    teeth(*this, pose, root, close);
+    teeth(*this, pose, root, level);
 }
 
 namespace {

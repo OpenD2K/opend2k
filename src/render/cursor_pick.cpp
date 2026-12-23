@@ -70,13 +70,13 @@ Cursor pickCursor(const game::World& w, const CursorQuery& q) {
         if (!u || us != q.side) return Cursor::NoRepair;
         bool pad = false;  // IsBuildingWithBehaviorBuilt(MySideID, 6)
         for (int i = me.firstBuilding; i != -1 && !pad; i = me.nextObject(i))
-            pad = bBeh(me.buildings[i]) == building_behaviour::kRepairPad;
+            pad = bBeh(me.buildings[i]) == building_behaviour::kRepairPad && !isSite(me.buildings[i]);
         const auto& t = w.unitTemplate(*u);
         return pad && u->health < std::int32_t(t.hitPoints) && !t.isInfantry ? Cursor::Repair : Cursor::NoRepair;
     }
     case 3: {  // sell: any own building
         const Building* b = w.buildingAt(tx, ty, bs, bi);
-        if (!b && w.wallPlanAt(q.side, tx, ty) >= 0) return Cursor::Sell;  // (not original: drops a planned wall line)
+        if (!b && w.siteAt(q.side, tx, ty) >= 0) return Cursor::Sell;  // (not original: cancels a waiting site)
         return b && bs == q.side ? Cursor::Sell : Cursor::NoSell;
     }
     case 4: return Cursor::AirStrike;
@@ -104,7 +104,7 @@ Cursor pickCursor(const game::World& w, const CursorQuery& q) {
             const Building& b = me.buildings[i];
             if (!b.selected) continue;
             buildingSelected = true;
-            if (!turret && w.buildingTemplate(b).barrelArt != -1) turret = &b;
+            if (!turret && w.buildingTemplate(b).barrelArt != -1 && !isSite(b)) turret = &b;
         }
         if (!(f & cf::kOccupied)) return Cursor::Arrow;
         // A wall/turret anchor tile only counts when it is a turret.

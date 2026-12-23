@@ -594,13 +594,13 @@ float buildingGlow(const game::World& w, const formats::Templates& T, int s, int
     if (lamps <= 0.001f || s < 0 || s >= int(w.sides().size())) return 0;
     const auto& side = w.sides()[std::size_t(s)];
     const auto& b = side.buildings[std::size_t(i)];
-    if (!b.alive || b.state == 17 || (b.flags & 0x100006) || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return 0;
+    if (!b.alive || b.state == 17 || (b.flags & (0x100000 | game::building_flags::kRising)) || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return 0;
     const auto& t = T.bin.buildings[b.type];
     const int g = t.buildingGroup;
     const bool windTrap = g >= 0 && g < formats::kMaxBuildingTypes && has(T.bin.buildingGroupNames[g], "WIND");
     const float ph = hashPhase(s * 131 + i, b.type);
     float k = 0.25f + 0.95f * lamps;
-    if (t.hitPoints > 0 && b.health * 2 < std::int32_t(t.hitPoints)) k *= sputter(time, ph);
+    if (t.hitPoints > 0 && b.health * 2 < game::wholeHealth(b, std::int32_t(t.hitPoints))) k *= sputter(time, ph);
     if (windTrap && dayPulse) {
         if (side.powerPercent == 0) return 0;
         // The rhythm of the original's working animation (UpdateBuilding: animCounter runs over
@@ -661,8 +661,8 @@ bool starportLanding(const game::World& w, const formats::Templates& T, int s, i
     const auto& side = w.sides()[std::size_t(s)];
     if (side.primaryBuilding[7] == game::kNoIndex || side.primaryBuilding[7] % side.poolSize() != i) return false;
     const auto& b = side.buildings[std::size_t(i)];
-    if (!b.alive || b.state == 17 || (b.flags & 0x6) || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return false;
-    if (b.health * 2 < std::int32_t(T.bin.buildings[b.type].hitPoints)) return false;
+    if (!b.alive || b.state == 17 || (b.flags & game::building_flags::kRising) || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return false;
+    if (b.health * 2 < game::wholeHealth(b, std::int32_t(T.bin.buildings[b.type].hitPoints))) return false;
     // The drop point (CSide__UpdateDeliveries: posX / 32 + 1, posY / 32 - 2 = the 3 x 3's centre cell).
     const float px = float(b.tileX * 32 + 48), py = float(b.tileY * 32 + 48);
     float best = -1;
@@ -730,6 +730,7 @@ void SceneLights::addBuilding(const game::World& w, int s, int i, float k, doubl
         }
         return;
     }
+    if (game::isSite(b) && !dropIn_) return;
     // Under construction (build-up running): no lamps yet. Low power: dimmed, with a slow brownout sag now and then.
     float kk = k;
     if (side.powerPercent < 100) kk *= 0.5f * brownout(time, hashPhase(i, s));

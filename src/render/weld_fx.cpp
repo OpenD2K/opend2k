@@ -43,9 +43,9 @@ std::string trim(std::string s) {
 bool weldFlash(const game::World& w, const game::Building& b, const formats::Templates& t, int anchors, WeldFlash& out) {
     if (anchors <= 0 || !b.alive || b.state == 17 || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return false;
     const std::uint32_t f = b.flags;
-    if ((f & 0x6) || !(f & 0x30) || !(f & 0x40)) return false;  // build-up / selling; not animating
+    if ((f & game::building_flags::kRising) || !(f & 0x30) || !(f & 0x40)) return false;  // build-up / selling; not animating
     const auto& bt = t.bin.buildings[b.type];
-    if (b.health * 2 < static_cast<std::int32_t>(bt.hitPoints)) return false;
+    if (b.health * 2 < game::wholeHealth(b, std::int32_t(bt.hitPoints))) return false;
     const int a = bt.buildingAnimation;
     if (a >= formats::kMaxBuildingTypes) return false;
     // The overlay frame as MapRenderer::drawBuilding picks it (speed of template index a).
@@ -73,8 +73,8 @@ bool weldFlash(const game::World& w, const game::Building& b, const formats::Tem
 bool workLamps(const game::World& w, const game::Building& b, const formats::Templates& t, int anchors, float* a) {
     if (anchors <= 0 || !b.alive || b.state == 17 || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return false;
     const std::uint32_t f = b.flags;
-    if ((f & 0x6) || !(f & 0x30)) return false;  // build-up / selling; not working
-    if (b.health * 2 < static_cast<std::int32_t>(t.bin.buildings[b.type].hitPoints)) return false;
+    if ((f & game::building_flags::kRising) || !(f & 0x30)) return false;  // build-up / selling; not working
+    if (b.health * 2 < game::wholeHealth(b, std::int32_t(t.bin.buildings[b.type].hitPoints))) return false;
     const int n = std::min(anchors, kMaxWorkLamps);
     // The chase steps every 4 ticks; each building starts at its own lamp (index hash).
     const std::uint32_t step = w.gameTicks() / 4u + mix(std::uint32_t(b.side) * 131u + std::uint32_t(b.index)) % 64u;
@@ -87,9 +87,9 @@ bool workLamps(const game::World& w, const game::Building& b, const formats::Tem
 bool launchFlame(const game::World& w, const game::Building& b, const formats::Templates& t, float& a, float& size) {
     if (!b.alive || b.state == 17 || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return false;
     const std::uint32_t f = b.flags;
-    if ((f & 0x6) || !(f & 0x30) || !(f & 0x40)) return false;
+    if ((f & game::building_flags::kRising) || !(f & 0x30) || !(f & 0x40)) return false;
     const auto& bt = t.bin.buildings[b.type];
-    if (b.health * 2 < static_cast<std::int32_t>(bt.hitPoints)) return false;
+    if (b.health * 2 < game::wholeHealth(b, std::int32_t(bt.hitPoints))) return false;
     const int an = bt.buildingAnimation;
     if (an >= formats::kMaxBuildingTypes) return false;
     const int frames = int(t.bin.buildingAnimationFrames[an]);

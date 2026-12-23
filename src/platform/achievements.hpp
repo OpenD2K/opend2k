@@ -137,6 +137,9 @@ class Battle {
     Mask pending() const { return pending_; }
     bool disqualified() const { return cheated_; }
     Book complete(bool win, const std::string& today) const;
+    // Writes the awards earned so far to the profile at once (the owner, 2026-12-22: leaving a battle must not lose them).
+    // Goals that need the battle's result and the counters across battles wait for save().
+    bool keep(const std::filesystem::path& path, const std::string& today, std::string& error) const;
     bool save(const std::filesystem::path& path, bool win, const std::string& today, std::string& error) const;
 
   private:

@@ -320,6 +320,10 @@ bool Menu::openByName(const std::string& name) {
     else if (name == "achievements") openAchievements(false);
     else if (name == "workshop") openWorkshop(false, true);
     else if (name == "workshop-browse") openWorkshop(false);
+    else if (name == "workshop-account" || name == "workshop-signin" || name == "workshop-review" || name == "workshop-rate") {
+        openWorkshop(false, true);
+        showWorkshopPage(name);
+    }
     else if (name == "campaign-editor") openWorkshop(true);
     else if (name == "community") { communityTab_ = 0; open(MenuPage::Community); }
     else if (name == "community-maps") { communityTab_ = 1; open(MenuPage::Community); }
@@ -2204,7 +2208,7 @@ MenuResult Menu::pageSkirmish() {
         s.repairAirliftRule = settings_.repairAirlift ? 1 : 0;
         s.smarterHarvestersRule = settings_.smarterHarvesters ? 1 : 0;
         s.imperialGuardRule = settings_.imperialGuard ? 1 : 0;
-        s.wallLinesRule = settings_.wallLines ? 1 : 0;
+        s.onSiteRule = settings_.onSite ? 1 : 0;
     }
     return res;
 }

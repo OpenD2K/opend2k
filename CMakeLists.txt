@@ -8,7 +8,7 @@ endif()
 project(d2k VERSION 0.0.8 LANGUAGES C CXX)  # the release version (CHANGELOG.md, docs/release.md)
 # Shown in the menu, the logs and the User-Agent; a pre-release of 0.0.8 for the update check (formats::compareSemver:
 # newer than 0.0.7, older than 0.0.8). Empty for the release (docs/release.md).
-set(D2K_VERSION_SUFFIX "-test4")
+set(D2K_VERSION_SUFFIX "-test5")
 # Apple: Objective-C++ (platform/http_client_apple.mm) enabled here, before the fetched SDL3 subdirectory is added:
 # enabled only further down, the generate step fails with D2K_FETCH_SDL=ON ("CMAKE_OBJCXX_COMPILE_OBJECT" not set).
 if(APPLE)
@@ -143,7 +143,7 @@ add_library(d2k_core STATIC
     src/game/buildings.cpp
     src/game/economy.cpp
     src/game/production.cpp
-    src/game/wall_line.cpp
+    src/game/on_site.cpp
     src/game/factory_queues.cpp
     src/game/cheats.cpp
     src/game/rally.cpp
@@ -186,6 +186,8 @@ add_library(d2k_core STATIC
     src/editor/workshop.cpp
     src/editor/workshop_codec.cpp
     src/editor/workshop_store.cpp
+    src/editor/workshop_text.cpp
+    src/formats/deflate.cpp
     src/editor/mission_basic.cpp
     src/editor/mission_script.cpp
     src/editor/editor_mission.cpp
@@ -284,6 +286,8 @@ set(D2K_APP_SOURCES
     src/platform/app_update.cpp
     src/platform/http_client.cpp
     src/platform/workshop_client.cpp
+    src/platform/workshop_account.cpp
+    src/platform/qr_code.cpp
     src/platform/pack_update.cpp
     src/platform/pack_update_http.cpp
     src/platform/audio.cpp
@@ -298,6 +302,7 @@ set(D2K_APP_SOURCES
     src/platform/menu_subtitles.cpp
     src/platform/session_achievements.cpp
     src/platform/workshop_screen.cpp
+    src/platform/workshop_online.cpp
     src/platform/workshop_campaign.cpp
     src/platform/menu_multiplayer.cpp
     src/platform/colour_picker.cpp
@@ -367,7 +372,7 @@ set(D2K_APP_SOURCES
     src/platform/split_check.cpp
     src/platform/app_split.cpp
     src/platform/session_coop.cpp
-    src/platform/session_walls.cpp
+    src/platform/session_sites.cpp
     src/platform/session_ping.cpp
     src/platform/session_ally.cpp
     src/platform/session_radar.cpp
@@ -451,6 +456,7 @@ set(D2K_APP_SOURCES
     src/render3d/surround.cpp
     src/render3d/terrain_v2.cpp
     src/render3d/ground_clutter.cpp
+    src/render3d/ground_cache.cpp
     src/render3d/wildlife3d.cpp
     src/render3d/sandworm3d.cpp
     src/render3d/sandworm.cpp
@@ -769,10 +775,15 @@ target_link_libraries(workshop_test PRIVATE d2k_core)
 d2k_project_options(workshop_test)
 add_test(NAME workshop_test COMMAND workshop_test)
 
-add_executable(workshop_client_test tests/workshop_client_test.cpp src/platform/workshop_client.cpp)
-target_link_libraries(workshop_client_test PRIVATE d2k_core)
+add_executable(workshop_client_test tests/workshop_client_test.cpp src/platform/workshop_client.cpp src/platform/workshop_account.cpp)
+target_link_libraries(workshop_client_test PRIVATE d2k_core $<$<PLATFORM_ID:Darwin>:-framework\ CoreFoundation>)
 d2k_project_options(workshop_client_test)
 add_test(NAME workshop_client_test COMMAND workshop_client_test)
+
+# Against the real website code on this computer (docs/workshop.md): built, not run by ctest.
+add_executable(workshop_site_test tests/workshop_site_test.cpp)
+target_link_libraries(workshop_site_test PRIVATE d2k_frontend)
+d2k_project_options(workshop_site_test)
 
 add_executable(workshop_screen_test tests/workshop_screen_test.cpp)
 target_link_libraries(workshop_screen_test PRIVATE d2k_frontend)
@@ -798,6 +809,11 @@ add_executable(guard_sprites_test tests/guard_sprites_test.cpp)
 target_link_libraries(guard_sprites_test PRIVATE d2k_frontend)
 d2k_project_options(guard_sprites_test)
 add_test(NAME guard_sprites_test COMMAND guard_sprites_test)
+
+add_executable(model_sides_test tests/model_sides_test.cpp)
+target_link_libraries(model_sides_test PRIVATE d2k_frontend)
+d2k_project_options(model_sides_test)
+add_test(NAME model_sides_test COMMAND model_sides_test)
 
 add_executable(achievements_test tests/achievements_test.cpp src/platform/achievements.cpp)
 target_include_directories(achievements_test PRIVATE src)
@@ -841,6 +857,10 @@ add_executable(terrain_cache_test tests/terrain_cache_test.cpp)
 target_include_directories(terrain_cache_test PRIVATE src)
 d2k_project_options(terrain_cache_test)
 add_test(NAME terrain_cache_test COMMAND terrain_cache_test)
+add_executable(ground_tiles_test tests/ground_tiles_test.cpp src/render3d/camera3d.cpp)
+target_include_directories(ground_tiles_test PRIVATE src)
+d2k_project_options(ground_tiles_test)
+add_test(NAME ground_tiles_test COMMAND ground_tiles_test)
 
 add_executable(bridge_mesh_test tests/bridge_mesh_test.cpp src/render3d/bridge_mesh.cpp src/render/crossings.cpp)
 target_include_directories(bridge_mesh_test PRIVATE src)
@@ -968,6 +988,15 @@ if(Python3_Interpreter_FOUND)
         d2k_split_check(focus OFF --gamepad-script tests/split/pad1_idle.txt --gamepad-script tests/split/pad2_hold.txt)
         d2k_split_check(3d ON --graphics-preset 3d --frames 200)
         set_property(TEST split_3d APPEND PROPERTY ENVIRONMENT "D2K_SPLIT_3D=1")
+        # (Without the 3D art pack, artpacks/ next to the sources, there is no 3D to check: "skipped", not "failed".)
+        set_property(TEST split_3d PROPERTY SKIP_REGULAR_EXPRESSION "3D needs the OpenD2K 3D art pack")
+        # Started minimised (cmake/patches/sdl-vulkan-minimized-start.patch): Windows gives a minimised window a surface of 0 x 0.
+        if(WIN32)
+            add_test(NAME start_minimized
+                     COMMAND d2k --data "${D2K_TEST_DATA_DIR}" --window 960x540 --frames 20 --mute --smoke)
+            set_tests_properties(start_minimized PROPERTIES TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+                                 ENVIRONMENT "D2K_TEST_MINIMIZED=1;SDL_GPU_DRIVER=vulkan")
+        endif()
         # A normal game before and after a split screen game: the same picture (App::splitAfterCheck).
         foreach(look original enhanced)
             add_test(NAME split_after_${look}

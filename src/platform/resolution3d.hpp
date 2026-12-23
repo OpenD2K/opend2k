@@ -34,6 +34,11 @@ public:
     // ambient occlusion and the volumetric sandstorm costs ~2 ms per MP at 4x on top of ~4 ms that does
     // not scale with it, so 3.5 MP keeps a 100 Hz display fed with room to spare (was 6 MP before
     // those features: the GPU ran flat out and the dynamic part kept stepping down to its floor).
+    // Phones, tablets and TV boxes get this share of it: their graphics chips are several times smaller, and get hot.
+    static constexpr float kDeviceShare = 0.5f;
+    // The older ones (no compressed model textures, render3d/gpu.hpp modelTextureCaps): half the screen's pixels per axis to begin
+    // with. iPhone 12 Pro Max: 53 instead of 37 fps, and hardly another picture on a screen that small.
+    static constexpr float kOldDeviceShare = 0.27f;
     static float budgetMp(int msaa) { return msaa >= 4 ? 3.5f : msaa >= 2 ? 4.5f : 5.5f; }
 
     // The lowest scale Auto uses: kMin of the window's real pixels (outputShare: the share of them the
@@ -73,7 +78,11 @@ public:
             holdWait_ = 20;
         }
         scale_ = std::clamp(scale_, lo, c);
-        if (!measure || frameMs <= 0 || targetMs <= 0 || frameMs > 250) return scale_;
+        if (!measure || frameMs <= 0 || targetMs <= 0) return scale_;
+        // One long frame is a hitch (loading); several in a row are the speed (iPhone, 2026-12-23: 14 fps at 95 %).
+        huge_ = frameMs > 250 ? huge_ + 1 : 0;
+        if (huge_ > 0 && huge_ < 3) return scale_;
+        frameMs = std::min(frameMs, 250.0);
         ema_ = ema_ <= 0 ? frameMs : ema_ * 0.9 + frameMs * 0.1;
         cpuEma_ = cpuEma_ <= 0 ? cpuMs : cpuEma_ * 0.9 + cpuMs * 0.1;
         sinceChange_ += frameMs / 1000.0;
@@ -109,7 +118,7 @@ public:
             }
             ++runSteps_;
             checkStep_ = true;
-            scale_ = std::max(lo, scale_ - kStep);
+            scale_ = std::max(lo, scale_ - (ema_ > targetMs * 3 ? 3 * kStep : kStep));  // (far too slow: not in ten small steps)
             if (probing_) probeWait_ = std::min(60.0, probeWait_ * 2);  // the probe did not hold
             probing_ = false;
             changed();
@@ -128,6 +137,7 @@ public:
     float scale() const { return scale_; }
 
 private:
+    int huge_ = 0;  // frames over 250 ms in a row
     void reset() {
         ema_ = cpuEma_ = 0;
         slowFor_ = fastFor_ = sinceChange_ = 0;

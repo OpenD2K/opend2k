@@ -225,6 +225,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (opt_.quality == "low") settings_.applyQuality(Settings::Quality::Low);
     else if (opt_.quality == "medium") settings_.applyQuality(Settings::Quality::Medium);
     else if (opt_.quality == "high") settings_.applyQuality(Settings::Quality::High);
+    else if (opt_.quality == "ultra") settings_.applyQuality(Settings::Quality::Ultra);
     auto onOff = [](const std::string& v) { return v == "on" || v == "1" || v == "true"; };
     if (!opt_.hdr.empty()) settings_.hdr = onOff(opt_.hdr);
     if (!opt_.hdrOutput.empty()) settings_.hdrOutput = onOff(opt_.hdrOutput);
@@ -264,6 +265,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.attackMove.empty()) settings_.attackMove = onOff(opt_.attackMove);
     if (!opt_.attackMoveConfirm.empty())
         settings_.attackMoveConfirm = opt_.attackMoveConfirm == "left" ? Settings::AttackMoveConfirm::LeftClick : Settings::AttackMoveConfirm::RightClick;
+    if (!opt_.workshopServer.empty()) settings_.workshopServerRun = opt_.workshopServer;
     if (!opt_.mpServer.empty()) settings_.mpServers = opt_.mpServer;  // --server: the Internet tab's servers too
     if (!opt_.minimapNav.empty()) settings_.minimapNav = opt_.minimapNav == "auto" ? Settings::MinimapNav::Auto : opt_.minimapNav == "navigate" || onOff(opt_.minimapNav) ? Settings::MinimapNav::Navigate : Settings::MinimapNav::Original;
     if (!opt_.wildlife.empty()) settings_.wildlife = onOff(opt_.wildlife);
@@ -271,6 +273,7 @@ App::App(Options opt) : opt_(std::move(opt)) {
     if (!opt_.upgradeReminder.empty()) settings_.upgradeReminder = onOff(opt_.upgradeReminder);
     if (!opt_.smoothCamera.empty()) settings_.smoothCamera = onOff(opt_.smoothCamera);
     if (!opt_.smoothDriving.empty()) settings_.smoothDriving = onOff(opt_.smoothDriving);
+    if (!opt_.construction.empty()) settings_.onSite = opt_.construction == "on-site";
     if (!opt_.buildingPlacement.empty()) settings_.buildingPlacement = Settings::buildingPlacementFrom(opt_.buildingPlacement);
     if (!opt_.vehicleAnimation.empty())
         settings_.vehicleAnimation =
@@ -1078,6 +1081,8 @@ bool App::initVideo() {
     // a hidden window - nothing appears on the screen, no focus, no stray input.
     // (Apple TV / iPad: the app's only window; hidden it gets no drawable and a one-frame run reads back black.)
     if (!persist_ && !kDevicePlatform) flags |= SDL_WINDOW_HIDDEN;
+    // D2K_TEST_MINIMIZED=1 (tests): started minimised, as from a shortcut with "Run: Minimized" (no swapchain can be made yet).
+    if (std::getenv("D2K_TEST_MINIMIZED")) flags = (flags & ~SDL_WindowFlags(SDL_WINDOW_HIDDEN)) | SDL_WINDOW_MINIMIZED;
     if constexpr (kDevicePlatform) flags |= SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS;
     // Settings "Render resolution": Full = the display's real pixels (Retina), Half = points.
     // Everything draws in output pixels; mouse events are converted (platform/pointer.hpp).
@@ -1138,7 +1143,8 @@ bool App::initVideo() {
     if (SDL_GPUDevice* dev = render3d::gpuDeviceOf(renderer_))
         setDeviceGpu(SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, ""));
     const DeviceTier tier = deviceTier();
-    if (kDevicePlatform && tier != DeviceTier::Standard) render3d::setModelTextureLimit(1024);
+    // (All of them: at full size they are 1.8 GB, and an iPhone 12 Pro Max with 6 GB ends the game, 2026-12-23. 512 with 4 GB.)
+    if (kDevicePlatform) render3d::setModelTextureLimit(SDL_GetSystemRAM() < 4500 ? 512 : 1024);
     // The class by graphics chip: a new player's defaults, and once a preset saved before 0.0.8 (a Custom mix stays).
     if (((kDevicePlatform && persist_) || testDevice()) && tier == DeviceTier::Basic && settings_.deviceProfile != "basic") {
         const bool moved = settings_.moveToBasicProfile();
@@ -1809,7 +1815,7 @@ bool App::startGame(const GameStart& startIn) {
     if (start.mpUnitsRule < 0) start.mpUnitsRule = settings_.noMpOnlyUnits ? 1 : 0;
     if (start.idleHarvestersRule < 0) start.idleHarvestersRule = settings_.idleHarvesters ? 1 : 0;
     if (start.sharedStartsRule < 0) start.sharedStartsRule = start.skirmish && settings_.sharedStarts ? 1 : 0;
-    if (start.wallLinesRule < 0) start.wallLinesRule = settings_.wallLines ? 1 : 0;
+    if (start.onSiteRule < 0) start.onSiteRule = settings_.onSite ? 1 : 0;
     if (start.repairAirliftRule < 0) start.repairAirliftRule = settings_.repairAirlift ? 1 : 0;
     if (start.imperialGuardRule < 0) start.imperialGuardRule = settings_.imperialGuard ? 1 : 0;
     if (start.smarterHarvestersRule < 0) start.smarterHarvestersRule = settings_.smarterHarvesters ? 1 : 0;
@@ -1841,7 +1847,8 @@ bool App::startGame(const GameStart& startIn) {
     SessionConfig cfg;
     cfg.at = opt_.at;
     cfg.zoom = opt_.zoom;
-    cfg.waitForModels = opt_.frames <= 1 && (opt_.smoke || !opt_.screenshot.empty() || !opt_.menuScreenshot.empty());
+    cfg.waitForModels = (opt_.frames <= 1 && (opt_.smoke || !opt_.screenshot.empty() || !opt_.menuScreenshot.empty())) ||
+                        std::getenv("D2K_MODEL_WAIT");  // (=1: recordings that are compared picture by picture)
     cfg.ticks = opt_.ticks;
     cfg.reveal = opt_.reveal;
     cfg.classicPeek = opt_.classicPeek;
@@ -2239,8 +2246,22 @@ void App::drawPerfOverlay() {
     Ui::ModernScope modern(*ui_);
     const float ts = std::max(1.0f, float(oh) / 540.0f);
     const float w = ui_->textWidth(line, ts) + 16, h = ui_->textHeight(ts) + 8;
-    ui_->fill({4, 4, w, h}, Colour{0, 0, 0, 170});
-    ui_->text(line, 12, 8, avgF > 20 ? Colour{255, 120, 90, 255} : Colour{200, 240, 160, 255}, ts);
+    // Phones and tablets: out of the notch, and off the edge (a curved screen bends the first letters away and reports no
+    // inset for it; Tempgame, Discord 2026-12-23).
+    float x = 4, y = 4;
+    if (kDevicePlatform) {
+        x += 28 * ts;
+        int ww = 0, wh = 0;
+        SDL_Rect safe{};
+        if (window_ && SDL_GetWindowSize(window_, &ww, &wh) && ww > 0 && wh > 0 && SDL_GetWindowSafeArea(window_, &safe) && safe.w > 0) {
+            x = std::max(x, float(safe.x) * float(ow) / float(ww) + 4);
+            y = std::max(y, float(safe.y) * float(oh) / float(wh) + 4);
+        }
+        x = std::max(4.0f, std::min(x, float(ow) - w - 4));
+        if (kTouchPlatform) y = std::max(y, float(oh) * 0.073f);  // under the bar with the credits
+    }
+    ui_->fill({x, y, w, h}, Colour{0, 0, 0, 170});
+    ui_->text(line, x + 8, y + 4, avgF > 20 ? Colour{255, 120, 90, 255} : Colour{200, 240, 160, 255}, ts);
 }
 
 void App::updateMouseConfine() {
@@ -2788,6 +2809,10 @@ int App::run() {
                 continue;
             }
             if (gamepad_ && gamepad_->handleEvent(e)) continue;  // controllers (platform/gamepad.hpp)
+            // (D2K_INPUT_CHECK=onsite sends finger events of its own in a one-frame run: Session::onSiteInputCheck)
+            if (!persist_ && session_ && touch_ && e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED &&
+                std::getenv("D2K_INPUT_CHECK"))
+                touch_->handleEvent(e, *session_, *ui_, window_);
             if (!persist_) continue;  // one-frame / recording runs take no input (hidden window)
             if (handleFullscreenShortcut(e)) continue;  // Alt+Enter / Ctrl+Cmd+F: menus, game, movies alike
             if (movies_->active()) {
@@ -3221,6 +3246,15 @@ int App::run() {
             const Uint64 now = SDL_GetTicksNS();
             frameMs.push_back(double(now - frameStart) / 1e6);
             frameStart = now;
+        }
+        if constexpr (kDevicePlatform) {  // the terrain, the tiles and the first pictures are built: give back what that needed
+            static const Session* of = nullptr;
+            static int shown = 0;
+            static std::uint32_t tick = 0;  // (a restarted or loaded game may stand at the old one's address)
+            const std::uint32_t t = gameSession() ? std::uint32_t(gameSession()->world().gameTicks()) : 0;
+            if (gameSession() != of || t < tick) of = gameSession(), shown = 0;
+            tick = t;
+            if (of && ++shown == 60) render::mem::releaseFreeMemory();
         }
         if (const Session* g = render::mem::enabled() ? gameSession() : nullptr) {  // D2K_MEM=1: every 5000 ticks of a game
             static std::uint32_t last = 0;

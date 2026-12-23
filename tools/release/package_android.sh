@@ -11,7 +11,7 @@
 # Without them, or with --debug, the APK is debug-signed (sideloading tests only - not for a release).
 # Set REQUIRE_TERRAIN=1 to reject a package whose terrain materials are missing.
 # The SDL source tree for SDL's Java activity: build-release/sdl3-src (downloaded once, the version and
-# hash of cmake/FetchSDL.cmake), or SDL_SRC=<dir>.
+# hash of cmake/FetchSDL.cmake), or SDL_SRC=<dir>. The SDL patches of cmake/FetchSDL.cmake are applied to it (once).
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 DEBUG=0
@@ -40,6 +40,17 @@ if [ ! -f "$SDL_SRC/android-project/app/src/main/java/org/libsdl/app/SDLActivity
     tar xzf "$TGZ" -C "$SDL_SRC" --strip-components=1
 fi
 echo "SDL $SDL_VER: $SDL_SRC"
+# OpenD2K's SDL patches: Gradle hands CMake this tree as FETCHCONTENT_SOURCE_DIR_SDL3, and FetchContent never runs its
+# PATCH_COMMAND on such a tree. The same patches in the same order as cmake/FetchSDL.cmake, by the same helper: nothing
+# happens when a patch is already in, and the script stops when one does not apply.
+CMAKE="$(command -v cmake || ls "$ANDROID_HOME"/cmake/*/bin/cmake "$ANDROID_HOME"/cmake/*/bin/cmake.exe 2>/dev/null | sort -V | tail -1 || true)"
+[ -n "$CMAKE" ] || die "cmake not found (PATH or $ANDROID_HOME/cmake): needed to patch SDL"
+SDL_PATCHES="$(sed -n 's/.*-DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}\/\(patches\/[^ )]*\.patch\).*/\1/p' "$REPO/cmake/FetchSDL.cmake")"
+[ -n "$SDL_PATCHES" ] || die "no SDL patches found in cmake/FetchSDL.cmake (its PATCH_COMMAND changed? adapt this script)"
+for p in $SDL_PATCHES; do
+    (cd "$SDL_SRC" && "$CMAKE" "-DPATCH_FILE=$REPO/cmake/$p" -P "$REPO/cmake/ApplySdlPatch.cmake") \
+        || die "SDL patch cmake/$p does not apply to $SDL_SRC (another SDL version, or an older form of the patch is in: delete the folder to fetch it again)"
+done
 
 TASK=assembleRelease
 if [ "$DEBUG" = 1 ] || [ -z "${D2K_KEYSTORE:-}" ] || [ -z "${D2K_KEYSTORE_PASS:-}" ]; then

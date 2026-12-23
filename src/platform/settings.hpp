@@ -459,8 +459,27 @@ struct Settings {
     // linear otherwise (render3d/upscale_mode.hpp).
     enum class Upscale3D { Smooth, Sharp };
     Upscale3D upscale3d = Upscale3D::Smooth;
-    enum class Quality { Low, Medium, High, Custom };
-    void applyQuality(Quality q);
+    // Quality levels (docs/enhanced-graphics.md "Quality"): High is the look every machine had before 0.0.8. `extras`: also what has
+    // its own switch in Options (ambient occlusion, haze, sand drift, ground clutter): the player picked the level, not a preset.
+    enum class Quality { Low, Medium, High, Ultra, Custom };
+    void applyQuality(Quality q, bool extras = true);
+    // What a level sets in 3D beyond the switches ("detail" low|medium|high|ultra). A level's own values: detailValues.
+    enum class Detail { Low, Medium, High, Ultra };
+    Detail detail = Detail::High;
+    struct DetailValues {
+        bool softGround;     // ground whose tiles are not ready: coarse at once, sharp a moment later (GroundTiles::Params::soft)
+        float pixelShare;    // of Resolution3D::budgetMp, for 3D resolution: Auto
+        float modelDetail;   // ModelRenderer::setLevelDetail
+        int textureLimit;    // texels of a model texture's side, 0 = all of them (from the next game on)
+        int shadowSize;      // texels of the sun's shadow map
+    };
+    DetailValues detailValues() const;
+    static const char* detailName(Detail d) {
+        return d == Detail::Low ? "low" : d == Detail::Medium ? "medium" : d == Detail::Ultra ? "ultra" : "high";
+    }
+    static Detail detailFrom(const std::string& v) {
+        return v == "low" ? Detail::Low : v == "medium" ? Detail::Medium : v == "ultra" ? Detail::Ultra : Detail::High;
+    }
     Quality quality() const;  // the level the values match, else Custom
     // Display (not part of a preset): VSync On / Off / Adaptive ("vsync" on|off|adaptive; Adaptive =
     // late frames tear instead of waiting, falls back to On) and a frame limit ("fpsLimit" 0 =
@@ -503,6 +522,10 @@ struct Settings {
     // (auto = fence on Windows + AMD + Direct3D 12). settings.ini only; D2K_FULLSCREEN_GAP / D2K_3D_SYNC win.
     std::string fullscreenGap = "auto";
     std::string gpuSync3d = "auto";
+    // 3D Reimagined: the ground's look kept in tiles instead of worked out for every pixel of every frame (docs/3d-mode.md
+    // "Ground cache"; the same picture, much faster, up to 90 MB more graphics memory): auto | on | off. auto = on, but not on
+    // Android. settings.ini only; D2K_GROUND_CACHE=0 / 1 wins.
+    std::string groundCache = "auto";
     // AMD test build 4 (all settings.ini only, logged in the "AMD test switches:" line): "vkExclusiveFullscreen"
     // auto | disallow | allow | default (the patched SDL's Vulkan full-screen-exclusive choice, env D2K_VK_FSE wins; auto =
     // disallow wherever VK_EXT_full_screen_exclusive exists), "vkMinImages" auto | 2 | 3 (swapchain images; auto =
@@ -888,9 +911,9 @@ struct Settings {
     // walk off a building placed over them). New games; multiplayer: the lobby's rule (mp_rules2::kPushInfantry).
     // Original in every preset. settings.ini "pushInfantry".
     bool pushInfantry = false;
-    // "Wall placement" (TheVekToR and CTLN7, Discord; World::wallLines): Original / Line (the gap to an own wall in
-    // reach is built segment by segment). New games; multiplayer: the lobby's rule. Original in every preset.
-    bool wallLines = false;
+    // "Construction" (the owner, after X3M, TAK02, TheVekToR, CTLN7, Nanakio and Module, Discord; World::onSite): Original /
+    // On site (placed first, then built on its place). New games; multiplayer: the lobby's rule. Original in every preset.
+    bool onSite = false;
     bool repairAirlift = false;  // Repair Pad flag, optional return flight. Off in every preset.
     bool smarterHarvesters = false;
     bool imperialGuard = false;  // Skirmishes with an Imperial player only.
@@ -1190,6 +1213,10 @@ struct Settings {
     // (mpRelayOnly: no NAT punching, for players whose routers misbehave).
     std::string mpRegion;
     std::string mpServers;  // runtime only (--server): never read from or written to settings.ini; empty = the built-in regions
+    // The website of the community workshop, for tests only (settings.ini "workshopServer", --workshop-server): https, or
+    // http on this computer. Empty = opend2k.com. A signed-in game's key belongs to one address (workshop_account.hpp).
+    std::string workshopServer, workshopServerRun;  // the second: --workshop-server, never saved
+    const std::string& workshopAddress() const { return workshopServerRun.empty() ? workshopServer : workshopServerRun; }
     bool mpOnlinePublic = true;
     std::string mpRoomCode;
     bool mpRelayOnly = false;

@@ -15,6 +15,7 @@
 #include "game/world.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -23,13 +24,48 @@ struct SDL_Texture;
 
 namespace d2k::render {
 
+// "Construction: On site" (game/on_site.cpp): a building that goes up on its place shows how far the work is, for as long
+// as it takes. A long work would creep, so it goes in kSiteStages steps: each moves, then rests. The shares at the end
+// of the steps are exact, so a building at 50 % stands half built.
+using game::building_flags::kRising;
+inline constexpr int kSiteStages = 8;
+inline float siteShare(const game::Building& b, float tickFrac = 0) {
+    const float back = float(game::siteStep(b)) * (1 - std::clamp(tickFrac, 0.0f, 1.0f));
+    return std::clamp((float(game::siteProgress(b)) - back) / float(game::kBuildDone), 0.0f, 1.0f);
+}
+inline float siteStages(float share) {
+    const float at = std::clamp(share, 0.0f, 1.0f) * float(kSiteStages), stage = std::floor(at);
+    const float t = std::min((at - stage) / 0.6f, 1.0f);
+    return std::min((stage + t * t * (3 - 2 * t)) / float(kSiteStages), 1.0f);
+}
+// The animations deliver their crane before the walls start and take it away after (render/site_crane.hpp siteTime): at the
+// very end of the work, so that the walls stand for the share in between. The tracks and the mats lie from the first moment
+// on: the foundation answers the click.
+inline constexpr float kSiteLaid = 0.10f;
+inline float siteAnimation(float share) {
+    const float s = siteStages(share);
+    if (s < 0.06f) return kSiteLaid + s / 0.06f * (0.11f - kSiteLaid);
+    if (s < 0.94f) return 0.11f + (s - 0.06f) / 0.88f * 0.69f;
+    return 0.80f + (s - 0.94f) / 0.06f * 0.20f;
+}
+// The original's frame of the build-up art: by the counter, on a site by the work done.
+inline int buildupFrame(const formats::Templates& T, const game::Building& b) {
+    if (!game::isSite(b)) return b.buildupCounter / 3;
+    const auto& t = T.bin.buildings[b.type];
+    const int frames = t.buildupArt < formats::kMaxBuildingTypes ? int(T.bin.buildupArtFrames[t.buildupArt]) : 0;
+    return std::max(std::min(int(siteShare(b) * float(frames)), frames - 1), 0);
+}
+// Walls have no build-up art: on a site they grow from the ground up.
+inline bool sitePlain(const formats::Templates& T, const game::Building& b) {
+    return game::isSite(b) && T.bin.buildupArtFrames[b.type] == 0;
+}
+
 // How much of the building stands: 0 = nothing (placement start / end of a sale), 1 = complete;
 // < 0 = no build-up / sale running. `tickFrac` (0..1, the time into the next tick) smooths it
 // between ticks: the build-up counter grows by one per tick, the sale counter shrinks by one.
 inline float buildupProgress(const formats::Templates& T, const game::Building& b, float tickFrac = 0) {
-    if (!(b.flags & (game::building_flags::kBuildup | game::building_flags::kSelling)) || b.type < 0 ||
-        b.type >= formats::kMaxBuildingTypes)
-        return -1;
+    if (!(b.flags & kRising) || b.type < 0 || b.type >= formats::kMaxBuildingTypes) return -1;
+    if (game::isSite(b)) return sitePlain(T, b) ? siteShare(b, tickFrac) : siteAnimation(siteShare(b, tickFrac));
     const auto& t = T.bin.buildings[b.type];
     const int frames = t.buildupArt < formats::kMaxBuildingTypes ? int(T.bin.buildupArtFrames[t.buildupArt]) : 0;
     if (frames <= 0) return -1;

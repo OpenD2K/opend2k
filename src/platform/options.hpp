@@ -140,6 +140,7 @@ struct Options {
     std::string upgradeReminder;   // --upgrade-reminder on|off
     std::string smoothCamera;      // --smooth-camera on|off (empty = the saved setting / the default)
     std::string buildingPlacement; // --building-placement rise|dropin|assemble|site (3D models and Enhanced sites; empty = the saved setting)
+    std::string construction;  // --construction original|on-site: the rule for this run (docs/on-site-construction.md)
     std::string attackMove;        // --attack-move on|off (empty = the saved setting / the default)
     std::string attackMoveConfirm; // --attack-move-confirm right|left (Modern controls; empty = the saved setting)
     std::string minimapNav;        // --minimap-without-radar auto|original|navigate (empty = the saved setting / the default)
@@ -244,6 +245,7 @@ struct Options {
     // once the room exists and path=direct|relay in MP-RESULT. --mp-no-punch: no NAT punching (as the
     // setting "Always use server relay"; the tests use it to simulate NATs that let nothing through).
     std::string mpServer;
+    std::string workshopServer;  // --workshop-server URL: Settings::workshopServer for this run (tests)
     std::string mpRegion;
     std::string mpRoom;          // "", "public" or "private"
     std::string mpRoomPassword, mpRoomName;

@@ -159,7 +159,7 @@ void World::removeBuildingFromMap(Building& b) {
     dropFactory(b.side, b.index);
     const auto& t = buildingTemplate(b);
     Side& S = sides_[b.side];
-    --S.buildingsExistPerGroup[t.buildingGroup];
+    if (!isSite(b)) --S.buildingsExistPerGroup[t.buildingGroup];
     const int x = div32(px16(b.posX)), y = div32(px16(b.posY) - t.artHeight);
     const bool restore = !(t.flags & kNoConcrete);
     std::uint32_t bit = 1;
@@ -237,7 +237,7 @@ void World::reassignPrimary(Side& S, const Building& b) {
         if (S.primaryBuilding[k] != b.index) continue;
         int next = kNoIndex;
         for (int i = S.firstBuilding; i != -1; i = S.nextObject(i))
-            if (S.buildings[i].index != b.index && buildingTemplate(S.buildings[i]).buildingGroup == group) {
+            if (S.buildings[i].index != b.index && !isSite(S.buildings[i]) && buildingTemplate(S.buildings[i]).buildingGroup == group) {
                 next = i;
                 break;
             }
@@ -302,7 +302,7 @@ bool World::updateBuilding(Building& b) {
         b.flags &= ~kReleaseInfantry;
     }
     if (static_cast<std::int32_t>(t.hitPoints >> 1) < b.health && (b.flags & kDecays) && (gameTicks_ & 0xf) == 0 &&
-        !noBuildingDecay_)  // (not original: "Concrete: Not needed", Slon)
+        !concreteNotNeeded())  // (not original: "Concrete: Not needed", Slon; "Construction: On site")
         --b.health;  // decay without full concrete, down to half health
     f = b.flags;
     if ((f & kSold) && !(f & kWasSold)) {
@@ -317,7 +317,7 @@ bool World::updateBuilding(Building& b) {
         b.flags = f & ~kWasAttacked;
     }
     // Damage smoke from the BUILEXP.BIN points while below half health.
-    if (b.smokeTimer != 0 && (t.flags & kSelectable) && b.state != 17 && !(b.flags & (kBuildup | kSelling))) {
+    if (b.smokeTimer != 0 && (t.flags & kSelectable) && b.state != 17 && !(b.flags & (kBuildup | kSelling | kSite))) {
         const std::vector<std::uint8_t>* smoke = rules_.buildingSmoke;
         const std::size_t base = static_cast<std::size_t>(b.type) * 0x21;
         const bool have = smoke && smoke->size() >= base + 0x21;
@@ -340,7 +340,7 @@ bool World::updateBuilding(Building& b) {
     bool keepState = true;
     switch (b.state) {
     case 2:
-        if (t.primaryWeapon == -1) return true;
+        if (t.primaryWeapon == -1 || isSite(b)) return true;
         if (static_cast<std::uint32_t>(b.index & 7) != (gameTicks_ & 7) && b.enemyIndex == kNoIndex) return true;
         buildingAutoTarget(b);
         return true;

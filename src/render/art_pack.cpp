@@ -153,6 +153,12 @@ std::vector<std::string> ArtPack::searchDirs() {
         // A zip extracted into artpacks/<zipname>/<pack>/ works too (art_pack_layout.hpp).
         for (const fs::path& c : packlayout::nestedContainers(fs::path(user))) add(c);
     }
+    // Phones and tablets: also the folder the player reaches with a cable or a file manager, next to the game's data.
+#if defined(__ANDROID__)
+    if (const char* d = SDL_GetAndroidExternalStoragePath()) add(fs::path(d) / "artpacks");
+#elif defined(SDL_PLATFORM_IOS) && !defined(SDL_PLATFORM_TVOS)
+    if (const char* d = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) add(fs::path(d) / "artpacks");
+#endif
     if (const std::string p = platform::portablePath("artpacks"); !p.empty()) add(fs::path(p));
     if (const char* base = SDL_GetBasePath()) {
         // SDL returns ".../Dune 2000.app/Contents/Resources/" (trailing slash): without the slash every parent_path()

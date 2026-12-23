@@ -37,7 +37,7 @@ bool canSpare(const World& world, int side, const std::vector<int>& giving) {
     for (int i = s.firstBuilding; i >= 0; i = s.nextObject(i)) {
         const auto& b = s.buildings[static_cast<std::size_t>(i)];
         if (b.alive && b.health > 0 && b.state != 17 &&
-            !(b.flags & (building_flags::kSelling | building_flags::kSold)) &&
+            !(b.flags & (building_flags::kSelling | building_flags::kSold | building_flags::kSite)) &&
             world.buildingTemplate(b).specialBehavior != building_behaviour::kWall) return true;
     }
     for (int i = s.firstUnit; i >= 0; i = s.nextObject(i)) {
