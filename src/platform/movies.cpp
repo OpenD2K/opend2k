@@ -188,7 +188,7 @@ bool Movies::available(const std::string& name, int house) const { return !locat
 
 std::unique_ptr<MovieDecoder> Movies::open(const std::string& where, std::string* error) const {
     if (where.rfind("ps1:", 0) == 0) return openPs1Movie(ps1Image(), where.substr(4), error);
-    return openVqaMovie(where, error);
+    return openVqaMovie(where, error, activeLanguage().movieVoiceDir);
 }
 
 bool Movies::play(const std::string& name, int house, bool always) {

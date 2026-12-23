@@ -1,0 +1,942 @@
+# Polish text for OpenD2K. Unofficial fan work, CC BY-NC-SA 4.0. See docs/languages.md and glossary.tsv.
+# UTF-8, key<TAB>value. A key replaces all occurrences in Text.UIB, key#n only occurrence n (starting at 1).
+# Keep %s, %d, leading spaces and the game's ¬ line breaks. Names in the credits come from the player's files.
+# Mission briefings and unit and building descriptions are short original Polish summaries for OpenD2K.
+# --- Game messages ---
+H6V1IxianWeapons	Uwaga! Wykryto transporty z Ix.
+Copyright	(C) 1997-1998 Westwood Studios. Wszelkie prawa zastrzeżone.
+PlayerRetired	 wycofuje się z gry.
+SecondsRemaining	s do końca
+AirStrikeReady	Nalot gotowy.
+UnableToAlly	Nie można zawrzeć sojuszu.
+DownloadingGameResults	Trwa wysyłanie wyników gry na serwer.
+NeutralBecomeHostile0	Atrydzi są teraz naszymi wrogami!
+NeutralBecomeHostile1	Harkonnenowie są teraz naszymi wrogami!
+NeutralBecomeHostile2	Ordosowie są teraz naszymi wrogami!
+NeutralBecomeHostile3	Cesarz jest teraz naszym wrogiem!
+NeutralBecomeHostile4	Fremeni są teraz naszymi wrogami!
+NeutralBecomeHostile5	Przemytnicy są teraz naszymi wrogami!
+NeutralBecomeHostile6	Najemnicy są teraz naszymi wrogami!
+LostServerConnection	Utracono połączenie z serwerem Westwood Online.
+PasswordInUse	Nie udało się połączyć. Ta nazwa gracza jest już zajęta.
+AttemptingFirewallConnect	Łączenie graczy...
+ConnectingToWWChat	Łączenie z Westwood Online...
+CantBanYourself	Nie możesz zablokować sobie dostępu do kanału.
+CantKickYourself	Nie możesz wyrzucić siebie z kanału.
+TitlePracticeScore	Wyniki treningu
+NSFremen	Fremeni
+OverwritePhone	Zastąpić ten numer telefonu?
+CantSquelchBots	Nie możesz wyciszyć botów na kanale.
+CantSquelchYourself	Nie możesz wyciszyć siebie.
+CallerID	Identyfikacja dzwoniącego
+ConnectingPlayers	Łączenie graczy (%d)
+FoundPlayers	Znaleziono graczy: %d
+ConnectError	Błąd sieci
+FailedToConnect	Nie udało się połączyć graczy. Gra zostanie zakończona.
+InChannel	Jesteś na kanale...
+# --- Skirmish maps ---
+map_2PLAY1	Grzbiet Habbanya (mała, 2 graczy)
+map_2PLAY2	Kotlina Tuono (mała, 2 graczy)
+map_2PLAY3	Skała Chin (mała, 2 graczy)
+map_2PLAY4	Gara Kulon (mała, 2 graczy)
+map_2PLAY5	Jaskinia Skarbów (mała, 2 graczy)
+map_2PLAY6	Góra Idaho (mała, 2 graczy)
+map_2PLAY7	Płaskowyż Pasty (mała, 2 graczy)
+map_2PLAY8	Spękana Ziemia (mała, 2 graczy)
+map_2PLAY9	Przełęcz OH (mała, 2 graczy)
+map_2PLAY10	Góra Obserwatorium (mała, 2 graczy)
+map_3PLAY1	Grzbiet Sihaya (mała, 2-3 graczy)
+map_4PLAY1	Mały Erg (średnia, 2-4 graczy)
+map_4PLAY2	Tsimpo (średnia, 2-4 graczy)
+map_4PLAY3	Sicz Tabr (średnia, 2-4 graczy)
+map_4PLAY4	Sicz Tucka (średnia, 2-4 graczy)
+map_4PLAY5	Czerwona Przepaść (średnia, 2-4 graczy)
+map_4PLAY6	Kotlina Hagga (średnia, 2-4 graczy)
+map_4PLAY7	Przełęcz Harg (średnia, 2-4 graczy)
+map_6PLAY1	Arrakin (duża, 4-6 graczy)
+map_6PLAY2	Kartagin (duża, 4-5 graczy)
+map_8PLAY1	Równina Pogrzebowa (wielka, 6 graczy)
+map_8PLAY6	Jaskinia Ptaków (wielka, 6 graczy)
+map_8PLAY2	Wielka Równina (wielka, 6 graczy)
+map_8PLAY3	Erg Habbanya (wielka, 6 graczy)
+map_8PLAY4	Mur Zaporowy (wielka, 6 graczy)
+map_8PLAY5	Kotlina Cesarska (wielka, 6 graczy)
+# --- Game and connection messages ---
+MPCountdown	Start za %d s
+HaveToEnterNumber	Zanim zadzwonisz, wpisz numer telefonu.
+ReachedUnitLimit	Osiągnięto limit jednostek lub budynków.
+ConfirmAbort	Przerwać misję?
+ConfirmRestart	Rozpocząć misję od nowa?
+AM1Text2	Zaczynamy wydobycie w Kotlinie Cesarskiej. Zbuduj rafinerię i osłaniaj ją przed patrolami Harkonnenów. Masz niewielu ludzi, więc trzymaj ich blisko bazy. Stawiaj budynki na betonie, by nie niszczały, i buduj kolejne silosy, zanim zabraknie w nich miejsca na przyprawę. ¬¬Cel: Zgromadź przyprawę o wartości 2500 kredytów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+SelectNextTerritory	Wybierz terytorium do ataku.
+CDRequired	Bez płyty CD możesz grać tylko w sieci lokalnej. Aby skorzystać z innych trybów, włóż płytę i ponownie uruchom grę.
+H9V2SmugglersFound	W pobliżu wykryto rafinerię przemytników.
+FremenReady	Fremeni gotowi
+SaboteurReady	Sabotażysta gotowy
+TitleWWChatLobby	POCZEKALNIA WESTWOOD ONLINE
+TitleWWChatSession	SESJA WESTWOOD ONLINE
+NoISPFound	Nie można połączyć się z Westwood Online. Sprawdź połączenie z internetem.
+ServerConnectionLost	Utracono łączność z Westwood Online. Sprawdź połączenie z internetem.
+ServerConnectionFailed	Nie udało się połączyć z Westwood Online. Sprawdź połączenie z internetem.
+OutOfSync	Błąd połączenia. Gra utraciła synchronizację.
+DirectPlayError	Wystąpił błąd sieci. Spróbuj ponownie.
+NotRanked	Poza rankingiem
+Ranked	W rankingu
+GamesWon	Wygrane
+GamesLost	Przegrane
+Points	Punkty
+CannotSquelch	Aby wyciszyć gracza, najpierw wejdź na kanał.
+CannotReAccept	Poczekaj z ponowną akceptacją.
+CannotKickUser	Graczy możesz wyrzucać tylko z własnego kanału.
+CannotBanUser	Graczy możesz blokować tylko na własnym kanale.
+CannotLeaveChannel	Nie jesteś na żadnym kanale.
+CannotCreateChannel	Aby utworzyć kanał czatu, przejdź do kanałów użytkowników.
+Dune2000Lobbies	Poczekalnie Dune 2000
+WantToLeaveOnline	Opuścić Westwood Online?
+ConfirmBrowseHelp	Otworzyć pomoc Westwood Online w przeglądarce?
+ConfirmBrowseGame	Otworzyć stronę Westwood Game Universe w przeglądarce?
+ConfirmBrowseLadd	Otworzyć ranking Dune 2000 w przeglądarce?
+MicOffState	Mikrofon wyłączony
+MicOnState	Mikrofon włączony
+LangOffState	Filtr wulgaryzmów wyłączony
+LangOnState	Filtr wulgaryzmów włączony
+ShowOnState	Wszystkie gry
+ShowOffState	Gry w poczekalni
+tooltip_WOLkick	Wyrzuć gracza z kanału gry.
+FindOnState	Wyszukiwanie włączone
+FindOffState	Wyszukiwanie wyłączone
+PageOnState	Wiadomości prywatne włączone
+PageOffState	Wiadomości prywatne wyłączone
+tooltip_game	Utwórz kanał czatu lub gry.
+SS_HighScore	Najlepsze wyniki
+SS_Name	Nazwa
+SS_Rating	Ocena
+SS_House	Ród
+SS_Mission	Misja
+SS_Score	Wynik
+PracticeLoad	Wczytaj
+InPageOnState	Odbiór wiadomości prywatnych włączony
+InPageOffState	Odbiór wiadomości prywatnych wyłączony
+HCHandicap	Gospodarz zmienił twój poziom trudności.
+BuildingEngineered	Wróg przejął jeden z twoich budynków!
+ConfirmQuitCampaign	Opuścić mapę kampanii?
+CantFindHostGame	Nie znaleziono gry gospodarza. Wracasz do menu głównego.
+CantFindPlayers	Nie udało się połączyć z innymi graczami. Wracasz do poczekalni.
+LostGameLink	Utracono połączenie z grą. Wracasz do poczekalni.
+YouBannedUser	Gracz %s ma teraz zakaz wstępu na twój kanał.
+TournamentGame	Gra turniejowa
+FriendlyGame	Gra towarzyska
+NoChannelSelected	Wybierz kanał, do którego chcesz dołączyć.
+CantChangeHandicap	W grze turniejowej nie można zmienić poziomu trudności.
+CantChangeAI	Turniej jest niedostępny dla graczy komputerowych.
+KickMessage	Wybierz gracza, którego chcesz wyrzucić z kanału.
+BanMessage	Wybierz gracza, któremu chcesz zablokować dostęp do kanału.
+PlayerDefeated	 ponosi klęskę.
+LostConnectionWith	 traci połączenie z grą.
+WillLoseConnection	Utracisz połączenie z drugim graczem. Kontynuować?
+HaveToBeInLobby	Aby rozpocząć grę, wejdź do poczekalni Dune 2000.
+LostHostInWOL	Utracono połączenie z gospodarzem gry. Opuszczasz kanał.
+ModelOutOfSync	Gra utraciła synchronizację.
+AnotherGameLobby	Gracz jest w poczekalni innej gry.
+UserInLobby	Gracz jest w poczekalni Dune 2000.
+CantFindAllPlayers	Nie znaleziono wszystkich graczy. Gra rozpocznie się bez nich.
+LostSomePlayers	Utracono połączenie z co najmniej jednym graczem.
+CratesOn	Skrzynie: wł.
+CratesOff	Skrzynie: wył.
+WormsOff	Bez czerwi
+WormsLow	Mało czerwi
+WormsMedium	Czerwie: umiarkowanie
+WormsHigh	Dużo czerwi
+UserNotChannel	Gracza nie ma na żadnym kanale.
+UserInChannel	Gracz jest na kanale.
+NullModem	Kabel null modem
+Network	Sieć LAN
+LostOnePlayer	Utracono połączenie z jednym z graczy.
+CantFindCD	Niewłaściwa płyta CD. Wracasz do menu głównego.
+CantFindRegister	Nie znaleziono programu do rejestracji online.
+ExitOnline	..\Opuść Westwood Online
+CantFindBrowser	Nie znaleziono przeglądarki. Nie można otworzyć strony.
+NoUsersFound	Nie znaleziono żadnego konta. Zarejestrować nowe konto w Westwood?
+Register	Zarejestruj
+ComPort	Port COM
+CannotBrowseLadder	Podczas konfiguracji gry ranking jest niedostępny.
+CannotBrowseHelp	Podczas konfiguracji gry pomoc Westwood Online jest niedostępna.
+NoHostInGame	Na kanale nie znaleziono gospodarza gry. Wracasz do poczekalni.
+DisconnectInGame	Utracono połączenie z serwerem czatu Westwood Online.
+WrongChannelPassword	Nieprawidłowe hasło do gry.
+ChannelNotExist	Ten kanał już nie istnieje.
+BannedFromChannel	Masz zakaz wstępu na ten kanał.
+ToAll	Do wszystkich:
+Game	Gra
+IntTimeout	Ponowne łączenie graczy może chwilę potrwać. Kursor może przestać reagować. ¬Proszę czekać.
+NoOneToPage	Możesz odpowiedzieć dopiero po otrzymaniu wiadomości prywatnej w grze.
+QueryRemoveUserName	Usunąć wybraną nazwę użytkownika z rejestru?
+PlayerCalled	Do gry dołączył gracz...
+CantFindInternet	Brak dostępu do internetu. Rejestracja wymaga połączenia z internetem.
+WaitingForHostReply	Oczekiwanie na odpowiedź gospodarza
+EmptySlot	Wolne miejsce
+Dune2000Lobby	Poczekalnia Dune 2000
+UserWasKicked	Gracz %s został wyrzucony z kanału %s przez gracza %s.
+YouWereKicked	Z kanału %s usunął cię gracz %s.
+StoreLogin	Zapamiętaj dane logowania
+TitleSerialProblem	Błąd połączenia szeregowego
+TitleModemProblem	Błąd wybierania numeru
+ProblemWithModem	Nie udało się połączyć. Sprawdź, czy modem jest włączony, gospodarz czeka na połączenie i numer telefonu jest poprawny.
+ProblemWithSerial	Błąd połączenia szeregowego. Sprawdź, czy kabel jest we właściwym porcie COM i czy przeciwnik utworzył grę.
+ServerBannedYou#1	Masz zakaz wstępu na serwer czatu.
+NoNameEntered#1	Wpisz swoją nazwę, aby utworzyć grę lub do niej dołączyć.
+NoGameSelected	Wybierz grę, do której chcesz dołączyć.
+Spice	Przyprawa
+Harvested	Zebrano
+WantToBeAtreides	Zagrać Atrydami?
+WantToBeHarkonnen	Zagrać Harkonnenami?
+WantToBeOrdos	Zagrać Ordosami?
+JoinChannelFailed	Nie można dołączyć do kanału. Być może już nie istnieje lub masz zakaz wstępu.
+ServerBannedYou#2	Blokada serwera wygasa:
+YouBeenBanned	Masz zakaz wstępu na ten kanał.
+YouBeenUnBanned	Blokada została zdjęta.
+NoNameEntered#2	Czekamy, aż ostatni gracz poda swoją nazwę.
+ChangeName	Aby rozpocząć grę, jeden z graczy musi zmienić nazwę.
+WaitForCall	Oczekiwanie na drugiego gracza...
+MPTimeout	Utracono połączenie...
+MPRetry	Ponowna próba za %d s
+Continue2	Kontynuuj
+A5V1HostageReleased	Uwolniono zakładników!
+A3V1UpgradeMessage	Ulepsz koszary i fabrykę lekkich pojazdów, by odblokować nowe jednostki.
+H5V1EnemyApproaching	Wykryto desant z wrogiego transportera!
+H7V1HiTechRebuilt	Odbudowano fabrykę lotniczą! Spodziewaj się kolejnych posiłków Cesarza!
+AttemptingSerialConnect	Łączenie przez port szeregowy... Wybierz Anuluj, aby przerwać.
+AttemptingModemDial	Modem wybiera numer... Wybierz Anuluj, aby przerwać.
+WaitingForResponse	Oczekiwanie na odpowiedź... Wybierz Rozłącz, aby opuścić Westwood Online.
+PlayerEliminated	 odpada z gry.
+PlayerLeft	 opuszcza grę.
+NeutralUnit	Jednostka neutralna
+NeutralStructure	Budynek neutralny
+NoChangeOptions	Tylko gospodarz może zmieniać ustawienia.
+CannotStartGame	Poczekaj, aż gracze dołączą do gry i zaakceptują ustawienia.
+SquelchMessage	Wybierz graczy, których chcesz wyciszyć.
+LanguageFilterOff	Filtr wulgaryzmów wyłączony
+LanguageFilterOn	Filtr wulgaryzmów włączony
+HaveToEnterSaveDesc	Wpisz opis zapisu gry.
+YouJoinedChannel	Dołączasz do kanału %s.
+UpgradeNeeded	Wymagana aktualizacja. Pobrać ją?
+TitleDelete	Usuń zapis
+ReplaceCD	Ta opcja wymaga płyty CD z grą Dune 2000.
+InsertCD	Włóż płytę CD z grą Dune 2000 do napędu.
+AT_High_Tech_Factory	Fabryka lotnicza Atrydów
+Continue	Start
+Outpost	Posterunek radarowy
+H7V1HiTechDestroyed	Fabryka lotnicza unieszkodliwiona! Atrydzi chwilowo nie dostaną posiłków od Cesarza!
+B_OrnithopterTitle	Ornitopter
+HM3Text2	Atrydzi założyli bazę przy Siczy Tabr. Ulepsz fabrykę lekkich pojazdów, by wyprodukować ciężej uzbrojone quady. Uderz na bazę i zgnieć wszelki opór. ¬¬Cel: Rozbij siły Atrydów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM5Text2	Musimy spłacić dług wobec Ix. Zajmij kosmoport Atrydów i odbierz MCV, by założyć bazę przy polach przyprawy. Ogranicz wydatki na obronę. Walcz tylko wtedy, gdy wróg zagraża wydobyciu. Wycofamy się, gdy uzbieramy należną kwotę. ¬¬Cel: Zgromadź przyprawę o wartości 15 000 kredytów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+IG_AM1Text2	¬Zaczynamy wydobycie w Kotlinie Cesarskiej. Zbuduj rafinerię i osłaniaj ją przed patrolami Harkonnenów. Masz niewielu ludzi, więc trzymaj ich blisko bazy. Stawiaj budynki na betonie, by nie niszczały, i buduj kolejne silosy, zanim zabraknie w nich miejsca na przyprawę. ¬¬Cel: Zgromadź przyprawę o wartości 2500 kredytów.
+IG_HM3Text2	¬Atrydzi założyli bazę przy Siczy Tabr. Ulepsz fabrykę lekkich pojazdów, by wyprodukować ciężej uzbrojone quady. Uderz na bazę i zgnieć wszelki opór. ¬¬Cel: Rozbij siły Atrydów.
+IG_OM5Text2	¬Musimy spłacić dług wobec Ix. Zajmij kosmoport Atrydów i odbierz MCV, by założyć bazę przy polach przyprawy. Ogranicz wydatki na obronę. Walcz tylko wtedy, gdy wróg zagraża wydobyciu. Wycofamy się, gdy uzbieramy należną kwotę. ¬¬Cel: Zgromadź przyprawę o wartości 15 000 kredytów.
+# --- Menu and mission messages ---
+O5V1Intro	Przejmij kosmoport Atrydów, aby otrzymać MCV.
+ReplayIntro	Wstęp i zapowiedź
+MainMenu	Menu opcji
+LoadMission	Wczytaj misję
+LoadGameFile	Wczytaj grę
+SaveGameFile	Zapisz misję
+DeleteGameFile	Usuń zapis
+GameTypes	Gry Westwood
+Shouted	<okrzyk>
+NameIsUsed	Ta nazwa gracza jest już zajęta.
+GameIsFull	Brak wolnych miejsc.
+UserLeftChannel	Gracz %s opuszcza kanał.
+UserJoinedChannel	Gracz %s dołącza do kanału.
+PlayerLeftGame	Gracz %s opuszcza grę.
+PlayerJoinedGame	Gracz %s dołącza do gry.
+YouLeftChannel	Opuszczasz kanał %s.
+CreatedChannel	Utworzono kanał %s.
+Ally	zawiera sojusz z graczem
+BreakAlly	wypowiada wojnę graczowi
+NoName	BEZ NAZWY
+SuperChannels	Superkanały
+BackALevel	..\Opuść kanał
+OfficialChatChannels	Oficjalne kanały czatu
+UserChatChannels	Kanały użytkowników
+H7V1Intro	Zniszcz fabrykę lotniczą Atrydów, aby odciąć ich od posiłków Cesarza.
+H8V1MercAllied	Dowódca pojmany! Najemnicy zgodzili się walczyć u boku Harkonnenów.
+H8V1ATPullOut	Dowódca Atrydów: Nie powstrzymamy Harkonnenów. Ogłaszamy neutralność.
+Retry	Ponów
+Scenery1	Obiekt
+Scenery2	Obiekt
+Scenery3	Obiekt
+Scenery4	Obiekt
+Scenery5	Obiekt
+Scenery6	Obiekt
+Scenery7	Obiekt
+Scenery8	Obiekt
+Scenery9	Obiekt
+Scenery10	Obiekt
+Scenery11	Obiekt
+Scenery12	Obiekt
+Scenery13	Obiekt
+Scenery14	Obiekt
+Scenery15	Obiekt
+Scenery16	Obiekt
+Scenery17	Obiekt
+Scenery18	Obiekt
+Scenery19	Obiekt
+Scenery20	Obiekt
+Scenery21	Obiekt
+Scenery22	Obiekt
+Scenery23	Obiekt
+Scenery24	Obiekt
+Sietch	Sicz
+Conc2	Beton
+DownloadFinished	Pobieranie zakończone
+UpgradeAvailable	Dostępna aktualizacja. Pobrać ją?
+DownloadTitle	Pobieranie poprawki
+Downloadingfile	Pobieranie pliku
+Of	z
+Bytes	bajtów
+TimeLeft	Pozostały czas
+DuneLadder	Ranking
+tooltip_ladder	Zobacz ranking Dune 2000.
+tooltip_ban	Zablokuj graczom dostęp do kanału.
+tooltip_language	Włącz lub wyłącz filtr wulgaryzmów.
+tooltip_help	Otwórz pomoc Westwood Online.
+tooltip_listInfo	Pokaż liczbę graczy lub opóźnienie na kanale.
+UI_Name	Nazwa
+UI_Score	Wynik
+UI_Computer	Komputer
+UI_PhoneNumber	Numer telefonu
+UI_UserName	Nazwa użytkownika
+# --- Music ---
+music_arakatak	Atak na Arrakis
+music_atregain	Przewaga Atrydów
+music_entordos	Wkraczają Ordosowie
+music_fightpwr	Walka o władzę
+music_fremen	Fremeni
+music_hark_bat	Bitwa Harkonnenów
+music_landsand	Kraina piasku
+music_risehark	Robotix
+music_robotix	Potęga Harkonnenów
+music_spicesct	W poszukiwaniu przyprawy
+music_undercon	W budowie
+music_waitgame	Gra na zwłokę
+music_soldappr	Nadciągają żołnierze
+music_plotting	Intrygi
+music_ambush	Zasadzka
+# --- Tooltips ---
+tooltip_back	Wróć o poziom wyżej.
+tooltip_home	Przejdź do kanału głównego.
+tooltip_action	Opisz swoją czynność na czacie.
+tooltip_disconnect	Opuść Westwood Online.
+tooltip_new	Utwórz kanał czatu.
+tooltip_join	Dołącz do kanału czatu lub gry.
+tooltip_refresh	Odśwież listę kanałów.
+tooltip_squelch	Wycisz graczy lub przywróć ich wiadomości.
+tooltip_find	Znajdź graczy lub wyślij wiadomość prywatną.
+tooltip_leave	Opuść bieżący kanał.
+tooltip_kick	Wyrzuć gracza z kanału.
+tooltip_startGame	Rozpocznij grę przez internet.
+tooltip_acceptGame	Potwierdź gospodarzowi, że akceptujesz ustawienia gry.
+tooltip_chat_options	Opcje Westwood Online
+AllowFind	Szukaj
+AllowPage	Napisz
+ActionMessage	Czynność
+OverwriteGame	Zastąpić ten zapis gry?
+# --- Scores ---
+UnitScore	Zniszczone jednostki
+BuildingScore	Zniszczone budynki
+SpiceScore	Zebrana przyprawa
+YourScore	Twój wynik
+EnemyScore	Wynik wroga
+Total	Razem
+Yours	Twoje
+Enemies	Wroga
+Music	Muzyka
+SerialSettings	Ustawienia portu
+ModemSettings	Ustawienia modemu
+NoSavedGames	Brak zapisów gry.
+StartGame	Start
+AcceptGame	Akceptuj
+TitleMultiScore	WYNIKI GRY WIELOOSOBOWEJ
+PlayerNames	Nazwy graczy
+Casualties	Straty
+Inflicted	Zadane
+Received	Poniesione
+Buildings	Budynki
+Lost	Stracone
+Destroyed	Zniszczone
+Rank	Ranga
+TotalScore	Łączny wynik
+EnterDifficulty	Wybierz poziom trudności
+Easy	Łatwy
+Normal	Normalny
+Hard	Trudny
+OK	OK
+NoFreeSpace	Za mało miejsca na dysku, aby zapisać grę.
+ConnectionTimeout	Upłynął czas oczekiwania na połączenie.
+InvalidPassword	Nieprawidłowa nazwa użytkownika lub hasło.
+WelcomeMsg	Witaj na serwerze testowym czatu Westwood.
+Private	prywatny
+Channels	Kanały
+ChatChannels	Kanały czatu
+GameChannels	Kanały gry
+FindError	Błąd wyszukiwania.
+PageError	Błąd wysyłania.
+UserNotFound	Nie znaleziono użytkownika.
+UserFindHide	Użytkownik ukrywa swoją obecność.
+UserPageHide	Użytkownik nie przyjmuje wiadomości prywatnych.
+PageSuccess	Wysłano wiadomość prywatną.
+Paged	pisze prywatnie
+EnterUser	Wpisz nazwę użytkownika
+EnterMessage	Wpisz wiadomość
+FindUser	Znajdź gracza
+PageUser	Napisz do gracza
+FindPageUserTitle	Znajdź gracza lub napisz do niego
+# --- Commands ---
+Guard	Strzeż
+Retreat	Odwrót
+Power	Energia
+MapToggle	Przełącz mapę
+SellBuilding	Sprzedaj budynek
+Repair	Napraw
+Surrender	Poddaj się
+ReplayMission	Powtórzyć misję?
+# --- Ranks ---
+Rank1	Pchła piaskowa
+Rank2	Wąż piaskowy
+Rank3	Mangusta pustynna
+Rank4	Wojownik pustyni
+Rank5	Żołnierz Diuny
+Rank6	Dowódca oddziału
+Rank7	Dowódca posterunku
+Rank8	Dowódca bazy
+Rank9	Wódz
+Rank10	Naczelny wódz
+Rank11	Władca Arrakis
+Rank12	Cesarz
+# --- Game options ---
+TopicName	Podaj temat czatu
+Create	Utwórz
+PublicOrPrivateGame	Gra publiczna czy prywatna?
+PublicGame	Gra publiczna
+PrivateGame	Gra prywatna
+EnterPassword	Wpisz hasło do gry
+JoinPrivateGame	Dołącz do gry prywatnej
+HostingGame	Tworzenie gry
+NoMapSelected	Nie wybrano mapy.
+DuneGameChannels	Kanały Dune 2000
+Send	Wyślij
+More	Więcej
+Back	Wstecz
+NewUnits	Nowe jednostki
+Wind_Trap	Elektrownia wiatrowa
+TitleGameOptions	OPCJE GRY
+GameOptions	Opcje gry
+8Bit	Grafika 8-bitowa
+16Bit	Grafika 16-bitowa
+SerialModem	Modem / port COM
+Practice	Trening
+TitleConnectionType	MODEM / PORT COM
+Settings	Ustawienia
+Options	Opcje
+Briefing	Odprawa
+Abort	Przerwij
+Restart	Od nowa
+Concrete	Beton
+# --- Mission alerts ---
+M1Intro1	Zanim postawisz budynek, przygotuj betonowy fundament.
+M1Intro2	Zbuduj elektrownię wiatrową, aby zasilić bazę.
+M1Intro3	Zbuduj rafinerię, aby rozpocząć zbiór przyprawy.
+M1Intro4	Zbuduj silos, aby pomieścić więcej przyprawy.
+HKDestroyed	Siły Harkonnenów rozbite!
+ORDestroyed	Siły Ordosów rozbite!
+ATDestroyed	Siły Atrydów rozbite!
+SMDestroyed	Przemytnicy pokonani!
+MEDestroyed	Najemnicy pokonani!
+FRDestroyed	Fremeni pokonani!
+EMDestroyed	Siły Cesarza rozbite!
+A4V1FremenAttacked	Przywódca Fremenów: Nadciągają oddziały Harkonnenów!
+A4V1RevealFremen	Wykryto bazę Fremenów na południowym wschodzie.
+A5V1Warning	Przywódca przemytników: Trzymajcie się z dala od naszego kosmoportu.
+A5V1Beserk	Przywódca przemytników: Nie darujemy wam tego!
+A5V1Hostile	Przywódca przemytników: Ostrzegaliśmy was. Teraz zapłacicie!
+A5V1Initial	Przejmij kosmoport przemytników i skonfiskuj kontrabandę.
+A5V1NoConfiscate	Przemytnicy odebrali ładunek. Za późno na konfiskatę.
+A5V1Confiscate	Ładunek dotarł. Kontrabanda skonfiskowana.
+A5V1Revenge	Nadciągają wrogie oddziały najemników.
+A5V1CaptureBarracks	Przejmij koszary Harkonnenów, aby uwolnić zakładników.
+A7V1Warning	Uwaga! Harkonnenowie wcale się nie wycofują. To pułapka!
+H4V1FremenSpotted	Uwaga! Zgrupowania Fremenów na północy i na południowym zachodzie.
+H5V1ProtectOutpost	Broń posterunku radarowego.
+H5V1ImperialTroops	Uwaga! Statki Cesarza przebijają się przez naszą obronę!
+O4V1Attack	Uwaga! Nadciągają znaczne siły wroga!
+O6V1Reinforce	Docierają pierwsze dostawy. Wkrótce otrzymamy potężne wsparcie!
+O6V1AttackWarning	Wróg otrzymał posiłki.
+O7V1Warning	Dowódca najemników: Tracimy zbyt wielu ludzi!
+O7V1Neutral	Dowódca najemników: Zbyt wielu naszych zginęło. Wycofujemy się!
+# --- Westwood Online ---
+TitleWWChat	WESTWOOD ONLINE
+ServerList	Dostępne serwery
+ChannelList	Kanały
+UserList	Użytkownicy
+JoinServer	Dołącz do serwera
+Disconnect	Rozłącz
+Leave	Opuść
+TitleWWGameLobby	POCZEKALNIA GIER WESTWOOD
+TopicChannelList	Kanały tematyczne
+GameChannelList	Kanały gry
+CurrentTopic	Bieżący temat:
+LeaveChat	Opuść czat
+JoinGameChannel	Dołącz do gry
+HostGameChannel	Utwórz grę
+TitleEnterPassword	Podaj nazwę użytkownika i hasło
+Identity	Nazwa użytkownika
+Password	Hasło
+Connect	Połącz
+ScorePreview	Podgląd wyniku
+Hold	PAUZA
+Ready	GOTOWE
+Previous	Poprz.
+Next	Dalej
+AtreidesTestMission	Misja testowa Atrydów
+HarkonnenTestMission	Misja testowa Harkonnenów
+OrdosTestMission	Misja testowa Ordosów
+# --- Main menu ---
+StartNewGame	Nowa gra
+StartCampaignGame	Rozpocznij grę
+SetColourDepth8	Kolor 8-bitowy
+SetColourDepth16	Kolor 16-bitowy
+MultiplayerGame	Gra wieloosobowa
+Credits	Twórcy
+Exit	Wyjdź z gry
+Cancel	Anuluj
+LoadingInfo	Uwaga! To wstępna wersja gry.
+Load	Wczytaj
+Save	Zapisz
+TitleLoad	WCZYTAJ MISJĘ
+TitleSave	ZAPISZ MISJĘ
+TitleSelectHouse	WYBIERZ RÓD
+Atreides	Atrydzi
+Ordos	Ordosowie
+Harkonnen	Harkonnenowie
+TitleSerialType	WYBIERZ TYP POŁĄCZENIA
+TitleGameType	WYBIERZ TRYB GRY
+DialModem#1	Wybierz numer
+AnswerModem	Odbierz
+TitleJoinModem	Dołączanie przez modem
+TitleHostModem	Tworzenie gry przez modem
+TitleSerialGame	Gra przez port COM
+HostWaiting	Oczekiwanie na drugiego gracza
+SelectComPort	Wybierz port COM
+EnterPhoneNumber	Wpisz numer telefonu
+DialModem#2	Zadzwoń
+SetupComPort	Skonfiguruj port COM
+SerialGame	Gra przez port COM
+ModemGame	Gra przez modem
+Skirmish	Potyczka
+Internet	Internet
+TitleMultiplayerGame	WYBIERZ TRYB GRY WIELOOSOBOWEJ
+HeadToHead	Pojedynek
+CoOp	Współpraca
+TitleLanguageType	Wybierz język
+English	Angielski
+French	Francuski
+German	Niemiecki
+TeamPlay	Gra drużynowa
+TitleOptions	OPCJE
+LoadGame	Wczytaj grę
+SaveGame	Zapisz misję
+DeleteGame	Usuń zapis
+GameControls	Sterowanie
+AbortMission	Przerwij misję
+AreYouSure	Na pewno?
+ConfirmYes	Tak
+ConfirmNo	Nie
+ResumeMission	Wznów misję
+RestateMission	Odprawa
+Quit	Wyjdź
+Repeat	Powtórz
+Proceed	Dalej
+TitleSkirmish	POTYCZKA
+YourName	TWOJA NAZWA
+YourSide	TWÓJ RÓD
+YourColour	TWÓJ KOLOR
+MapAndName	Mapa: %s
+Maps	Mapy
+Map	MAPA
+UnitCount	Liczba jednostek
+TechLevel	Poziom technologii
+AIPlayers	Gracze SI
+Crates	Skrzynie
+Worms	Liczba czerwi
+Accept	Akceptuj
+TitleTeamPlay	GRA DRUŻYNOWA
+Players	Gracze
+Team	Drużyna
+Side	Ród
+Reject	Odrzuć
+NameAndSide	%s jako %s
+Games	Gry
+PlayersInGame	Gracze w grze
+Choose	Wybierz
+Type	Typ
+Join	Dołącz
+Host	Utwórz
+New	Nowa
+TitleHeadToHead	POJEDYNEK
+TitleCoOp	WSPÓŁPRACA
+Delete	Usuń
+# --- Help and settings ---
+Key1	Esc - menu gry, skróty, zapis, odczyt, restart i przerwanie misji
+Key2	F1 - klatki na sekundę
+Key3	F2 - przełącz mgłę wojny
+Key4	F3 - pokaż informacje o polu i siatkę
+Key5	F4 - zmień szybkość odsłaniania mapy
+Key6	F6 - pokaż zasięg wybranej jednostki (spowalnia grę)
+Key7	S - przełącz maskowanie wybranej jednostki
+Help	Pomoc i skróty
+TitleHelp	Pomoc i skróty
+ReturnToMainMenu	Powrót do menu gry
+SetGridOff	Siatka wyłączona
+SetGridOn	Siatka włączona
+AutoRotateOff	Obrót wyłączony
+AutoRotateOn	Obrót włączony
+SoundSettings	Ustawienia dźwięku
+GameSettings	Ustawienia gry
+Done	Gotowe
+TitleGameSettings	USTAWIENIA GRY
+GameSpeed	Szybkość gry
+ScrollSpeed	Przewijanie mapy
+TitleSoundSettings	WYBÓR MUZYKI
+MusicVolume	Głośność muzyki
+SFXVolume	Głośność efektów
+PlayTrack	Odtwórz
+StopTrack	Zatrzymaj
+RepeatTrack	Powtórz
+Maximum	Maks.
+Minimum	Min.
+Fastest	Najszybciej
+Slowest	Najwolniej
+Play	Graj
+WinMessage	Misja wykonana
+LoseMessage	Misja nieudana
+NotYetDesigned	Misja nieukończona
+# --- Mission titles ---
+TitleAtreides	Atrydzi
+AM1Text1	Misja 1
+AM2Text1	Misja 2
+AM3Text1	Misja 3
+AM4Text1	Misja 4
+AM5Text1	Misja 5
+AM6Text1	Misja 6
+AM7Text1	Misja 7
+AM8Text1	Misja 8
+AM9Text1	Misja 9
+TitleHarkonnen	Harkonnenowie
+HM1Text1	Misja 1
+HM2Text1	Misja 2
+HM3Text1	Misja 3
+HM4Text1	Misja 4
+HM5Text1	Misja 5
+HM6Text1	Misja 6
+HM7Text1	Misja 7
+HM8Text1	Misja 8
+HM9Text1	Misja 9
+TitleOrdos	Ordosowie
+OM1Text1	Misja 1
+OM2Text1	Misja 2
+OM3Text1	Misja 3
+OM4Text1	Misja 4
+OM5Text1	Misja 5
+OM6Text1	Misja 6
+OM7Text1	Misja 7
+OM8Text1	Misja 8
+OM9Text1	Misja 9
+MissionTestMessage1	Kliknij region na mapie, aby rozpocząć właściwą misję,
+MissionTestMessage2	lub wybierz Graj, aby uruchomić misję testową.
+SetRepeatTrackOn	W pętli
+SetRepeatTrackOff	Raz
+SelectGameToPlay	WYBIERZ MISJĘ
+# --- Units ---
+MCV	MCV
+Light_Inf	Lekka piechota
+Trooper	Rakietnik
+Fremen	Fremen
+Sardaukar	Sardaukar
+Engineer	Inżynier
+Harvester	Żniwiarka
+Trike	Trójkołowiec
+Quad	Quad
+Combat_Tank	Czołg bojowy
+Missile_Tank	Czołg rakietowy
+Siege_Tank	Czołg oblężniczy
+Carryall	Transporter
+Ornithopter	Nalot
+Sonic_Tank	Czołg soniczny
+Death_Hand	Pocisk Ręka Śmierci
+Devastator	Dewastator
+Saboteur	Sabotażysta
+Thumper	Piechur z dudnikiem
+Raider	Rajder
+Deviator	Dewiator
+Sandworm	Czerw
+Frigate	Fregata
+Unrevealed	Niezbadany teren
+EnemyUnit	Wroga jednostka
+EnemyStructure	Wrogi budynek
+# --- Buildings ---
+Construction_Yard	Baza konstrukcyjna
+Small_Gun_Turret	Nieużywane
+Barracks	Koszary
+Wall	Mur
+Refinery	Rafineria
+Medium_Gun_Turret	Wieżyczka artyleryjska
+WOR	Nieużywane
+Large_Gun_Turret	Wieżyczka rakietowa
+High_Tech_Factory	Fabryka lotnicza
+Star_Port	Kosmoport
+Light_Factory	Fabryka lekkich pojazdów
+Silo	Silos
+Heavy_Factory	Fabryka ciężkich pojazdów
+Repair_Pad	Platforma naprawcza
+Research_Centre	Ośrodek badawczy Ix
+Atreides_Palace	Pałac Atrydów
+Harkonnen_Palace	Pałac Harkonnenów
+Ordos_Palace	Pałac Ordosów
+Imperial_Palace	Pałac Cesarza
+SP_Outpost	Ulepszony posterunek
+# --- Multiplayer ---
+WrongNetworkVersion	Masz inną wersję gry niż gospodarz. Nie możesz dołączyć.
+OfferingADraw	Proponujesz remis. Naciśnij D, aby wycofać propozycję.
+OfferedADraw	Przeciwnik proponuje remis. Naciśnij D, aby przyjąć propozycję.
+DrawAccepted	Uzgodniono remis.
+tooltip_unitCountBar	Ustaw początkową liczbę jednostek.
+tooltip_techLevelBar	Ustaw poziom technologii.
+tooltip_creditBar	Ustaw środki na start.
+tooltip_aiBar	Ustaw liczbę graczy SI.
+tooltip_crateCheck	Włącz lub wyłącz skrzynie.
+tooltip_wormsCheck	Ustaw częstotliwość pojawiania się czerwi.
+tooltip_atreidesCheck	Wybierz Atrydów.
+tooltip_harkonnenCheck	Wybierz Harkonnenów.
+tooltip_ordosCheck	Wybierz Ordosów.
+tooltip_colourRedCheck	Wybierz kolor.
+tooltip_colourGreenCheck	Wybierz kolor.
+tooltip_colourBlueCheck	Wybierz kolor.
+tooltip_colourGreyCheck	Wybierz kolor.
+tooltip_colourPurpleCheck	Wybierz kolor.
+tooltip_colourBlackCheck	Wybierz kolor.
+tooltip_mapList	Wybierz mapę.
+tooltip_new_game	Utwórz grę.
+tooltip_join_game	Dołącz do gry.
+tooltip_cancel	Wróć do poprzedniego ekranu.
+tooltip_start	Rozpocznij grę.
+tooltip_accept	Zaakceptuj ustawienia gospodarza.
+tooltip_reject	Nie dopuść gracza do gry.
+tooltip_loadMission	Wczytaj zapisany trening.
+tooltip_nameEdit	Wpisz swoją nazwę.
+tooltip_easyCheck	Łatwy poziom trudności
+tooltip_normalCheck	Normalny poziom trudności
+tooltip_hardCheck	Trudny poziom trudności
+DownloadingGameResultsX	Trwa wysyłanie wyników na serwer. Wykryto niespójne dane.
+PrivateTournament	Prywatna gra turniejowa
+PrivateFriendly	Prywatna gra towarzyska
+PublicTournament	Publiczna gra turniejowa
+PublicFriendly	Publiczna gra towarzyska
+NeedResponseFromBot	Zanim utworzysz grę, poczekaj na powitanie od bota MentatBot.
+HostTankRush	Aby odeprzeć wczesny atak, ustaw maksymalną liczbę jednostek na start lub wybierz średnią albo dużą mapę.
+ClientTankRush	Aby odeprzeć wczesny atak, poproś gospodarza o maksymalną liczbę jednostek na start lub o średnią albo dużą mapę.
+FailedCreateGame	Nie udało się utworzyć kanału gry. Spróbuj rozłączyć się z Westwood Online i połączyć ponownie.
+UserAccepted	Gracz zaakceptował ustawienia.
+UserIsHost	Gracz jest gospodarzem.
+EasyHandicapLevel	Poziom łatwy
+HardHandicapLevel	Poziom trudny
+NormalHandicapLevel	Poziom normalny
+FailedToCreateGame	Nie udało się utworzyć kanału gry. Spróbuj ponownie.
+MP_Sardaukar	Sardaukar
+Stealth_Raider	Maskowany Rajder
+Grenadier	Grenadier
+# --- Additional maps ---
+map_2PLAY11	Dżakarutu (mała, 2 graczy)
+map_2PLAY12	Fondak (mała, 2 graczy)
+map_2PLAY13	Sicz Szuloch (mała, 2 graczy)
+map_2PLAY14	Góra Irulany (mała, 2 graczy)
+map_4PLAY8	Grzbiet Hallecka (średnia, 2-4 graczy)
+map_4PLAY9	Dwór Barona (średnia, 2-4 graczy)
+map_6PLAY5	Erg Leto (średnia, 2-4 graczy)
+map_6PLAY3	Jaskinia Muad'Diba (duża, 4-6 graczy)
+map_6PLAY4	Przylądek Thufira (duża, 4-6 graczy)
+map_4PLAY10	Tenaya (wielka, 6 graczy)
+# --- Credit roles and acknowledgements ---
+CreditEntry#6	Grę Dune 2000 stworzyły wspólnie
+CreditEntry#7	Westwood Studios i
+CreditEntry#12	PRODUCENT WYKONAWCZY
+CreditEntry#18	PRODUCENT
+CreditEntry#25	WSPÓŁPRODUCENT
+CreditEntry#32	KIEROWNICTWO PRAC NAD GRĄ
+CreditEntry#39	KIEROWNICTWO TECHNICZNE
+CreditEntry#45	PROGRAMOWANIE
+CreditEntry#53	DODATKOWE PRACE PROGRAMISTYCZNE
+CreditEntry#63	GRAFIKA
+CreditEntry#79	PROJEKT MAP
+CreditEntry#85	REŻYSERIA DŹWIĘKU
+CreditEntry#91	MUZYKA ORYGINALNA
+CreditEntry#97	EFEKTY DŹWIĘKOWE
+CreditEntry#103	GŁOSY W GRZE
+CreditEntry#119	KIEROWNICTWO TESTÓW
+CreditEntry#126	KONTROLA JAKOŚCI
+CreditEntry#153	OBSADA
+CreditEntry#157	NOREE MONEO, MENTAT ATRYDÓW
+CreditEntry#163	LADY ELARA Z BENE GESSERIT
+CreditEntry#169	EDRIC O, MENTAT ORDOSÓW
+CreditEntry#175	HAYT DE VRIES, MENTAT HARKONNENÓW
+CreditEntry#181	KARI, FREMENKA
+CreditEntry#187	PADYSZACH CESARZ FRYDERYK IV
+CreditEntry#193	GENERAŁ CESARZA
+CreditEntry#199	ŻOŁNIERZ I SZPIEG ORDOSÓW
+CreditEntry#205	MEDYK HARKONNENÓW
+CreditEntry#211	BARON HARKONNEN
+CreditEntry#217	SABOTAŻYSTA ORDOSÓW
+CreditEntry#223	WOJOWNICY FREMENÓW
+CreditEntry#231	MATERIAŁY I PRODUKCJA SCEN FABULARNYCH
+CreditEntry#235	PRODUKCJA SCEN FABULARNYCH
+CreditEntry#241	REŻYSERIA
+CreditEntry#247	SCENARIUSZ
+CreditEntry#253	POMOC PRZY REALIZACJI SCEN
+CreditEntry#261	KOMPOZYCJA OBRAZU
+CreditEntry#265	MONTAŻ NAGRAŃ RUCHU
+CreditEntry#271	MATERIAŁY FILMOWE DZIĘKI UPRZEJMOŚCI UNIVERSAL STUDIOS
+CreditEntry#275	PROJEKT PUDEŁKA I INSTRUKCJI
+CreditEntry#282	SZCZEGÓLNE PODZIĘKOWANIA
+CreditEntry#296	Elliot Lederman i Universal Studios
+CreditEntry#298	Blur Studios za znakomite filmy wprowadzające i końcowe
+CreditEntry#306	Creative Dynamics za logotypy
+CreditEntry#308	Za doskonałą pracę przy produkcji filmów
+CreditEntry#325	A przede wszystkim
+CreditEntry#326	serdecznie dziękujemy
+CreditEntry#327	twórcom gry Dune 2: The Battle for Arrakis
+CreditEntry#328	oraz wszystkim członkom Asps of the Desert
+CreditEntry#331	Prawa autorskie
+CreditEntry#333	Copyright (c) 1998 Westwood Studios
+CreditEntry#335	Wszelkie prawa zastrzeżone.
+CreditEntry#346	SHAI-HULUD!
+# --- Gruntmods additions ---
+RiseOfMercBrief	Dowódco, Wielkie Rody walczą o każdy skrawek tej pustyni. Dla nich jesteśmy tylko najemnikami. Niech tak myślą. Poprowadzisz naszych ludzi po bogactwa Arrakis.
+m1v1brief	Ordosowie wpuścili nas na Arrakis, byśmy pomogli im wyprzeć Harkonnenów i wojska Cesarza. Dostaniesz małą bazę, a większość żołnierzy przyślemy z orbity. Jeśli Ordosowie odkryją, że sami chcemy zająć te ziemie, zwrócą się przeciw nam. ¬¬Cel: Zlikwiduj wszystkie wrogie jednostki.
+SurvivalBrief	Twój Ród przegrał wojnę. Pod kwaterą główną zebrały się resztki armii, a wróg nadciąga ze wszystkich stron. Zostań ze swoimi ludźmi i broń pozycji jak najdłużej.
+m2v1brief	Ordosowie muszą się przegrupować, ale do naszej kwatery głównej zbliżają się już Atrydzi. W ślad za nimi ruszą kolejne Rody. Chroń fabrykę ciężkich pojazdów. Stamtąd nasi szpiedzy śledzą ruchy wroga. ¬¬Cel: Za wszelką cenę obroń bazę.
+StartSelectedGame	Wybierz misję
+DebugHouse	Zmień ród
+SmugglerDebug	Przemytnik
+DebugMenu	Diagnostyka
+TitleSelectMission	Wybierz misję, aby rozpocząć grę
+TitleMerc	Najemnicy
+m1v1menub	Misja 1
+m2v1menub	Misja 2
+m3v1menub	Wkrótce
+Survival	Tryb przetrwania
+Difficulty	Wybierz poziom trudności
+TitleMercenary	Najemnicy
+SurvivalMap1	Mapa 1
+SurvivalWaveMsg	Do broni! Nadciąga kolejna fala!
+SurvivalStartMsg	Przetrwaj jak najdłużej. Masz 30 minut do pierwszego ataku.
+SmugglerStrikeTeam	Nadciąga oddział szturmowy przemytników!
+StealthField	Wykryto pole maskujące!
+music_MekanikzTweek	Mekanikz Tweek
+music_HouseCorrino	Ród Corrinów
+music_BennGess2	Nowy początek
+music_Misuse	Nadużycie siły
+OrdosMerc	Ordosowie odkryli nasze zamiary. Trzeba ich zlikwidować.
+m2v1camp	Wykryto obóz wroga na południowym zachodzie.
+m2v1factory	Straciliśmy fabrykę ciężkich pojazdów! Wróg nas zaskoczył!
+m2v1ordos	Ordosowie przegrupowali się i zbliżają się do naszych granic.
+m2v1hark	Harkonnenowie nadciągają z północy.
+m2v1emperor	Zdradziecki Cesarz szykuje się do ataku.
+m2v1deathhand	Gwałtowny wzrost promieniowania. Być może wystrzelono Rękę Śmierci.
+m2v1atredies	Dowódca Atrydów: Teraz poznacie potęgę Atrydów!
+m2v1devastator	Nadciągają wrogie Dewastatory.
+m2v1_41min	Wróg lada chwila zaatakuje pełną siłą.
+# --- Campaign briefings and in-game recaps ---
+HM8Text2	Ordosowie uzbroili się w nową broń i sprzymierzyli z Atrydami. Użyj broni atomowej przeciw ich wojskom. Zajęcie lub zburzenie ich pałacu może skłonić Atrydów do wycofania się z walki. ¬¬Dowódca najemników wizytuje pobliską fabrykę ciężkich pojazdów. Przejmij ją, by zmusić go do współpracy. Zostaw najemnikom kosmoport, bo tędy otrzymują posiłki. ¬¬Cel: Pokonaj Ordosów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+HM5Text2	Tylko nasz posterunek w Habbanya potrafi wykryć statki Cesarza na orbicie. Jak najszybciej przepraw wojska przez góry i zabezpiecz posterunek. Potem uderz na Ordosów. ¬¬Cel: Pokonaj Ordosów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+IG_HM8Text2	¬Ordosowie uzbroili się w nową broń i sprzymierzyli z Atrydami. Użyj broni atomowej przeciw ich wojskom. Zajęcie lub zburzenie ich pałacu może skłonić Atrydów do wycofania się z walki. ¬¬Dowódca najemników wizytuje pobliską fabrykę ciężkich pojazdów. Przejmij ją, by zmusić go do współpracy. Zostaw najemnikom kosmoport, bo tędy otrzymują posiłki. ¬¬Cel: Pokonaj Ordosów.
+HM6Text2	Ordosowie czekają na dostawę przemycanej broni z Ix. Transporty są już w układzie. Załóż bazę na równinie i znajdź ich kosmoport. Nie dopuść do lądowania pierwszego transportu. ¬¬Cel: Zniszcz lub przejmij kosmoport Ordosów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+IG_HM5Text2	¬Tylko nasz posterunek w Habbanya potrafi wykryć statki Cesarza na orbicie. Jak najszybciej przepraw wojska przez góry i zabezpiecz posterunek. Potem uderz na Ordosów. ¬¬Cel: Pokonaj Ordosów.
+IG_HM6Text2	¬Ordosowie czekają na dostawę przemycanej broni z Ix. Transporty są już w układzie. Załóż bazę na równinie i znajdź ich kosmoport. Nie dopuść do lądowania pierwszego transportu. ¬¬Cel: Zniszcz lub przejmij kosmoport Ordosów.
+AM2Text2	Zbierz armię w Kotlinie Cesarskiej. Harkonnenowie sprowadzają posiłki drogą powietrzną. Zbuduj posterunek radarowy, by w porę wykryć desant. Uważaj na kopce przyprawy. Gdy najedzie na nie pojazd, wybuch może go zniszczyć. ¬¬Cel: Zniszcz wszystkie siły Harkonnenów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM3Text2	Ordosowie mają mnóstwo lekkich pojazdów. Zapewnij żniwiarkom eskortę, zanim wróg odetnie nas od przyprawy. Ulepsz fabrykę lekkich pojazdów i wyślij do walki quady. Ich rakiety przebijają pancerz skuteczniej niż broń trójkołowców. ¬¬Cel: Zgromadź przyprawę o wartości 5000 kredytów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM4Text2	Zwiadowcy odnaleźli ukrytą siedzibę Fremenów. Harkonnenowie otoczyli ją i szykują do ataku oddziały z południa. Oddajemy ci do dyspozycji broń pancerną. Przełam blokadę, zanim wróg uderzy. ¬¬Cel: Obroń sicz Fremenów i pokonaj Harkonnenów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM5Text2	Harkonnenowie więżą Fremenów na północnym zachodzie, przy Siczy Tabr. Rozpoznaj teren i doprowadź inżyniera do koszar. Zakładnicy są w środku, więc oszczędź budynek. Możesz też przejąć kosmoport przemytników przed dostawą kontrabandy i zagarnąć ładunek. Pamiętaj, że przemytników wspierają najemnicy. ¬¬Cel: Przejmij koszary przy Siczy Tabr. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM6Text2	Przez bazę przemytników na Równinę Pogrzebową docierają posiłki Ordosów. Uderz, zanim wróg wzmocni fortyfikacje. Najpierw zniszcz kosmoport, a potem rozpraw się z oddziałami na równinie. ¬¬Cel: Rozbij wszystkie siły Ordosów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM7Text2	Harkonnenowie są w odwrocie. Rusz za nimi, zanim zdążą umocnić się na nowych pozycjach. Twoje fabryki mogą już produkować najnowocześniejszą broń Atrydów. Wykorzystaj ją w pościgu. ¬¬Cel: Pokonaj Harkonnenów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM8Text2	Wyparliśmy wojska Cesarza, ale ponieśliśmy ciężkie straty. Zanim wróg powróci, rozbij armię Ordosów i zrównaj ich bazę z ziemią. Gdy zbudujesz pałac, możesz wezwać na pomoc Fremenów. ¬¬Cel: Zniszcz wszystkie wrogie siły. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+AM9Text2	Po natarciu wojsk Cesarza utrzymaliśmy tylko dwa odcięte od siebie przyczółki. Zbierz ocalałych i poprowadź ich do walki z połączonymi armiami Cesarza i Harkonnenów. Niech żyją wojownicy! ¬¬Cel: Pokonaj wszystkich wrogów. ¬¬Brak nowych jednostek.
+HM1Text2	Zajmij pola przyprawy w Kotlinie Cesarskiej, zanim dotrą tam Atrydzi. Każdy budynek stawiaj na betonie, a na zbiory przygotuj silosy. Baron nie zapłaci za twoje zaniedbania. ¬¬Cel: Zgromadź przyprawę o wartości 2500 kredytów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+HM2Text2	Atrydzi ośmielili się rzucić wyzwanie Harkonnenom. Wzmocnij załogę obozu wydobywczego w Kotlinie Cesarskiej. Namierz wroga za pomocą radaru i daj mu nauczkę. ¬¬Cel: Pokonaj Atrydów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+HM4Text2	Fremeni ukrywają się w górach. Przeczesz przełęcze, znajdź ich warownię i zmiażdż obrońców gąsienicami czołgów. Jeśli któryś Ród pospieszy im na pomoc, podzieli ich los. ¬¬Cel: Zniszcz wszystkie wrogie siły. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+HM7Text2	Nie atakuj umocnień Atrydów od frontu. Na wschodzie nasz desant może zająć słabo strzeżoną bazę konstrukcyjną. Wykorzystaj ją do ataku na fabrykę lotniczą. Bez zaplecza dla transporterów Cesarz wkrótce przestanie przysyłać posiłki. ¬¬Cel: Pokonaj wszystkich wrogów Harkonnenów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+HM9Text2	Po długim marszu z północy Sardaukarzy są rozproszeni. Zniszcz bazę Cesarza, zanim zewrą szeregi. To jedyny sposób, by powstrzymać napływ jego wojsk. Potem zostaną już tylko Atrydzi. Zdobądź Arrakis dla Harkonnenów! ¬¬Cel: Zniszcz wszystkie wrogie siły. ¬¬Brak nowych jednostek.
+OM1Text2	Każda utracona porcja przyprawy w Kotlinie Cesarskiej to strata dla Ordosów. Zapewnij miejsce w silosach. Oszczędź na naprawach, stawiając budynki na betonie. Pozbądź się Harkonnenów, jeśli zakłócą wydobycie. ¬¬Cel: Zgromadź przyprawę o wartości 2500 kredytów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM2Text2	Oddziały Harkonnenów w Kotlinie Cesarskiej są osłabione. Wykryj je za pomocą czujników posterunku radarowego. Uderz, zanim odzyskają siły. ¬¬Cel: Zniszcz wszystkie budynki i jednostki Harkonnenów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM3Text2	Ataki Harkonnenów obniżają zyski z przyprawy. Kolejne przestoje są niedopuszczalne. Do dyspozycji masz teraz quady. Skieruj je przeciw pojazdom wroga. ¬¬Cel: Wyeliminuj Harkonnenów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM4Text2	Rodziny przemytników schroniły się na posterunku przy Siczy Tabr. Gdy dzieci znajdą się w naszych rękach, ich ojcowie będą posłuszni. Wyślij do budynku inżyniera. Jeśli Harkonnenowie staną w obronie swoich nowych wspólników, użyj zakupionych przez nas czołgów. ¬¬Cel: Przejmij posterunek radarowy przy Siczy Tabr. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM6Text2	Do kosmoportu zmierza transport zakazanej broni z Ix. Utrzymaj pozycje do czasu dostawy. Gdy broń trafi w nasze ręce, wykorzystaj ją do siania zamętu w szeregach wroga. ¬¬Cel: Obroń kosmoport i zniszcz siły wroga. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM7Text2	Siły Atrydów i Cesarza mają nad nami przewagę liczebną. Wynajęliśmy oddziały, by wyrównać szanse. Broń bazy najemników i osłaniaj ich natarcia. Jeśli poniosą zbyt duże straty, zerwą umowę. ¬¬Cel: Pokonaj Cesarza i Atrydów. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM8Text2	Na wschodnich grzbietach kryją się oddziały Atrydów i Harkonnenów. Wspiera je Cesarz. Nasi najemnicy podejmą walkę, ale porzucą nas, jeśli straty będą zbyt duże. ¬¬Szpiedzy donoszą o wzmożonych ruchach wojsk Atrydów. Uwzględnij to w planach obrony. ¬¬Cel: Zniszcz wszystkie wrogie siły. ¬¬Poniżej znajdziesz opisy nowych jednostek i budynków.
+OM9Text2	Na drodze Ordosów do pełnej kontroli nad Arrakis stoją jeszcze trzy armie. Wszystkie są wyczerpane. Dokończ dzieła. ¬¬Cel: Rozbij wszystkie trzy armie. ¬¬Brak nowych jednostek.
+IG_AM2Text2	¬Zbierz armię w Kotlinie Cesarskiej. Harkonnenowie sprowadzają posiłki drogą powietrzną. Zbuduj posterunek radarowy, by w porę wykryć desant. Uważaj na kopce przyprawy. Gdy najedzie na nie pojazd, wybuch może go zniszczyć. ¬¬Cel: Zniszcz wszystkie siły Harkonnenów.
+IG_AM3Text2	¬Ordosowie mają mnóstwo lekkich pojazdów. Zapewnij żniwiarkom eskortę, zanim wróg odetnie nas od przyprawy. Ulepsz fabrykę lekkich pojazdów i wyślij do walki quady. Ich rakiety przebijają pancerz skuteczniej niż broń trójkołowców. ¬¬Cel: Zgromadź przyprawę o wartości 5000 kredytów.
+IG_AM4Text2	¬Zwiadowcy odnaleźli ukrytą siedzibę Fremenów. Harkonnenowie otoczyli ją i szykują do ataku oddziały z południa. Oddajemy ci do dyspozycji broń pancerną. Przełam blokadę, zanim wróg uderzy. ¬¬Cel: Obroń sicz Fremenów i pokonaj Harkonnenów.
+IG_AM5Text2	¬Harkonnenowie więżą Fremenów na północnym zachodzie, przy Siczy Tabr. Rozpoznaj teren i doprowadź inżyniera do koszar. Zakładnicy są w środku, więc oszczędź budynek. Możesz też przejąć kosmoport przemytników przed dostawą kontrabandy i zagarnąć ładunek. Pamiętaj, że przemytników wspierają najemnicy. ¬¬Cel: Przejmij koszary przy Siczy Tabr.
+IG_AM6Text2	¬Przez bazę przemytników na Równinę Pogrzebową docierają posiłki Ordosów. Uderz, zanim wróg wzmocni fortyfikacje. Najpierw zniszcz kosmoport, a potem rozpraw się z oddziałami na równinie. ¬¬Cel: Rozbij wszystkie siły Ordosów.
+IG_AM7Text2	¬Harkonnenowie są w odwrocie. Rusz za nimi, zanim zdążą umocnić się na nowych pozycjach. Twoje fabryki mogą już produkować najnowocześniejszą broń Atrydów. Wykorzystaj ją w pościgu. ¬¬Cel: Pokonaj Harkonnenów.
+IG_AM8Text2	¬Wyparliśmy wojska Cesarza, ale ponieśliśmy ciężkie straty. Zanim wróg powróci, rozbij armię Ordosów i zrównaj ich bazę z ziemią. Gdy zbudujesz pałac, możesz wezwać na pomoc Fremenów. ¬¬Cel: Zniszcz wszystkie wrogie siły.
+IG_AM9Text2	¬Po natarciu wojsk Cesarza utrzymaliśmy tylko dwa odcięte od siebie przyczółki. Zbierz ocalałych i poprowadź ich do walki z połączonymi armiami Cesarza i Harkonnenów. Niech żyją wojownicy! ¬¬Cel: Pokonaj wszystkich wrogów.
+IG_HM1Text2	¬Zajmij pola przyprawy w Kotlinie Cesarskiej, zanim dotrą tam Atrydzi. Każdy budynek stawiaj na betonie, a na zbiory przygotuj silosy. Baron nie zapłaci za twoje zaniedbania. ¬¬Cel: Zgromadź przyprawę o wartości 2500 kredytów.
+IG_HM2Text2	¬Atrydzi ośmielili się rzucić wyzwanie Harkonnenom. Wzmocnij załogę obozu wydobywczego w Kotlinie Cesarskiej. Namierz wroga za pomocą radaru i daj mu nauczkę. ¬¬Cel: Pokonaj Atrydów.
+IG_HM4Text2	¬Fremeni ukrywają się w górach. Przeczesz przełęcze, znajdź ich warownię i zmiażdż obrońców gąsienicami czołgów. Jeśli któryś Ród pospieszy im na pomoc, podzieli ich los. ¬¬Cel: Zniszcz wszystkie wrogie siły.
+IG_HM7Text2	¬Nie atakuj umocnień Atrydów od frontu. Na wschodzie nasz desant może zająć słabo strzeżoną bazę konstrukcyjną. Wykorzystaj ją do ataku na fabrykę lotniczą. Bez zaplecza dla transporterów Cesarz wkrótce przestanie przysyłać posiłki. ¬¬Cel: Pokonaj wszystkich wrogów Harkonnenów.
+IG_HM9Text2	¬Po długim marszu z północy Sardaukarzy są rozproszeni. Zniszcz bazę Cesarza, zanim zewrą szeregi. To jedyny sposób, by powstrzymać napływ jego wojsk. Potem zostaną już tylko Atrydzi. Zdobądź Arrakis dla Harkonnenów! ¬¬Cel: Zniszcz wszystkie wrogie siły.
+IG_OM1Text2	¬Każda utracona porcja przyprawy w Kotlinie Cesarskiej to strata dla Ordosów. Zapewnij miejsce w silosach. Oszczędź na naprawach, stawiając budynki na betonie. Pozbądź się Harkonnenów, jeśli zakłócą wydobycie. ¬¬Cel: Zgromadź przyprawę o wartości 2500 kredytów.
+IG_OM2Text2	¬Oddziały Harkonnenów w Kotlinie Cesarskiej są osłabione. Wykryj je za pomocą czujników posterunku radarowego. Uderz, zanim odzyskają siły. ¬¬Cel: Zniszcz wszystkie budynki i jednostki Harkonnenów.
+IG_OM3Text2	¬Ataki Harkonnenów obniżają zyski z przyprawy. Kolejne przestoje są niedopuszczalne. Do dyspozycji masz teraz quady. Skieruj je przeciw pojazdom wroga. ¬¬Cel: Wyeliminuj Harkonnenów.
+IG_OM4Text2	¬Rodziny przemytników schroniły się na posterunku przy Siczy Tabr. Gdy dzieci znajdą się w naszych rękach, ich ojcowie będą posłuszni. Wyślij do budynku inżyniera. Jeśli Harkonnenowie staną w obronie swoich nowych wspólników, użyj zakupionych przez nas czołgów. ¬¬Cel: Przejmij posterunek radarowy przy Siczy Tabr.
+IG_OM6Text2	¬Do kosmoportu zmierza transport zakazanej broni z Ix. Utrzymaj pozycje do czasu dostawy. Gdy broń trafi w nasze ręce, wykorzystaj ją do siania zamętu w szeregach wroga. ¬¬Cel: Obroń kosmoport i zniszcz siły wroga.
+IG_OM7Text2	¬Siły Atrydów i Cesarza mają nad nami przewagę liczebną. Wynajęliśmy oddziały, by wyrównać szanse. Broń bazy najemników i osłaniaj ich natarcia. Jeśli poniosą zbyt duże straty, zerwą umowę. ¬¬Cel: Pokonaj Cesarza i Atrydów.
+IG_OM8Text2	¬Na wschodnich grzbietach kryją się oddziały Atrydów i Harkonnenów. Wspiera je Cesarz. Nasi najemnicy podejmą walkę, ale porzucą nas, jeśli straty będą zbyt duże. ¬¬Szpiedzy donoszą o wzmożonych ruchach wojsk Atrydów. Uwzględnij to w planach obrony. ¬¬Cel: Zniszcz wszystkie wrogie siły.
+IG_OM9Text2	¬Na drodze Ordosów do pełnej kontroli nad Arrakis stoją jeszcze trzy armie. Wszystkie są wyczerpane. Dokończ dzieła. ¬¬Cel: Rozbij wszystkie trzy armie.
+# --- Unit and building descriptions ---
+B_Saboteur	 Wymagania: pałac Ordosów ¬¬Wysadza wrogi budynek i ginie w eksplozji. Użyj rozkazu „Rozstaw”, aby włączyć maskowanie. ¬¬Zasięg: musi wejść do budynku ¬¬Prędkość: 16 km/h ¬¬Pancerz: lekki. Odporny na broń przeciwpancerną, podatny na ostrzał z karabinów, ogień i wybuchy.
+B_RepairPad	 Wymagania: ulepszona fabryka ciężkich pojazdów ¬¬Naprawia pojazdy. Koszt naprawy zależy od rozmiaru uszkodzeń. ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_Deviator	 Wymagania: fabryka ciężkich pojazdów i ośrodek badawczy Ix ¬¬Rakiety rozpylają chmurę, która zakłóca sterowanie pojazdami. Trafione maszyny przez pewien czas walczą po twojej stronie. Na piechotę chmura niemal nie działa. ¬¬Zasięg: średni ¬¬Prędkość: 36 km/h ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_Carryall	 Wymagania: fabryka lotnicza ¬¬Nieuzbrojony samolot. Automatycznie przewozi żniwiarki między polami przyprawy a rafineriami. Na rozkaz dostarcza też pojazdy na platformę naprawczą. ¬¬Zasięg: brak ¬¬Prędkość: 96 km/h ¬¬Pancerz: lekki. Zagrożenie stanowi tylko obrona przeciwlotnicza, zwłaszcza rakiety.
+B_Trike	Wymagania: fabryka lekkich pojazdów ¬¬Zwrotny pojazd z ciężkim karabinem maszynowym. Dobrze radzi sobie z piechotą i lekkimi pojazdami. ¬¬Zasięg: krótki ¬¬Prędkość: 64 km/h ¬¬Pancerz: lekki. Wrażliwy na większość rodzajów broni.
+B_HiTechFactory	Wymagania: posterunek radarowy ¬¬Produkuje transportery. Po ulepszeniu fabryki Atrydzi mogą wysyłać ornitoptery na naloty. ¬¬Pancerz: lekki. Wrażliwy na większość rodzajów broni.
+B_StarPort	Wymagania: posterunek radarowy i fabryka ciężkich pojazdów ¬¬Pozwala zamawiać pojazdy i samoloty u kupców KHOAM. Ceny zmieniają się, więc warto wypatrywać okazji. ¬¬Pancerz: ciężki. Wrażliwy na większość rodzajów broni.
+B_Refinery	Wymagania: elektrownia wiatrowa ¬¬Przetwarza przyprawę na kredyty i mieści 2000 jednostek przyprawy. Po ukończeniu budowy transporter dostarczy żniwiarkę. ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_Silo	Wymagania: rafineria ¬¬Mieści 1500 jednostek przyprawy. Po utracie silosu zapasy trafią do innych silosów i rafinerii. Nadwyżka, na którą zabraknie miejsca, przepadnie. ¬¬Pancerz: lekki. Wrażliwy na większość rodzajów broni.
+B_LightInfantry	Wymagania: koszary ¬¬Karabiny szturmowe kalibru 9 mm sprawdzają się przeciw piechocie i lekko opancerzonym pojazdom. ¬¬Zasięg: krótki ¬¬Prędkość: 16 km/h ¬¬Pancerz: lekki. Odporny na broń przeciwpancerną, podatny na ostrzał z karabinów, ogień i wybuchy.
+B_Quad	Wymagania: ulepszona fabryka lekkich pojazdów ¬¬Czterokołowiec z rakietami przeciwpancernymi. Ma lepszy pancerz i większą siłę ognia niż trójkołowiec. Skuteczny przeciw pojazdom. ¬¬Zasięg: krótki ¬¬Prędkość: 54 km/h ¬¬Pancerz: lekki. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_ConstructionYard	Wymagania: brak ¬¬Baza konstrukcyjna powstaje po rozstawieniu MCV. Wytwarza niewielką ilość energii. Broń jej, bo bez niej nie postawisz kolejnych budynków. ¬¬Pancerz: średni.
+B_Concrete	Wymagania: baza konstrukcyjna ¬¬Fundament powinien pokrywać całą powierzchnię pod budynkiem. Inaczej budynek od razu będzie uszkodzony, a pustynny wiatr stopniowo go zniszczy. ¬¬Pancerz: średni. Uszkodzonych płyt nie da się naprawić.
+B_Barracks	Wymagania: elektrownia wiatrowa ¬¬W koszarach wyszkolisz lekką piechotę. Po ulepszeniu budynku możesz też szkolić specjalistów. ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_Wall	Wymagania: elektrownia wiatrowa ¬¬Betonowa zapora blokuje przejazd i zatrzymuje pociski czołgów. ¬¬Pancerz: średni. Mur można uszkodzić materiałami wybuchowymi, rakietami i ogniem dział. Nie można go naprawić.
+B_Outpost	Wymagania: koszary ¬¬Uruchamia radar i wyświetla minimapę, o ile baza ma dość energii. ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_LightFactory	Wymagania: rafineria ¬¬Produkuje szybkie, lekko opancerzone pojazdy bojowe. Po ulepszeniu może też wytwarzać quady. ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_GunTurret	Wymagania: koszary ¬¬Działo średniego zasięgu samoczynnie ostrzeliwuje wrogów. Najskuteczniej zwalcza ciężko opancerzone pojazdy. ¬¬Pancerz: średni. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_HeavyFactory	Wymagania: rafineria ¬¬Produkuje żniwiarki i czołgi bojowe. Nowsze pojazdy wymagają ulepszenia fabryki lub budowy dodatkowych obiektów. ¬¬Pancerz: ciężki. Wrażliwy na większość rodzajów broni.
+B_Fremen	 Wymagania: pałac Atrydów ¬¬Wojownik pustyni uzbrojony w karabin szturmowy kalibru 10 mm i rakiety. Równie groźny dla piechoty i pojazdów. ¬¬Zasięg: średni ¬¬Prędkość: 16 km/h ¬¬Pancerz: średni. Wrażliwy na pociski karabinowe i wybuchy.
+B_Raider	 Wymagania: fabryka lekkich pojazdów ¬¬Szybki pojazd zwiadowczy Ordosów. Dwa działka kalibru 20 mm skutecznie rażą piechotę i lekkie pojazdy. ¬¬Zasięg: krótki ¬¬Prędkość: 84 km/h ¬¬Pancerz: lekki. Wrażliwy na większość rodzajów broni.
+B_CombatTank	 Wymagania: fabryka ciężkich pojazdów ¬¬Działo skuteczne przeciw większości pojazdów. Podane parametry dotyczą czołgu Atrydów. Harkonnenowie mają mocniejszy, ale wolniejszy model, a Ordosowie szybszy, lecz słabszy. ¬¬Zasięg: średni ¬¬Prędkość: 40 km/h ¬¬Pancerz: średni. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_Ornithopter	 Wymagania: ulepszona fabryka lotnicza ¬¬Szybki bombowiec. Największe straty zadaje piechocie i lekkim pojazdom, choć jego bomby uszkadzają też cięższe cele. ¬¬Zasięg: nie dotyczy ¬¬Prędkość: 168 km/h ¬¬Pancerz: lekki. Zagrożenie stanowi tylko obrona przeciwlotnicza, zwłaszcza rakiety.
+B_DeathHand	 Wymagania: pałac Harkonnenów ¬¬Głowica kasetowa uwalnia nad celem ładunki atomowe, które sieją zniszczenie na rozległym obszarze. ¬¬Zasięg: nie dotyczy ¬¬Prędkość: 280 km/h ¬¬Pancerz: brak.
+B_Palace	 Wymagania: ośrodek badawczy Ix ¬¬Centrum dowodzenia bazą. Umożliwia korzystanie ze specjalnej zdolności twojego Rodu. ¬¬Pancerz: ciężki. Wrażliwy na większość rodzajów broni.
+B_MissileTank	 Wymagania: ulepszona fabryka ciężkich pojazdów i ośrodek badawczy Ix ¬¬Wyrzutnia rakiet dalekiego zasięgu zwalcza cele naziemne i powietrzne. Mało skuteczna przeciw piechocie. ¬¬Zasięg: daleki ¬¬Prędkość: 36 km/h ¬¬Pancerz: średni. Wrażliwy na większość rodzajów broni.
+B_SonicTank	 Wymagania: fabryka ciężkich pojazdów i ośrodek badawczy Ix ¬¬Fala dźwiękowa najskuteczniej razi piechotę i lekkie pojazdy. Gorzej radzi sobie z grubym pancerzem. ¬¬Zasięg: średni ¬¬Prędkość: 12 km/h ¬¬Pancerz: średni. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię. ¬¬Uwaga! Fala razi wszystko na swojej drodze, także własne oddziały.
+B_Devastator	 Wymagania: fabryka ciężkich pojazdów i ośrodek badawczy Ix ¬¬Potężny czołg o napędzie atomowym. Dwa działa plazmowe strzelają rzadko, ale z ogromną siłą. Na rozkaz czołg może się wysadzić, uszkadzając pobliskie jednostki i budynki. ¬¬Zasięg: średni ¬¬Prędkość: 12 km/h ¬¬Pancerz: ciężki. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_Harvester	Wymagania: fabryka ciężkich pojazdów ¬¬Nieuzbrojony pojazd, który zbiera przyprawę na pustyni i wozi ją do rafinerii. ¬¬Zasięg: brak ¬¬Prędkość: 12 km/h ¬¬Pancerz: ciężki. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię. ¬¬Każda nowa rafineria otrzymuje jedną żniwiarkę.
+B_WindTrap	 Wymagania: baza konstrukcyjna ¬¬Podziemne turbiny napędzane wiatrem zasilają bazę i urządzenia do odzyskiwania wody z powietrza. ¬¬Pancerz: lekki. Wrażliwy na większość rodzajów broni.
+B_Ix	 Wymagania: posterunek radarowy i ulepszona fabryka ciężkich pojazdów ¬¬Opracowuje ulepszenia budynków i pojazdów. Pozwala wytwarzać prototypy i broń specjalną. ¬¬Pancerz: lekki. Wrażliwy na większość rodzajów broni.
+B_SiegeTank	 Wymagania: ulepszona fabryka ciężkich pojazdów ¬¬Ciężkie działo dalekiego zasięgu dziesiątkuje piechotę i niszczy lekkie pojazdy, ale słabo przebija gruby pancerz. ¬¬Zasięg: daleki ¬¬Prędkość: 30 km/h ¬¬Pancerz: ciężki. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_RocketTurret	 Wymagania: ulepszona baza konstrukcyjna i posterunek radarowy ¬¬Strzela szybciej i dalej niż wieżyczka artyleryjska. Układ naprowadzania rakiet wymaga stałego zasilania. ¬¬Pancerz: ciężki. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_Trooper	Wymagania: ulepszone koszary ¬¬Kierowane rakiety przeciwpancerne niszczą pojazdy i budynki. Przeciw piechocie są mało skuteczne. ¬Zasięg: średni ¬¬Prędkość: 12 km/h ¬¬Pancerz: lekki. Odporny na broń przeciwpancerną, podatny na ostrzał z karabinów, ogień i wybuchy.
+B_MCV	 Wymagania: fabryka ciężkich pojazdów i platforma naprawcza ¬¬Nieuzbrojony pojazd budowlany. Znajdź dostatecznie duży fragment skały i rozstaw MCV, by założyć bazę konstrukcyjną. ¬¬Prędkość: 12 km/h ¬¬Pancerz: średni. Odporny na pociski karabinowe i wybuchy, podatny na rakiety i ciężką artylerię.
+B_Engineer	 Wymagania: ulepszone koszary ¬¬Nie nosi broni. Wprowadź go do wrogiego budynku, aby przejąć nad nim kontrolę. ¬¬Zasięg: brak ¬¬Prędkość: 12 km/h ¬¬Pancerz: lekki. Odporny na broń przeciwpancerną, podatny na ostrzał z karabinów, ogień i wybuchy.

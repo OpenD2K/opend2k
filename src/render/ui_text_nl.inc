@@ -145,6 +145,8 @@
 {"Russian voices created with AI, similar to the original (unofficial fan work). Russian text needs your own Russian translation, else the text stays English.", "Russische stemmen gemaakt met AI, vergelijkbaar met het origineel (onofficieel fanwerk). Russische tekst vereist je eigen Russische vertaling, anders blijft de tekst Engels."},
 {"Ukrainian AI voices: Options > Language > Українська.", "Oekraïense AI-stemmen: Opties > Taal > Українська."},
 {"Chinese AI voices: Options > Language > 简体中文.", "Chinese AI-stemmen: Opties > Taal > 简体中文."},
+{"Polish AI voices", "Poolse AI-stemmen"},
+{"Polish AI voices: Options > Language > Polski.", "Poolse AI-stemmen: Opties > Taal > Polski."},
 {"Dutch AI voices", "Nederlandse AI-stemmen"},
 {"Russian AI voices", "Russische AI-stemmen"},
 {"Ukrainian AI voices", "Oekraïense AI-stemmen"},

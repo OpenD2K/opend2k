@@ -128,7 +128,7 @@ MissionIni loadMissionIni(const std::string& path) {
 }
 
 namespace {
-constexpr const char* kLocalizedSuffixes[] = {"fr", "de", "es", "ru", "uk", "zh-cn", "nl"};
+constexpr const char* kLocalizedSuffixes[] = {"fr", "de", "es", "ru", "uk", "zh-cn", "nl", "pl"};
 
 // Every value of the file as UTF-8 (the file's own code page: UTF-8 or Latin / Cyrillic).
 IniFile ini8(const IniFile& in) {

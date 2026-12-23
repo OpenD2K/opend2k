@@ -115,7 +115,8 @@ std::string extraTitle(const formats::ArtPackManifest& e) {
         {"models-reimagined", "3D Reimagined models"}, {"photo-terrain", "Photo terrain"},
         {"ground-clutter", "Ground clutter"},          {"ru-ai-voices", "Russian AI voices"},
         {"uk-ai-voices", "Ukrainian AI voices"},       {"zh-ai-voices", "Chinese AI voices"},
-        {"nl-ai-voices", "Dutch AI voices"},           {"models-previous", "Previous models (lighter)"}};
+        {"nl-ai-voices", "Dutch AI voices"},           {"pl-ai-voices", "Polish AI voices"},
+        {"models-previous", "Previous models (lighter)"}};
     for (const auto& [n, en] : kNames)
         if (e.name == n) return tr(en);
     return t;
@@ -485,6 +486,7 @@ MenuResult Menu::pageArtPack() {
             if (voicesDone(formats::kInstallAiVoicesUk)) msg += std::string(" ") + tr("Ukrainian AI voices: Options > Language > Українська.");
             if (voicesDone(formats::kInstallAiVoicesZh)) msg += std::string(" ") + tr("Chinese AI voices: Options > Language > 简体中文.");
             if (voicesDone(formats::kInstallAiVoicesNl)) msg += std::string(" ") + tr("Dutch AI voices: Options > Language > Nederlands.");
+            if (voicesDone(formats::kInstallAiVoicesPl)) msg += std::string(" ") + tr("Polish AI voices: Options > Language > Polski.");
             y += ui_.wrapped(msg, st_.r(x, y, w, 36), Colour{150, 220, 120, 255}, small) / st_.s + 6;
         } else if (s.state == State::Failed || s.state == State::CheckFailed) {
             const std::string what = tr(s.state == State::Failed ? "Download failed" : "Could not check for the latest version");

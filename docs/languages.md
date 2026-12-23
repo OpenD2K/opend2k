@@ -1,10 +1,10 @@
 # Languages
 
 One setting picks the game language: **English / Français / Deutsch / Español / Русский / Русский (PS1) /
-Русский (перевод) / Українська / 简体中文 / Nederlands**. It switches text, fonts, the sidebar art, speech and cutscenes
+Русский (перевод) / Українська / 简体中文 / Nederlands / Polski**. It switches text, fonts, the sidebar art, speech and cutscenes
 together. An
 optional *Advanced* mix takes each of Text / Voices / Cutscenes from any language. The player's game data supplies
-the original assets at runtime. OpenD2K adds Russian, Ukrainian, Dutch and Simplified Chinese text (the Chinese one with
+the original assets at runtime. OpenD2K adds Russian, Ukrainian, Dutch, Polish and Simplified Chinese text (the Chinese one with
 the Noto Sans SC font). Optional AI speech packs cover Russian, Ukrainian, Simplified Chinese and Dutch.
 
 Code: `src/formats/language.*` (model, detection, file resolution, encodings; no SDL, tested by
@@ -62,6 +62,7 @@ English label and description has a row and no row is stale (`render::coverageGa
 | Русский (PS1) | as Русский (перевод) (English without the folder) | `UI_RUS.R16` | the Russian PS1 disc's speech banks | the Russian PS1 disc's STR movies first |
 | Русский | OpenD2K's own text (`text_ru.tsv`, shipped with the game, below), or the translation folder's (+ the text fixes) per the Russian text option | `UI_RUS.R16` | OpenD2K's AI voice set `<pref>/Voices/ru-ai/GAMESFX/*.AUD` (optional download), else English | the translation folder's Russian dub, else English |
 | Nederlands | Bundled Dutch overlay on the player’s English `Text.UIB` | `UI_ENG.R16` | Optional `Voices/nl-ai/GAMESFX` with English fallback, plus Dutch Emperor speech | English |
+| Polski | Bundled Polish UTF-8 overlay | `UI_ENG.R16` | Optional Polish pack for stock and Emperor speech, English fallback | Optional Polish dialogue over English VQA |
 | 简体中文 | Bundled UTF-8 overlay and Noto Sans SC; the player's English `Text.UIB` supplies the base table | `UI_ENG.R16` | English | English |
 
 **The Emperor's own voice** (not original; docs/emperor-campaign.md G7, docs/ai-voices.md): OpenD2K ships the house-3
@@ -396,6 +397,36 @@ text is it written in Latin letters by the Ukrainian national transliteration (2
 ї yi / i, є ye / ie, ґ g, ь dropped, зг zgh; `lang::setTranslitUkrainian`,
 set with the text language), not the Russian table.
 
+### Polski (Polish)
+
+Before importing game data, choose **Polski** on the first screen. Once the game is installed,
+choose **Polski** under Options → General → Language or start with `--language pl`.
+For Polish text with different audio, select **PL** in the Text row or use `--text-language pl`.
+Polish text comes with the game. Voices and cutscene speech are optional.
+For Polish cutscenes, place the speech-only AUDs and their matching timing TSVs in
+`Voices/pl-ai/Movies/`. Select Polski or `--movies-language pl`. The game plays the
+installed English PC movies and lowers their soundtrack under the dialogue.
+Missing tracks and other editions use their original sound. Use `--movies-language en`
+to disable this overlay without changing the in-game voices.
+
+**Polish AI voices**. Place the folders from the optional `pl-ai-voices` pack under
+`Voices/pl-ai/` in your user data directory (`UserData` in a portable installation).
+`GAMESFX/` holds 250 in-game lines and `Emperor/` holds 69 Emperor announcements and replies.
+Leave the saboteur’s laugh to the game. The Emperor also supports bundled translations in
+`campaigns/emperor/voice/pl/` when no Emperor files are in the pack.
+Choose **Polski** for text and speech together, or **Voices → PL** (`--voices-language pl`) for
+speech alone. Missing lines use the original audio. With no Polish voices installed the game
+uses English. A release manifest can offer the optional pack with install kind `ai-voices-pl`.
+
+- `assets/lang/pl/text_pl.tsv` supplies Polish labels, messages and original summaries for the player's
+  `Text.UIB`. Keep the keys in order, including numbered occurrences, placeholders and `¬` line breaks.
+- `src/render/ui_text_pl.inc` translates interface labels and help by their English keys. `formats_test`
+  checks coverage. Use the terms in `assets/lang/pl/glossary.tsv`.
+- `campaigns/emperor/E*V1.pl.ini` supplies the nine Emperor missions. Mission 6 also has a co-op briefing.
+  The editor's **PL** tab saves Polish text to a separate `.pl.ini` beside the base mission.
+
+Polish uses UTF-8. The bundled Play typeface covers Polish letters when a bitmap font needs a fallback.
+
 ### Nederlands (Dutch)
 Code `nl` (`--language nl`, Options → General → Language → **Nederlands**). Added
 2026-12-08 (owner; tester: X3M, Discord). OpenD2K overlays its Dutch text on the English Text.UIB by key. Dutch speech selects the Emperor’s Dutch
@@ -582,7 +613,7 @@ names (`TextFre.UIB`, `GAMESFXFre/`) made French / German / Spanish available, s
   German and Spanish follow the same rule and are covered by synthetic folders.
 
 ## Settings and UI
-`settings.ini`: `language=en|fr|de|es|ru|ru-ps1|ru-pc|uk|zh-CN|nl` (`ru-ai` and `ua` are read as `ru` / `uk`), the Advanced overrides
+`settings.ini`: `language=en|fr|de|es|ru|ru-ps1|ru-pc|uk|zh-CN|nl|pl` (`ru-ai` and `ua` are read as `ru` / `uk`), the Advanced overrides
 `languageText` / `languageVoices` / `languageMovies` (empty = follow `language`), `translationDir`,
 `aiVoicesDir` (empty = `<pref path>/Voices/ru-ai`) and `russianText=fargus|fixes|opend2k`.
 - **Options → General** in both styles offers a *Language* row for every language with at least one part available. Below

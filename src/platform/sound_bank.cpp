@@ -73,6 +73,9 @@ SoundBank::SoundBank(const std::string& dataDir) : dataDir_(dataDir) {
                 emperorAnnouncer_ = (v == L::Ukrainian || v == L::ChineseSimplified || v == L::Dutch) && translated > 0;
             }
         }
+        // The Polish pack can carry both sets in one download. Keep English events missing from the pack.
+        if (!activeLanguage().emperorVoicesDir.empty())
+            emperorAnnouncer_ = scan(activeLanguage().emperorVoicesDir) > 0;
         houseVoiceFiles_.assign(files.begin(), files.end());
     }
     appendHouseVoices(samples_);

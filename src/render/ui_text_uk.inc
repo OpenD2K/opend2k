@@ -144,6 +144,8 @@
 {"Russian voices created with AI, similar to the original (unofficial fan work). Russian text needs your own Russian translation, else the text stays English.", "Російські голоси, створені за допомогою ШІ, схожі на оригінал (неофіційна фанатська робота). Для російського тексту потрібен ваш власний російський переклад, інакше текст лишається англійським."},
 {"Ukrainian AI voices: Options > Language > Українська.", "Українські ШІ-голоси: «Налаштування > Мова > Українська»."},
 {"Chinese AI voices: Options > Language > 简体中文.", "Китайські ШІ-голоси: «Налаштування > Мова > 简体中文»."},
+{"Polish AI voices", "Польські ШІ-голоси"},
+{"Polish AI voices: Options > Language > Polski.", "Польські ШІ-голоси: «Налаштування > Мова > Polski»."},
 {"Dutch AI voices", "Нідерландські ШІ-голоси"},
 {"Russian AI voices", "Російські ШІ-голоси"},
 {"Ukrainian AI voices", "Українські ШІ-голоси"},

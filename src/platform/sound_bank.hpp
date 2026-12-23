@@ -40,6 +40,7 @@ public:
     // Where the sample's clip comes from (file path, "SOUND.RS", "ps1:<bank>#<slot>"; "" = missing).
     std::string sourceOf(const std::string& sampleName);
     int idOf(const std::string& sampleName) const;  // GetSoundTableID 0x48dd90 (-1: unknown)
+    int sampleCount() const { return static_cast<int>(samples_.entries.size()); }
     const std::string& nameOf(int id) const;
     // Community missions: a mods folder's data/ (GAMESFX*, UI_DATA/samples.uib) is searched
     // before the game's while set ("" = none; docs/community-campaigns.md). Clips stay cached
@@ -53,7 +54,7 @@ public:
     // The speech language's campaign subfolder takes priority file by file.
     static constexpr const char* kEmperorPrefix = "E_";
     // When the game data has no stock speech in this language and OpenD2K ships the Emperor voice in it
-    // (uk, zh-CN, nl), the Emperor's announcer E_ replaces the Harkonnen advisor (H_) and the
+    // (uk, zh-CN, nl, pl), the Emperor's announcer E_ replaces the Harkonnen advisor (H_) and the
     // Sardaukar answers with the trooper lines E_ISELn / E_ICONFn instead of its own (English) replies.
     bool emperorAnnouncer() const { return emperorAnnouncer_; }
 

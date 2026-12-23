@@ -1426,6 +1426,8 @@
 {"Update it in your software manager (Flathub); your game data, settings and saves are kept.", "请在软件管理器（Flathub）中更新；游戏数据、设置和存档都会保留。"},
 {"Ukrainian AI voices: Options > Language > Українська.", "乌克兰语 AI 配音：「选项 → 语言 → Українська」。"},
 {"Chinese AI voices: Options > Language > 简体中文.", "中文 AI 配音：「选项 → 语言 → 简体中文」。"},
+{"Polish AI voices", "波兰语 AI 配音"},
+{"Polish AI voices: Options > Language > Polski.", "波兰语 AI 配音：「选项 → 语言 → Polski」。"},
 {"Dutch AI voices", "荷兰语 AI 配音"},
 {"Russian AI voices", "俄语 AI 配音"},
 {"Ukrainian AI voices", "乌克兰语 AI 配音"},

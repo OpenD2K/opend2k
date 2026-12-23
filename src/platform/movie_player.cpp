@@ -3,6 +3,8 @@
 
 #include "formats/ps1_str.hpp"
 #include "formats/vqa.hpp"
+#include "formats/movie_voice.hpp"
+#include <filesystem>
 #include "platform/audio.hpp"
 
 #include <algorithm>
@@ -18,10 +20,20 @@ constexpr double kMinAudioAhead = 0.35;  // seconds of sound kept queued
 
 class VqaMovie final : public MovieDecoder {
 public:
-    bool open(const std::string& path, std::string* error) {
+    bool open(const std::string& path, std::string* error, const std::string& voiceDir) {
         if (!dec_.open(path)) {
             if (error) *error = dec_.error();
             return false;
+        }
+        if (!voiceDir.empty() && sampleRate() > 0 && channels() > 0 && fps() > 0) {
+            const auto stem = std::filesystem::path(path).stem().string();
+            const auto durationMs = int(std::lround(1000. * frameCount() / fps()));
+            try {
+                if (voice_.load(voiceDir, stem, sampleRate(), durationMs))
+                    SDL_Log("Movie speech: %s (%s)", stem.c_str(), voiceDir.c_str());
+            } catch (const std::exception& e) {
+                SDL_Log("Movie speech: %s: %s", stem.c_str(), e.what());
+            }
         }
         return true;
     }
@@ -33,10 +45,15 @@ public:
     int frameCount() const override { return dec_.header().frames; }
     bool nextFrame() override { return dec_.nextFrame(); }
     const std::uint32_t* pixels() const override { return dec_.pixels().data(); }
-    std::vector<std::int16_t> takeAudio() override { return dec_.takeAudio(); }
+    std::vector<std::int16_t> takeAudio() override {
+        auto audio = dec_.takeAudio();
+        voice_.mix(audio, channels());
+        return audio;
+    }
 
 private:
     formats::VqaDecoder dec_;
+    formats::MovieVoice voice_;
 };
 
 class Ps1Movie final : public MovieDecoder {
@@ -76,9 +93,9 @@ std::unique_ptr<MovieDecoder> openPs1Movie(const std::string& image, const std::
     return m;
 }
 
-std::unique_ptr<MovieDecoder> openVqaMovie(const std::string& path, std::string* error) {
+std::unique_ptr<MovieDecoder> openVqaMovie(const std::string& path, std::string* error, const std::string& voiceDir) {
     auto m = std::make_unique<VqaMovie>();
-    if (!m->open(path, error)) return nullptr;
+    if (!m->open(path, error, voiceDir)) return nullptr;
     return m;
 }
 

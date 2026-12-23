@@ -31,6 +31,7 @@
 #include "formats/ps1_sound.hpp"
 #include "formats/ps1_models.hpp"
 #include "formats/vqa.hpp"
+#include "formats/movie_voice.hpp"
 #include "formats/artpack_manifest.hpp"
 #include "formats/release_info.hpp"
 #include "platform/setup_guide.hpp"
@@ -169,7 +170,7 @@ void testLargeMapTexts() {
         "Maps larger than 255 x 255 are played by the Modern AI.",
         "Missions cannot use maps larger than 255 x 255.",
         "%s cannot play this map: that player's game plays maps up to %s x %s."};
-    for (const char* code : {"fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+    for (const char* code : {"fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl", "pl"}) {
         setUiLanguage(code);
         for (const char* key : kKeys) {
             if (std::string(code) == "es" && std::string(key) == "Experimental") continue;  // the same word in Spanish
@@ -376,6 +377,11 @@ void testArtPackManifest() {
                                "http://127.0.0.1:8765/artpack-manifest.json", m, err));
     const auto* nl = m.item("nl-ai-voices");
     CHECK(nl && nl->isExtra && !nl->for3d && nl->install == kInstallAiVoicesNl && std::string(aiVoicesSet(nl->install)) == "nl-ai");
+    CHECK(parseArtPackManifest(R"({"name":"p","version":"1","size":5,"sha256":")" + sha + R"(","file":"p.zip",
+        "extras":[{"name":"pl-ai-voices","size":6,"version":"1","sha256":")" + sha + R"(","file":"pl.zip","install":"ai-voices-pl"}]})",
+                               "http://127.0.0.1:8765/artpack-manifest.json", m, err));
+    const auto* pl = m.item("pl-ai-voices");
+    CHECK(pl && pl->isExtra && !pl->for3d && pl->install == kInstallAiVoicesPl && std::string(aiVoicesSet(pl->install)) == "pl-ai");
     // Refused: bad names (path traversal via the folder name), bad hash, no size, newer format, junk.
     for (const char* bad : {R"({"name":"../evil","version":"1","size":5,"sha256":"%s","file":"p.zip"})",
                             R"({"name":"a/b","version":"1","size":5,"sha256":"%s","file":"p.zip"})",
@@ -2106,6 +2112,47 @@ void testLanguageSynthetic() {
         CHECK(installed.sel.text == Id::French && installed.movieLetter == 'g');
         CHECK(fs::path(lang::resolve({Id::Dutch, Id::English, Id::English}, nl).voicesDir) == english);
     }
+    {
+        using lang::Id;
+        // The optional Polish voice pack works independently of the text language and of the movies.
+        lang::Sources pl = src;
+        const lang::Selection sel{Id::French, Id::Polish, Id::German};
+        const fs::path english = root / "data" / "GAMESFXEng";
+        const fs::path pack = root / "Voices" / "pl-ai";
+        const auto fallback = lang::resolve(sel, pl);
+        CHECK(fallback.sel.voices == Id::English && fs::path(fallback.voicesDir) == english);
+        writeFile(pack / "Emperor" / "BUILDING.AUD", "x");
+        pl.plEmperorDir = lang::findAiVoices((pack / "Emperor").string());
+        const auto emperor = lang::resolve(sel, pl);
+        CHECK(emperor.sel.voices == Id::Polish && fs::path(emperor.voicesDir) == english);
+        CHECK(fs::path(emperor.emperorVoicesDir) == pack / "Emperor");
+        writeFile(pack / "GAMESFX" / "AI_ATACK.AUD", "x");
+        pl.plVoicesDir = lang::findAiVoices(pack.string());
+        const auto installed = lang::resolve(sel, pl);
+        CHECK(installed.sel.voices == Id::Polish && fs::path(installed.voicesDir) == pack / "GAMESFX");
+        CHECK(installed.sel.text == Id::French && installed.movieLetter == 'g');
+        const auto off = lang::resolve({Id::Polish, Id::English, Id::Polish}, pl);
+        CHECK(fs::path(off.voicesDir) == english && off.emperorVoicesDir.empty() && off.sel.movies == Id::English);
+        pl.plMovieDir = (pack / "Movies").string();
+        const auto movies = lang::resolve({Id::English, Id::English, Id::Polish}, pl);
+        CHECK(movies.sel.movies == Id::Polish && movies.movieLetter == 'e' && movies.movieVoiceDir == pl.plMovieDir);
+        CHECK(lang::resolve(sel, pl).movieVoiceDir.empty());
+        d2k::formats::MovieVoice overlay;
+        d2k::formats::AudClip a{10000, 1, std::vector<std::int16_t>(10000, 0)};
+        a.samples[5000] = 1000;
+        CHECK(!overlay.prepare(a, "600 300", 10000, 1000));
+        CHECK(!overlay.prepare(a, "300 600", 22050, 1000));
+        CHECK(!overlay.prepare(a, "300 600", 10000, 3000));
+        CHECK(overlay.prepare(a, "300\t600\n", 10000, 1000));
+        std::vector<std::int16_t> pcm(20000, 10000);
+        overlay.mix(std::span(pcm).first(4000), 2);
+        overlay.mix(std::span(pcm).subspan(4000), 2);
+        CHECK(pcm.front() == 10000 && pcm.back() == 10000 && pcm[6000] == 320);
+        CHECK(pcm[10000] == 1320 && pcm[10001] == 1320);
+        pl.plEmperorDir.clear();
+        const auto stock = lang::resolve(sel, pl);
+        CHECK(stock.sel.voices == Id::Polish && stock.emperorVoicesDir.empty());
+    }
     std::error_code ec;
     fs::remove_all(root, ec);
 }
@@ -2565,10 +2612,10 @@ void testCampaignFolders() {
     }
     CHECK(missions >= 2);
     // The Emperor campaign is translated into every game language, mission by mission.
-    for (const char* lg : {"fr", "de", "es", "ru", "uk", "zh-CN", "nl"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
-    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d uk %d zh-CN %d nl %d\n",
+    for (const char* lg : {"fr", "de", "es", "ru", "uk", "zh-CN", "nl", "pl"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
+    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d uk %d zh-CN %d nl %d pl %d\n",
                 missions, localized["fr"], localized["de"], localized["es"], localized["ru"], localized["uk"], localized["zh-CN"],
-                localized["nl"]);
+                localized["nl"], localized["pl"]);
 #endif
 }
 
@@ -2576,7 +2623,7 @@ void testCampaignFolders() {
 // the looping demonstration. Both lookups use the localised row label.
 void testPlacementHelp() {
     using namespace d2k::render;
-    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl", "pl"}) {
         setUiLanguage(locale);
         const auto* rule = optionHelp(tr("Building placement"));
         const auto* visual = optionHelp(tr("Building animation"));
@@ -2593,7 +2640,7 @@ void testPlacementHelp() {
 // distinction between ongoing production and choosing a producer should remain discoverable.
 void testSharedOptionsHelp() {
     using namespace d2k::render;
-    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl", "pl"}) {
         setUiLanguage(locale);
         for (const char* label : {"Factory queues", "Production queue", "Music preview", "Menu style"}) {
             const auto* entry = optionHelp(tr(label));
@@ -2700,6 +2747,52 @@ void testChinese() {
     const std::vector<std::string> gaps = d2k::render::coverageGaps("zh-CN");
     for (const std::string& g : gaps) std::fprintf(stderr, "Chinese UI text missing: %s\n", g.c_str());
     CHECK(gaps.empty());
+}
+
+void testPolish() {
+    namespace lang = d2k::formats::lang;
+    using lang::Id;
+    lang::Sources s;
+    const lang::Selection pl{Id::Polish, Id::Polish, Id::Polish};
+    CHECK(lang::fromCode("PL") == Id::Polish && std::string(lang::code(Id::Polish)) == "pl");
+    CHECK(std::string(lang::nativeName(Id::Polish)) == "Polski" && std::string(lang::campaignSuffix(Id::Polish)) == "pl");
+    CHECK(!lang::availability(Id::Polish, s).any() && lang::resolve(pl, s).sel.text == Id::English);
+    s.plOwnText = "text_pl.tsv";
+    const auto a = lang::availability(Id::Polish, s);
+    CHECK(a.text && !a.voices && !a.movies);
+    const auto r = lang::resolve(pl, s);
+    CHECK(r.sel.text == Id::Polish && r.codepage == lang::kUtf8 && r.ownTextTsv == s.plOwnText && r.textUib.empty());
+    CHECK(r.sel.voices == Id::English && r.sel.movies == Id::English && r.movieLetter == 'e');
+    CHECK(lang::upper("Zażółć gęślą jaźń", r.codepage) == "ZAŻÓŁĆ GĘŚLĄ JAŹŃ");
+    CHECK(lang::upper("Ukryta ręka", r.codepage) == "UKRYTA RĘKA");
+    CHECK(lang::expandUibBreaks("Zbuduj¬rafinerię", r.codepage) == "Zbuduj\nrafinerię");
+    d2k::render::UiLanguageScope scope;
+    d2k::render::setUiLanguage("pl");
+    CHECK(std::string(d2k::render::tr("Language")) == "Język");
+    CHECK(std::string(d2k::render::tr("Save game")) == "Zapisz grę");
+    const auto gaps = d2k::render::coverageGaps("pl");
+    for (const auto& g : gaps) std::fprintf(stderr, "Polish UI: %s\n", g.c_str());
+    CHECK(gaps.empty());
+#ifdef D2K_CAMPAIGNS_DIR
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(D2K_CAMPAIGNS_DIR).parent_path() / "assets" / "lang";
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const auto raw = read(dir / "pl" / "text_pl.tsv");
+    if (!fs::is_directory(dir)) return;
+    CHECK(lang::isUtf8(raw));
+    const auto polish = lang::parseOwnText(raw), reference = lang::parseOwnText(read(dir / "nl" / "text_nl.tsv"));
+    CHECK(!polish.entries.empty() && polish.entries.size() == reference.entries.size());
+    for (std::size_t i = 0; i < polish.entries.size() && i < reference.entries.size(); ++i) {
+        const auto& p = polish.entries[i];
+        const auto& n = reference.entries[i];
+        CHECK(p.key == n.key && p.occurrence == n.occurrence);
+        CHECK(!p.value.empty() && p.value.find_first_not_of(' ') == n.value.find_first_not_of(' '));
+    }
+    std::printf("Polish text: %zu values\n", polish.entries.size());
+#endif
 }
 
 // Nederlands (docs/languages.md "Nederlands (Dutch)"): OpenD2K's own text (text_nl.tsv over the English Text.UIB,
@@ -2905,6 +2998,7 @@ int main() {
     testChinese();
     testSkirmishCredits();
     testDutch();
+    testPolish();
     testLanguageSynthetic();
     testRussianRepack();
     testStockLanguageCd();

@@ -67,6 +67,7 @@ add_custom_command(TARGET d2k_tvos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/ru" "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/lang/ru"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/uk" "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/lang/uk"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/nl" "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/lang/nl"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/pl" "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/lang/pl"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/lang/zh-CN" "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/lang/zh-CN"
     COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/previews"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/previews" "$<TARGET_BUNDLE_DIR:d2k_tvos>/assets/previews"

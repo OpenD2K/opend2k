@@ -742,7 +742,8 @@ InstalledArtPack ArtPackDownloader::installed(const std::string& name) {
     }
     if (!r.installed) {  // a hand install in the wrong place: say what is wrong (Options -> Art pack shows it)
         const std::string user = render::ArtPack::userDir();
-        if (!user.empty() && name != "ru-ai-voices" && name != "uk-ai-voices" && name != "zh-ai-voices" && name != "nl-ai-voices") {
+        if (!user.empty() && name != "ru-ai-voices" && name != "uk-ai-voices" && name != "zh-ai-voices" &&
+            name != "nl-ai-voices" && name != "pl-ai-voices") {
             const render::packlayout::Detection d = render::packlayout::detect(fs::path(user), name);
             if (d.layout == render::packlayout::Layout::TooShallow || d.layout == render::packlayout::Layout::MissingMarker) {
                 r.misplacedDir = safefs::toUtf8(d.path);
