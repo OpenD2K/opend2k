@@ -448,7 +448,6 @@ private:
     void markOutside(float sx, float sy, bool click);
     // Scrolls the view by (dx, dy) world pixels along the screen axes (3D: turned by the yaw).
     void panView(float dx, float dy, bool keepSpeed = false);  // keepSpeed: keys / edges / trackpad scroll slide along a 3D map edge at full speed
-    bool mapScreenBox3d(float& minx, float& maxx, float& miny, float& maxy) const;
     void camera3dCentreRange(render::PanRange& rx, render::PanRange& ry) const;
     // Trackpad scrolling (issue #9; render/scroll_input.hpp). trackpadWheel: is this wheel event a trackpad's
     // (per Settings::scrollDevice; Auto classifies and logs changes at debug level). Two-finger scroll then pans
