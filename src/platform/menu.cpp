@@ -2637,17 +2637,29 @@ MenuResult Menu::pageDataDir() {
         return res;
     }
 
-    if (!hasData() && !languageSources().zhOwnText.empty()) {
+    if (!hasData()) {
         namespace lang = formats::lang;
-        const bool chinese = languageSelection(settings_).text == lang::Id::ChineseSimplified;
-        const auto next = chinese ? lang::Id::English : lang::Id::ChineseSimplified;
+        const auto& sources = languageSources();
+        const bool polish = !sources.plOwnText.empty();
+        const bool chinese = !sources.zhOwnText.empty();
+        const auto current = languageSelection(settings_).text;
         const float buttonW = std::min(w * 0.4f, 104 * s);
-        const float right = w - buttonW - 8 * s;
-        const bool fitsBesideTitle = right >= cx + ui_.textWidth("DUNE 2000", titleS) / 2 + 8 * s;
-        const SDL_FRect switcher{fitsBesideTitle ? right : cx - buttonW / 2,
-                                 fitsBesideTitle ? titleY : y, buttonW, bh};
-        if (ui_.button(switcher, lang::nativeName(next))) settings_.languageText = lang::code(next);
-        if (!fitsBesideTitle) y += bh + 6 * s;
+        const float margin = 8 * s;
+        const bool beside = cx - ui_.textWidth("DUNE 2000", titleS) / 2 >= buttonW + 2 * margin;
+        // Show each available language by name. The active button switches back to English.
+        auto offer = [&](lang::Id id, bool left) {
+            const auto target = current == id ? lang::Id::English : id;
+            float x = left ? margin : w - margin - buttonW;
+            if (!beside) {
+                x = cx - buttonW / 2;
+                if (polish && chinese) x += (left ? -1 : 1) * (buttonW + margin) / 2;
+            }
+            if (ui_.button({x, beside ? titleY : y, buttonW, bh}, lang::nativeName(target)))
+                settings_.languageText = lang::code(target);
+        };
+        if (polish) offer(lang::Id::Polish, true);
+        if (chinese) offer(lang::Id::ChineseSimplified, false);
+        if (!beside && (polish || chinese)) y += bh + 6 * s;
     }
 
     if constexpr (kTouchPlatform) {

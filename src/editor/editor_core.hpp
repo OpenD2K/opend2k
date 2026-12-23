@@ -230,7 +230,7 @@ public:
     std::optional<CellRect> pickPreview() const { return pickDrag_ ? std::optional<CellRect>(pickRect_) : std::nullopt; }
     std::vector<ScriptMarkerModel> missionMarkers() const;
 
-    // Map text language shown in the Map tab (0 base .. 7).
+    // Map text language shown in the Map tab (0 base .. kTextLanguages-1).
     int textLanguage = 0;
     std::string newTitle;     // the Save copy dialog's title (typed)
     int newWidth = 64, newHeight = 64, newTileset = 0, newKind = 0;

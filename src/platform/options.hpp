@@ -310,7 +310,7 @@ struct Options {
     int movieHouse = 0;
     // --ps1 IMAGE.cue|bin: PS1 disc image for this run (see Settings::ps1Image).
     std::string ps1Image;
-    // --language en|fr|de|es|ru-ps1|ru-pc|ru-ai (this run; Settings::language), --text-language /
+    // --language en|fr|de|es|ru-ps1|ru-pc|ru|uk|zh-CN|nl|pl (this run; Settings::language), --text-language /
     // --voices-language / --movies-language CODE (the Advanced overrides), --translation DIR
     // (Settings::translationDir).
     std::string language, textLanguage, voicesLanguage, moviesLanguage, translationDir;

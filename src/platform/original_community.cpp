@@ -267,8 +267,7 @@ void OriginalMenus::communityOverrides(const std::string& menu, UilOverrides& ov
         return;
     }
     const auto& c = catalog_->community[std::size_t(communityCampaign_)];
-    std::string t = c.name;
-    for (auto& ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const std::string t = formats::lang::upper(c.name, formats::lang::kUtf8);
     ov.text["title"] = t + "  (" + std::to_string(formats::communityWonSteps(c, prog)) + "/" +
                        std::to_string(formats::communityRequiredSteps(c)) + ")";
     ov.text["start"] = start;

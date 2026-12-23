@@ -210,13 +210,14 @@ void testProtocol() {
         CHECK(c.type() == condition_type::Interval && c.val1() == 60u * kTicksPerGameSecond && c.val2() == 120u * kTicksPerGameSecond && c.value() == 3);
     }
     const int nEvents = int(sc.events.size());
-    CHECK(s.ok("mission_add_event", "{\"action\":\"message\",\"message\":{\"en\":\"Hold the line\",\"de\":\"Haltet die Stellung\"},\"when\":[{\"type\":\"time\",\"at\":\"0:30\"}]}"));
+    CHECK(s.ok("mission_add_event", "{\"action\":\"message\",\"message\":{\"en\":\"Hold the line\",\"de\":\"Haltet die Stellung\",\"pl\":\"Utrzymaj pozycję\"},\"when\":[{\"type\":\"time\",\"at\":\"0:30\"}]}"));
     sc = host.core().script();
     CHECK(int(sc.events.size()) == nEvents + 1);
     {
         const std::uint32_t mid = EventView{sc.events.back()}.messageId();
         CHECK(mid > 0 && messageText(host.core().document().ini(), mid) == "Hold the line");
         CHECK(messageText(host.core().document().overlay(2), mid) == "Haltet die Stellung");
+        CHECK(messageText(host.core().document().overlay(8), mid) == "Utrzymaj pozycję");
     }
     CHECK(contains(s.call("mission_get", "{}"), "Hold the line"));
     // Edit (new conditions replace the old; orphans go) and remove.

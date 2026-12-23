@@ -169,7 +169,7 @@ void testLargeMapTexts() {
         "Maps larger than 255 x 255 are played by the Modern AI.",
         "Missions cannot use maps larger than 255 x 255.",
         "%s cannot play this map: that player's game plays maps up to %s x %s."};
-    for (const char* code : {"fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+    for (const char* code : {"fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl", "pl"}) {
         setUiLanguage(code);
         for (const char* key : kKeys) {
             if (std::string(code) == "es" && std::string(key) == "Experimental") continue;  // the same word in Spanish
@@ -2565,10 +2565,10 @@ void testCampaignFolders() {
     }
     CHECK(missions >= 2);
     // The Emperor campaign is translated into every game language, mission by mission.
-    for (const char* lg : {"fr", "de", "es", "ru", "uk", "zh-CN", "nl"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
-    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d uk %d zh-CN %d nl %d\n",
+    for (const char* lg : {"fr", "de", "es", "ru", "uk", "zh-CN", "nl", "pl"}) CHECK(localized[lg] == localized["fr"] && localized[lg] >= 9);
+    std::printf("campaign folders: %d missions, our own scripts, text and maps only; translations fr %d de %d es %d ru %d uk %d zh-CN %d nl %d pl %d\n",
                 missions, localized["fr"], localized["de"], localized["es"], localized["ru"], localized["uk"], localized["zh-CN"],
-                localized["nl"]);
+                localized["nl"], localized["pl"]);
 #endif
 }
 
@@ -2576,7 +2576,7 @@ void testCampaignFolders() {
 // the looping demonstration. Both lookups use the localised row label.
 void testPlacementHelp() {
     using namespace d2k::render;
-    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl", "pl"}) {
         setUiLanguage(locale);
         const auto* rule = optionHelp(tr("Building placement"));
         const auto* visual = optionHelp(tr("Building animation"));
@@ -2593,7 +2593,7 @@ void testPlacementHelp() {
 // distinction between ongoing production and choosing a producer should remain discoverable.
 void testSharedOptionsHelp() {
     using namespace d2k::render;
-    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl"}) {
+    for (const char* locale : {"en", "fr", "de", "es", "ru-pc", "uk", "zh-CN", "nl", "pl"}) {
         setUiLanguage(locale);
         for (const char* label : {"Factory queues", "Production queue", "Music preview", "Menu style"}) {
             const auto* entry = optionHelp(tr(label));
@@ -2700,6 +2700,52 @@ void testChinese() {
     const std::vector<std::string> gaps = d2k::render::coverageGaps("zh-CN");
     for (const std::string& g : gaps) std::fprintf(stderr, "Chinese UI text missing: %s\n", g.c_str());
     CHECK(gaps.empty());
+}
+
+void testPolish() {
+    namespace lang = d2k::formats::lang;
+    using lang::Id;
+    lang::Sources s;
+    const lang::Selection pl{Id::Polish, Id::Polish, Id::Polish};
+    CHECK(lang::fromCode("PL") == Id::Polish && std::string(lang::code(Id::Polish)) == "pl");
+    CHECK(std::string(lang::nativeName(Id::Polish)) == "Polski" && std::string(lang::campaignSuffix(Id::Polish)) == "pl");
+    CHECK(!lang::availability(Id::Polish, s).any() && lang::resolve(pl, s).sel.text == Id::English);
+    s.plOwnText = "text_pl.tsv";
+    const auto a = lang::availability(Id::Polish, s);
+    CHECK(a.text && !a.voices && !a.movies);
+    const auto r = lang::resolve(pl, s);
+    CHECK(r.sel.text == Id::Polish && r.codepage == lang::kUtf8 && r.ownTextTsv == s.plOwnText && r.textUib.empty());
+    CHECK(r.sel.voices == Id::English && r.sel.movies == Id::English && r.movieLetter == 'e');
+    CHECK(lang::upper("Zażółć gęślą jaźń", r.codepage) == "ZAŻÓŁĆ GĘŚLĄ JAŹŃ");
+    CHECK(lang::upper("Ukryta ręka", r.codepage) == "UKRYTA RĘKA");
+    CHECK(lang::expandUibBreaks("Zbuduj¬rafinerię", r.codepage) == "Zbuduj\nrafinerię");
+    d2k::render::UiLanguageScope scope;
+    d2k::render::setUiLanguage("pl");
+    CHECK(std::string(d2k::render::tr("Language")) == "Język");
+    CHECK(std::string(d2k::render::tr("Save game")) == "Zapisz grę");
+    const auto gaps = d2k::render::coverageGaps("pl");
+    for (const auto& g : gaps) std::fprintf(stderr, "Polish UI: %s\n", g.c_str());
+    CHECK(gaps.empty());
+#ifdef D2K_CAMPAIGNS_DIR
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(D2K_CAMPAIGNS_DIR).parent_path() / "assets" / "lang";
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const auto raw = read(dir / "pl" / "text_pl.tsv");
+    if (!fs::is_directory(dir)) return;
+    CHECK(lang::isUtf8(raw));
+    const auto polish = lang::parseOwnText(raw), reference = lang::parseOwnText(read(dir / "nl" / "text_nl.tsv"));
+    CHECK(!polish.entries.empty() && polish.entries.size() == reference.entries.size());
+    for (std::size_t i = 0; i < polish.entries.size() && i < reference.entries.size(); ++i) {
+        const auto& p = polish.entries[i];
+        const auto& n = reference.entries[i];
+        CHECK(p.key == n.key && p.occurrence == n.occurrence);
+        CHECK(!p.value.empty() && p.value.find_first_not_of(' ') == n.value.find_first_not_of(' '));
+    }
+    std::printf("Polish text: %zu values\n", polish.entries.size());
+#endif
 }
 
 // Nederlands (docs/languages.md "Nederlands (Dutch)"): OpenD2K's own text (text_nl.tsv over the English Text.UIB,
@@ -2905,6 +2951,7 @@ int main() {
     testChinese();
     testSkirmishCredits();
     testDutch();
+    testPolish();
     testLanguageSynthetic();
     testRussianRepack();
     testStockLanguageCd();

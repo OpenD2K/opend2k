@@ -272,17 +272,20 @@ void applyLanguage(const Settings& s, const std::string& dataDir, const std::str
     src.ukVoicesDir = lang::findAiVoices(defaultAiVoicesDir("uk-ai"));
     src.zhVoicesDir = lang::findAiVoices(defaultAiVoicesDir("zh-ai"));
     src.nlVoicesDir = lang::findAiVoices(defaultAiVoicesDir("nl-ai"));
-    if (render::TtfFont::hasChineseFont()) {
-        const auto text = findBundledAsset("assets/lang/zh-CN/text_zh-CN.tsv");
+    auto bundledUtf8 = [](const char* path) -> std::string {
+        const auto text = findBundledAsset(path);
         if (!text.empty()) {
             try {
-                if (!readOwnText(text, true).entries.empty()) src.zhOwnText = text;
-                else SDL_Log("Chinese language text %s: no entries", text.c_str());
+                if (!readOwnText(text, true).entries.empty()) return text;
+                SDL_Log("Language text %s: no entries", text.c_str());
             } catch (const std::exception& e) {
-                SDL_Log("Chinese language text %s: %s", text.c_str(), e.what());
+                SDL_Log("Language text %s: %s", text.c_str(), e.what());
             }
         }
-    }
+        return {};
+    };
+    if (render::TtfFont::hasChineseFont()) src.zhOwnText = bundledUtf8("assets/lang/zh-CN/text_zh-CN.tsv");
+    src.plOwnText = bundledUtf8("assets/lang/pl/text_pl.tsv");
     src.ps1Russian = ps1DiscIsRussian(src.ps1Image);
     if (!dataDir.empty()) src.movieDirs.push_back((fs::path(dataDir).parent_path() / "movies").string());
     if (!appMoviesDir.empty()) src.movieDirs.push_back(appMoviesDir);
@@ -310,7 +313,10 @@ std::string campaignTextSuffix() { return lang::campaignSuffix(gResolved.sel.tex
 std::string uiTextLanguage(const Settings& settings) {
     // A Russian repack's stock text without a language pick: our labels in Russian too (formats/language.hpp uiLanguageFor).
     const auto text = lang::uiLanguageFor(languageSelection(settings).text, settings.languageChosen, gSources.stockTextRussian());
-    return lang::code(text == lang::Id::ChineseSimplified && gSources.zhOwnText.empty() ? lang::Id::English : text);
+    if ((text == lang::Id::ChineseSimplified && gSources.zhOwnText.empty()) ||
+        (text == lang::Id::Polish && gSources.plOwnText.empty()))
+        return lang::code(lang::Id::English);
+    return lang::code(text);
 }
 
 formats::StringTable loadGameText(const std::string& dataDir, const std::string& basePath, int outputCodepage) {

@@ -80,6 +80,7 @@ def copyD2kAssets = tasks.register('copyD2kAssets', Sync) {
     from(rootProject.file('../assets/lang/uk')) { into 'lang/uk' }
     // lang/nl = OpenD2K's own Dutch text (the same way).
     from(rootProject.file('../assets/lang/nl')) { into 'lang/nl' }
+    from(rootProject.file('../assets/lang/pl')) { into 'assets/lang/pl' }
     // assets/lang/zh-CN = the Simplified Chinese text + Noto Sans SC, read straight from the APK with SDL_LoadFile
     // (platform/bundled_asset.hpp findBundledAsset).
     from(rootProject.file('../assets/lang/zh-CN')) { into 'assets/lang/zh-CN' }

@@ -1,4 +1,5 @@
 #include "platform/editor_chrome.hpp"
+#include "editor/text_languages.hpp"
 #include "platform/editor_view.hpp"
 #include "render/compact_style.hpp"
 #include "render/ui_text.hpp"
@@ -221,12 +222,11 @@ void EditorChrome::palette(const Model& m, EditorView& view) {
                 language = f.value;
                 break;
             }
-        static constexpr const char* langs[] = {"EN", "FR", "DE", "ES", "RU", "UK", "ZH", "NL"};
-        const float col = clip.w / 8;
-        for (int i = 0; i < 8; ++i) {
+        const float col = clip.w / editor::kTextLanguages;
+        for (int i = 0; i < editor::kTextLanguages; ++i) {
             const Box b{clip.x + std::floor(float(i) * col), y + gap, std::floor(col) - 1, px(27)};
-            if (item(b, langs[i], true, language == i)) send(Action::Language, 0, i);
-            label(b, langs[i], language == i ? kAmber : kIvory, .91f, Align::Centre);
+            if (item(b, editor::kTextLanguageLabels[i], true, language == i)) send(Action::Language, 0, i);
+            label(b, editor::kTextLanguageLabels[i], language == i ? kAmber : kIvory, .91f, Align::Centre);
         }
         y += px(38);
     }
@@ -284,12 +284,11 @@ void EditorChrome::mission(const Model& m, Box clip) {
     }
     for (const auto& f : m.scriptFields)
         if (f.kind == Field::LocalizedText) {  // the message's language tabs
-            static constexpr const char* langs[] = {"EN", "FR", "DE", "ES", "RU", "UK", "ZH", "NL"};
-            const float col = clip.w / 8;
-            for (int i = 0; i < 8; ++i) {
+            const float col = clip.w / editor::kTextLanguages;
+            for (int i = 0; i < editor::kTextLanguages; ++i) {
                 const Box b{clip.x + std::floor(float(i) * col), y + gap, std::floor(col) - 1, px(27)};
-                if (item(b, langs[i], true, f.value == i)) send(Action::Language, 0, i);
-                label(b, langs[i], f.value == i ? kAmber : kIvory, .91f, Align::Centre);
+                if (item(b, editor::kTextLanguageLabels[i], true, f.value == i)) send(Action::Language, 0, i);
+                label(b, editor::kTextLanguageLabels[i], f.value == i ? kAmber : kIvory, .91f, Align::Centre);
             }
             y += px(38);
             break;

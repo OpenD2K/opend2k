@@ -158,19 +158,19 @@ constexpr Row kRows[] = {
 #include "render/ui_text_editor.inc"
 };
 
-// Ukrainian: {English, Ukrainian}, a table of its own (generated from the rows above; same keys).
-struct UkRow {
+// Labels and option descriptions keyed by their English text.
+struct TranslationRow {
     const char* en;
-    const char* uk;
+    const char* text;
 };
-constexpr UkRow kUkRows[] = {
+constexpr TranslationRow kUkRows[] = {
 #include "render/ui_text_uk.inc"
 };
-
-// Dutch: {English, Dutch} rows (ui_text_nl.inc), labels and option descriptions keyed by the English text as for
-// Ukrainian; the terms follow assets/lang/nl/glossary.tsv.
-constexpr UkRow kNlRows[] = {
+constexpr TranslationRow kNlRows[] = {
 #include "render/ui_text_nl.inc"
+};
+constexpr TranslationRow kPlRows[] = {
+#include "render/ui_text_pl.inc"
 };
 
 // Simplified Chinese: {English, Chinese} rows (ui_text_zh_cn.inc) and the option descriptions keyed by the option's
@@ -178,7 +178,8 @@ constexpr UkRow kNlRows[] = {
 constexpr int kUkrainian = 5;
 constexpr int kChinese = 6;
 constexpr int kDutch = 7;
-int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 uk, 6 zh-CN, 7 nl
+constexpr int kPolish = 8;
+int lang = 0;  // 0 en, 1 fr, 2 de, 3 es, 4 ru, 5 uk, 6 zh-CN, 7 nl, 8 pl
 
 using TranslationTable = std::unordered_map<std::string_view, const char*>;
 const TranslationTable& chineseText() {
@@ -218,19 +219,11 @@ const std::unordered_map<std::string_view, const Row*>& table() {
     return t;
 }
 
-const std::unordered_map<std::string_view, const char*>& ukTable() {
-    static const std::unordered_map<std::string_view, const char*> t = [] {
-        std::unordered_map<std::string_view, const char*> m;
-        for (const UkRow& r : kUkRows) m.emplace(r.en, r.uk);
-        return m;
-    }();
-    return t;
-}
-
-const std::unordered_map<std::string_view, const char*>& nlTable() {
-    static const std::unordered_map<std::string_view, const char*> t = [] {
-        std::unordered_map<std::string_view, const char*> m;
-        for (const UkRow& r : kNlRows) m.emplace(r.en, r.uk);
+template <const auto& Rows>
+const TranslationTable& translations() {
+    static const TranslationTable t = [] {
+        TranslationTable m;
+        for (const auto& r : Rows) m.emplace(r.en, r.text);
         return m;
     }();
     return t;
@@ -239,7 +232,8 @@ const std::unordered_map<std::string_view, const char*>& nlTable() {
 }  // namespace
 
 void setUiLanguage(const std::string& code) {
-    lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : code == "uk" || code == "ua" ? kUkrainian : code == "nl" ? kDutch : 0;
+    lang = code == "fr" ? 1 : code == "de" ? 2 : code == "es" ? 3 : code.rfind("ru", 0) == 0 ? 4 : code == "uk" || code == "ua" ? kUkrainian :
+           code == "nl" ? kDutch : code == "pl" ? kPolish : 0;
     // Called per frame; only look up remaining codes that could be zh-CN.
     if (lang == 0 && code.size() == 5 && formats::lang::fromCode(code) == formats::lang::Id::ChineseSimplified)
         lang = kChinese;
@@ -290,8 +284,9 @@ const OptionHelp* optionHelp(const std::string& label) {
         map.clear();
         builtFor = lang;
         for (const HelpRow& h : kHelp) {
-            // Ukrainian: in ui_text_uk.inc, keyed by the English text; Chinese: keyed by the label.
-            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru : lang == kUkrainian || lang == kDutch ? tr(h.en) : h.en;
+            // Ukrainian, Dutch and Polish use the English description as the key. Chinese uses the label.
+            const char* text = lang == 1 ? h.fr : lang == 2 ? h.de : lang == 3 ? h.es : lang == 4 ? h.ru
+                               : lang == kUkrainian || lang == kDutch || lang == kPolish ? tr(h.en) : h.en;
             if (lang == kChinese) {
                 if (auto it = chineseHelp().find(h.label); it != chineseHelp().end()) text = it->second;
             }
@@ -333,23 +328,29 @@ std::vector<std::string> coverageGaps(const std::string& code) {
             if (!labels.count(label)) gaps.push_back(std::string("stale help: ") + std::string(label));
         return gaps;
     }
-    // Ukrainian (ui_text_uk.inc) and Dutch (ui_text_nl.inc): labels and descriptions are both rows keyed by the English
-    // text.
-    const bool dutch = code == "nl";
-    const auto& table = dutch ? nlTable() : ukTable();
+    const auto& table = code == "pl" ? translations<kPlRows>() : code == "nl" ? translations<kNlRows>() : translations<kUkRows>();
+    if (code == "pl") {
+        // Direct calls to tr() and trf() in the skirmish, co-op, gamepad and mission screens.
+        constexpr const char* kDirectKeys[] = {
+            "Building decay",
+            "Every computer player is on your team",
+            "Co-op",
+            "Mission %s cannot start: it is not in the campaigns/%s folder.",
+            "Hold a shoulder button first for a combination (PS1-style teams). Esc or 8 seconds cancel, Backspace clears.",
+            "Larger panel, text, cursor and button hints for a TV. Auto: on Android TV, and in fullscreen wider than 1600 pixels while a gamepad is in use.",
+        };
+        for (const char* key : kDirectKeys) {
+            keys.emplace(key, true);
+            if (!table.count(key)) gaps.emplace_back(key);
+        }
+    }
     for (const Row& r : kRows)
         if (!table.count(r.en)) gaps.emplace_back(r.en);
     for (const HelpRow& h : kHelp)
         if (h.en && *h.en && !table.count(h.en)) gaps.emplace_back(h.en);
-    auto check = [&](const UkRow& u) {
-        if (!keys.count(u.en)) gaps.push_back(std::string("stale: ") + u.en);
-        if (!u.uk || !*u.uk) gaps.push_back(std::string("empty: ") + u.en);
-    };
-    if (dutch) {
-        for (const UkRow& u : kNlRows) check(u);
-    } else {
-        for (const UkRow& u : kUkRows)
-            if (!keys.count(u.en)) gaps.push_back(std::string("stale: ") + u.en);
+    for (const auto& [key, text] : table) {
+        if (!keys.count(key)) gaps.push_back(std::string("stale: ") + std::string(key));
+        if ((code == "nl" || code == "pl") && (!text || !*text)) gaps.push_back(std::string("empty: ") + std::string(key));
     }
     return gaps;
 }
@@ -358,13 +359,10 @@ std::vector<std::string> ukrainianCoverageGaps() { return coverageGaps("uk"); }
 
 const char* tr(const char* english) {
     if (lang == 0 || !english) return english;
-    if (lang == kUkrainian) {
-        const auto it = ukTable().find(english);
-        return it != ukTable().end() && *it->second ? it->second : english;
-    }
-    if (lang == kDutch) {
-        const auto it = nlTable().find(english);
-        return it != nlTable().end() && *it->second ? it->second : english;
+    if (lang == kUkrainian || lang == kDutch || lang == kPolish) {
+        const auto& texts = lang == kPolish ? translations<kPlRows>() : lang == kDutch ? translations<kNlRows>() : translations<kUkRows>();
+        const auto it = texts.find(english);
+        return it != texts.end() && *it->second ? it->second : english;
     }
     if (lang == kChinese) {
         const auto it = chineseText().find(english);
