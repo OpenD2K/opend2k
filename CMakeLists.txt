@@ -652,6 +652,16 @@ set(D2K_TEST_DATA_DIR "${CMAKE_SOURCE_DIR}/game/Dune 2000/data" CACHE PATH
     "Original game data folder used by formats_test / game_test (skipped when missing)")
 file(TO_CMAKE_PATH "${D2K_TEST_DATA_DIR}" D2K_TEST_DATA_DIR_FWD)  # forward slashes: it becomes a C string
 enable_testing()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(sdl_resources_test tests/sdl_resources_test.cpp)
+    target_link_libraries(sdl_resources_test PRIVATE SDL3::SDL3)
+    d2k_project_options(sdl_resources_test)
+    add_test(NAME sdl_resources_test COMMAND sdl_resources_test)
+    option(D2K_TEST_VULKAN_RESOURCES "Run the SDL resource regression on a local Vulkan display/GPU" OFF)
+    if(D2K_TEST_VULKAN_RESOURCES)
+        add_test(NAME sdl_vulkan_resources_test COMMAND sdl_resources_test --vulkan)
+    endif()
+endif()
 # render/ui_text.cpp is pure (no SDL): the Ukrainian UI text coverage check.
 add_executable(formats_test tests/formats_test.cpp src/render/ui_text.cpp)
 target_link_libraries(formats_test PRIVATE d2k_core)
