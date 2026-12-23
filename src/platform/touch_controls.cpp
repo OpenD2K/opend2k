@@ -180,7 +180,7 @@ void TouchControls::layoutButtons(Session& s, Ui& ui) {
     if (s.phoneLayout()) {
         // Phone layout: small icons (the UI size) along the bottom-left edge of the safe area; the
         // touch areas are >= 44 points and reach the screen's bottom edge. The menu is in the top bar.
-        if (s.phoneHidden()) return;
+        if (s.phoneHidden() || shown_ != Shown::All) return;
         const SDL_FRect sa = s.phoneSafeArea();
         unit_ = s.phoneIconPx();
         const float gap = std::round(8 * ppp_), minT = 44 * ppp_;
@@ -211,6 +211,7 @@ void TouchControls::layoutButtons(Session& s, Ui& ui) {
     }
     // ~44-56 points: Apple's minimum touch target is 44 (sizes below in output pixels).
     unit_ = std::clamp(std::min(float(ww), float(wh)) * wtp / ppp_ / 15.0f, 44.0f, 64.0f) * ppp_;  // window size in points
+    if (shown_ == Shown::None) return;
     const float gap = 6 * ppp_, pad = 8 * ppp_;
     struct Def {
         const char* label;
@@ -230,6 +231,7 @@ void TouchControls::layoutButtons(Session& s, Ui& ui) {
     // Toggle = a tap switches it.
     if (s.classicPeekAvailable()) defs.push_back({"1998", 5});
     for (int g = 1; g <= 5; ++g) defs.push_back({nullptr, 10 + g});
+    if (shown_ == Shown::MenuOnly) defs = {{"Menu", 0}};  // (the bar hidden, no keyboard: the menu stays reachable)
     float x = bf.x + pad;
     float y = bf.y + bf.h - unit_ - pad;
     const float ts = unit_ / 48.0f;

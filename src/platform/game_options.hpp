@@ -127,7 +127,8 @@ std::string pictureOptionValue(const Settings& s, PictureOption o);  // its curr
 // Display rows (displayOptionList): resolution, fullscreen / render, touch, vsync / limit, HDR rendering / display,
 // brightness, contrast, gamma, saturation, reset picture + test pattern; Windows: + graphics API. Not counted: the Stereo
 // rows after HDR (stereoRowCount).
-// (+1: "Resolution (fullscreen)" under fullscreen / render, not on touch devices)
+// (+1: "Resolution (fullscreen)" under fullscreen / render, not on touch devices; there "Touch buttons" under touch instead,
+// not on Apple TV)
 #if defined(_WIN32)
 inline constexpr int kDisplayOptionRows = 12;
 #else

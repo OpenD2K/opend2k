@@ -145,6 +145,12 @@ moves a slider (`platform/ui.*`). A Bluetooth / Magic Keyboard trackpad or mouse
 is drawn only while a real pointer is used; edge scrolling is off on the iPad). Going to the background pauses
 the game (its pause menu is open on return), stops the sound and saves the settings.
 
+**Touch buttons** (Options → Graphics → Display, and in game on the Graphics tab; settings.ini `touchButtons`, not
+original, GitHub #130): **Auto** (default) hides the on-screen buttons while a hardware keyboard is connected and the
+trackpad / mouse was the last input (an iPad with a Magic Keyboard), and brings them back as soon as the screen is
+touched; **On** always shows them; **Off** never does. Hidden buttons take no taps; the gestures keep working. Without a
+keyboard the Menu button stays, so the game can always be paused (with a keyboard: Esc).
+
 ## 4a. Phone layout (iPhone)
 
 The iOS target is universal (`TARGETED_DEVICE_FAMILY` 1,2; landscape only on both, full-screen launch screen), so the

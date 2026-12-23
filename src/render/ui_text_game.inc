@@ -42,6 +42,7 @@
 {"Unpin", "Détacher", "Lösen", "Soltar", "Открепить"},
 {"Screen layout", "Disposition de l'écran", "Bildschirm-Layout", "Diseño de pantalla", "Раскладка экрана"},
 {"HUD size", "Taille HUD", "HUD-Größe", "Tamaño HUD", "Размер HUD"},
+{"Touch buttons", "Boutons tactiles", "Touch-Tasten", "Botones táctiles", "Сенсорные кнопки"},
 {"Phone", "Téléphone", "Telefon", "Teléfono", "Телефон"},
 {"Tablet", "Tablette", "Tablet", "Tableta", "Планшет"},
 {"TV", "TV", "TV", "TV", "ТВ"},

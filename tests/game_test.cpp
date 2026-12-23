@@ -14773,6 +14773,25 @@ void testModelTextures() {
 }
 
 // Scroll wheel vs trackpad (render/scroll_input.hpp): the Auto classifier.
+// Touch buttons Auto / On / Off (Settings::touchButtons, GitHub #130): hidden only where they would show, Auto only
+// while a hardware keyboard is connected and the pointer was the last input; the settings.ini names round-trip.
+void testTouchButtonsOption() {
+    using Settings = d2k::platform::Settings;
+    using TB = Settings::TouchButtons;
+    Settings s;
+    CHECK(s.touchButtons == TB::Auto);
+    // (standard, pointer in use, hardware keyboard)
+    CHECK(s.touchButtonsShown(true, false, false) && s.touchButtonsShown(true, false, true) && s.touchButtonsShown(true, true, false));
+    CHECK(!s.touchButtonsShown(true, true, true));   // an iPad with a Magic Keyboard, the trackpad in use
+    CHECK(!s.touchButtonsShown(false, false, false));  // never where they would not show (a Mac never touched, the TV layout)
+    s.touchButtons = TB::On;
+    CHECK(s.touchButtonsShown(true, true, true) && !s.touchButtonsShown(false, true, true));
+    s.touchButtons = TB::Off;
+    CHECK(!s.touchButtonsShown(true, false, false) && !s.touchButtonsShown(true, true, true));
+    for (TB v : {TB::Auto, TB::On, TB::Off}) CHECK(Settings::touchButtonsFrom(Settings::touchButtonsName(v)) == v);
+    CHECK(Settings::touchButtonsFrom("") == TB::Auto && Settings::touchButtonsFrom("bogus") == TB::Auto);
+}
+
 void testScrollClassifier() {
     using d2k::render::ScrollClassifier;
     using d2k::render::ScrollKind;
@@ -24664,6 +24683,7 @@ int main() {
     testZoomLimit();
     testPanSlide();
     testScrollClassifier();
+    testTouchButtonsOption();
     testUserDataAndPackLayout();
     testDataFrameLayout();
     testRules106();

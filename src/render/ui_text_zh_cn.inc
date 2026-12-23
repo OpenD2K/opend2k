@@ -2256,3 +2256,4 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "选择一座建筑即可用它生产：点击你的建造场、兵营或工厂。"},
 {"Or use Quick orders below the radar.", "也可以使用雷达下方的快速生产。"},
 {"Or use Quick orders below your credits.", "也可以使用资金下方的快速生产。"},
+{"Touch buttons", "触控按钮"},

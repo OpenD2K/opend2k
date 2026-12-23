@@ -204,6 +204,10 @@ private:
     // iPad (docs/ios.md): touch gestures during a game (platform/touch_controls.hpp); the game
     // cursor is only drawn for a real mouse / trackpad.
     std::unique_ptr<TouchControls> touch_;
+    // The touch buttons of this frame (Settings::touchButtons, GitHub #130): whether they belong on the battlefield at
+    // all (drawn: the buttons, the popup, the toasts) and which buttons TouchControls lays out. Before a finger event and
+    // before drawing.
+    bool updateTouchButtons();
     // Gamepads and TV remotes (platform/gamepad.hpp): the virtual cursor, panel mode, ring menu, menus.
     std::unique_ptr<Gamepad> gamepad_;
     Uint64 padLastNs_ = 0;

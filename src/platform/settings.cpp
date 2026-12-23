@@ -360,6 +360,7 @@ Settings Settings::read(std::istream& in, bool newPlayer) {
             else if (k == "uiScale") s.uiScale = v.empty() ? "auto" : v;
             else if (k == "touchLayout") s.touchLayout = touchLayoutFrom(v);
             else if (k == "phoneUiSize") s.phoneUiSize = phoneUiSizeFrom(v);
+            else if (k == "touchButtons") s.touchButtons = touchButtonsFrom(v);
             else if (k == "quickBuildPins") s.quickBuildPins = v;
             else if (k == "quickBuildCounts") s.quickBuildCounts = v;
             else if (k == "skirmishMap") s.skirmishMap = v;
@@ -894,6 +895,7 @@ void Settings::write(std::ostream& out) const {
         << "uiScale=" << uiScale << "\n"
         << "touchLayout=" << touchLayoutName(touchLayout) << "\n"
         << "phoneUiSize=" << phoneUiSizeName(phoneUiSize) << "\n"
+        << "touchButtons=" << touchButtonsName(touchButtons) << "\n"
         << "quickBuildPins=" << quickBuildPins << "\n"
         << "quickBuildCounts=" << quickBuildCounts << "\n"
         << "skirmishMap=" << skirmishMap << "\n"

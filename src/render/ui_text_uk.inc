@@ -2437,3 +2437,5 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "Виберіть будівлю, щоб будувати нею: клацніть будмайданчик, казарми чи завод."},
 {"Or use Quick orders below the radar.", "Або скористайтеся швидкими замовленнями під радаром."},
 {"Or use Quick orders below your credits.", "Або скористайтеся швидкими замовленнями під кредитами."},
+{"Touch buttons", "Сенсорні кнопки"},
+{"The on-screen buttons on the battlefield. Auto hides them while you play with a keyboard and a mouse or trackpad, and shows them again when you touch the screen. Off always hides them (without a keyboard the Menu button stays). Not in the original game.", "Екранні кнопки на полі бою. Авто приховує їх, поки ви граєте з клавіатурою та мишею або трекпадом, і знову показує, щойно ви торкнетеся екрана. Вимк приховує їх завжди (без клавіатури кнопка меню залишається). Немає в оригінальній грі."},

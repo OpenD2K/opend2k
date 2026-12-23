@@ -2442,3 +2442,5 @@
 {"Select a building to build with it: click your Construction Yard, Barracks or Factory.", "Selecteer een gebouw om ermee te bouwen: klik op je bouwplaats, kazerne of fabriek."},
 {"Or use Quick orders below the radar.", "Of gebruik Snel bestellen onder de radar."},
 {"Or use Quick orders below your credits.", "Of gebruik Snel bestellen onder je credits."},
+{"Touch buttons", "Aanraakknoppen"},
+{"The on-screen buttons on the battlefield. Auto hides them while you play with a keyboard and a mouse or trackpad, and shows them again when you touch the screen. Off always hides them (without a keyboard the Menu button stays). Not in the original game.", "De knoppen op het scherm boven het slagveld. Auto verbergt ze zolang je met een toetsenbord en een muis of trackpad speelt, en toont ze weer zodra je het scherm aanraakt. Uit verbergt ze altijd (zonder toetsenbord blijft de knop Menu staan). Niet in het originele spel."},

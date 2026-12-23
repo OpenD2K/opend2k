@@ -433,6 +433,11 @@ void touchLayoutChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int tl = static_cast<int>(s.touchLayout);
     if (ui.choice(r, tr("Screen layout"), tl, trList({"Auto", "Phone", "Tablet", "TV"}))) s.touchLayout = static_cast<Settings::TouchLayout>(tl);
 }
+// Not original (GitHub #130): the on-screen touch buttons Auto / On / Off (Settings::touchButtons; touch devices only).
+[[maybe_unused]] void touchButtonsChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
+    int tb = static_cast<int>(s.touchButtons);
+    if (ui.choice(r, tr("Touch buttons"), tb, trList({"Auto", "On", "Off"}))) s.touchButtons = static_cast<Settings::TouchButtons>(tb);
+}
 void phoneUiSizeChoice(Ui& ui, Settings& s, const SDL_FRect& r) {
     int z = static_cast<int>(s.phoneUiSize);
     if (ui.choice(r, tr("HUD size"), z, trList({"Tiny", "Small", "Normal"}))) s.phoneUiSize = static_cast<Settings::PhoneUiSize>(z);
@@ -980,8 +985,12 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         } else minimapLookChoice(ui, s, row(r0++));
         // Display adjustments: the battlefield behind the options shows them live.
         displayAdjustRows(ui, s, [&](int i) { return row(r0 + i); });
-        n = s.threeD() ? kInGameGraphicsRows + 1 : kInGameGraphicsRows - 3;  // (2D: no 3D-only rows; the map drawing rows)
+        // The next free row after the display adjustments (as `row` maps it). A fixed count here was one short in 3D
+        // since Decoration props (row 29): the Stereo row lay over Reset picture.
+        n = (r0 >= 14 ? r0 - 10 : r0) + kDisplayAdjustRows;
     }
+    // Touch buttons (Settings::touchButtons, GitHub #130; touch devices), under every graphics mode.
+    if constexpr (kTouchPlatform) touchButtonsChoice(ui, s, rowIn(n++));
     // Stereo (platform/stereo.hpp), under every graphics mode (not part of a preset): as the Display group of the main
     // menu's Graphics page, after this mode's rows.
     stereoRows(ui, s, [&](const std::function<void(const SDL_FRect&)>& draw) { draw(rowIn(n++)); });
@@ -1042,6 +1051,10 @@ float displayOptionList(Ui& ui, Settings& s, const OptionListLayout& L, float y0
     touchLayoutChoice(ui, s, leftHalf(r2));
     phoneUiSizeChoice(ui, s, rightHalf(r2));
     y += L.rowH + L.gap;
+    if constexpr (kTouchPlatform) {  // (in the place of the fullscreen resolution row above: the same row count)
+        touchButtonsChoice(ui, s, L.rect(y, L.rowH));
+        y += L.rowH + L.gap;
+    }
     const SDL_FRect r3 = L.rect(y, L.rowH);
     vsyncChoice(ui, s, leftHalf(r3));
     fpsLimitChoice(ui, s, rightHalf(r3));

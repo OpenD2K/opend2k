@@ -1017,6 +1017,21 @@ int App::runSoundTest() {
     return missing ? 1 : 0;
 }
 
+bool App::updateTouchButtons() {
+    // Without the option: always on the iPad, elsewhere once a touch screen was used (D2K_TOUCH_BAR=1: always, for
+    // screenshots of the tablet / Graphics: Original bar on the Mac). Touch buttons Off / Auto (a hardware keyboard and
+    // the pointer last used) hide the buttons; without a keyboard Menu stays, so the game can always be paused.
+    static const bool forceTouchBar = std::getenv("D2K_TOUCH_BAR") != nullptr;
+    if (!session_) return false;
+    const bool standard = (kTouchPlatform && !settings_.tvLayout()) || touch_->used() || session_->phoneLayout() || forceTouchBar;
+    const bool keyboard = SDL_HasKeyboard();
+    using Shown = TouchControls::Shown;
+    touch_->setShown(forceTouchBar || settings_.touchButtonsShown(standard, realMouse_, keyboard) ? Shown::All
+                     : keyboard                                                                 ? Shown::None
+                                                                                                : Shown::MenuOnly);
+    return standard;
+}
+
 bool App::initVideo() {
     if constexpr (kTouchPlatform) {
         SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");     // a connected mouse stays a mouse
@@ -2606,6 +2621,7 @@ int App::run() {
             if (directTouch) realMouse_ = false;
             else if ((e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) && !touchMouse) realMouse_ = true;
             if (sessionInput && directTouch) {
+                updateTouchButtons();  // (this touch may bring hidden buttons back: Touch buttons Auto)
                 touch_->handleEvent(e, *session_, *ui_, window_);
                 continue;
             }
@@ -2727,12 +2743,8 @@ int App::run() {
                     render::FrameProbe::Scope ps("render");
                     session_->render(*ui_);
                 }
-                // On-screen touch buttons: always on the iPad, elsewhere once a touch screen was used (D2K_TOUCH_BAR=1:
-                // always, for screenshots of the tablet / Graphics: Original bar on the Mac).
-                static const bool forceTouchBar = std::getenv("D2K_TOUCH_BAR") != nullptr;
-                if (sessionInput && ((kTouchPlatform && !settings_.tvLayout()) || touch_->used() || session_->phoneLayout() ||
-                                     forceTouchBar))
-                    touch_->draw(*session_, *ui_);  // (the TV layout: only once the screen was touched)
+                // On-screen touch buttons (updateTouchButtons): the TV layout only once the screen was touched.
+                if (sessionInput && updateTouchButtons()) touch_->draw(*session_, *ui_);
                 if (sessionInput && gamepad_) gamepad_->drawGame(*session_, *ui_);
                 ui_->endFrame();
             } catch (const std::exception& e) {

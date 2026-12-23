@@ -49,6 +49,11 @@ public:
     // Drops any gesture (the game paused, ended or was replaced).
     void reset();
     bool used() const { return used_; }  // any touch seen in this game
+    // Which on-screen buttons the battlefield gets (Settings::touchButtons, App::updateTouchButtons): all of them, only
+    // Menu (the buttons are hidden but no hardware keyboard has Esc; tablet layout - the phone layout's menu is in its
+    // top bar) or none. Hidden buttons take no taps either; the gestures, the popup and the toasts stay.
+    enum class Shown { All, MenuOnly, None };
+    void setShown(Shown v) { shown_ = v; }
 
 private:
     enum class State { Idle, Pending, Pan, Hold, Ping, Box, RadarDrag, RadarPan, PanelScroll, Swipe, Two, Multi, Button, Popup, Consumed };
@@ -94,6 +99,7 @@ private:
     float lastTapX_ = -1e4f, lastTapY_ = -1e4f;
     float placeX_ = -1e4f, placeY_ = -1e4f;  // where the placement footprint was last shown
     bool used_ = false;
+    Shown shown_ = Shown::All;
     // Multi-finger taps (3 = deselect, 4 = overlay): most fingers down in this gesture, whether
     // any moved, when the first went down.
     int gestureMax_ = 0;

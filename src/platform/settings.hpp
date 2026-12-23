@@ -1074,6 +1074,25 @@ struct Settings {
     static PhoneUiSize phoneUiSizeFrom(const std::string& v) {
         return v == "tiny" ? PhoneUiSize::Tiny : v == "normal" ? PhoneUiSize::Normal : PhoneUiSize::Small;
     }
+    // The on-screen touch buttons (platform/touch_controls.hpp; GitHub #130, not original): On = where they appear
+    // without this option, Off = never, Auto = as On, but hidden while a hardware keyboard is connected and a mouse /
+    // trackpad was the last pointer used (an iPad with a Magic Keyboard); touching the screen shows them again. Only the
+    // buttons: the touch gestures keep working. Input / presentation only. settings.ini "touchButtons" (auto|on|off).
+    enum class TouchButtons { Auto, On, Off };
+    TouchButtons touchButtons = TouchButtons::Auto;
+    static const char* touchButtonsName(TouchButtons v) {
+        return v == TouchButtons::On ? "on" : v == TouchButtons::Off ? "off" : "auto";
+    }
+    static TouchButtons touchButtonsFrom(const std::string& v) {
+        return v == "on" ? TouchButtons::On : v == "off" ? TouchButtons::Off : TouchButtons::Auto;
+    }
+    // Whether the touch buttons are drawn. `standard` = they would be without this option (a touch device outside the TV
+    // layout, elsewhere once the screen was touched); `pointerInUse` = a mouse / trackpad was used after the last touch.
+    bool touchButtonsShown(bool standard, bool pointerInUse, bool hardwareKeyboard) const {
+        if (touchButtons == TouchButtons::Off) return false;
+        if (touchButtons == TouchButtons::Auto && pointerInUse && hardwareKeyboard) return false;
+        return standard;
+    }
     // Phone layout quick-build strip: pinned unit types ("12,5") and how often each type was
     // ordered ("12:30,5:4"; most-built first). settings.ini "quickBuildPins" / "quickBuildCounts".
     std::string quickBuildPins, quickBuildCounts;
