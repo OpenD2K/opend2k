@@ -1202,6 +1202,7 @@ bool App::initVideo() {
         outputDrawingSize(renderer_, w, h);
         logicalFrameOverride() = StereoOutput::frameSize(static_cast<StereoOutput::Layout>(stereoLayoutWanted()), w, h);
         stereoLayoutOverride() = static_cast<StereoOutput::Layout>(stereoLayoutWanted());
+        stereoSystemComposed() = horizon::status().sbs;
     }
     logRendererInfo(renderer_);
     {
@@ -1410,6 +1411,7 @@ void App::beginStereo() {
         setStereoFrame(nullptr);
         logicalFrameOverride() = SDL_Point{0, 0};
         stereoLayoutOverride() = StereoLayout::Off;
+        stereoSystemComposed() = false;
         return;
     }
     if (!stereo_) stereo_ = std::make_unique<StereoOutput>(renderer_);
@@ -1422,12 +1424,14 @@ void App::beginStereo() {
         setStereoFrame(nullptr);
         logicalFrameOverride() = SDL_Point{0, 0};
         stereoLayoutOverride() = StereoLayout::Off;
+        stereoSystemComposed() = false;
         return;
     }
     stereoFrame_ = true;
     setStereoFrame(stereo_.get());
     logicalFrameOverride() = SDL_Point{stereo_->width(), stereo_->height()};
     stereoLayoutOverride() = layout;
+    stereoSystemComposed() = horizon::status().sbs;
     render::setScreenTarget(stereo_->flat());
     SDL_SetRenderTarget(renderer_, stereo_->flat());
 }
@@ -1576,6 +1580,7 @@ void App::shutdownVideo() {
     setStereoFrame(nullptr);
     logicalFrameOverride() = SDL_Point{0, 0};
     stereoLayoutOverride() = StereoLayout::Off;
+    stereoSystemComposed() = false;
     if (canvas_) SDL_DestroyTexture(canvas_);
     canvas_ = nullptr;
     render::setScreenTarget(nullptr);
