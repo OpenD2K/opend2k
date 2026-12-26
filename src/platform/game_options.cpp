@@ -868,7 +868,8 @@ void stereoRows(Ui& ui, Settings& s, const std::function<void(const std::functio
 int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>& rowIn) {
     // The rows below keep the numbers they had when this list held every in-game option (14 and up: panel ...),
     // shifted down by the 10 rows that moved to the General / Controls / Rules tabs.
-    const auto row = [&](int i) { return rowIn(i >= 14 ? i - 10 : i); };
+    const auto screenRow = [](int i) { return i >= 14 ? i - 10 : i; };
+    const auto row = [&](int i) { return rowIn(screenRow(i)); };
     const Settings::PresetValues before = s.presetValues();
     if (s.enhanced() && s.desktopSidebar()) {
         resolutionOrScale(ui, s, leftHalf(rowIn(0)));
@@ -980,7 +981,7 @@ int inGameGraphicsRows(Ui& ui, Settings& s, const std::function<SDL_FRect(int)>&
         } else minimapLookChoice(ui, s, row(r0++));
         // Display adjustments: the battlefield behind the options shows them live.
         displayAdjustRows(ui, s, [&](int i) { return row(r0 + i); });
-        n = s.threeD() ? kInGameGraphicsRows + 1 : kInGameGraphicsRows - 3;  // (2D: no 3D-only rows; the map drawing rows)
+        n = screenRow(r0 + kDisplayAdjustRows);  // Stereo: the first row under the display adjustments (r0 counts in the old numbers, Stereo in the tab's rows)
     }
     // Stereo (platform/stereo.hpp), under every graphics mode (not part of a preset): as the Display group of the main
     // menu's Graphics page, after this mode's rows.

@@ -50,6 +50,12 @@ inline StereoLayout& stereoLayoutOverride() {
     static StereoLayout v = StereoLayout::Off;
     return v;
 }
+// The system composes that layout's eye pictures into the eyes (Meta Horizon OS: platform/horizon_stereo.hpp), set by the
+// App with it: each eye sees its picture over the whole window, so the pointer maps from the whole window, as one eye.
+inline bool& stereoSystemComposed() {
+    static bool v = false;
+    return v;
+}
 // The output's drawing size in pixels: the renderer's output scaled by renderScaleFactor (= the logical presentation's
 // size) - what the App presents (with SBS: both eyes).
 inline void outputDrawingSize(SDL_Renderer* r, int& w, int& h) {
@@ -112,6 +118,7 @@ inline SDL_FRect stereoEyeWindowRect(SDL_Window* win, int e) {
     SDL_GetWindowSize(win, &ww, &wh);
     if constexpr (kAndroid) SDL_GetWindowSizeInPixels(win, &ww, &wh);  // (Android: window coordinates are pixels)
     if (ww <= 0 || wh <= 0) return SDL_FRect{0, 0, 0, 0};
+    if (stereoSystemComposed()) return SDL_FRect{0, 0, float(ww), float(wh)};
     // The eye rects are laid out in the output's drawing pixels (StereoOutput::compose): the same rounding here.
     int ow = 0, oh = 0;
     if (SDL_Renderer* r = SDL_GetRenderer(win)) outputDrawingSize(r, ow, oh);
@@ -122,6 +129,7 @@ inline SDL_FRect stereoEyeWindowRect(SDL_Window* win, int e) {
 }
 // The eye place a window point belongs to (stereo): the half it lies in.
 inline int stereoEyeAt(SDL_Window* win, float wx, float wy) {
+    if (stereoSystemComposed()) return 0;
     int ww = 0, wh = 0;
     if (win) SDL_GetWindowSize(win, &ww, &wh);
     if constexpr (kAndroid) { if (win) SDL_GetWindowSizeInPixels(win, &ww, &wh); }
