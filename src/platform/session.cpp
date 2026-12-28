@@ -19,6 +19,7 @@
 #include "game/map_policy.hpp"
 #include "game/save_check.hpp"
 #include "platform/game_options.hpp"
+#include "platform/menu_layout.hpp"
 #include "platform/gamepad.hpp"
 #include "platform/option_clips.hpp"
 #include "platform/pointer.hpp"
@@ -7697,6 +7698,8 @@ void Session::drawPauseBriefing(Ui& ui) {
 // In-game options (the original's Esc menu has game speed and scroll rate sliders too). The rows
 // scroll (wheel, scroll bar, keyboard focus) when the window is too small; Back stays fixed below.
 void Session::drawPauseOptions(Ui& ui) {
+    const bool desktop = !kDevicePlatform && !phone_ && !cfg_.split;
+    const auto stage = MenuStage::fit(outW_, outH_);
     float s = Ui::bodyScaleFor(outW_, outH_);
     ui.textScale = Ui::labelScaleFor(outW_, outH_);
     PhoneMenu pm;
@@ -7704,22 +7707,33 @@ void Session::drawPauseOptions(Ui& ui) {
         pm = phoneMenu(ui);
         s = pm.d;
     }
-    const float w = phone_ ? pm.box.w : std::min(880 * s, outW_ - 20.0f), rh = phone_ ? 42 * ppp_ : 34 * s, gap = (phone_ ? 3 : 6) * s;
+    const float rh = desktop ? 20 * stage.s : phone_ ? 42 * ppp_ : 34 * s;
+    const float gap = desktop ? stage.s : (phone_ ? 3 : 6) * s;
     const float bh = 40 * (phone_ ? ppp_ : s), tabH = phone_ ? 38 * ppp_ : 34 * s, tabGap = (phone_ ? 4 : 10) * s;
     // The title's height above the tabs and the margin below Back (a phone: no title line, the tabs name the page).
     const float tabTop = (phone_ ? 6 : 70) * s, foot = (phone_ ? 6 : 24) * s;
     constexpr int kRows = kInGameOptionRows;  // the tallest tab (Graphics) sets the panel's height for all of them
     const float rowsH = kRows * (rh + gap) - gap + 8 * s;
     const float chrome = tabTop + 10 * s + tabH + tabGap + (phone_ ? 0 : 16) * s + bh + foot;  // title, tabs, gap, Back, bottom margin
-    const float h = phone_ ? pm.box.h : std::min(chrome + rowsH, outH_ - 20.0f);
-    const SDL_FRect box = phone_ ? pm.box : SDL_FRect{std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
+    SDL_FRect box = stage.optionsPanel();
+    if (phone_) box = pm.box;
+    else if (!desktop) {
+        const float w = std::min(880 * s, outW_ - 20.0f), h = std::min(chrome + rowsH, outH_ - 20.0f);
+        box = {std::round(outW_ / 2.0f - w / 2), std::round(outH_ / 2.0f - h / 2), w, h};
+    }
+    const float w = box.w, h = box.h;
     ui.panel(box);
-    const float ts = ui.textScale + 1;
-    if (!phone_) ui.text(render::tr("Options"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ts, Align::Centre);
+    if (desktop)
+        ui.text(render::tr("Options"), box.x + 10 * stage.s, stage.y + 30 * stage.s, theme::kTitle, std::round(ui.textScale * 1.5f));
+    else if (!phone_)
+        ui.text(render::tr("Options"), box.x + w / 2, box.y + 18 * s, theme::kTitle, ui.textScale + 1, Align::Centre);
     // The tabs (the same set as the main menu's Options): General | Controls | Game rules | Graphics | Mods.
     {
         const float tw = (w - 46 * s - (kOptionsTabCount - 1) * 6 * s) / kOptionsTabCount;
-        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) { return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + tabTop, tw, tabH}; });
+        const int t = optionsTabStrip(ui, pauseOptionsTab_, [&](int i) {
+            if (desktop) return stage.optionsTab(i, kOptionsTabCount);
+            return SDL_FRect{box.x + 20 * s + i * (tw + 6 * s), box.y + tabTop, tw, tabH};
+        });
         if (t >= 0 && t != pauseOptionsTab_) {
             pauseOptionsTab_ = t;
             modOptions_ = {};
@@ -7728,11 +7742,12 @@ void Session::drawPauseOptions(Ui& ui) {
         }
     }
     const int tab = std::clamp(pauseOptionsTab_, 0, kOptionsTabCount - 1);
-    const SDL_FRect view{box.x + 14 * s, box.y + tabTop + 6 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
+    const SDL_FRect view = desktop ? stage.optionsView()
+                                   : SDL_FRect{box.x + 14 * s, box.y + tabTop + 6 * s + tabH + tabGap, w - 34 * s, h - chrome + 4 * s};
+    SDL_FRect back = desktop ? stage.optionsBack() : SDL_FRect{box.x + w / 2 - 100 * s, box.y + h - bh - foot, 200 * s, bh};
     // Controls -> Key bindings: the editor over the tab's area; Back returns to the Controls tab.
     if (pauseKeysOpen_ && tab == static_cast<int>(OptionsTab::Controls)) {
         keyBindingsEditor(ui, settings_, pauseKeyEditor_, SDL_FRect{box.x + 20 * s, view.y, w - 40 * s, view.h}, rh, gap / 2);
-        const SDL_FRect back{box.x + w / 2 - 100 * s, box.y + h - bh - foot, 200 * s, bh};
         if (!pauseKeyEditor_.busy() && (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack())) {
             pauseKeysOpen_ = false;
             ui.resetFocus(1);
@@ -7786,14 +7801,17 @@ void Session::drawPauseOptions(Ui& ui) {
     }
     // Enhanced / 3D, Graphics tab: "Adjust on the battlefield" (the live adjust mode) beside Back.
     const bool adjust = settings_.enhanced() && tab == static_cast<int>(OptionsTab::Graphics);
-    const float adjW = adjust ? std::min(w - 48 * s - 200 * s - 10 * s,
-                                         std::max(200 * s, ui.textWidth(render::tr("Adjust on the battlefield"), ui.textScale) + 28 * s))
-                              : 0.0f;
-    const float pairW = adjust ? adjW + 10 * s + 200 * s : 200 * s;
-    const SDL_FRect back{box.x + w / 2 - pairW / 2 + (adjust ? adjW + 10 * s : 0), box.y + h - bh - foot, 200 * s, bh};
-    if (adjust && ui.button(SDL_FRect{back.x - 10 * s - adjW, back.y, adjW, bh}, render::tr("Adjust on the battlefield"))) {
-        openLiveAdjust();
-        return;
+    if (adjust) {
+        SDL_FRect action = stage.optionsRight();
+        if (!desktop) {
+            const float adjW = std::min(w - 258 * s, std::max(200 * s, ui.textWidth(render::tr("Adjust on the battlefield"), ui.textScale) + 28 * s));
+            back.x += (adjW + 10 * s) / 2;
+            action = {back.x - 10 * s - adjW, back.y, adjW, bh};
+        }
+        if (ui.button(action, render::tr("Adjust on the battlefield"))) {
+            openLiveAdjust();
+            return;
+        }
     }
     if (ui.button(back, render::tr("Back"), ButtonStyle::Primary) || ui.takeBack()) {
         pauseOptions_ = false;

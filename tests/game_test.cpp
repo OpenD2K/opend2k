@@ -26,6 +26,8 @@
 #include "formats/sha256.hpp"
 #include "formats/zip_reader.hpp"
 #include "platform/pack_update.hpp"
+#include "platform/game_options.hpp"
+#include "platform/menu_layout.hpp"
 #include "launcher/launcher_core.hpp"
 #include "launcher/launcher_place.hpp"
 #include "launcher/launcher_layout.hpp"
@@ -21322,6 +21324,26 @@ void testPoseCache() {
 }
 
 void testUiQolOptions() {
+    // The same desktop panel contains every topic and both footers, even on an ultrawide display.
+    for (const SDL_Point size : {SDL_Point{640, 480}, {1280, 720}, {1920, 1080}, {3440, 1440}, {5120, 1440}}) {
+        const auto stage = platform::MenuStage::fit(size.x, size.y);
+        const auto box = stage.optionsPanel(), view = stage.optionsView(), back = stage.optionsBack();
+        const auto middle = stage.optionsMiddle(), right = stage.optionsRight();
+        CHECK(std::abs(box.w * 9 - box.h * 16) < 0.01f);
+        CHECK(std::abs(box.x + box.w / 2 - size.x / 2.f) <= 0.5f);
+        CHECK(box.x >= 0 && box.x + box.w <= size.x && box.y >= 0);
+        CHECK(view.x >= box.x && view.x + view.w <= box.x + box.w && view.y + view.h <= box.y + box.h);
+        float edge = box.x;
+        for (int i = 0; i < platform::kOptionsTabCount; ++i) {
+            const auto tab = stage.optionsTab(i, platform::kOptionsTabCount);
+            CHECK(tab.x > edge && tab.y >= box.y && tab.y + tab.h < view.y);
+            edge = tab.x + tab.w;
+        }
+        CHECK(edge < box.x + box.w);
+        CHECK(back.x == box.x && back.y > box.y + box.h && back.y + back.h <= size.y);
+        CHECK(back.y == middle.y && back.y == right.y && back.x + back.w < middle.x && middle.x + middle.w < right.x);
+        CHECK(std::abs(right.x + right.w - (box.x + box.w)) < 0.01f);
+    }
     EcoFixture fx;
     auto w = fx.world(64, 64);
     Side& s = w->sides()[0];
