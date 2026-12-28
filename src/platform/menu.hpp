@@ -22,6 +22,7 @@
 #include "platform/installer_import.hpp"
 #include "platform/key_bindings_page.hpp"
 #include "platform/mp_files.hpp"
+#include "platform/menu_layout.hpp"
 #include "platform/mod_options.hpp"
 #include "platform/original_menus.hpp"
 #include "platform/saves.hpp"
@@ -167,11 +168,6 @@ private:
     void drawNotice();
     std::string notice_;
     Uint64 noticeSince_ = 0;
-    struct Stage {
-        float x = 0, y = 0, s = 1;
-        float wide = 1;  // phoneText(): x and widths stretched to the screen's width
-        SDL_FRect r(float x0, float y0, float w, float h) const { return {x + x0 * s * wide, y + y0 * s, w * s * wide, h * s}; }
-    };
     void backdrop(const render::Texture& t, float dim = 0);
     // Phones (Android: short side < 600 dp; iPhone / an iOS window under 600 pt): the 640x400 stage puts ~1 dp in a
     // stage unit there, too small to touch and read; text then scales by the density and the main
@@ -552,7 +548,7 @@ private:
     int previewFor_ = -1;
 
     MenuPage page_ = MenuPage::Main;
-    Stage st_;
+    MenuStage st_;
     float ts_ = 1;  // text scale
     int house_ = 0;
     bool emperorTab_ = false;             // Select mission shows the Emperor tab (campaigns/emperor)

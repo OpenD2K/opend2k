@@ -763,10 +763,7 @@ float Menu::dp() const {
 void Menu::backdrop(const render::Texture& t, float dim) {
     int w = 0, h = 0;
     d2k::platform::currentRenderOutputSize(r_, &w, &h);
-    st_ = {};
-    st_.s = std::min(w / 640.0f, h / 400.0f);
-    st_.x = std::round((w - 640 * st_.s) / 2);
-    st_.y = std::round((h - 400 * st_.s) / 2);
+    st_ = MenuStage::fit(w, h);
     const SDL_FRect stage = st_.r(0, 0, 640, 400);  // the picture
     ts_ = Ui::bodyScaleFor(w, h);
     ui_.textScale = Ui::labelScaleFor(w, h);
@@ -2256,6 +2253,7 @@ MenuResult Menu::pageOptions() {
     // Rectangles in stage units through R(): the 640x400 stage, or (phoneUi) the panel stretched over the
     // screen width with ~48 dp rows (the rows scroll; Back along the bottom).
     if (restoreAsk_) return pageRestoreDefaults();
+    const bool desktop = !kDevicePlatform && !phoneUi();
     float sx = st_.s, sy = st_.s, ox = st_.x, oy = st_.y;
     const bool phone = phoneUi();
     // Keep the entire tab strip, mod checkboxes and scroll bar clear of phone cutouts in either orientation.
@@ -2272,21 +2270,23 @@ MenuResult Menu::pageOptions() {
         const float ts = std::round(ui_.textScale * 1.3f);
         ui_.text(tr("Options"), R(110, 0, 0, 0).x, safe.y + std::round(8 * dp()), theme::kTitle, ts);
     } else {
-        title(tr("Options"), 110, 30);
+        title(tr("Options"), desktop ? MenuStage::left + 10 : 110, 30);
     }
-    SDL_FRect box = R(100, 56, 440, 318);
+    SDL_FRect box = desktop ? st_.optionsPanel() : R(100, 56, 440, 318);
+    const SDL_FRect back = desktop ? st_.optionsBack() : R(100, 377, 110, 22);
     if (phone) {  // from under the title to above Back
         const float top = safe.y + std::round(8 * dp()) + ui_.textHeight(std::round(ui_.textScale * 1.3f)) + std::round(6 * dp());
         box.h = R(0, 377, 0, 0).y - std::round(6 * dp()) - top;
         box.y = top;
     }
     ui_.panel(box);
-    const float x = 116, w = 408, gap = 1;
+    const float x = desktop ? MenuStage::left + 16 : 116, w = desktop ? MenuStage::width - 32 : 408, gap = 1;
     // The tabs (General | Controls | Game rules | Graphics | Mods; the same set as the in-game options): inside the panel,
     // above the rows. Graphics is its own page.
     const float tabH = kOptTabsH;
-    SDL_FRect view = R(104, 59 + tabH + 4, 426, 312 - tabH - 4);
+    SDL_FRect view = desktop ? st_.optionsView() : R(104, 59 + tabH + 4, 426, 312 - tabH - 4);
     std::function<SDL_FRect(int)> tabRect = [&](int i) {
+        if (desktop) return st_.optionsTab(i, kOptionsTabCount);
         return R(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), tabH);
     };
     if (phone) {  // from under the title to above Back; touch-size tabs
@@ -2312,7 +2312,7 @@ MenuResult Menu::pageOptions() {
     }
     if (editingMods()) {
         modOptions_.draw(ui_, settings_, view, false);
-        if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+        if (ui_.button(back, tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
         return res;
     }
     // The rows scroll inside the panel (Back stays below it): wheel, scroll bar, keyboard focus.
@@ -2415,13 +2415,13 @@ MenuResult Menu::pageOptions() {
     }
     optionsListH_ = y + 6 - optionsTop;  // what was really drawn (the next frame scrolls that far)
     ui_.endScroll();
-    if (ui_.button(R(100, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
+    if (ui_.button(back, tr("Back")) || ui_.takeBack()) open(MenuPage::Main);
     // Also reachable with the original main menu, which has no modern movie gallery.
-    if (ui_.button(R(220, 377, 148, 22), tr("Movies"))) {
+    if (ui_.button(desktop ? st_.optionsMiddle() : R(220, 377, 148, 22), tr("Movies"))) {
         moviesFromOptions_ = true;
         open(MenuPage::Movies);
     }
-    if (ui_.button(R(378, 377, 162, 22), tr("Achievements"))) openAchievements(true);
+    if (ui_.button(desktop ? st_.optionsRight() : R(378, 377, 162, 22), tr("Achievements"))) openAchievements(true);
     std::lock_guard lock(folderMutex_);
     if (folderPicked_) {
         folderPicked_ = false;
@@ -2438,11 +2438,13 @@ MenuResult Menu::pageKeys() {
     MenuResult res;
     backdrop(back_, 0.25f);
     title(tr("Key bindings"), 50, 30);
-    const float px = 40, pw = 560;
-    ui_.panel(st_.r(px, 56, pw, 318));
-    const SDL_FRect area = st_.r(px + 10, 63, pw - 20, 318 - 14);
+    const bool desktop = !kDevicePlatform && !phoneUi();
+    const float px = MenuStage::left, pw = MenuStage::width, ph = desktop ? MenuStage::height : 318;
+    ui_.panel(st_.r(px, 56, pw, ph));
+    const SDL_FRect area = st_.r(px + 10, 63, pw - 20, ph - 14);
     keyBindingsEditor(ui_, settings_, keyEditor_, area, std::round(20 * st_.s), std::round(1 * st_.s));
-    if (!keyEditor_.busy() && (ui_.button(st_.r(px + 60, 377, 110, 22), tr("Back")) || ui_.takeBack())) {
+    const SDL_FRect back = desktop ? st_.optionsBack() : st_.r(px + 60, 377, 110, 22);
+    if (!keyEditor_.busy() && (ui_.button(back, tr("Back")) || ui_.takeBack())) {
         optionsTab_ = static_cast<int>(OptionsTab::Controls);
         open(MenuPage::Options);
         ui_.resetFocus(0);
@@ -2463,12 +2465,14 @@ MenuResult Menu::pageGraphics() {
     }
     backdrop(back_, 0.25f);
     title(tr("Options"), 50, 30);
-    const float px = 40, pw = 560;  // the panel (wide: the Custom tab has a preview column)
-    ui_.panel(st_.r(px, 56, pw, 318));
+    const bool desktop = !kDevicePlatform && !phoneUi();
+    const float px = MenuStage::left, pw = MenuStage::width, ph = desktop ? MenuStage::height : 318;
+    ui_.panel(st_.r(px, 56, pw, ph));
     // The Options tabs (General | Controls | Game rules | Graphics | Mods) on top, Graphics being this page.
     const float stripH = kOptTabsH, dy = stripH + 4;  // everything below moves down by dy
     {
         const int t = optionsTabStrip(ui_, static_cast<int>(OptionsTab::Graphics), [&](int i) {
+            if (desktop) return st_.optionsTab(i, kOptionsTabCount);
             return st_.r(kOptTabsX + i * (optionsTabW() + 2), kOptTabsY, optionsTabW(), kOptTabsH);
         });
         if (t >= 0 && t != static_cast<int>(OptionsTab::Graphics)) {
@@ -2515,7 +2519,7 @@ MenuResult Menu::pageGraphics() {
     OptionListLayout layout{[&](float yy, float hh) { return st_.r(x, yy, w, hh); }, h, gap, 18, {}};
     layout.hudEditor = &hudEditor_;
     layout.getArtPack = [this] { openArtPackFrom("graphics"); };  // the Custom tab's "Art" header
-    const SDL_FRect view = st_.r(px + 4, 94 + dy, custom ? 368 : pw - 14, 277 - dy);
+    const SDL_FRect view = st_.r(px + 4, 94 + dy, custom ? 368 : pw - 14, ph - 41 - dy);
     const float pvW = 256, pvH = 160;  // preset preview (16:10 like the rendered frame)
     const float promptH = tab3d && artPackPromptWanted() ? kArtPackPromptH : 0;  // "download the 3D art pack?"
     // (Custom: the height the rows took when last drawn - the estimate fell behind as rows were added.)
@@ -2656,7 +2660,7 @@ MenuResult Menu::pageGraphics() {
     }
     // After the presets: the common Custom comparisons in the background (once per setup).
     if (previews_) prefetchPreviews(*previews_, settings_);
-    if (ui_.button(st_.r(px, 377, 110, 22), tr("Back")) || ui_.takeBack()) open(MenuPage::Options);
+    if (ui_.button(st_.optionsBack(), tr("Back")) || ui_.takeBack()) open(MenuPage::Options);
     return res;
 }
 
