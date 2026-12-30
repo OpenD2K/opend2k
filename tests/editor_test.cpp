@@ -525,6 +525,25 @@ void testHistoryAndSymmetry() {
     core.markSaved();
     CHECK(!core.history().modified());
 
+    // Undo while the Select tool still drags an object: the move is undone, and the rest of the drag
+    // leaves the object where it was (it dereferenced the closed Move stroke).
+    core.setDocument(MapDocument::blank(40, 30, 48, "BLOXBGBS", "TILEATR3"));
+    core.apply({EditorAction::FieldChanged, EditorCore::kFieldSymmetry, 0});
+    core.apply({EditorAction::Tool, EditorCore::kToolBase + ItemId(ToolId::Start)});
+    core.pointer({PointerEvent::Down, 5, 5});
+    core.pointer({PointerEvent::Up, 5, 5});
+    CHECK(core.document().objectAt(5, 5) != nullptr);
+    core.apply({EditorAction::Tool, EditorCore::kToolBase + ItemId(ToolId::Select)});
+    core.pointer({PointerEvent::Down, 5, 5});
+    core.pointer({PointerEvent::Drag, 6, 5});
+    CHECK(core.document().objectAt(6, 5) != nullptr);
+    core.key({KeyEvent::Char, 'z', true});
+    CHECK(core.document().objectAt(5, 5) != nullptr && core.document().objectAt(6, 5) == nullptr);
+    core.pointer({PointerEvent::Drag, 7, 5});
+    core.pointer({PointerEvent::Up, 7, 5});
+    CHECK(core.document().objectAt(5, 5) != nullptr && core.document().objectAt(7, 5) == nullptr);
+    CHECK(core.document().objects().size() == 1);
+
     // T4: symmetric strokes give a symmetric class layer, spice and objects.
     for (int mode = 1; mode <= 4; ++mode) {
         core.setDocument(MapDocument::blank(32, 24, 48, "BLOXBGBS", "TILEATR3"));
