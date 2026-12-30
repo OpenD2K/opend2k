@@ -869,7 +869,9 @@ void EditorCore::pointer(const PointerEvent& e) {
                     MapObject m = *o;
                     m.x = e.cellX;
                     m.y = e.cellY;
+                    // Undo and Redo end the Move stroke while the button is still down.
                     EditCommand* c = history_.stroke();
+                    if (!c) return;
                     CellData cd = doc_.cell(m.x, m.y);
                     if (cd.spice) cd.spice = 0, c->setCell(doc_, m.x, m.y, cd);
                     c->changeObject(doc_, m);
