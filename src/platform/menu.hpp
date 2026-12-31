@@ -562,6 +562,7 @@ private:
     int communitySel_ = 0;                // campaign
     int communityRowSel_ = 0;             // row of the campaign page
     float communityScroll_ = 0;
+    float communityInfoScroll_ = 0;
     formats::CommunityProgress progress_;
     bool persistent_ = true;
     int missionSel_[3] = {0, 0, 0}, customSel_ = 0, mapSel_ = 0;

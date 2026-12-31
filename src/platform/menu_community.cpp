@@ -54,6 +54,7 @@ MenuResult Menu::pageCommunity() {
         if (ui_.button(st_.r(20 + t * 128, 44, 122, 20), tabs[t], communityTab_ == t ? ButtonStyle::Primary : ButtonStyle::Subtle)) {
             communityTab_ = t;
             listScroll_ = 0;
+            communityInfoScroll_ = 0;
         }
     }
     if (ui_.button(st_.r(279, 44, 170, 20), settings_.onlineWorkshop() ? tr("Community workshop") : tr("Library"))) {
@@ -107,7 +108,9 @@ MenuResult Menu::pageCommunity() {
     rows.reserve(list.size());
     for (const auto& m : list) rows.push_back({m.name, m.author.empty() ? m.stem : m.author});
     int& sel = customSel_;
+    const int previousSel = sel;
     const bool activated = ui_.list(listR, rows, sel, listScroll_) >= 0 && sel >= 0 && sel < int(list.size());
+    if (sel != previousSel) communityInfoScroll_ = 0;
     ui_.panel(info);
     if (sel >= 0 && sel < int(list.size())) {
         const MissionInfo& m = list[std::size_t(sel)];
@@ -122,7 +125,10 @@ MenuResult Menu::pageCommunity() {
         y = info.y + 76 * st_.s;
         const SDL_FRect textR{x, y, info.w - 28 * st_.s, info.y + info.h - y - 10 * st_.s};
         const std::string txt = communityBriefingText(m, true);
-        ui_.wrapped(txt, textR, theme::kText, ui_.fitScale(txt, textR, {ui_.textScale, ts_}));
+        const float total = ui_.wrapped(txt, textR, theme::kText, ts_, 0, false);
+        ui_.beginScroll(textR, communityInfoScroll_, total, 8 * st_.s);
+        ui_.wrapped(txt, textR, theme::kText, ts_, communityInfoScroll_);
+        ui_.endScroll();
     } else {
         ui_.text(tr("No missions found."), x, y, theme::kDim, ts_);
     }
