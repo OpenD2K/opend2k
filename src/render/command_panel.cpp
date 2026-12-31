@@ -311,10 +311,13 @@ std::vector<UiSkin::TipLine> CommandPanel::tooltipAt(float x, float y, const gam
         return {{std::string(tr("Power")) + " " + std::to_string(eco.powerPercent) + "%", UiSkin::kGold},
                 {std::string(tr("Output")) + " " + std::to_string(eco.powerOutput) + "   " + tr("Demand") + " " + std::to_string(eco.powerDemand), hint},
                 {tr("Below 100%: slower building, no radar"), hint}};
-    if (in(creditsRect()))
+    if (in(creditsRect())) {
+        const auto& player = w.sides()[side];
         return {{tr("Credits"), UiSkin::kGold},
                 {std::string(tr("Cash")) + " " + std::to_string(eco.cash) + "   " + tr("Spice") + " " + std::to_string(eco.spice) + " / " + std::to_string(eco.storage), hint},
+                {std::string(tr("Harvesters")) + " " + std::to_string(player.harvesterCount) + "   " + tr("Carryalls") + " " + std::to_string(player.carryallCount), hint},
                 {tr("Refineries and silos store the spice"), hint}};
+    }
     if (timerShown_ && in(timerRect())) return {{tr("Mission timer"), UiSkin::kGold}};
     const bool on = enabled(hit(x, y), w, side);
     switch (hit(x, y)) {
