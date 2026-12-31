@@ -1563,13 +1563,17 @@ MenuResult Menu::pageBriefing() {
     ui_.fill({box.x + pad, top - 8 * st_.s, box.w - 2 * pad, 1}, Colour{theme::kEdge.r, theme::kEdge.g, theme::kEdge.b, 180});
     SDL_FRect textR{box.x + pad, top, box.w - 2 * pad, box.y + box.h - top - pad};
     if (phoneText()) textR.h -= std::round(ui_.textHeight(ts_) * 0.6f);  // (clear of the "scroll for more" line)
-    // Scroll with the wheel / Up / Down (the text is usually short enough to fit).
+    // Scroll with the wheel / Up / Down / scroll bar
     const std::string txt = briefingFromCustom_ ? communityBriefingText(*m, true)
-                            : m->briefing.empty() ? std::string(tr("(No briefing text.)")) : m->briefing;
-    const float total = ui_.wrapped(txt, textR, theme::kText, ui_.fitScale(txt, textR, {ui_.textScale, ts_}), briefScroll_);
-    const float maxScroll = std::max(0.f, total - textR.h);
-    briefScroll_ = std::clamp(briefScroll_, 0.f, maxScroll);
-    if (maxScroll > 0) ui_.text(tr("(scroll for more)"), box.x + box.w - pad, box.y + box.h - pad / 2 - ui_.textHeight(ts_) / 2,
+                                : m->briefing.empty() ? std::string(tr("(No briefing text.)")) : m->briefing;
+    // Keep briefing text at its normal size; fitScale would shrink a long briefing
+    // until it fits vertically and leave the scroll bar with nothing to scroll.
+    const float scale = ts_;
+    const float total = ui_.wrapped(txt, textR, theme::kText, scale, 0, false);
+    ui_.beginScroll(textR, briefScroll_, total, 8 * st_.s);
+    ui_.wrapped(txt, textR, theme::kText, scale, briefScroll_);
+    ui_.endScroll();
+    if (total > textR.h) ui_.text(tr("(scroll for more)"), box.x + box.w - pad, box.y + box.h - pad / 2 - ui_.textHeight(ts_) / 2,
                                 theme::kDim, ts_, Align::Right);
     const bool back = ui_.button(st_.r(40, 362, 110, 24), tr("Back"));
     // Play as any side (not original): only when the mission has more than one side to offer.
