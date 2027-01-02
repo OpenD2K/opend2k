@@ -24,7 +24,8 @@ FetchContent_Declare(SDL3
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     # Vulkan: opt the swapchain out of AMD's automatic exclusive fullscreen (issue #7); idempotent
     # (the reverse check says "already applied"), see the patch header. Second patch: a game started minimised.
-    # Third: finished uploads are recycled while a mission loads (nubian-sk, #113).
+    # Third: finished uploads are recycled while a mission loads (nubian-sk, #113). Fourth: buffers and textures
+    # do not overlap in video memory (#170).
     PATCH_COMMAND ${CMAKE_COMMAND}
         -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-fse-disallowed.patch
         -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
@@ -33,6 +34,9 @@ FetchContent_Declare(SDL3
         -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
     COMMAND ${CMAKE_COMMAND}
         -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-recycle-submissions.patch
+        -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
+    COMMAND ${CMAKE_COMMAND}
+        -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/patches/sdl-vulkan-buffer-image-granularity.patch
         -P ${CMAKE_CURRENT_LIST_DIR}/ApplySdlPatch.cmake
     UPDATE_DISCONNECTED ON)
 FetchContent_MakeAvailable(SDL3)

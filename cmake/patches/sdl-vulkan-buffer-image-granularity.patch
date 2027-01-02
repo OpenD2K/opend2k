@@ -1,0 +1,50 @@
+OpenD2K patch for SDL 3.4.20. zlib-licensed like SDL.
+
+SDL_gpu's Vulkan allocator puts buffers and images side by side into the same
+VkDeviceMemory, but never looks at VkPhysicalDeviceLimits::bufferImageGranularity.
+The specification wants a linear resource (buffer) and an optimally tiled one
+(image) on separate "pages" of that size, or they alias. Where it is 1 nothing
+happens; on NVIDIA Kepler it is 65536: a texture upload overwrote the last bytes
+of the index buffer before it, the next draw of those triangles fetched vertices
+from unmapped addresses, and the device was lost (#170: Xid 31, MMU fault,
+GPCCLIENT_PE, VK_ERROR_DEVICE_LOST).
+
+Keep buffers and images in allocations of their own when the limit is above 1.
+That needs no padding, which would cost up to 64 KiB for each small sprite.
+
+SDL fixed the same after 3.4.22 (libsdl-org/SDL#17093, 5064f80d2 on release-3.4.x)
+by padding every resource to whole pages. Drop this patch with an SDL that has it.
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -496,6 +496,7 @@ struct VulkanMemoryAllocation
+     Uint32 freeRegionCount;
+     Uint32 freeRegionCapacity;
+     Uint8 availableForAllocation;
++    Uint8 forImages; // holds images (optimal tiling), not buffers; see BindResourceMemory
+     VkDeviceSize freeSpace;
+     VkDeviceSize usedSpace;
+     Uint8 *mapPointer;
+@@ -1991,6 +1992,13 @@ static Uint8 VULKAN_INTERNAL_BindResourceMemory(
+         for (i = allocator->sortedFreeRegionCount - 1; i >= 0; i -= 1) {
+             region = allocator->sortedFreeRegions[i];
+ 
++            // Buffers (linear) and images (optimal tiling) in one allocation must not share a "page" of
++            // bufferImageGranularity bytes, or they alias (64 KiB on NVIDIA Kepler): keep them apart.
++            if (renderer->physicalDeviceProperties.properties.limits.bufferImageGranularity > 1 &&
++                region->allocation->forImages != (image != VK_NULL_HANDLE)) {
++                continue;
++            }
++
+             if (smallAllocation && region->allocation->size != SMALL_ALLOCATION_SIZE) {
+                 // region is not in a small allocation
+                 continue;
+@@ -2105,6 +2113,8 @@ static Uint8 VULKAN_INTERNAL_BindResourceMemory(
+         return 2;
+     }
+ 
++    allocation->forImages = (image != VK_NULL_HANDLE);
++
+     usedRegion = VULKAN_INTERNAL_NewMemoryUsedRegion(
+         renderer,
+         allocation,
