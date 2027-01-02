@@ -135,6 +135,7 @@ bool InfantryAtlas::gather(const ModelFrame& f, const render::Camera& cam, int w
         d.bodyM.m[12] += (float(d.tile % sheet_.grid) + .5f) * span;
         d.bodyM.m[14] += (float(d.tile / sheet_.grid) + render::InfantrySheet::foot) * span / sheet_.sine;
         d.turretM = d.bodyM;
+        m.chooseSoldierLevel(d, float(sheet_.pitch) / span);
     }
     m.sortDraws();
     return true;

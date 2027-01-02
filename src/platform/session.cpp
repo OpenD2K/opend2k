@@ -6481,7 +6481,13 @@ void Session::renderFrame(Ui& ui) {
         SDL_SetRenderTarget(r_, ui);
     }
     SDL_SetRenderDrawColor(r_, 0, 0, 0, eyes ? 0 : 255);
-    SDL_RenderClear(r_);
+    // (Not where the 2D ground is about to cover the whole frame: MapRenderer::groundCovers. The margin is more than the
+    // explosions' shake moves the view.)
+    int frameW = 0, frameH = 0;
+    d2k::platform::currentRenderOutputSize(r_, &frameW, &frameH);
+    const bool covered = !eyes && !view3d() && !classic && !peek && mapTop_ == 0 && viewW == frameW && viewH == frameH &&
+                         mapRenderer_ && mapRenderer_->groundCovers(world, cam_, viewW, viewH, 64);
+    if (!covered) SDL_RenderClear(r_);
     if (eyes) SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);  // (as in a mono frame from here)
     // One eye's pass: its layer as the render target (and as the "screen" of code that returns to it), the battlefield's
     // clip; the frame's target back afterwards.
@@ -6903,6 +6909,7 @@ void Session::renderFrame(Ui& ui) {
         mapRenderer_->infantryScale = mapRenderer_->classicSelection ? 1.0f : infantryScaleDrawn();
         mapRenderer_->badgeSkin = skin_.get();
         mapRenderer_->groups = &groups_;
+        render::gpuPassMark(r_, "g:before");
         if ((infantryAtlas_ || machineryAtlas_) && !mapRenderer_->classicSelection) {
             const auto shadow = lit && !std::getenv("D2K_NO_SHADOW_WARP")
                                     ? render::spriteShadowWarp(light_, mapRenderer_->shadowBaseBearing)

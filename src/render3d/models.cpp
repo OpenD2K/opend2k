@@ -1,5 +1,7 @@
 #include "render3d/models.hpp"
 
+#include "meshoptimizer.h"
+
 #include "render/decor_assets.hpp"
 #include "render/decor_props.hpp"
 #include "formats/io.hpp"
@@ -111,6 +113,14 @@ struct PackedVertex {
 static_assert(sizeof(PackedVertex) == 64);
 constexpr float kTwoPi = 6.28318530717959f;
 constexpr float kPoseFps = 24.0f;  // pose / frame-map times: frames at 24 fps (as Blender exports them)
+
+// The Enhanced soldiers' levels of detail. A soldier of the pack has some 20 000 triangles at 20 world px, and the sheet
+// draws each of them anew in every frame: far more triangles than pixels, which costs a slow graphics chip most of a
+// millisecond a soldier. The pack has no levels for them (tools/models/model_levels.py leaves skinned models out), so they
+// are made when the model is uploaded: the same corners, fewer triangles, off by at most so many world px. A level is drawn
+// while that is no more than kSoldierPixels of a texel; closer up the full model stays.
+constexpr float kSoldierError[] = {0.08f, 0.16f, 0.32f};
+constexpr float kSoldierPixels = 0.35f;
 
 // model_vs / model_shadow_vs (one block layout for both, as the HLSL twin's cbuffer).
 struct ModelVU {
@@ -2596,6 +2606,70 @@ void ModelRenderer::buildPage() {
         backs += v.size() - own;
         return r;
     };
+    // A range for the sheets' flat shadow (GpuModel::casts): of the corners that differ only in their look the first one.
+    const auto casterKey = [&](std::uint32_t i) {
+        const PackedVertex& p = v[i];
+        std::array<std::uint32_t, 8> k{};
+        std::memcpy(&k[0], p.pos, 12);
+        std::memcpy(&k[3], p.joint, 4);
+        std::memcpy(&k[4], p.weight, 4);
+        std::memcpy(&k[5], p.part, 8);
+        std::memcpy(&k[7], p.partB, 4);
+        return k;
+    };
+    const auto casterHash = [&](std::uint32_t i) {
+        std::uint64_t h = 1469598103934665603ull;
+        for (const std::uint32_t k : casterKey(i)) h = (h ^ k) * 1099511628211ull, h ^= h >> 29;
+        return std::size_t(h);
+    };
+    const auto casterEq = [&](std::uint32_t a, std::uint32_t b) { return casterKey(a) == casterKey(b); };
+    // The triangles of `from` with fewer of them, no corner off by more than about `error`, put at `to.first` (the end of idx, or
+    // in place at its end): how many indices. look: keep the normals and the texture in place too.
+    auto simplify = [&](const Range& from, const Range& to, float error, bool look) {
+        std::vector<std::uint32_t> in(idx.begin() + from.first, idx.begin() + from.first + from.count), out(in.size());
+        const auto [lo, hi] = std::minmax_element(in.begin(), in.end());
+        const std::uint32_t base = *lo, n = *hi - base + 1;
+        for (std::uint32_t& i : in) i -= base;
+        std::vector<float> attr;
+        if (look)
+            for (std::uint32_t i = base; i < base + n; ++i) {
+                for (int k = 0; k < 3; ++k) attr.push_back(float(v[i].nrm[k]) / 32767.0f);
+                attr.insert(attr.end(), {v[i].uv[0], v[i].uv[1]});
+            }
+        constexpr float weight[5] = {0.5f, 0.5f, 0.5f, 1, 1};
+        out.resize(look ? meshopt_simplifyWithAttributes(out.data(), in.data(), in.size(), v[base].pos, n, sizeof(PackedVertex), attr.data(),
+                                                         sizeof weight, weight, 5, nullptr, 0, error, meshopt_SimplifyErrorAbsolute, nullptr)
+                        : meshopt_simplify(out.data(), in.data(), in.size(), v[base].pos, n, sizeof(PackedVertex), 0, error,
+                                           meshopt_SimplifyErrorAbsolute, nullptr));
+        idx.resize(to.first);
+        for (const std::uint32_t i : out) idx.push_back(base + i);
+        return out.size();
+    };
+    auto putCast = [&](GpuModel& g, const Range& drawn, float error = 0) {
+        if (!drawn.count) return;
+        std::unordered_set<std::uint32_t, decltype(casterHash), decltype(casterEq)> places(drawn.verts, casterHash, casterEq);
+        Range r{std::uint32_t(idx.size()), drawn.count};
+        for (std::uint32_t k = 0; k < drawn.count; ++k) idx.push_back(*places.insert(idx[drawn.first + k]).first);
+        if (error > 0) r.count = std::uint32_t(simplify(r, r, error, false));
+        g.casts.push_back({drawn, {r.first, r.count, std::uint32_t(places.size())}});
+    };
+    auto addSoldierLevels = [&](GpuModel& g) {
+        g.firstSoldier = int(g.levels.size());
+        for (const float error : kSoldierError) {
+            GpuModel::Level l;
+            l.size = kSoldierPixels / error;
+            l.body.first = std::uint32_t(idx.size());
+            l.body.count = std::uint32_t(simplify(g.body, l.body, error, true));
+            ++shells;
+            usedBy.resize(v.size(), 0);
+            for (std::size_t i = l.body.first; i < idx.size(); ++i)
+                if (std::uint32_t& u = usedBy[idx[i]]; u != shells) u = shells, ++l.body.verts;
+            if (!l.body.count) break;
+            g.levels.push_back(l);
+            ++g.soldierLevels;
+            putCast(g, l.body, error);
+        }
+    };
     // A level of detail (Model3D::Level): corners of the full part `all` / `upper` (place, joints, running gear) with a surface of their own.
     std::size_t levelTris = 0, levelBytes = 0, withLevels = 0;
     auto putLevel = [&](formats::Model3D::Level& l, const Range& all, const Range& upper, bool maps) {
@@ -2751,6 +2825,13 @@ void ModelRenderer::buildPage() {
             g.lodShellTurret = putShell(m.lodTurret, g.lodTurret);
             g.lodHouse = put(m.lodHouse, plan, false, gearOf(lodGear, 1));
             g.hasLod = true;
+        }
+        static const bool soldiersFull = std::getenv("D2K_SOLDIERS_FULL") != nullptr;  // check: always the full model
+        if (sheet_ && g.projectShadow) {
+            for (const Range* r : {&g.body, &g.turret, &g.lodBody, &g.lodTurret}) putCast(g, *r);
+            for (const Range& r : g.bodyPoses) putCast(g, r);
+            for (const auto& l : g.levels) putCast(g, l.body), putCast(g, l.turret);
+            if (!machineryOnly_ && !m.skeleton.empty() && g.levels.empty() && g.body.count && !g.turret.count && !soldiersFull) addSoldierLevels(g);
         }
         if (!overlayRoot_.empty()) uploadFactory(int(mi), g, isUnit[mi] != 0, idx);
         gpu_.push_back(g);
@@ -3623,6 +3704,13 @@ void ModelRenderer::chooseLevel(const ModelFrame& f, Draw& d, const Vec3& at, st
     const int z = levelMemory_.pick(key, LevelMemory::Depth, count, size, 0.5f * view.pixels * px * view.detail);
     const auto place = [&, start = first](int k) { return std::int16_t(k ? start + k : 0); };
     d.level = place(l), d.shadowLevel = place(std::max(l, s)), d.depthLevel = place(std::max(l, z));
+}
+
+void ModelRenderer::chooseSoldierLevel(Draw& d, float px) const {
+    const GpuModel& g = gpu_[std::size_t(d.model)];
+    if (d.bodyPose >= 0 || d.lod || d.piece.count) return;
+    for (int k = 0; k < g.soldierLevels && px <= g.levels[std::size_t(g.firstSoldier + k)].size; ++k)
+        d.level = d.shadowLevel = d.depthLevel = std::int16_t(g.firstSoldier + k + 1);
 }
 
 void ModelRenderer::ageFacings() {
@@ -5545,6 +5633,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         lastBoundModel = &g;
         lastBoundLevel = level;
         const GpuModel::Level* l = level ? &g.levels[std::size_t(level - 1)] : nullptr;
+        if (level > g.firstSoldier && level <= g.firstSoldier + g.soldierLevels) l = nullptr;  // (the model's own textures)
         SDL_GPUTexture *tex = l ? l->tex : g.tex, *pbrTex = l ? l->pbrTex : g.pbrTex, *nrmTex = l ? l->nrmTex : g.nrmTex;
         if (g.vb && g.vb != vb.buffer) {
             vb.buffer = g.vb;
@@ -5658,8 +5747,8 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
         }
         // (Whole in 3D: the flat triangles of one shadow lie in one plane and fight for its depth, so leaving some out shows.)
         const int level = sheet_ ? d.level : 0;
-        if (d.parts & 1) one(bodyRange(g, d, false, level), sq * d.bodyM, d.palette, true);
-        if (d.turret && (d.parts & 2)) one(turretRange(g, d, false, level), sq * d.turretM, -1);
+        if (d.parts & 1) one(castRange(g, bodyRange(g, d, false, level)), sq * d.bodyM, d.palette, true);
+        if (d.turret && (d.parts & 2)) one(castRange(g, turretRange(g, d, false, level)), sq * d.turretM, -1);
         if (d.riseSink > 0) SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
     }
     SDL_BindGPUGraphicsPipeline(pass, meshPipe_);

@@ -18,6 +18,7 @@
 // Big changes are shown at once (no dissolve): the first build, a load / restart, the first
 // ticks of a battle, more than ShroudField::kSnapCells cells at once, fade off.
 
+#include "render/block_mask.hpp"
 #include "render/shroud_field.hpp"
 
 #include <algorithm>
@@ -130,6 +131,9 @@ private:
     std::vector<std::uint32_t> out_;
     bool sandstorm_ = false;
     bool fogOn_ = false;  // the texture holds out_ (else the field's pixels)
+    BlockMask storm_;     // the texture's texels that are not clear, and the view's blocks the storm reaches
+    bool stormStale_ = true;
+    std::vector<BlockRect> blocks_;
 };
 
 }  // namespace d2k::render

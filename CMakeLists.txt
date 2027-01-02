@@ -509,6 +509,10 @@ endif()
 include(cmake/EmbedFonts.cmake)
 d2k_embed_fonts(D2K_EMBEDDED_FONTS)
 list(APPEND D2K_APP_SOURCES ${D2K_EMBEDDED_FONTS})
+# meshoptimizer's simplifier (MIT): the Enhanced soldiers' levels of detail (src/render3d/models.cpp).
+add_library(d2k_meshopt STATIC third_party/meshoptimizer/simplifier.cpp third_party/meshoptimizer/allocator.cpp)
+target_include_directories(d2k_meshopt PUBLIC third_party/meshoptimizer)
+set_target_properties(d2k_meshopt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # QR Code generator (Project Nayuki, MIT) for the Wi-Fi receive page's code (src/platform/menu_wifi.cpp).
 add_library(d2k_qrcodegen STATIC third_party/qrcodegen/qrcodegen.cpp)
 target_include_directories(d2k_qrcodegen PUBLIC third_party/qrcodegen)
@@ -526,6 +530,7 @@ if(NOT D2K_IOS AND NOT ANDROID)
     target_sources(d2k_frontend PRIVATE src/platform/subtitle_generator.cpp src/platform/subtitle_models.cpp)
     target_compile_definitions(d2k_frontend PUBLIC D2K_SUBTITLE_TOOLS=1)
 endif()
+target_link_libraries(d2k_frontend PRIVATE d2k_meshopt)
 target_link_libraries(d2k_frontend PUBLIC d2k_core d2k_net d2k_qrcodegen d2k_quirc d2k_vorbis SDL3::SDL3)
 # HTTPS for the in-app art pack download (platform/http_client.hpp): the platform's own stack.
 # Apple: NSURLSession (ARC); Windows: WinHTTP; Android: HttpURLConnection (JNI); elsewhere libcurl loaded at run time (dlopen; no

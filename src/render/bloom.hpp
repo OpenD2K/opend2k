@@ -13,6 +13,9 @@
 struct SDL_Renderer;
 struct SDL_Texture;
 struct SDL_FRect;
+struct SDL_GPUDevice;
+struct SDL_GPUShader;
+struct SDL_GPURenderState;
 
 namespace d2k::render {
 
@@ -48,6 +51,14 @@ private:
     int w_ = 0, h_ = 0;
     int div_ = 4;  // scene texels per level-0 texel (each axis)
     bool failed_ = false;
+    // The first reduction across in one pass (bloomdown_fs): reads the scene once instead of once per tap. Without
+    // custom shaders the taps are blended one after the other, with the same result.
+    bool reduceAcross(SDL_Texture* scene, int srcW, int srcH, const float* weights, int n, const SDL_FRect& dst);
+    bool shaderReady();
+    SDL_GPUDevice* dev_ = nullptr;
+    SDL_GPUShader* shader_ = nullptr;
+    SDL_GPURenderState* state_ = nullptr;
+    bool shaderTried_ = false;
 };
 
 }  // namespace d2k::render

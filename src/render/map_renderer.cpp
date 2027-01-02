@@ -168,6 +168,9 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         cam.x += effects_->shakeX();
         cam.y += effects_->shakeY();
     }
+    const bool sonic = effects_ && effects_->hasHaze();
+    const bool sand = effects_ && effects_->hasWormSand();
+    const bool warp = sand && !sonic && effects_->detail() >= 0.7f && cam.zoom >= 1;
     // Bloom (Modern lighting): the battlefield up to the lights into an offscreen copy of the view,
     // which is then copied to the real target with its bloom added (the haze below nests in it).
     SDL_Texture* bloomTarget = nullptr;
@@ -197,8 +200,10 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
                 SDL_SetRenderTarget(r_, sceneTex_);
                 SDL_SetRenderViewport(r_, nullptr);
                 SDL_SetRenderClipRect(r_, bloomClipOn ? &bloomClip : nullptr);
-                SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
-                SDL_RenderClear(r_);
+                if (sonic || warp || viewW != bloomVp.w || viewH != bloomVp.h || !groundCovers(w, cam, viewW, viewH)) {
+                    SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+                    SDL_RenderClear(r_);
+                }
                 bloomOn = true;
             }
         }
@@ -211,9 +216,6 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     // With no sonic beam, the same scratch view can be released just after
     // the ground. Lift its actual tiles over the travelling worm. At low detail
     // or when a beam needs the surface later, draw the moving relief only.
-    const bool sonic = effects_ && effects_->hasHaze();
-    const bool sand = effects_ && effects_->hasWormSand();
-    const bool warp = sand && !sonic && effects_->detail() >= 0.7f && cam.zoom >= 1;
     if (sonic || warp) {
         float scX = 1, scY = 1;
         SDL_GetRenderScale(r_, &scX, &scY);
@@ -248,12 +250,14 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         const SDL_FRect all{0, 0, float(hazeVp.w), float(hazeVp.h)};
         SDL_RenderTexture(r_, hazeTex_, nullptr, &all);
     };
+    gpuPassMark(r_, "g:start");
     {
         FrameProbe::Scope ps("terrain");
         drawTerrain(w, cam, viewW, viewH);
         if (haze && warp) presentCopy();
         if (sand) effects_->drawWormSand(cam, haze && warp ? hazeTex_ : nullptr);
     }
+    gpuPassMark(r_, "g:terrain");
     if (effects_) {
         FrameProbe::Scope ps("fxGround");
         effects_->drawGround(cam);
@@ -273,6 +277,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         FrameProbe::Scope ps("decor");
         decorSprites->draw(w, cam.x, cam.y, cam.zoom, viewW, viewH);
     }
+    gpuPassMark(r_, "g:ground");
     FrameProbe::Scope objScope("objects");
 
     // Display__DrawInfantryBehindObjects 0x42af00: infantry on a vehicle's cell (flag 0x1000000,
@@ -383,6 +388,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             if (t.flags & 0x200000) key -= 32;
             list.push_back({key, order++, &g, nullptr});
         }
+    gpuPassMark(r_, "g:bases");
     FrameProbe::Scope sortedScope("sorted");
     std::sort(list.begin(), list.end(),
               [](const Entry& a, const Entry& b) { return a.key != b.key ? a.key < b.key : a.order > b.order; });
@@ -515,6 +521,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             silMode_ = SilMode::Skip;
         }
     }
+    gpuPassMark(r_, "g:shadows");
     for (const auto& e : list) {
         if (e.a <= 0.0f) continue;
         AlphaScope as(fadeAlpha_, e.a);
@@ -559,10 +566,12 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         if (!hidden.empty()) drawUnitSilhouettes(w, cam, hidden);
     }
     if (effects_ && !effects_->detonations().empty()) drawDevastators(cam, true);
+    gpuPassMark(r_, "g:sorted");
     if (dustHaze2d && wind_) {  // the dust haze's shadows over the ground and the objects, under the blasts and lights
         FrameProbe::Scope ps("dustHaze");
         wind_->drawHaze(cam, viewW, viewH);
     }
+    gpuPassMark(r_, "g:dusthaze");
     FrameProbe::Scope aboveScope("above");
     // Layers above the sorted list (rendering.md §4): low explosions, flyers, high explosions, projectiles.
     drawExplosions(w, cam, false);
@@ -611,6 +620,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     }
     if (effects_) effects_->setGrade(graded ? lightingGrade : nullptr);
     // The buildings' emission layers (lit windows, lamps, cyan cores), over the graded picture.
+    gpuPassMark(r_, "g:above");
     FrameProbe::Scope glowScope("glowsLamps");
     auto drawGlows = [&](std::vector<GlowDraw>& q) {
         for (const GlowDraw& g : q) {
@@ -665,6 +675,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         FrameProbe::Scope ps("fxAir");
         effects_->drawAir(cam);
     }
+    gpuPassMark(r_, "g:glows");
     if (bloomOn) {
         FrameProbe::Scope ps("bloom");  // back to the real target: the picture, then its bloom
         SDL_SetRenderTarget(r_, bloomTarget);
@@ -674,17 +685,20 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         const SDL_FRect all{0, 0, float(bloomVp.w), float(bloomVp.h)};
         // HDR: the bloom of the unclamped picture, both through the tone map (render/hdr.*).
         SDL_Texture* glow = sceneHdr_ ? bloom->compute(sceneTex_, bloomVp.w, bloomVp.h, lighting->bloomThreshold) : nullptr;
+        gpuPassMark(r_, "g:bloom");
         if (!(sceneHdr_ && hdr && hdr->compose(sceneTex_, bloomVp.w, bloomVp.h, glow, lighting->bloom, all, true))) {
             SDL_RenderTexture(r_, sceneTex_, nullptr, &all);
             bloom->apply(sceneTex_, bloomVp.w, bloomVp.h, all, lighting->bloom, lighting->bloomThreshold);
         }
     }
+    gpuPassMark(r_, "g:compose");
     if (softMapEdge && !classicSelection) drawSoftMapEdge(w, cam, viewW, viewH);  // (Settings::softMapEdge; Nixon, Discord)
     if (classicSelection) drawCursorPuffs(cam);  // Display__DrawBattlefield: after BlitBullets, before the shroud
     if (!classicSelection || healthBars != 0) {
         FrameProbe::Scope ps("hpBars");
         drawHealthBars(w, cam);
     }
+    gpuPassMark(r_, "g:bars");
     bool stormBeyond = false;  // the Sandstorm shroud filled the view beyond the map's edges too
     if (showShroud) {
         FrameProbe::Scope ps("shroud");
@@ -720,6 +734,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
             drawShroud(w, cam, viewW, viewH);
         }
     }
+    gpuPassMark(r_, "g:shroud");
     // (storm-v5, owner: aircraft and projectiles beyond the map's edge go INTO the storm: they are drawn under it with
     // everything else - the storm's soft edge band dims them over the last ~2 cells and beyond the edge it is opaque -,
     // shadows included. The old pass that redrew them above the storm outside the map is gone.)
@@ -1209,6 +1224,15 @@ void MapRenderer::drawFlyers(const game::World& w, const Camera& cam, int pass) 
             // 0x42a5d0 draws no box; drawn again over a body drawn again (flyerRedraw_).
             if (u.selected && !classicSelection && (!flyerRedraw_ || redrawHit_)) drawSelection(u, cam);
         });
+}
+
+bool MapRenderer::groundCovers(const game::World& s, const Camera& cam, int viewW, int viewH, float margin) const {
+    if (classicSelection || terrainLayer || compFailed_ || !atlas_ || !atlas_->baseTexture() ||
+        !useTerrainComposite(cam.zoom, atlas_->scale(), atlas_->packTiles()))
+        return false;
+    const float ts = float(TileAtlas::kTileSize);
+    return cam.x >= margin && cam.y >= margin && cam.x + (float(viewW) + 1) / cam.zoom <= float(s.width()) * ts - margin &&
+           cam.y + (float(viewH) + 1) / cam.zoom <= float(s.height()) * ts - margin;
 }
 
 void MapRenderer::drawTerrain(const game::World& s, const Camera& cam, int viewW, int viewH) {

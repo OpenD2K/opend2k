@@ -85,6 +85,10 @@ public:
 
     // Terrain + live objects from the world; misc markers from the scenario.
     void draw(const game::World& w, const game::Scenario& s, const Camera& cam, int viewW, int viewH);
+    // Whether the ground draws every pixel of the view, opaque, so that nothing below it needs clearing: on a slow graphics
+    // chip clearing a 1440p half-float picture costs 2 ms. Only for the smooth composite (drawTerrainComposite), with the
+    // view at least `margin` map px inside the map.
+    bool groundCovers(const game::World& w, const Camera& cam, int viewW, int viewH, float margin = 0) const;
     BuildingTops buildingTopsFor(const game::World& w, const game::Building& b, int firstRow = 0);
     bool showMarkers = false;  // player starts / worm spawners / blooms as debug markers
     bool showShroud = true;

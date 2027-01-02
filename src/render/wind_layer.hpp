@@ -9,6 +9,8 @@
 
 #include <SDL3/SDL.h>
 
+#include "render/block_mask.hpp"
+
 #include <cstdint>
 #include <vector>
 
@@ -55,6 +57,10 @@ private:
     std::vector<int> vid_, used_;      // corner in view -> vertex, and back
     std::vector<SDL_Vertex> v_[3];     // low ribbons, high ribbons, grain
     std::vector<int> idx_;
+    BlockMask veils_;                  // the haze texture's texels that are not empty
+    std::vector<BlockRect> blocks_;    // the view's blocks with a veil
+    std::vector<SDL_Vertex> hv_;
+    std::vector<int> hi_;
 };
 
 }  // namespace d2k::render
