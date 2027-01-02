@@ -310,6 +310,19 @@ fragment float4 tonemap_fs(TmIn in [[stage_in]], constant TmU& u [[buffer(0)]], 
     if (u.c.y > 0.5) c = displayAdjust(c, u.d);
     return float4(u.b.w > 0.5 ? c : toSrgb(c), 1.0);
 }
+// The bloom's first reduction in one pass (render/bloom.cpp; bloomdown_fs in shaders.hlsl, where it is explained).
+struct BdU { float4 a; float4 w[2]; };
+fragment float4 bloomdown_fs(TmIn in [[stage_in]], constant BdU& u [[buffer(0)]], texture2d<float> scene [[texture(0)]],
+                             sampler sceneSamp [[sampler(0)]]) {
+    float3 c = float3(0.0);
+    const int n = int(u.a.x);
+    for (int k = 0; k < n; ++k) {
+        const float o = float(2 * k - n + 1) * u.a.y;
+        const float x = o < 0.0 ? in.uv.x * (1.0 + o) : o + in.uv.x * (1.0 - o);
+        c += scene.sample(sceneSamp, float2(x, in.uv.y), level(0.0)).rgb * u.w[k >> 2][k & 3];
+    }
+    return float4(c, 1.0);
+}
 )MSL";
 
 }  // namespace d2k::render3d::msl

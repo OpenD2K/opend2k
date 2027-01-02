@@ -60,6 +60,7 @@
 #include "render/storm_clear.hpp"
 #include "render/crossings.hpp"
 #include "render/decor_props.hpp"
+#include "render/block_mask.hpp"
 #include "render/storm_gusts.hpp"
 #include "render/storm_motion.hpp"
 #include "render/storm_lightning.hpp"
@@ -26583,6 +26584,60 @@ void testStormClear() {
     CHECK(render::stormClearDiscs(*w, t, 0, quad, false, look) == 0);
 }
 
+// The screen blocks a full-screen pass draws (render/block_mask.hpp): against the plain count of texels.
+void testBlockMask() {
+    using namespace render;
+    constexpr int W = 23, H = 17;
+    std::vector<char> set(std::size_t(W) * H, 0);
+    for (const auto& [x, y] : {std::pair{0, 0}, {22, 3}, {7, 16}, {11, 8}, {12, 8}}) set[std::size_t(y) * W + std::size_t(x)] = 1;
+    BlockMask mask;
+    CHECK(mask.empty() && mask.any(0, 0, 0, 0));  // nothing known: draw
+    mask.build(W, H, [&](int x, int y) { return set[std::size_t(y) * W + std::size_t(x)] != 0; });
+    auto plain = [&](int x0, int y0, int x1, int y1, bool wrap) {
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const int tx = wrap ? ((x % W) + W) % W : std::clamp(x, 0, W - 1), ty = wrap ? ((y % H) + H) % H : std::clamp(y, 0, H - 1);
+                if (set[std::size_t(ty) * W + std::size_t(tx)]) return true;
+            }
+        return false;
+    };
+    int wrong = 0;
+    for (int y0 = -20; y0 < 30; y0 += 3)
+        for (int x0 = -30; x0 < 40; x0 += 3)
+            for (int h = 0; h < 20; h += 4)
+                for (int w = 0; w < 27; w += 5) {
+                    wrong += mask.any(x0, y0, x0 + w, y0 + h) != plain(x0, y0, x0 + w, y0 + h, false);
+                    wrong += mask.anyWrapped(x0, y0, x0 + w, y0 + h) != plain(x0, y0, x0 + w, y0 + h, true);
+                }
+    CHECK(wrong == 0);
+    // The blocks: every wanted pixel once, no other, also in a view that is no multiple of a block.
+    constexpr int VW = 1000, VH = 410;
+    std::vector<BlockRect> out;
+    auto wanted = [](int x, int y) { return (x / kBlockPx * 7 + y / kBlockPx * 3) % 5 < 2; };
+    blocksWanted(VW, VH, out, [&](int x0, int y0, int x1, int y1) {
+        CHECK(x1 > x0 && y1 > y0 && x1 <= VW && y1 <= VH && x0 % kBlockPx == 0 && y0 % kBlockPx == 0);
+        return wanted(x0, y0);
+    });
+    std::vector<int> drawn(std::size_t(VW) * VH, 0);
+    for (const BlockRect& b : out)
+        for (int y = b.y0; y < b.y1; ++y)
+            for (int x = b.x0; x < b.x1; ++x) ++drawn[std::size_t(y) * VW + std::size_t(x)];
+    for (int y = 0; y < VH; ++y)
+        for (int x = 0; x < VW; ++x) wrong += drawn[std::size_t(y) * VW + std::size_t(x)] != int(wanted(x, y));
+    CHECK(wrong == 0);
+    // The storm's reach: nothing in a clear map's middle, always at and beyond its edges, and from a dark texel as far as
+    // the shader looks: kStormWarpPx to every side and kStormUpwindPx more downwind of it.
+    constexpr int T = 100;
+    BlockMask storm;
+    storm.build(T, T, [](int x, int y) { return x == 50 && y == 50; });
+    const float px = 8, map = T * px;
+    auto reaches = [&](float x, float y, float wx, float wy) { return stormReaches(storm, px, map, map, wx, wy, x, y, x + 1, y + 1); };
+    CHECK(reaches(404, 404, 1, 0) && !reaches(200, 200, 1, 0));
+    CHECK(reaches(5, 400, 1, 0) && reaches(-50, 400, 1, 0) && reaches(map + 50, 400, 1, 0) && reaches(400, map - 5, 1, 0));
+    CHECK(reaches(408 + kStormUpwindPx + kStormWarpPx - 2, 404, 1, 0) && !reaches(400 - kStormUpwindPx, 404, 1, 0));
+    CHECK(reaches(400 - kStormUpwindPx - kStormWarpPx + 2, 404, -1, 0) && !reaches(408 + kStormUpwindPx, 404, -1, 0));
+}
+
 // The small gusts at the storm's end (render/storm_gusts.hpp): render only, pure. A puff starts at the storm's edge
 // with the storm upwind of it, lives 1 - 3 s, stays within a few cells and is the same for the same clock, view and
 // shroud.
@@ -28846,6 +28901,7 @@ int main() {
         testWormCourse();
         testWormsign();
         testStormLightning();
+        testBlockMask();
         testStormGusts();
         testStormMotion();
         testStormClear();
@@ -29264,6 +29320,7 @@ int main() {
     testWormCourse();
     testWormsign();
     testStormLightning();
+    testBlockMask();
     testStormGusts();
     testStormMotion();
     testStormClear();

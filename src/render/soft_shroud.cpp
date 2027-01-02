@@ -150,6 +150,7 @@ void SoftShroud::sync(const game::World& w, bool sandstorm) {
             px = out_.data();
         }
     }
+    if (fresh || !dirty.empty()) stormStale_ = true;
     if (fresh) {  // a new texture: everything
         SDL_UpdateTexture(tex_, nullptr, px, tw * 4);
     } else {
@@ -246,7 +247,23 @@ bool SoftShroud::draw(const game::World& w, const Camera& cam, int viewW, int vi
             else if (!haze->drawExplored(out_, field_.width(), field_.height(), dst, view, frame))
                 sync(w, false);  // no space for the dust layer, use the combined mask
         }
-        if (haze->draw(tex_, dst, view, frame)) return true;
+        const std::vector<BlockRect>* blocks = nullptr;
+        static const bool whole = std::getenv("D2K_STORM_WHOLE_VIEW") != nullptr;  // check: every pixel, as before
+        if (!whole && frame.map[2] > 0.5f && haze->shaderPath()) {
+            if (stormStale_) {
+                const std::uint32_t* px = fogOn_ ? out_.data() : field_.pixels().data();
+                const int tw = field_.width();
+                storm_.build(tw, field_.height(), [&](int x, int y) { return px[std::size_t(y) * std::size_t(tw) + std::size_t(x)] != 0; });
+                stormStale_ = false;
+            }
+            const float sx = frame.map[0] / dst.w, sy = frame.map[1] / dst.h;  // map px per screen px (as the shader's uv)
+            blocksWanted(viewW, viewH, blocks_, [&](int x0, int y0, int x1, int y1) {
+                return stormReaches(storm_, ShroudField::kTexelPx, frame.map[0], frame.map[1], frame.wind[0], frame.wind[1],
+                                    (float(x0) - dst.x) * sx, (float(y0) - dst.y) * sy, (float(x1) - dst.x) * sx, (float(y1) - dst.y) * sy);
+            });
+            blocks = &blocks_;
+        }
+        if (haze->draw(tex_, dst, view, frame, blocks)) return true;
         // A backend without either storm path still needs black shroud.
         if (fogOn_ && sandstorm_) SDL_SetTextureColorMod(tex_, 0, 0, 0);
     }

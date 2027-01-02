@@ -49,4 +49,15 @@ struct FrameProbe {
     };
 };
 
+// D2K_GPU_TIMING=3 (measuring only, with D2K_FRAME_LOG): the GPU time of the renderer's drawing since the last mark, as
+// "g:<name>". Reading one pixel submits what is queued and waits for it, so the frame itself gets slower.
+inline void gpuPassMark(SDL_Renderer* r, const char* name) {
+    static const bool on = [] { const char* e = SDL_getenv("D2K_GPU_TIMING"); return e && *e == '3'; }();
+    if (!on || !FrameProbe::get().on) return;
+    const Uint64 t0 = SDL_GetTicksNS();
+    const SDL_Rect one{0, 0, 1, 1};
+    if (SDL_Surface* px = SDL_RenderReadPixels(r, &one)) SDL_DestroySurface(px);
+    FrameProbe::get().add(name, SDL_GetTicksNS() - t0);
+}
+
 }  // namespace d2k::render

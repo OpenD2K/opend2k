@@ -37,6 +37,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace d2k::render {
@@ -228,6 +229,9 @@ private:
     struct GpuModel {
         formats::Model3D::Anchor anchor = formats::Model3D::Anchor::Centre;
         Range body, turret, shadow, house;
+        // The Enhanced sheets only (sheet_), which draw every model anew in every frame: a drawn range's triangles for the flat
+        // shadow. That needs the places alone, so corners that differ only in their look share one vertex there.
+        std::vector<std::pair<Range, Range>> casts;  // (drawn range, the same as a caster)
         struct Chunk { Range mesh; float low = 1e5f, high = -1e5f; };
         std::vector<Chunk> scrap;  // Devastator only, indices into the same vertex buffer
         std::vector<Range> bodyPoses;  // Model3D::bodyPoses
@@ -275,6 +279,7 @@ private:
         };
         std::vector<Level> levels;
         int ownLevels = 0;
+        int firstSoldier = 0, soldierLevels = 0;  // in levels: made here (addSoldierLevels), on the model's own textures
         std::vector<std::pair<int, int>> poseLevels;
     };
     std::vector<unsigned char> viewSkip_;  // draw(): this view's skipped draws (ModelFrame::viewCull)
@@ -627,6 +632,14 @@ private:
     // is built up or sold, burning, in pieces, posed as another mesh or see-through: that is drawn whole, from both sides.
     bool shellOnly(const Draw& d) const;
     bool culled(const Draw& d, int level) const { return level ? d.intact : d.shell; }
+    // The Enhanced soldiers' level for a sheet with px texels per world px (kSoldierError in models.cpp).
+    void chooseSoldierLevel(Draw& d, float px) const;
+    // The caster of a drawn range (GpuModel::casts), or the range itself.
+    static const Range& castRange(const GpuModel& g, const Range& drawn) {
+        for (const auto& [from, cast] : g.casts)
+            if (from.first == drawn.first && from.count == drawn.count) return cast;
+        return drawn;
+    }
     bool solid(const Draw& d) const { return d.level || gpu_[std::size_t(d.model)].solid; }  // (a level's sheet has no cut-outs)
     // (level: one of the draw's three)
     const Range& bodyRange(const GpuModel& g, const Draw& d, bool shell, int level) const {

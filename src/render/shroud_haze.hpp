@@ -29,6 +29,7 @@
 // storm alone). Pattern (initTextures / bakeRelief / drawPattern) and edge (drawTextures) are kept apart. draw
 // returns false (the caller draws black) only if even that cannot be set up.
 
+#include "render/block_mask.hpp"
 #include "render/haze_look.hpp"
 
 #include <SDL3/SDL.h>
@@ -63,7 +64,10 @@ public:
     // haze: through the haze shader, or without it the texture twin (see above). `view`: the battlefield's rect -
     // with look.map[2] set the storm fills all of it, also beyond the map's edges (the clip rect is lifted to the
     // view for the draw); else only the map is drawn. False (nothing drawn): neither path is available.
-    bool draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look);
+    // blocks: the parts of the view the storm can show in (render/block_mask.hpp); null = all of it. Only the shader path
+    // uses them, and only with the storm beyond the map.
+    bool draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look,
+              const std::vector<BlockRect>* blocks = nullptr);
     // Whether the haze shader runs (decided on the first call): the ground beyond the map (MapRenderer::
     // drawBeyondGround, look.map[2] = 2) needs the shader's distance-thickening storm.
     bool shaderPath();
@@ -93,6 +97,27 @@ private:
     SDL_GPURenderState* state_ = nullptr;
     std::unique_ptr<render3d::HazeTextures> noise_;  // the shader's noise textures
     bool tried_ = false, ok_ = false;
+    // The shader in steps (haze2dslow_fs, haze2dbody_fs, haze2dfine_fs in render3d/shaders.hlsl): the storm's slow fields at
+    // an eighth of the view, its body at a quarter, the edge and the grain per pixel. False: not available, haze2d_fs does
+    // it all.
+    static constexpr int kSlowDiv = 8, kBodyDiv = 4;
+    bool prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look);
+    void freeSlow();
+    SDL_GPUShader *slowShader_ = nullptr, *bodyShader_ = nullptr, *fineShader_ = nullptr;
+    SDL_GPURenderState *slowState_ = nullptr, *bodyState_ = nullptr, *fineState_ = nullptr;
+    SDL_GPUSampler* clamp_ = nullptr;
+    SDL_Texture* slow_[5] = {};  // two of the slow fields, three of the body
+    // What haze2dfine_fs takes from its vertices at map px (x, y): the twin of hzMotion, HzSlow's mH and hazeGust.
+    struct SlowVertex {
+        SDL_FColor motion;  // xyz (x without the clock's mean)
+        SDL_FPoint shape;   // the height, the surges
+    };
+    static SlowVertex slowAt(const HazeLook& look, float x, float y);
+    std::vector<SlowVertex> grid_;
+    int slowW_ = 0, slowH_ = 0;
+    bool slowTried_ = false, slowOk_ = false;
+    std::vector<SDL_Vertex> verts_;
+    std::vector<int> index_;
     // The shader-free path: the baked layers (shroud_haze.cpp initTextures / bakeRelief) and the view-sized target.
     SDL_Texture* bigPos_ = nullptr;     // the big shapes' lighter tone (thin dust, the lit side; added)
     SDL_Texture* bigNeg_ = nullptr;     // ... and their darker tone (dense dust, the shadowed side; multiplied in)
