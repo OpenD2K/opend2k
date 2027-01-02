@@ -32,7 +32,11 @@ enum class ShaderId {
     Haze3dPfzFs,                                // ... and the resolve's depth per low-res texel
     GroundFs, GroundBakeFs, GroundPackFs,       // the ground lit from its cached tiles; baking and packing them (terrain_v3_msl.hpp)
     ModelSolidFs, ModelPbrSolidFs,              // ModelFs, ModelPbrFs that cannot discard pixels (models_msl.hpp MODEL_SOLID)
-    SilhouetteFs                                // own unit models seen through what hides them (models_msl.hpp)
+    SilhouetteFs,                               // own unit models seen through what hides them (models_msl.hpp)
+    BloomDownFs,                                // the bloom's first reduction in one pass (render/bloom.*), SDL's GPU renderer
+    SheetSmoothFs,                              // smooths the edges of the Enhanced units' tiles (render3d/model_atlas.*)
+    BloomMixFs,                                 // ... and the picture with the glow added in one pass
+    Haze2dSlowFs, Haze2dBodyFs, Haze2dFineFs    // Haze2dFs in three steps (render/shroud_haze.*); no MSL
 };
 
 // Formats compiled into this build (MSL | SPIRV, + DXIL when built with dxc).

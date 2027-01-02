@@ -18,12 +18,14 @@
 // Big changes are shown at once (no dissolve): the first build, a load / restart, the first
 // ticks of a battle, more than ShroudField::kSnapCells cells at once, fade off.
 
+#include "render/block_mask.hpp"
 #include "render/shroud_field.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 struct SDL_Renderer;
@@ -58,6 +60,11 @@ public:
         sync(w, sandstorm);
         return tex_;
     }
+
+    // Which parts of the view the next draw() covers completely: nothing under them can be seen, so the slow passes over the
+    // whole view leave them out. Brings the mask up to date. beyond: the Sandstorm fills the view outside the map too.
+    using Covered = std::function<bool(int x0, int y0, int x1, int y1)>;  // (screen px, x1 / y1 exclusive)
+    Covered covered(const game::World& w, const Camera& cam, bool sandstorm, bool beyond);
 
     // Once per frame before draw() / mask(): the frame's real time (s) and whether changes
     // dissolve (Shroud = Soft) or appear at once.
@@ -130,6 +137,12 @@ private:
     std::vector<std::uint32_t> out_;
     bool sandstorm_ = false;
     bool fogOn_ = false;  // the texture holds out_ (else the field's pixels)
+    BlockMask storm_;     // the texture's texels that are not clear, and the view's blocks the storm reaches
+    BlockMask dark_;      // ... and those of them where the storm is, not just remembered ground
+    bool stormStale_ = true;
+    BlockMask lit_;  // the texels that are not fully dark (covers)
+    bool litStale_ = true;
+    std::vector<BlockRect> blocks_;
 };
 
 }  // namespace d2k::render

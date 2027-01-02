@@ -37,6 +37,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace d2k::render {
@@ -228,6 +229,9 @@ private:
     struct GpuModel {
         formats::Model3D::Anchor anchor = formats::Model3D::Anchor::Centre;
         Range body, turret, shadow, house;
+        // The Enhanced sheets only (sheet_), which draw every model anew in every frame: a drawn range's triangles for the flat
+        // shadow. That needs the places alone, so corners that differ only in their look share one vertex there.
+        std::vector<std::pair<Range, Range>> casts;  // (drawn range, the same as a caster)
         struct Chunk { Range mesh; float low = 1e5f, high = -1e5f; };
         std::vector<Chunk> scrap;  // Devastator only, indices into the same vertex buffer
         std::vector<Range> bodyPoses;  // Model3D::bodyPoses
@@ -239,6 +243,11 @@ private:
         float top = 0;               // the highest vertex (model space y, px above the origin)
         float radius = 0;            // horizontal reach about the model origin, for view and sunlight culling
         float bottom = 0;            // the lowest vertex (model space y; a flyer's belly)
+        struct Box {
+            float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+        };
+        Box bodyBox, turretBox;      // the corners that hang on no joint
+        std::vector<Box> jointBox;   // ... and those of each joint, in the rest pose
         // Height profile (unit models; carried cargo, hangExtra): per kProfileRes px column of the model seen from
         // above (model space x, z from profX0 / profZ0), the lowest (under) and the highest (over) surface point of
         // the rest pose; +inf / -inf = no surface in that column.
@@ -263,6 +272,7 @@ private:
         bool hasLod = false;
         // Only the sides the camera can see (MeshPart::sides), for back-face culling; count 0 = the pack does not say.
         Range shellBody, shellTurret, lodShellBody, lodShellTurret;
+        bool uncut = false;  // the texture has no holes
         bool solid = false;  // nothing is cut out: drawn as its visible sides it needs no shader that can discard pixels
         // Levels of detail (Model3D::levels), the finest first: [0, ownLevels) the model's, then those of the body poses with a mesh
         // of their own (poseLevels: the first one and how many). Each with its own small textures.
@@ -275,6 +285,8 @@ private:
         };
         std::vector<Level> levels;
         int ownLevels = 0;
+        std::vector<int> growing;  // joints that can be much larger than in the rest pose: then the soldier's full model is drawn
+        int firstSoldier = 0, soldierLevels = 0;  // in levels: made here (addSoldierLevels), on the model's own textures
         std::vector<std::pair<int, int>> poseLevels;
     };
     std::vector<unsigned char> viewSkip_;  // draw(): this view's skipped draws (ModelFrame::viewCull)
@@ -626,7 +638,22 @@ private:
     // Can only the visible sides show (docs/3d-models.md "Visible sides")? A standing building, a unit on its own. Not what
     // is built up or sold, burning, in pieces, posed as another mesh or see-through: that is drawn whole, from both sides.
     bool shellOnly(const Draw& d) const;
+    bool sheetSolid(const Draw& d) const;
     bool culled(const Draw& d, int level) const { return level ? d.intact : d.shell; }
+    // How far (world px) any point of a draw can be from where another one drew it, 1e30 = it looks different. The joints are the
+    // two draws' palettes, jointCount matrices each; gear: how far limbs, wheels and tracks have moved on the body (ModelAtlas::keepTiles).
+    float drawnApart(const Draw& a, const float* jointsA, const Draw& b, const float* jointsB, float& gear) const;
+    std::size_t jointCount(const Draw& d) const;
+    // The part of an Enhanced sheet (world px from its corner; the shadow: of its right half) a draw can reach. False = not known.
+    bool sheetBounds(const Draw& d, bool shadow, float lo[2], float hi[2]) const;
+    // The Enhanced soldiers' level for a sheet with px texels per world px (kSoldierError in models.cpp).
+    void chooseSoldierLevel(Draw& d, float px) const;
+    // The caster of a drawn range (GpuModel::casts), or the range itself.
+    static const Range& castRange(const GpuModel& g, const Range& drawn) {
+        for (const auto& [from, cast] : g.casts)
+            if (from.first == drawn.first && from.count == drawn.count) return cast;
+        return drawn;
+    }
     bool solid(const Draw& d) const { return d.level || gpu_[std::size_t(d.model)].solid; }  // (a level's sheet has no cut-outs)
     // (level: one of the draw's three)
     const Range& bodyRange(const GpuModel& g, const Draw& d, bool shell, int level) const {
@@ -925,6 +952,8 @@ private:
     std::int64_t countedPoses_ = 0;
     void beginPalettes();  // a new frame: no palette is uploaded yet, poses nobody uses any more go
     std::unordered_map<std::uint64_t, int> frameSlots_;                // this frame: key -> first entry
+    // Changes with everything a model is drawn from: a page or a texture that came, was replaced or is still on its way.
+    std::uint32_t lookEpoch_ = 0;
     std::vector<float> paletteData_;                                   // this frame's palette (16 floats each)
     SDL_GPUBuffer* palette_ = nullptr;                                 // vertex storage buffer 0
     LightGridBuffer lightFallback_;  // fragment storage buffer 0 when the frame has no light grid

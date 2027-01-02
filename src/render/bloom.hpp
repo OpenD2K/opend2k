@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 // Bloom for the Modern lighting (docs/enhanced-graphics.md "Lighting"): a soft glow around the
 // brightest parts of the battlefield picture (explosions, muzzle flashes, lamps, sun glints),
 // added back over it. SDL_Renderer only (works on every backend with custom blend modes):
@@ -13,6 +14,11 @@
 struct SDL_Renderer;
 struct SDL_Texture;
 struct SDL_FRect;
+struct SDL_GPUDevice;
+struct SDL_GPUShader;
+struct SDL_GPURenderState;
+struct SDL_GPUTexture;
+struct SDL_GPUSampler;
 
 namespace d2k::render {
 
@@ -28,6 +34,11 @@ public:
     // tint (rgb, null = white). Restores the render target, viewport and clip. False if the backend cannot do it.
     bool apply(SDL_Texture* scene, int srcW, int srcH, const SDL_FRect& dst, float strength, float threshold,
                const float* tint = nullptr);
+    // The scene itself with its glow, drawn to dst in one pass: the same picture as a copy of it and then apply, which is what to
+    // do when this returns false (no custom shaders).
+    bool mix(SDL_Texture* scene, int srcW, int srcH, const SDL_FRect& dst, float strength, float threshold,
+             const std::vector<SDL_FRect>* parts = nullptr,  // only these of it (the rest will be covered)
+             SDL_Texture* post = nullptr);                  // what the picture is multiplied by, stretched over it
     // The blurred glow of `scene` alone (steps 1-3 of apply; render/hdr.* adds it before the tone
     // map): a texture covering the srcW x srcH scene, or null. Restores the target, viewport, clip.
     SDL_Texture* compute(SDL_Texture* scene, int srcW, int srcH, float threshold, const float* tint = nullptr);
@@ -48,6 +59,22 @@ private:
     int w_ = 0, h_ = 0;
     int div_ = 4;  // scene texels per level-0 texel (each axis)
     bool failed_ = false;
+    // The first reduction across in one pass (bloomdown_fs): reads the scene once instead of once per tap. Without
+    // custom shaders the taps are blended one after the other, with the same result.
+    // (down: the same down the picture; texels: how many of the scene's the taps count over that way)
+    bool reduce(SDL_Texture* scene, int srcW, int srcH, bool down, int texels, const float* weights, int n, const SDL_FRect& dst);
+    const std::vector<SDL_FRect>* parts_ = nullptr;  // compute: only these of the scene have anything in them
+    int hRows_ = 0;  // hTmp_'s height
+    SDL_GPUShader* mixShader_ = nullptr;
+    SDL_GPURenderState* mixState_ = nullptr;
+    SDL_GPUTexture *mixGlow_ = nullptr, *mixPost_ = nullptr;
+    SDL_GPUSampler* linear_ = nullptr;
+    bool mixTried_ = false;
+    bool shaderReady();
+    SDL_GPUDevice* dev_ = nullptr;
+    SDL_GPUShader* shader_ = nullptr;
+    SDL_GPURenderState* state_ = nullptr;
+    bool shaderTried_ = false;
 };
 
 }  // namespace d2k::render

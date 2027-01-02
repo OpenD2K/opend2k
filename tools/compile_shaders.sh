@@ -34,7 +34,7 @@ entries=(terrain_vs:vert terrain_fs:frag sprite_vs:vert sprite_fs:frag
          haze3dmap_fs:frag haze3dvol_fs:frag haze3dcomp_fs:frag haze3dres_fs:frag
          haze3dpuff_vs:vert haze3dpuff_fs:frag haze3dpuffc_fs:frag haze3dsm_fs:frag haze3dpfz_fs:frag
          silhouette_fs:frag ground_fs:frag groundbake_fs:frag groundpack_fs:frag
-         modelsolid_fs:frag modelpbrsolid_fs:frag)
+         modelsolid_fs:frag modelpbrsolid_fs:frag bloomdown_fs:frag sheetsmooth_fs:frag bloommix_fs:frag haze2dslow_fs:frag haze2dbody_fs:frag haze2dfine_fs:frag)
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

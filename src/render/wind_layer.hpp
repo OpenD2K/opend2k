@@ -9,7 +9,10 @@
 
 #include <SDL3/SDL.h>
 
+#include "render/block_mask.hpp"
+
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace d2k::game {
@@ -33,7 +36,11 @@ public:
     // Sand drift over the open sand cells in view; part of the ground (drawn after the terrain, before objects).
     void drawDrift(const game::World& w, const Camera& cam, int viewW, int viewH);
     // Dust haze shadows over the view (terrain and objects; before the explosions / lights).
-    void drawHaze(const Camera& cam, int viewW, int viewH);
+    // covered(x0, y0, x1, y1): whether the shroud will hide that part of the view completely.
+    void drawHaze(const Camera& cam, int viewW, int viewH, const std::function<bool(int, int, int, int)>& covered = {});
+    // The haze and a tint over the whole view (but what is covered) in one pass instead of two: the same picture as drawHaze
+    // and then a multiply by `tint` (0..1). False: nothing drawn.
+    bool drawHazeTinted(const Camera& cam, int viewW, int viewH, const std::function<bool(int, int, int, int)>& covered, const float tint[3]);
 
     // The gusts' overall activity now (0..1; D2K_SAND_DRIFT_ACT fixes it).
     float activity() const { return act_; }
@@ -43,6 +50,10 @@ private:
 
     SDL_Renderer* r_;
     SDL_Texture* haze_ = nullptr;    // premultiplied haze tint (SDL_BLENDMODE_MUL), wind-aligned, tiles
+    SDL_Texture* hazeLeft_ = nullptr;  // the same as what is left of the light (SDL_BLENDMODE_MOD)
+    std::vector<std::uint32_t> hazePx_;
+    int leftFor_ = -1;
+    const float* tint_ = nullptr;      // drawHazeTinted, for drawHaze
     SDL_Texture* ribbon_ = nullptr;  // pale sand ribbons, alpha
     SDL_Texture* grain_ = nullptr;   // broken sheets of flowing sand grain, alpha
     bool failed_ = false;
@@ -55,6 +66,10 @@ private:
     std::vector<int> vid_, used_;      // corner in view -> vertex, and back
     std::vector<SDL_Vertex> v_[3];     // low ribbons, high ribbons, grain
     std::vector<int> idx_;
+    BlockMask veils_;                  // the haze texture's texels that are not empty
+    std::vector<BlockRect> blocks_;    // the view's blocks with a veil
+    std::vector<SDL_Vertex> hv_;
+    std::vector<int> hi_;
 };
 
 }  // namespace d2k::render

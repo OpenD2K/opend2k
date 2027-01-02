@@ -1,9 +1,13 @@
 #include "render/bloom.hpp"
 
+#include "render3d/gpu.hpp"
+#include "render3d/shader_blobs.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace d2k::render {
 
@@ -27,6 +31,109 @@ Bloom::Bloom(SDL_Renderer* r) : r_(r) {}
 Bloom::~Bloom() {
     release();
     if (white_) SDL_DestroyTexture(white_);
+    if (state_) SDL_DestroyGPURenderState(state_);
+    if (mixState_) SDL_DestroyGPURenderState(mixState_);
+    if (dev_ && mixShader_) SDL_ReleaseGPUShader(dev_, mixShader_);
+    if (dev_ && linear_) SDL_ReleaseGPUSampler(dev_, linear_);
+    if (dev_ && shader_) SDL_ReleaseGPUShader(dev_, shader_);
+}
+
+bool Bloom::shaderReady() {
+    if (!shaderTried_) {
+        shaderTried_ = true;
+        const char* off = std::getenv("D2K_BLOOM_NO_SHADER");  // (check: the blended taps on any renderer)
+        dev_ = off && *off && *off != '0' ? nullptr : render3d::gpuDeviceOf(r_);
+        if (dev_ && render3d::deviceHasShaders(dev_) && render3d::gpuRenderStateOk())
+            shader_ = render3d::createShader(dev_, render3d::ShaderId::BloomDownFs, 1, 1);
+        if (shader_) {
+            SDL_GPURenderStateCreateInfo ci{};
+            ci.fragment_shader = shader_;
+            state_ = SDL_CreateGPURenderState(r_, &ci);
+        }
+    }
+    return state_ != nullptr;
+}
+
+bool Bloom::reduce(SDL_Texture* scene, int srcW, int srcH, bool down, int texels, const float* weights, int n, const SDL_FRect& dst) {
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(scene, &tw, &th);
+    if (int(tw) != srcW || int(th) != srcH || !shaderReady()) return false;
+    struct {
+        float taps, texel, pad[2];
+        float w[8];
+    } u{float(n), 1.0f / float(texels), {down ? 1.0f : 0.0f, 0}, {}};
+    for (int i = 0; i < n; ++i) u.w[i] = weights[i];
+    if (!SDL_SetGPURenderStateFragmentUniforms(state_, 0, &u, sizeof u)) return false;
+    SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+    SDL_SetGPURenderState(r_, state_);
+    bool ok = true;
+    if (parts_ && !down) {
+        const float kx = dst.w / tw, ky = dst.h / th;
+        for (const SDL_FRect& s : *parts_) {
+            const SDL_FRect d{s.x * kx, s.y * ky, s.w * kx, s.h * ky};
+            ok = ok && SDL_RenderTexture(r_, scene, &s, &d);
+        }
+    } else
+        ok = SDL_RenderTexture(r_, scene, nullptr, &dst);
+    SDL_SetGPURenderState(r_, nullptr);
+    return ok;
+}
+
+// One pass instead of a copy, a blended draw of the glow and another multiply for the grade: each of them would read and write
+// the whole picture again.
+bool Bloom::mix(SDL_Texture* scene, int srcW, int srcH, const SDL_FRect& dst, float strength, float threshold,
+                const std::vector<SDL_FRect>* parts, SDL_Texture* post) {
+    static const bool off = std::getenv("D2K_BLOOM_TWO_DRAWS") != nullptr;  // (check: the copy, then apply)
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(scene, &tw, &th);
+    if (off || strength <= 0.001f || int(tw) != srcW || int(th) != srcH || !shaderReady()) return false;
+    if (!ensure(srcW, srcH) ||
+        SDL_GetNumberProperty(SDL_GetTextureProperties(tmp_[0]), SDL_PROP_TEXTURE_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB) != SDL_COLORSPACE_SRGB_LINEAR)
+        return false;
+    SDL_GPUTexture* const postGpu = post ? render3d::gpuTextureOf(post) : nullptr;
+    if (post && !postGpu) return false;
+    if (SDL_GPUTexture* glow = render3d::gpuTextureOf(tmp_[0]); !mixState_ || mixGlow_ != glow || mixPost_ != postGpu) {
+        if (mixState_) SDL_DestroyGPURenderState(mixState_);
+        mixState_ = nullptr;
+        if (!mixTried_) {
+            mixTried_ = true;
+            mixShader_ = render3d::createShader(dev_, render3d::ShaderId::BloomMixFs, 3, 1);
+            SDL_GPUSamplerCreateInfo si{};
+            si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            linear_ = SDL_CreateGPUSampler(dev_, &si);
+        }
+        if (!glow || !mixShader_ || !linear_) return false;
+        const SDL_GPUTextureSamplerBinding b[2] = {{glow, linear_}, {postGpu ? postGpu : glow, linear_}};
+        SDL_GPURenderStateCreateInfo ci{};
+        ci.fragment_shader = mixShader_;
+        ci.num_sampler_bindings = 2;
+        ci.sampler_bindings = b;
+        mixState_ = SDL_CreateGPURenderState(r_, &ci);
+        mixGlow_ = glow;
+        mixPost_ = postGpu;
+        if (!mixState_) return false;
+    }
+    parts_ = parts && dst.w == tw && dst.h == th ? parts : nullptr;  // (the rest is black: no glow comes from it)
+    const bool glowing = compute(scene, srcW, srcH, threshold) != nullptr;
+    parts_ = nullptr;
+    if (!glowing) return false;
+    const float u[20] = {0, 0, 0, strength, 1, 1, post ? 1.0f : 0.0f};  // (TmU)
+    SDL_BlendMode blend = SDL_BLENDMODE_NONE;
+    SDL_GetTextureBlendMode(scene, &blend);
+    SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+    bool ok = SDL_SetGPURenderStateFragmentUniforms(mixState_, 0, u, sizeof u) && SDL_SetGPURenderState(r_, mixState_);
+    if (parts && dst.w == tw && dst.h == th)
+        for (const SDL_FRect& s : *parts) {
+            const SDL_FRect d{dst.x + s.x, dst.y + s.y, s.w, s.h};
+            ok = ok && SDL_RenderTexture(r_, scene, &s, &d);
+        }
+    else
+        ok = ok && SDL_RenderTexture(r_, scene, nullptr, &dst);
+    SDL_SetGPURenderState(r_, nullptr);
+    SDL_SetTextureBlendMode(scene, blend);
+    return ok;
 }
 
 void Bloom::nightTint(const float sun[3], float out[3]) {
@@ -52,6 +159,8 @@ void Bloom::release() {
         SDL_DestroyTexture(hTmp_);
         hTmp_ = nullptr;
     }
+    if (mixState_) SDL_DestroyGPURenderState(mixState_);  // (it holds on to tmp_[0])
+    mixState_ = nullptr;
     w_ = h_ = 0;
 }
 
@@ -71,7 +180,11 @@ bool Bloom::ensure(int w, int h) {
     const int div = w * h > 3000000 ? 8 : 4;
     div_ = div;
     int lw = std::max(1, w / div), lh = std::max(1, h / div);
-    hTmp_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA64_FLOAT, SDL_TEXTUREACCESS_TARGET, lw, h);
+    // Half as high with the shader: the taps down the picture lie between two rows each, always the same pairs, so the pass
+    // across can take both rows with one filtered read.
+    hRows_ = shaderReady() && h % 2 == 0 ? h / 2 : h;
+    hTmp_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA64_FLOAT, SDL_TEXTUREACCESS_TARGET, lw, hRows_);
+    if (!hTmp_ && hRows_ != h) hRows_ = h;
     if (!hTmp_) hTmp_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, lw, h);
     if (hTmp_) SDL_SetTextureScaleMode(hTmp_, SDL_SCALEMODE_LINEAR);
     for (int i = 0; i < kLevels; ++i) {
@@ -133,10 +246,12 @@ SDL_Texture* Bloom::compute(SDL_Texture* scene, int srcW, int srcH, float thresh
     SDL_GetTextureBlendMode(scene, &sceneBlend);
     SDL_GetTextureScaleMode(scene, &sceneScale);
 
-    auto into = [&](SDL_Texture* t) {
+    // (whole: what is drawn next replaces every texel, nothing to clear)
+    auto into = [&](SDL_Texture* t, bool whole = false) {
         SDL_SetRenderTarget(r_, t);
         SDL_SetRenderViewport(r_, nullptr);
         SDL_SetRenderClipRect(r_, nullptr);
+        if (whole) return;
         SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
         SDL_RenderClear(r_);
     };
@@ -165,24 +280,35 @@ SDL_Texture* Bloom::compute(SDL_Texture* scene, int srcW, int srcH, float thresh
         for (int i = 0; i < n; ++i) sumW += axisW[i] = float(n - std::abs(2 * i - n + 1));
         const SDL_FRect all{0, 0, float(lw_[0]), float(lh_[0])};
         if (hTmp_) {
-            into(hTmp_);
-            const SDL_FRect hDst{0, 0, float(lw_[0]), float(srcH)};
-            for (int i = 0; i < n; ++i) {
-                const float wgt = encodeWeight(axisW[i] / sumW);
-                SDL_SetTextureColorModFloat(scene, wgt, wgt, wgt);
-                const SDL_FRect s{float(2 * i - n + 1), 0.0f, float(srcW), float(srcH)};
-                SDL_RenderTexture(r_, scene, &s, &hDst);
+            into(hTmp_, !parts_);
+            const SDL_FRect hDst{0, 0, float(lw_[0]), float(hRows_)};
+            float share[8] = {};
+            for (int i = 0; i < n; ++i) share[i] = axisW[i] / sumW;
+            const bool across = linearTarget && reduce(scene, srcW, srcH, false, srcW, share, n, hDst);
+            if (!across) {
+                into(hTmp_);
+                SDL_SetTextureBlendMode(scene, addMode());
+                for (int i = 0; i < n; ++i) {
+                    const float wgt = encodeWeight(share[i]);
+                    SDL_SetTextureColorModFloat(scene, wgt, wgt, wgt);
+                    const SDL_FRect s{float(2 * i - n + 1), 0.0f, float(srcW), float(srcH)};
+                    SDL_RenderTexture(r_, scene, &s, &hDst);
+                }
+                SDL_SetTextureColorModFloat(scene, 1, 1, 1);
             }
-            SDL_SetTextureColorModFloat(scene, 1, 1, 1);
-            into(lv_[0]);
-            SDL_SetTextureBlendMode(hTmp_, addMode());
-            for (int j = 0; j < n; ++j) {
-                const float wgt = encodeWeight(axisW[j] / sumW);
-                SDL_SetTextureColorModFloat(hTmp_, wgt, wgt, wgt);
-                const SDL_FRect s{0.0f, float(2 * j - n + 1), float(lw_[0]), float(srcH)};
-                SDL_RenderTexture(r_, hTmp_, &s, &all);
+            into(lv_[0], across);
+            if (!(across && reduce(hTmp_, lw_[0], hRows_, true, srcH, share, n, all))) {
+                into(lv_[0]);
+                SDL_SetTextureBlendMode(hTmp_, addMode());
+                const float rows = float(hRows_) / float(srcH);
+                for (int j = 0; j < n; ++j) {
+                    const float wgt = encodeWeight(axisW[j] / sumW);
+                    SDL_SetTextureColorModFloat(hTmp_, wgt, wgt, wgt);
+                    const SDL_FRect s{0.0f, float(2 * j - n + 1) * rows, float(lw_[0]), float(hRows_)};
+                    SDL_RenderTexture(r_, hTmp_, &s, &all);
+                }
+                SDL_SetTextureColorModFloat(hTmp_, 1, 1, 1);
             }
-            SDL_SetTextureColorModFloat(hTmp_, 1, 1, 1);
         } else {
             into(lv_[0]);
             for (int j = 0; j < n; ++j)
@@ -217,7 +343,7 @@ SDL_Texture* Bloom::compute(SDL_Texture* scene, int srcW, int srcH, float thresh
         for (int k = 0; k < 4; ++k)
             draw(lv_[i], lw_[i], lh_[i], lw_[i], lh_[i], addMode(), 0.25f, (k & 1) ? kTap : -kTap, (k & 2) ? kTap : -kTap);
         if (i + 1 < kLevels) {
-            into(lv_[i + 1]);
+            into(lv_[i + 1], true);
             draw(tmp_[i], lw_[i], lh_[i], lw_[i + 1], lh_[i + 1], SDL_BLENDMODE_NONE, 1);
         }
     }

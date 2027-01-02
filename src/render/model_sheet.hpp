@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cmath>
+#include <vector>
 
 struct SDL_Texture;
 
@@ -19,6 +21,11 @@ struct ModelSheet {
     float offsetY(int cells = 1) const { return float(cells) * castHeight * castY; }
     float groundZ(float y) const { return y / sine; }
     float bearing(float yaw) const { return std::atan2(sine * std::sin(yaw), std::cos(yaw)); }
+    // What a tile's model and its shadow take up of it (0..1). Most of a tile is empty, and drawing nothing costs as much as
+    // drawing something: the shadow alone goes over the ground five times.
+    struct Part { float x0 = 0, y0 = 0, x1 = 1, y1 = 1; };
+    std::vector<std::array<Part, 2>> parts;  // per tile: the model, the shadow
+    Part part(int i, bool shadow) const { return std::size_t(i) < parts.size() ? parts[std::size_t(i)][shadow] : Part{}; }
     Cell source(int i, bool shadow) const {
         return {i % grid * pitch + (shadow ? edge : 0), i / grid * pitch};
     }

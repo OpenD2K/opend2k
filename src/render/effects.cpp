@@ -362,7 +362,7 @@ void Effects::buildTextures() {
         SDL_UpdateTexture(atlasTex_, nullptr, px.data(), W * 4);
         SDL_SetTextureScaleMode(atlasTex_, SDL_SCALEMODE_LINEAR);
     }
-    // Vignette: black, transparent in the middle, darkening smoothly towards the corners.
+    // The vignette, darkening smoothly towards the corners, and the warm grade: what the picture is multiplied by.
     constexpr int V = 256;
     std::vector<std::uint32_t> vg(V * V);
     for (int y = 0; y < V; ++y)
@@ -370,12 +370,15 @@ void Effects::buildTextures() {
             const float u = (x + 0.5f) / V * 2 - 1, v = (y + 0.5f) / V * 2 - 1;
             const float d = std::sqrt(u * u * 0.8f + v * v * 1.0f);
             const float a = std::clamp((d - 0.55f) / 0.9f, 0.0f, 1.0f);
-            vg[static_cast<std::size_t>(y) * V + x] = rgba(0, 0, 0, int(a * a * 150));
+            // (what is left of the picture: 1 - its darkness, times the grade - drawPost)
+            const float left = 1.0f - float(int(a * a * 150)) / 255.0f;
+            vg[static_cast<std::size_t>(y) * V + x] =
+                rgba(int(std::lround(255 * left)), int(std::lround(250 * left)), int(std::lround(241 * left)), 255);
         }
     vignette_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, V, V);
     if (vignette_) {
         SDL_UpdateTexture(vignette_, nullptr, vg.data(), V * 4);
-        SDL_SetTextureBlendMode(vignette_, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureBlendMode(vignette_, SDL_BLENDMODE_MOD);
         SDL_SetTextureScaleMode(vignette_, SDL_SCALEMODE_LINEAR);
     }
 }
@@ -2817,8 +2820,20 @@ void Effects::drawAir(const Camera& cam) {
     flush(vAdd_, Blend::Add, atlasTex_);
 }
 
+float Effects::postAt(float u, float v) {  // (the texture's green: see init)
+    u = u * 2 - 1, v = v * 2 - 1;
+    const float a = std::clamp((std::sqrt(u * u * 0.8f + v * v) - 0.55f) / 0.9f, 0.0f, 1.0f);
+    return (1.0f - a * a * 150.0f / 255.0f) * 250.0f / 255.0f;
+}
+
 void Effects::drawPost(int viewW, int viewH) {
-    // A faint warm grade (multiply) and the vignette.
+    // A faint warm grade (multiply) and the vignette, both in the one texture (a pass over the whole view each costs a slow
+    // graphics chip more than a millisecond).
+    if (vignette_) {
+        const SDL_FRect all{0, 0, float(viewW), float(viewH)};
+        SDL_RenderTexture(r_, vignette_, nullptr, &all);
+        return;
+    }
     SDL_BlendMode prev;
     SDL_GetRenderDrawBlendMode(r_, &prev);
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_MOD);
@@ -2826,7 +2841,6 @@ void Effects::drawPost(int viewW, int viewH) {
     const SDL_FRect all{0, 0, float(viewW), float(viewH)};
     SDL_RenderFillRect(r_, &all);
     SDL_SetRenderDrawBlendMode(r_, prev);
-    if (vignette_) SDL_RenderTexture(r_, vignette_, nullptr, &all);
 }
 
 }  // namespace d2k::render

@@ -171,6 +171,7 @@ bool MachineryAtlas::gather(const ModelFrame& f) {
         std::erase_if(m.draws_, [&](const auto& draw) { return !sheet_.slots.contains(draw.tile); });
 
     shifts_.clear();
+    shiftTile_.clear();
     for (auto& d : m.draws_) {
         auto slot = sheet_.slots.at(d.tile);
         float south = slot.ground;
@@ -185,8 +186,11 @@ bool MachineryAtlas::gather(const ModelFrame& f) {
         const float span = sheet_.cellSpan;
         const float x = (float(slot.tile % sheet_.grid) + .5f * slot.cells) * span - slot.x;
         const float z = sheet_.groundZ((float(slot.tile / sheet_.grid) + .5f * slot.cells) * span) - south;
-        if (d.tileCells > 1)
-            shifts_[(d.tile >> 16) * game::kMaxObjectsUnlimited + (d.tile & 0xffff)] = {x, 0, z};
+        if (d.tileCells > 1) {
+            const auto key = std::uint32_t((d.tile >> 16) * game::kMaxObjectsUnlimited + (d.tile & 0xffff));
+            shifts_[key] = {x, 0, z};
+            shiftTile_[key] = slot.tile;
+        }
         for (auto* matrix : {&d.bodyM, &d.turretM, &d.shadowM}) {
             matrix->m[12] += x;
             matrix->m[13] -= slot.lift;
@@ -238,6 +242,19 @@ void MachineryAtlas::prepareEffects(SDL_GPUCommandBuffer* cmd, ModelFrame& f, Po
     if (!buffer_.buffer() && !buffer_.init(dev_, std::uint32_t(kLightBufferVec4) * 16u)) return;
     buffer_.upload(cmd, grid_.words.data(), std::uint32_t(grid_.words.size() * 4));
     if ((f.lightGrid = buffer_.buffer())) grid_.place(lights);
+}
+
+void MachineryAtlas::moveEffects(const std::vector<int>& to, const render::ModelSheet& sheet, const render::ModelSheet& bench) {
+    for (const auto& [key, tile] : shiftTile_) {
+        const int at = std::size_t(tile) < to.size() ? to[std::size_t(tile)] : -1;
+        if (at < 0) {
+            shifts_.erase(key);
+            continue;
+        }
+        auto& by = shifts_[key];
+        by.x += float(at % bench.grid - tile % sheet.grid) * sheet.cellSpan;
+        by.z += sheet.groundZ(float(at / bench.grid - tile / sheet.grid) * sheet.cellSpan);
+    }
 }
 
 void MachineryAtlas::drawEffects(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd) {
