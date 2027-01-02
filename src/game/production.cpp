@@ -1225,9 +1225,10 @@ bool World::canDeployMcv(int side, int unitIndex) const {
     const Unit* u = const_cast<World*>(this)->unit(side, unitIndex);
     if (!u) return false;
     const int x = u->blockFromX, y = u->blockFromY;
+    const int minY = buildTopRow_ ? 0 : 1;
     for (int yy = y - 1; yy <= y + 1; ++yy)
         for (int xx = x - 1; xx <= x + 1; ++xx) {
-            if (xx < 0 || xx >= width_ || yy < 1 || yy >= height_) return false;
+            if (xx < 0 || xx >= width_ || yy < minY || yy >= height_) return false;
             const std::uint32_t f = cell(xx, yy).flags;
             if ((!(f & kBuildOn) || (f & kOccupied)) && (xx != x || yy != y)) return false;
         }
