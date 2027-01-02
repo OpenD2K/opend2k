@@ -85,7 +85,7 @@ int driftMode() {  // D2K_SAND_DRIFT_MODE=ribbons|ground|both (as 3D; default bo
 WindLayer::WindLayer(SDL_Renderer* r) : r_(r) {}
 
 WindLayer::~WindLayer() {
-    for (SDL_Texture* t : {haze_, ribbon_, grain_})
+    for (SDL_Texture* t : {haze_, hazeLeft_, ribbon_, grain_})
         if (t) SDL_DestroyTexture(t);
 }
 
@@ -106,6 +106,7 @@ bool WindLayer::makeTextures() {
             px[std::size_t(j) * kHazeW + i] = rgba(0.92f * k, 0.86f * k, 0.75f * k, k);
         }
     haze_ = makeTexture(r_, kHazeW, kHazeH, px, SDL_BLENDMODE_MUL);
+    hazePx_ = px;
     veils_.build(kHazeW, kHazeH, [&](int x, int y) { return px[std::size_t(y) * kHazeW + std::size_t(x)] != 0; });
     // Ribbons (the 3D driftLayer at its low layer's scale: 12.8 px apart, ~2.8 px half width): streamlines across
     // the wind bent by noise that changes far more along the wind than across it, each ribbon its own width and
@@ -157,7 +158,28 @@ void WindLayer::update(double seconds, float night) {
     act_ = actEnv ? float(std::clamp(std::atof(actEnv), 0.0, 1.0)) : float(std::clamp(a, 0.0, 1.0));
 }
 
-void WindLayer::drawHaze(const Camera& cam, int viewW, int viewH) {
+bool WindLayer::drawHazeTinted(const Camera& cam, int viewW, int viewH, const std::function<bool(int, int, int, int)>& covered, const float tint[3]) {
+    if (!makeTextures()) return false;
+    // The texture holds what the veils leave of the light; anew when the night has thinned them by another 1/100.
+    const int k = int(std::lround((1.0f - 0.5f * night_) * 100.0f));
+    if (k != leftFor_) {
+        leftFor_ = k;
+        std::vector<std::uint32_t> left(hazePx_);
+        for (std::uint32_t& p : left) {
+            const auto ch = [&](int s) { return 255u - std::min(255u, ((p >> 24) - std::min(p >> 24, p >> s & 255u)) * std::uint32_t(k) / 100u); };
+            p = ch(0) | ch(8) << 8 | ch(16) << 16 | 0xff000000u;
+        }
+        if (!hazeLeft_) hazeLeft_ = makeTexture(r_, kHazeW, kHazeH, left, SDL_BLENDMODE_MOD);
+        else SDL_UpdateTexture(hazeLeft_, nullptr, left.data(), kHazeW * 4);
+    }
+    if (!hazeLeft_) return false;
+    tint_ = tint;
+    drawHaze(cam, viewW, viewH, covered);
+    tint_ = nullptr;
+    return true;
+}
+
+void WindLayer::drawHaze(const Camera& cam, int viewW, int viewH, const std::function<bool(int, int, int, int)>& covered) {
     if (!makeTextures() || viewW <= 0 || viewH <= 0) return;
     const float wl = std::sqrt(kWindX * kWindX + kWindY * kWindY);
     const double wx = kWindX / wl, wy = kWindY / wl;
@@ -174,6 +196,8 @@ void WindLayer::drawHaze(const Camera& cam, int viewW, int viewH) {
     static const bool whole = std::getenv("D2K_HAZE_WHOLE_VIEW") != nullptr;  // check: every pixel, as before
     blocksWanted(viewW, viewH, blocks_, [&](int x0, int y0, int x1, int y1) {
         if (whole) return true;
+        if (covered && covered(x0, y0, x1, y1)) return false;
+        if (tint_) return true;
         const double us[4] = {texU(x0, y0), texU(x1, y0), texU(x1, y1), texU(x0, y1)};
         const double vs[4] = {texV(x0, y0), texV(x1, y0), texV(x1, y1), texV(x0, y1)};
         const auto [ua, ub] = std::minmax_element(us, us + 4);
@@ -188,11 +212,11 @@ void WindLayer::drawHaze(const Camera& cam, int viewW, int viewH) {
         const int base = int(hv_.size());
         const float xs[4] = {float(b.x0), float(b.x1), float(b.x1), float(b.x0)}, ys[4] = {float(b.y0), float(b.y0), float(b.y1), float(b.y1)};
         for (int k = 0; k < 4; ++k)
-            hv_.push_back({SDL_FPoint{xs[k], ys[k]}, SDL_FColor{s, s, s, s},
+            hv_.push_back({SDL_FPoint{xs[k], ys[k]}, tint_ ? SDL_FColor{tint_[0], tint_[1], tint_[2], 1} : SDL_FColor{s, s, s, s},
                            SDL_FPoint{float(texU(xs[k], ys[k]) - u0), float(texV(xs[k], ys[k]) - w0)}});
         for (int k : {0, 1, 2, 0, 2, 3}) hi_.push_back(base + k);
     }
-    if (!hi_.empty()) SDL_RenderGeometry(r_, haze_, hv_.data(), int(hv_.size()), hi_.data(), int(hi_.size()));
+    if (!hi_.empty()) SDL_RenderGeometry(r_, tint_ ? hazeLeft_ : haze_, hv_.data(), int(hv_.size()), hi_.data(), int(hi_.size()));
 }
 
 void WindLayer::drawDrift(const game::World& w, const Camera& cam, int viewW, int viewH) {

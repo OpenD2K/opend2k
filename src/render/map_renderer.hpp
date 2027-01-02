@@ -4,6 +4,7 @@
 #include "formats/templates.hpp"
 #include "game/scenario.hpp"
 #include "game/world.hpp"
+#include "render/block_mask.hpp"
 #include "render/crater_decals.hpp"
 #include "render/control_groups.hpp"
 #include "render/effect_anchors.hpp"
@@ -89,6 +90,12 @@ public:
     // chip clearing a 1440p half-float picture costs 2 ms. Only for the smooth composite (drawTerrainComposite), with the
     // view at least `margin` map px inside the map.
     bool groundCovers(const game::World& w, const Camera& cam, int viewW, int viewH, float margin = 0) const;
+    // The same with the Sandstorm beyond the map's edges, which is as opaque: whether it filled them in the last frame and
+    // will again.
+    bool groundOrStormCovers(const game::World& w, const Camera& cam, int viewW, int viewH, float margin = 0) const {
+        return groundCovers(w, cam, viewW, viewH, margin) ||
+               (stormFilled_ && showShroud && softShroud && sandstormShroud && groundCovers(w, cam, 0, 0, -1e9f));
+    }
     BuildingTops buildingTopsFor(const game::World& w, const game::Building& b, int firstRow = 0);
     bool showMarkers = false;  // player starts / worm spawners / blooms as debug markers
     bool showShroud = true;
@@ -290,6 +297,8 @@ private:
                   float degrees = 0);
     void blitScreen(const Sprite& sp, float sx, float sy, float zoom, Blend mode, float degrees, SDL_FPoint centre,
                     float heightScale = 1.f);
+    // Whether nothing in view is drawn by drawExplosions, drawFlyers and drawBullets (the Modern effects come later).
+    bool nothingAbove(const game::World& w, const Camera& cam, int viewW, int viewH) const;
     void drawExplosions(const game::World& w, const Camera& cam, bool high);
     void drawCursorPuffs(const Camera& cam);
     void drawBullets(const game::World& w, const Camera& cam);
@@ -336,6 +345,12 @@ private:
     std::unique_ptr<Sandworm2D> sandworms_;
     std::unique_ptr<CraterDecals> craters_;
     std::unique_ptr<SoftShroud> soft_;
+    std::vector<BlockRect> shownBlocks_;  // what the shroud leaves visible of the view
+    std::vector<SDL_FRect> shownParts_, bareParts_;
+    bool postDone_ = false;  // Effects::drawPost is in the picture already
+    int barViewW_ = 0, barViewH_ = 0;  // drawHealthBars: the view
+    bool stormFilled_ = false;
+    bool partsOnly_ = false;  // some of the view is covered: shownParts_ is the rest
     std::unique_ptr<ShroudHaze2D> haze2d_;  // Sandstorm shroud (render/shroud_haze.hpp)
     double hazeClock_ = -1;                 // its clock (real s, wrapped hourly; < 0: not started)
     StormLightning lightning_;              // its lightning

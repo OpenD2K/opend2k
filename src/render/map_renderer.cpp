@@ -168,6 +168,30 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         cam.x += effects_->shakeX();
         cam.y += effects_->shakeY();
     }
+    // What the soft shroud will cover completely is left out of the slow passes over the whole view. Why it pays: on a slow
+    // graphics chip memory is the limit, not arithmetic. At 2560x1440 each pass that reads and writes the whole picture takes
+    // a GeForce GT 730M 1 to 2 ms, whatever it computes; so passes are merged below, and cut down to what will be seen.
+    SoftShroud::Covered covered;
+    const bool stormShroud = sandstormShroud && !std::getenv("D2K_SANDSTORM_OFF");
+    if (showShroud && softShroud) {
+        if (!soft_) soft_ = std::make_unique<SoftShroud>(r_);
+        soft_->setFrame(shroudFadeDt, shroudFade);
+        static const bool all = std::getenv("D2K_DRAW_COVERED") != nullptr;  // check: draw it, as before
+        // (the storm fills the view beyond the map too, if its shader runs)
+        const bool beyond = stormShroud && haze2d_ && haze2d_->shaderPath() && !std::getenv("D2K_STORM_MAP_ONLY");
+        if (!all) covered = soft_->covered(w, cam, stormShroud, beyond);
+    }
+    shownParts_.clear();
+    partsOnly_ = false;
+    postDone_ = false;
+    if (covered) {
+        blocksWanted(viewW, viewH, shownBlocks_, [&](int x0, int y0, int x1, int y1) {
+            const bool hidden = covered(x0, y0, x1, y1);
+            partsOnly_ |= hidden;
+            return !hidden;
+        });
+        for (const BlockRect& b : shownBlocks_) shownParts_.push_back({float(b.x0), float(b.y0), float(b.x1 - b.x0), float(b.y1 - b.y0)});
+    }
     const bool sonic = effects_ && effects_->hasHaze();
     const bool sand = effects_ && effects_->hasWormSand();
     const bool warp = sand && !sonic && effects_->detail() >= 0.7f && cam.zoom >= 1;
@@ -200,7 +224,24 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
                 SDL_SetRenderTarget(r_, sceneTex_);
                 SDL_SetRenderViewport(r_, nullptr);
                 SDL_SetRenderClipRect(r_, bloomClipOn ? &bloomClip : nullptr);
-                if (sonic || warp || viewW != bloomVp.w || viewH != bloomVp.h || !groundCovers(w, cam, viewW, viewH)) {
+                const bool sameSize = !sonic && !warp && viewW == bloomVp.w && viewH == bloomVp.h;
+                if (sameSize && partsOnly_ && groundCovers(w, cam, 0, 0, -1e9f)) {
+                    // Black only where no ground will be drawn: a slow graphics chip takes its time to clear it all.
+                    bareParts_.clear();
+                    blocksWanted(viewW, viewH, shownBlocks_, [&](int x0, int y0, int x1, int y1) {
+                        Camera part = cam;
+                        part.x += float(x0) / cam.zoom;
+                        part.y += float(y0) / cam.zoom;
+                        return covered(x0, y0, x1, y1) || !groundCovers(w, part, x1 - x0, y1 - y0, 2.0f);
+                    });
+                    for (const BlockRect& b : shownBlocks_) bareParts_.push_back({float(b.x0), float(b.y0), float(b.x1 - b.x0), float(b.y1 - b.y0)});
+                    SDL_BlendMode was = SDL_BLENDMODE_NONE;
+                    SDL_GetRenderDrawBlendMode(r_, &was);
+                    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_NONE);
+                    SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
+                    SDL_RenderFillRects(r_, bareParts_.data(), int(bareParts_.size()));
+                    SDL_SetRenderDrawBlendMode(r_, was);
+                } else if (!sameSize || partsOnly_ || !groundCovers(w, cam, viewW, viewH)) {
                     SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);
                     SDL_RenderClear(r_);
                 }
@@ -567,9 +608,18 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     }
     if (effects_ && !effects_->detonations().empty()) drawDevastators(cam, true);
     gpuPassMark(r_, "g:sorted");
-    if (dustHaze2d && wind_) {  // the dust haze's shadows over the ground and the objects, under the blasts and lights
+    const bool graded = lighting && !lighting->identity &&
+                        (lightingGrade[0] != 1 || lightingGrade[1] != 1 || lightingGrade[2] != 1);
+    // With nothing to draw between the haze and the grade, both multiply the picture in one pass (saves reading and writing
+    // the whole picture once more).
+    bool gradeDone = false;
+    static const bool gradeApart = std::getenv("D2K_GRADE_PASS") != nullptr;  // check: always a pass of its own, as before
+    if (dustHaze2d && wind_ && graded && !gradeApart && !haze && !classicSelection && !breaches2D() &&
+        !std::any_of(lightingGrade, lightingGrade + 3, [](float g) { return g > 1; }) && nothingAbove(w, cam, viewW, viewH))
+        gradeDone = wind_->drawHazeTinted(cam, viewW, viewH, covered, lightingGrade);
+    if (dustHaze2d && wind_ && !gradeDone) {  // the dust haze's shadows over the ground and the objects, under the blasts and lights
         FrameProbe::Scope ps("dustHaze");
-        wind_->drawHaze(cam, viewW, viewH);
+        wind_->drawHaze(cam, viewW, viewH, covered);
     }
     gpuPassMark(r_, "g:dusthaze");
     FrameProbe::Scope aboveScope("above");
@@ -587,7 +637,9 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     drawFlyers(w, cam, 1);  // high flyers
     airGlow_ = false;
     drawBullets(w, cam);
+    if (gradeDone) SDL_SetRenderColorScale(r_, (lightingGrade[0] + lightingGrade[1] + lightingGrade[2]) / 3);
     if (wildlife && wild2d_) wild2d_->draw(*wildlife, w, cam, viewW, viewH, 1, wildlifeSun);  // hawks, bats
+    if (gradeDone) SDL_SetRenderColorScale(r_, 1.0f);
     if (haze && sonic) {
         presentCopy();
         const float z = cam.zoom, ox = std::round(cam.x * z), oy = std::round(cam.y * z);
@@ -606,16 +658,15 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
     }
     // Time of day / Modern lighting: the grade over everything drawn so far (terrain, buildings,
     // units, flyers, projectiles), then the lamps, then the effects' particles and lights.
-    const bool graded = lighting && !lighting->identity &&
-                        (lightingGrade[0] != 1 || lightingGrade[1] != 1 || lightingGrade[2] != 1);
-    if (graded) {
+    if (graded && !gradeDone) {
         SDL_BlendMode prev;
         SDL_GetRenderDrawBlendMode(r_, &prev);
         SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_MOD);
         auto ch = [](float v) { return Uint8(std::clamp(std::lround(v * 255.0f), 0L, 255L)); };
         SDL_SetRenderDrawColor(r_, ch(lightingGrade[0]), ch(lightingGrade[1]), ch(lightingGrade[2]), 255);
         const SDL_FRect all{0, 0, float(viewW), float(viewH)};
-        SDL_RenderFillRect(r_, &all);
+        if (partsOnly_) SDL_RenderFillRects(r_, shownParts_.data(), int(shownParts_.size()));
+        else SDL_RenderFillRect(r_, &all);
         SDL_SetRenderDrawBlendMode(r_, prev);
     }
     if (effects_) effects_->setGrade(graded ? lightingGrade : nullptr);
@@ -686,26 +737,37 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         // HDR: the bloom of the unclamped picture, both through the tone map (render/hdr.*).
         SDL_Texture* glow = sceneHdr_ ? bloom->compute(sceneTex_, bloomVp.w, bloomVp.h, lighting->bloomThreshold) : nullptr;
         gpuPassMark(r_, "g:bloom");
-        if (!(sceneHdr_ && hdr && hdr->compose(sceneTex_, bloomVp.w, bloomVp.h, glow, lighting->bloom, all, true))) {
+        // The warm grade and the vignette (Effects::drawPost) go into the passes that write every pixel anyway: this one and
+        // the storm's. (A black shroud stays black.)
+        static const bool postApart = std::getenv("D2K_POST_PASS") != nullptr;  // check: a pass of its own, as before
+        SDL_Texture* post = effects_ && !postApart && !classicSelection && viewW == bloomVp.w && viewH == bloomVp.h &&
+                                    (!showShroud || (softShroud && (!stormShroud || (haze2d_ && haze2d_->takesPost()))))
+                                ? effects_->postTexture()
+                                : nullptr;
+        if (!(sceneHdr_ && hdr && hdr->compose(sceneTex_, bloomVp.w, bloomVp.h, glow, lighting->bloom, all, true)) &&
+            (postDone_ = true, !bloom->mix(sceneTex_, bloomVp.w, bloomVp.h, all, lighting->bloom, lighting->bloomThreshold,
+                                           partsOnly_ && viewW == bloomVp.w && viewH == bloomVp.h ? &shownParts_ : nullptr, post))) {
+            post = nullptr;
             SDL_RenderTexture(r_, sceneTex_, nullptr, &all);
             bloom->apply(sceneTex_, bloomVp.w, bloomVp.h, all, lighting->bloom, lighting->bloomThreshold);
         }
+        postDone_ = postDone_ && post;
     }
     gpuPassMark(r_, "g:compose");
     if (softMapEdge && !classicSelection) drawSoftMapEdge(w, cam, viewW, viewH);  // (Settings::softMapEdge; Nixon, Discord)
     if (classicSelection) drawCursorPuffs(cam);  // Display__DrawBattlefield: after BlitBullets, before the shroud
     if (!classicSelection || healthBars != 0) {
         FrameProbe::Scope ps("hpBars");
+        barViewW_ = viewW, barViewH_ = viewH;
         drawHealthBars(w, cam);
+        SDL_SetRenderColorScale(r_, 1.0f);
     }
     gpuPassMark(r_, "g:bars");
     bool stormBeyond = false;  // the Sandstorm shroud filled the view beyond the map's edges too
     if (showShroud) {
         FrameProbe::Scope ps("shroud");
         if (softShroud) {
-            if (!soft_) soft_ = std::make_unique<SoftShroud>(r_);
-            soft_->setFrame(shroudFadeDt, shroudFade);
-            if (sandstormShroud && !std::getenv("D2K_SANDSTORM_OFF")) {
+            if (stormShroud) {
                 // Sandstorm: the same mask as an opaque storm of drifting dust that goes on beyond the map's edges
                 // (falls back to black without the shader and the texture twin).
                 if (!haze2d_) haze2d_ = std::make_unique<ShroudHaze2D>(r_);
@@ -726,6 +788,7 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
                 gusts_.update(hazeClock_, quad, look.wind[0], look.wind[1], w.width(), w.height(), shrouded);
                 gusts_.apply(look);
                 stormClearDiscs(w, templates_, playerSide, quad, look.map[2] > 0.5f, look);  // (own units stay readable at the edge)
+                haze2d_->setPost(postDone_ ? effects_->postTexture() : nullptr);
                 stormBeyond = soft_->draw(w, cam, viewW, viewH, haze2d_.get(), &look) && look.map[2] > 0.5f;
             } else {
                 soft_->draw(w, cam, viewW, viewH);
@@ -735,10 +798,11 @@ void MapRenderer::draw(const game::World& w, const game::Scenario& s, const Came
         }
     }
     gpuPassMark(r_, "g:shroud");
+    stormFilled_ = stormBeyond && haze2d_ && haze2d_->shaderPath();
     // (storm-v5, owner: aircraft and projectiles beyond the map's edge go INTO the storm: they are drawn under it with
     // everything else - the storm's soft edge band dims them over the last ~2 cells and beyond the edge it is opaque -,
     // shadows included. The old pass that redrew them above the storm outside the map is gone.)
-    if (effects_) {
+    if (effects_ && !postDone_) {
         // The grade and the vignette: over the storm beyond the map as well (the caller's clip is the map's rect).
         const bool clipOn = stormBeyond && SDL_RenderClipEnabled(r_);
         SDL_Rect clip{};
@@ -931,6 +995,31 @@ void MapRenderer::drawShroud(const game::World& w, const Camera& cam, int viewW,
             if (low == 1) SDL_RenderFillRect(r_, &dst);
             else if (SDL_Texture* t = shroudTexture(s)) SDL_RenderTexture(r_, t, nullptr, &dst);
         }
+}
+
+bool MapRenderer::nothingAbove(const game::World& w, const Camera& cam, int viewW, int viewH) const {
+    if (flyerFade && !flyerFade->ghosts().empty()) return false;
+    if (const FogFade* fog = currentFogFade(); fog && !fog->ghosts().empty()) return false;
+    constexpr float kMargin = 256;  // px: the largest flyer, its height and its shadow
+    const float x0 = cam.x - kMargin, y0 = cam.y - kMargin;
+    const float x1 = cam.x + float(viewW) / cam.zoom + kMargin, y1 = cam.y + float(viewH) / cam.zoom + 2 * kMargin;
+    for (const auto& side : w.sides()) {
+        for (int i = side.firstUnit; i >= 0; i = side.nextObject(i)) {
+            const game::Unit& u = side.units[i];
+            if (!u.alive || !(u.flags & 0x140) || (u.flags & 0x200000)) continue;
+            const float x = unitPx(u.posX), y = unitPx(u.posY);
+            if (x > x0 && x < x1 && y > y0 && y < y1) return false;
+        }
+        for (int i = side.firstExplosion; i >= 0; i = side.nextObject(i)) {
+            const auto& e = side.explosions[i];
+            if (e.alive && !(effects_ && e.type >= 0 && effects_->replacesExplosion(e.type))) return false;
+        }
+        for (int i = side.firstBullet; i >= 0; i = side.nextObject(i)) {
+            const auto& b = side.bullets[i];
+            if (b.alive && !(effects_ && b.type >= 0 && ((b.flags & game::weapon_flags::kRangeLimited) || effects_->replacesBullet(b.type)))) return false;
+        }
+    }
+    return true;
 }
 
 // Blitexplosions 0x4282f0: pass 0 draws height < 20 px, pass 1 the rest.
@@ -1326,7 +1415,17 @@ bool MapRenderer::drawTerrainComposite(const game::World& s, int x0, int y0, int
     SDL_SetRenderScale(r_, scX, scY);
     const SDL_FRect src{0, 0, float((x1 - x0) * ts), float((y1 - y0) * ts)};
     const SDL_FRect dst{left, top, right - left, bottom - top};
-    SDL_RenderTexture(r_, compTex_, &src, &dst);
+    if (partsOnly_ && dst.w > 0 && dst.h > 0) {
+        // (what the shroud covers is left out)
+        const float kx = src.w / dst.w, ky = src.h / dst.h;
+        for (const SDL_FRect& p : shownParts_) {
+            SDL_FRect d;
+            if (!SDL_GetRectIntersectionFloat(&p, &dst, &d) || d.w <= 0 || d.h <= 0) continue;
+            const SDL_FRect from{(d.x - dst.x) * kx, (d.y - dst.y) * ky, d.w * kx, d.h * ky};
+            SDL_RenderTexture(r_, compTex_, &from, &d);
+        }
+    } else
+        SDL_RenderTexture(r_, compTex_, &src, &dst);
     return true;
 }
 
@@ -2711,7 +2810,10 @@ void MapRenderer::drawModelTile(const ModelSheet& sheet, int tile, int cells, fl
     auto draw = [&](bool shadow, SDL_FRect dst, float alpha) {
         alpha *= opacity * fadeAlpha_;  // (fadeAlpha_: a fog of war / large map fade)
         const auto xy = sheet.source(tile, shadow);
-        SDL_FRect src{float(xy.x), float(xy.y), float(sheet.pitch * cells), float(sheet.pitch * cells)};
+        const float whole = float(sheet.pitch * cells);
+        const auto part = sheet.part(tile, shadow);
+        SDL_FRect src{float(xy.x) + part.x0 * whole, float(xy.y) + part.y0 * whole, (part.x1 - part.x0) * whole, (part.y1 - part.y0) * whole};
+        dst = {dst.x + part.x0 * dst.w, dst.y + part.y0 * dst.h, (part.x1 - part.x0) * dst.w, (part.y1 - part.y0) * dst.h};
         // The large doorway cut in the Enhanced base also contains part
         // of the roof. Keep the rig and its shadow below the visible arch.
         if (lintel > 0) {
@@ -3362,6 +3464,10 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
     const float zoom = cam.zoom;
     const float z = std::round(std::clamp(std::sqrt(zoom), 1.0f, 2.0f) * 2) / 2;
     const float ox = std::round(cam.x * zoom), oy = std::round(cam.y * zoom);
+    // With the vignette in the picture already, what is drawn over it here takes its shade from where it stands.
+    const auto shadeBar = [&](float x, float y) {
+        if (postDone_) SDL_SetRenderColorScale(r_, Effects::postAt(x / float(barViewW_), y / float(barViewH_)));
+    };
     for (const auto& side : w.sides()) {
         for (int i = side.firstBuilding; i >= 0; i = side.nextObject(i)) {
             const auto& b = side.buildings[i];
@@ -3398,6 +3504,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             const auto [top, barH, y0] = buildingOverlay(artTop, zoom, oy, z);
             const float width = std::max(8.0f, x1 - x0 - std::round(6 * zoom));
             const float left = std::round((x0 + x1 - width) / 2);
+            shadeBar((x0 + x1) / 2, top);
             if (b.selected) {
                 // Corner brackets around the footprint (as the unit brackets), the bar on top.
                 const float len = std::round(std::min(8 * z, (x1 - x0) / 4));
@@ -3439,6 +3546,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
                 if (!u.alive || grp < 1 || grp > 10 || (u.flags & 0x1200100) || u.state == game::UnitState::Dead) continue;
                 if (!u.selected && groupNumbers != 2) continue;
                 const auto box = overlayFor(u, zoom, ox, oy, z);
+                shadeBar(box.cx, box.barY);
                 drawGroupBadge(r_, groupFont, grp, box.cx - box.half - std::round(2 * z), box.barY + std::round(1.5f * z), z);
             }
         // Sandworms (Settings::wormHealthBar; MrChaser, strategyfun): never selectable nor drawn (NOT_DRAWN), so the
@@ -3454,6 +3562,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
                 if (!w.inBounds(tx, ty) || (showShroud && (w.shroudOf(playerSide, tx, ty) & 15) == 1)) continue;
                 const float h = std::round(16 * zoom);
                 const float cx = std::round(unitPx(u.posX) * zoom - ox), cy = std::round(unitPx(u.posY) * zoom - oy);
+                shadeBar(cx, cy);
                 drawBar(cx - h, cy - h - std::round(6 * z), 2 * h, std::round(3 * z),
                         std::clamp(float(u.health) / float(t.hitPoints), 0.f, 1.f));
                 // A mark at half: below it a wandering worm dives and sleeps (ROADMAP 0.0.7; re/notes/crates-worms.md).
@@ -3486,6 +3595,7 @@ void MapRenderer::drawHealthBars(const game::World& w, const Camera& cam) {
             if ((!bar || u.selected) && !marker.rank && !lift) continue;
             const auto box = overlayFor(u, zoom, ox, oy, z);
             const float cx = box.cx, h = box.half, top = box.barY;
+            shadeBar(cx, top);
             if (bar && !u.selected)  // drawSelection already drew the selected bar
                 drawBar(cx - h, top, 2 * h, std::round(3 * z),
                         std::clamp(float(u.health) / float(t.hitPoints), 0.f, 1.f));

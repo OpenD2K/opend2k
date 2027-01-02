@@ -4,6 +4,10 @@
 #include "render3d/cinematic_fx.hpp"
 #include "render3d/model_atlas.hpp"
 
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 namespace d2k::render3d {
 
 // Animated ground vehicles and workshops for Enhanced. The manufacturing
@@ -47,7 +51,14 @@ private:
     using ModelAtlas::ModelAtlas;
     bool gather(const ModelFrame& f);
     void prepareEffects(SDL_GPUCommandBuffer* cmd, ModelFrame& f, PointLightsU& lights) override;
+    void moveEffects(const std::vector<int>& to, const render::ModelSheet& sheet, const render::ModelSheet& bench) override;
     void drawEffects(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd) override;
+    // (one frame longer than there are sparks: to draw over the last ones)
+    bool effectsLive() const override {
+        const bool now = !welds_.empty() || (sparks_ && sparks_->count());
+        return std::exchange(hadEffects_, now) || now;
+    }
+    mutable bool hadEffects_ = false;
     using Sheet = render::MachinerySheet;
     void project(const Sheet::Slot& slot, std::vector<render::EffectAnchor>& out) const;
     Sheet sheet_;
@@ -56,6 +67,7 @@ private:
     Terrain flat_;
     std::vector<factory::Weld> welds_;
     CinematicFx::WorkshopTiles shifts_;
+    std::unordered_map<std::uint32_t, int> shiftTile_;  // shifts_: the tile
     std::unique_ptr<CinematicFx> sparks_;
     bool triedSparks_ = false;
     bool streaming_ = false;

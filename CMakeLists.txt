@@ -510,7 +510,8 @@ include(cmake/EmbedFonts.cmake)
 d2k_embed_fonts(D2K_EMBEDDED_FONTS)
 list(APPEND D2K_APP_SOURCES ${D2K_EMBEDDED_FONTS})
 # meshoptimizer's simplifier (MIT): the Enhanced soldiers' levels of detail (src/render3d/models.cpp).
-add_library(d2k_meshopt STATIC third_party/meshoptimizer/simplifier.cpp third_party/meshoptimizer/allocator.cpp)
+add_library(d2k_meshopt STATIC third_party/meshoptimizer/simplifier.cpp third_party/meshoptimizer/vcacheoptimizer.cpp
+            third_party/meshoptimizer/allocator.cpp)
 target_include_directories(d2k_meshopt PUBLIC third_party/meshoptimizer)
 set_target_properties(d2k_meshopt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # QR Code generator (Project Nayuki, MIT) for the Wi-Fi receive page's code (src/platform/menu_wifi.cpp).

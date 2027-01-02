@@ -213,6 +213,7 @@ void ShroudHaze2D::freeSlow() {
         t = nullptr;
     }
     slowW_ = slowH_ = 0;
+    boundPost_ = nullptr;
 }
 
 ShroudHaze2D::SlowVertex ShroudHaze2D::slowAt(const HazeLook& look, float x, float y) {
@@ -248,13 +249,57 @@ ShroudHaze2D::SlowVertex ShroudHaze2D::slowAt(const HazeLook& look, float x, flo
     return {{vary, dx, dy, 1}, {height, g * g * (3 - 2 * g)}};
 }
 
-bool ShroudHaze2D::prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look) {
+void ShroudHaze2D::setPost(SDL_Texture* post) { post_ = post; }
+
+WarpRange ShroudHaze2D::warpRange(const HazeLook& look, float x0, float y0, float x1, float y1) {
+    // The least and most of the cloud noise's r and a in squares of 8 texels.
+    constexpr int kN = HazeNoise::kCloudSize / 8;
+    struct Cell {
+        std::uint8_t lo[2] = {255, 255}, hi[2] = {0, 0};
+    };
+    static const std::vector<Cell> cells = [] {
+        std::vector<Cell> out(std::size_t(kN) * kN);
+        const auto& px = hazeNoise().cloud;
+        for (int y = 0; y < HazeNoise::kCloudSize; ++y)
+            for (int x = 0; x < HazeNoise::kCloudSize; ++x)
+                for (int c = 0; c < 2; ++c) {
+                    const std::uint8_t v = px[(std::size_t(y) * HazeNoise::kCloudSize + std::size_t(x)) * 4 + std::size_t(c) * 3];
+                    Cell& cell = out[std::size_t(y / 8) * kN + std::size_t(x / 8)];
+                    cell.lo[c] = std::min(cell.lo[c], v);
+                    cell.hi[c] = std::max(cell.hi[c], v);
+                }
+        return out;
+    }();
+    float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
+    for (int k = 0; k < 4; ++k) {
+        const float x = k & 1 ? x1 : x0, y = k & 2 ? y1 : y0;
+        const SDL_FColor m = slowAt(look, x, y).motion;
+        const float t = 0.416667f * look.wind[2] + m.r;
+        const float u = (x - (look.wind[0] * t + m.g) * 4) / 540 + 0.21f, v = (y - (look.wind[1] * t + m.b) * 4) / 540 + 0.67f;
+        u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
+    }
+    // (two texels more: linear filtering, and the motion bends a little between the corners)
+    const auto cell = [](float u, int more) { return int(std::floor((u * HazeNoise::kCloudSize + float(more)) / 8)); };
+    const int i0 = cell(u0, -2), i1 = std::min(cell(u1, 2), i0 + kN - 1), j0 = cell(v0, -2), j1 = std::min(cell(v1, 2), j0 + kN - 1);
+    int lo[2] = {255, 255}, hi[2] = {0, 0};
+    for (int j = j0; j <= j1; ++j)
+        for (int i = i0; i <= i1; ++i) {
+            const Cell& q = cells[std::size_t(((j % kN) + kN) % kN) * kN + std::size_t(((i % kN) + kN) % kN)];
+            for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], int(q.lo[k])), hi[k] = std::max(hi[k], int(q.hi[k]));
+        }
+    // c.xw -> x takes r, y takes a; a px more for rounding.
+    const auto px = [](int v, float more) { return (float(v) / 255.0f - 0.5f) * 108.0f + more; };
+    return {px(lo[0], -1), px(lo[1], -1), px(hi[0], 1), px(hi[1], 1)};
+}
+
+bool ShroudHaze2D::prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look,
+                               const std::vector<BlockRect>* blocks) {
     if (!slowTried_) {
         slowTried_ = true;
         const char* e = std::getenv("D2K_HAZE_ONE_PASS");  // (check: haze2d_fs alone)
         if ((e && *e && *e != '0') || (SDL_GetGPUShaderFormats(dev_) & SDL_GPU_SHADERFORMAT_MSL)) return false;
         slowShader_ = render3d::createShader(dev_, render3d::ShaderId::Haze2dSlowFs, 1, 1);
-        fineShader_ = render3d::createShader(dev_, render3d::ShaderId::Haze2dFineFs, 8, 2);
+        fineShader_ = render3d::createShader(dev_, render3d::ShaderId::Haze2dFineFs, 10, 2);
         bodyShader_ = render3d::createShader(dev_, render3d::ShaderId::Haze2dBodyFs, 5, 2);
         SDL_GPUSamplerCreateInfo si{};
         si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -280,12 +325,16 @@ bool ShroudHaze2D::prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SD
                                               SDL_COLORSPACE_SRGB) == SDL_COLORSPACE_SRGB_LINEAR;
     if (!slowOk_ || linear || scX != 1 || scY != 1 || logical != SDL_LOGICAL_PRESENTATION_DISABLED || view.w < 1 || view.h < 1) return false;
     const int w = (int(std::ceil(view.w)) + kSlowDiv - 1) / kSlowDiv, h = (int(std::ceil(view.h)) + kSlowDiv - 1) / kSlowDiv;
-    if (w != slowW_ || h != slowH_) {
+    SDL_GPUTexture* const postGpu = post_ ? render3d::gpuTextureOf(post_) : nullptr;
+    if (w != slowW_ || h != slowH_ || postGpu != boundPost_) {
         freeSlow();
-        SDL_GPUTextureSamplerBinding b[7] = {{noise_->cloud(), noise_->sampler()}, {noise_->wisp(), noise_->sampler()}};
-        for (int i = 0; i < 5; ++i) {
+        SDL_GPUTextureSamplerBinding b[9] = {{noise_->cloud(), noise_->sampler()}, {noise_->wisp(), noise_->sampler()}};
+        for (int i = 0; i < kSlowTargets; ++i) {
             const int k = i < 2 ? 1 : kSlowDiv / kBodyDiv;
-            slow_[i] = Hdr::createTarget(r_, w * k, h * k);  // (sRGB-tagged: SDL converts no colour on the way in)
+            // (sRGB-tagged: SDL converts no colour on the way in. Bytes where they will do: a slow chip reads half floats at
+            // half the speed.)
+            if (i == 2 || i >= 4) slow_[i] = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, w * k, h * k);
+            else slow_[i] = Hdr::createTarget(r_, w * k, h * k);
             SDL_GPUTexture* t = slow_[i] ? render3d::gpuTextureOf(slow_[i]) : nullptr;
             if (!t) {
                 freeSlow();
@@ -300,7 +349,9 @@ bool ShroudHaze2D::prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SD
         ci.num_sampler_bindings = 4;
         bodyState_ = SDL_CreateGPURenderState(r_, &ci);
         ci.fragment_shader = fineShader_;
-        ci.num_sampler_bindings = 7;
+        ci.num_sampler_bindings = 3 + kSlowTargets;
+        b[2 + kSlowTargets] = {postGpu ? postGpu : b[2].texture, clamp_};
+        boundPost_ = postGpu;
         fineState_ = SDL_CreateGPURenderState(r_, &ci);
         if (!bodyState_ || !fineState_) {
             freeSlow();
@@ -325,22 +376,80 @@ bool ShroudHaze2D::prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SD
     const float u1 = u0 + fw * kSlowDiv / dst.w, v1 = v0 + fh * kSlowDiv / dst.h;
     // (both sizes cover the same piece of the view: one mapping)
     // (the pixel position counts from the target's corner, the view from the viewport's)
-    const float low[8] = {dst.w / (look.map[0] * fw * kSlowDiv), dst.h / (look.map[1] * fh * kSlowDiv),
+    const float low[12] = {dst.w / (look.map[0] * fw * kSlowDiv), dst.h / (look.map[1] * fh * kSlowDiv),
                           (dst.x - view.x) / (fw * kSlowDiv), (dst.y - view.y) / (fh * kSlowDiv),
                           look.map[0] / dst.w, look.map[1] / dst.h, -(dst.x + float(vp.x)) * look.map[0] / dst.w,
-                          -(dst.y + float(vp.y)) * look.map[1] / dst.h};
+                          -(dst.y + float(vp.y)) * look.map[1] / dst.h,
+                          postGpu ? 1.0f / view.w : 0.0f, 1.0f / view.h, -(view.x + float(vp.x)) / view.w, -(view.y + float(vp.y)) / view.h};
     SDL_SetGPURenderStateFragmentUniforms(bodyState_, 0, &look, sizeof look);
     SDL_SetGPURenderStateFragmentUniforms(bodyState_, 1, low, sizeof low);
-    for (int i = 0; i < 5; ++i) {
+    // Only where the storm will be drawn, in squares of kNearPx, and one of them around it: the targets are read with linear
+    // filtering, the body's reading the slow fields'.
+    constexpr int kNearPx = 2 * kSlowDiv;
+    const int nw = (w * kSlowDiv + kNearPx - 1) / kNearPx, nh = (h * kSlowDiv + kNearPx - 1) / kNearPx;
+    near_.assign(std::size_t(nw) * std::size_t(nh), blocks ? 0 : 1);
+    if (blocks)
+        for (const BlockRect& b : *blocks)
+            for (int y = std::max(0, b.y0 / kNearPx - 1); y < std::min(nh, (b.y1 - 1) / kNearPx + 2); ++y)
+                std::fill_n(near_.begin() + std::ptrdiff_t(y) * nw + std::max(0, b.x0 / kNearPx - 1),
+                            std::min(nw, (b.x1 - 1) / kNearPx + 2) - std::max(0, b.x0 / kNearPx - 1), std::uint8_t(1));
+    nearRects_.clear();
+    for (int y = 0; y < nh;) {
+        const auto row = near_.begin() + std::ptrdiff_t(y) * nw;
+        int y1 = y + 1;
+        while (y1 < nh && std::equal(row, row + nw, near_.begin() + std::ptrdiff_t(y1) * nw)) ++y1;
+        for (int x = 0; x < nw;) {
+            int x1 = x;
+            while (x1 < nw && row[x1]) ++x1;
+            if (x1 > x) nearRects_.push_back({x, y, x1, y1});
+            x = x1 + 1;
+        }
+        y = y1;
+    }
+    for (int i = 0; i < kSlowTargets; ++i) {
+        if (i == kSlowTargets - 1 && look.disc[0][3] <= 0) break;  // no discs: not read
         SDL_SetRenderTarget(r_, slow_[i]);
         SDL_SetRenderViewport(r_, nullptr);
         SDL_SetRenderClipRect(r_, nullptr);
         SDL_SetGPURenderState(r_, i < 2 ? slowState_ : bodyState_);
-        const SDL_FColor which{0.5f * float(i < 2 ? i : i - 2), 0, 0, 1};
+        const SDL_FColor which{i < 2 ? 0.5f * float(i) : 0.25f + 0.25f * float(i - 2), 0, 0, 1};
         const float tw = i < 2 ? fw : fw * kSlowDiv / kBodyDiv, th = i < 2 ? fh : fh * kSlowDiv / kBodyDiv;
-        const SDL_Vertex v[4] = {{{0, 0}, which, {u0, v0}}, {{tw, 0}, which, {u1, v0}}, {{tw, th}, which, {u1, v1}}, {{0, th}, which, {u0, v1}}};
-        static const int idx[6] = {0, 1, 2, 0, 2, 3};
-        SDL_RenderGeometry(r_, mask, v, 4, idx, 6);
+        verts_.clear();
+        index_.clear();
+        for (const BlockRect& b : nearRects_) {
+            const int base = int(verts_.size());
+            for (int k = 0; k < 4; ++k) {
+                const float x = std::min(1.0f, float((k == 1 || k == 2 ? b.x1 : b.x0) * kNearPx) / (fw * kSlowDiv));
+                const float y = std::min(1.0f, float((k >= 2 ? b.y1 : b.y0) * kNearPx) / (fh * kSlowDiv));
+                verts_.push_back({{tw * x, th * y}, which, {u0 + (u1 - u0) * x, v0 + (v1 - v0) * y}});
+            }
+            for (int k : {0, 1, 2, 0, 2, 3}) index_.push_back(base + k);
+        }
+        if (i == kSlowTargets - 1) {  // the clear discs: only round them
+            verts_.clear();
+            index_.clear();
+            SDL_SetGPURenderState(r_, nullptr);
+            SDL_SetRenderDrawColor(r_, 0, 0, 0, 0);
+            SDL_RenderClear(r_);
+            SDL_SetGPURenderState(r_, bodyState_);
+            for (const auto& q : look.disc) {
+                if (q[3] <= 0) break;
+                float a[2], b[2];
+                const float u[2] = {u0, v0}, du[2] = {u1 - u0, v1 - v0}, n[2] = {tw, th};
+                for (int k = 0; k < 2; ++k) {  // (in whole texels)
+                    a[k] = std::clamp(std::floor(((q[k] - q[3]) / look.map[k] - u[k]) / du[k] * n[k]), 0.0f, n[k]);
+                    b[k] = std::clamp(std::ceil(((q[k] + q[3]) / look.map[k] - u[k]) / du[k] * n[k]), 0.0f, n[k]);
+                }
+                if (b[0] <= a[0] || b[1] <= a[1]) continue;
+                const int base = int(verts_.size());
+                for (int k = 0; k < 4; ++k) {
+                    const float x = k == 1 || k == 2 ? b[0] : a[0], y = k >= 2 ? b[1] : a[1];
+                    verts_.push_back({{x, y}, which, {u0 + (u1 - u0) * x / tw, v0 + (v1 - v0) * y / th}});
+                }
+                for (int k : {0, 1, 2, 0, 2, 3}) index_.push_back(base + k);
+            }
+        }
+        if (!index_.empty()) SDL_RenderGeometry(r_, mask, verts_.data(), int(verts_.size()), index_.data(), int(index_.size()));
         SDL_SetGPURenderState(r_, nullptr);
     }
     SDL_SetTextureBlendMode(mask, maskBlend);
@@ -354,13 +463,17 @@ bool ShroudHaze2D::prepareSlow(SDL_Texture* mask, const SDL_FRect& dst, const SD
 }
 
 bool ShroudHaze2D::draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect& view, const HazeLook& look,
-                        const std::vector<BlockRect>* blocks) {
+                        const std::vector<BlockRect>* blocks, const std::function<bool(int, int, int, int)>& deep) {
     shaderPath();
     if (!mask) return false;
     if (!ok_) return drawTextures(mask, dst, view, look);
     const bool beyond = look.map[2] > 0.5f && dst.w > 0 && dst.h > 0;
-    if (beyond && blocks && blocks->empty()) return true;  // no storm in view
-    const bool steps = beyond && prepareSlow(mask, dst, view, look);
+    if (beyond && blocks && blocks->empty()) {  // no storm in view
+        stepped_ = true;  // (nothing of it that could miss the post texture)
+        return true;
+    }
+    const bool steps = beyond && prepareSlow(mask, dst, view, look, blocks);
+    stepped_ = steps;
     if (steps) {
         SDL_SetGPURenderState(r_, fineState_);
     } else {
@@ -380,6 +493,7 @@ bool ShroudHaze2D::draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect
         SDL_SetRenderTextureAddressMode(r_, SDL_TEXTURE_ADDRESS_CLAMP, SDL_TEXTURE_ADDRESS_CLAMP);
         verts_.clear();
         index_.clear();
+        deepIndex_.clear();
         auto quad = [&](float x0, float y0, float x1, float y1) {
             const float x[2] = {x0, x1}, y[2] = {y0, y1};
             const int base = int(verts_.size());
@@ -408,7 +522,8 @@ bool ShroudHaze2D::draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect
                         verts_.push_back({SDL_FPoint{view.x + float(std::min(gi * kBlockPx, vw)), view.y + float(std::min(gj * kBlockPx, vh))},
                                           g.motion, g.shape});
                     }
-                    for (int k : {0, 1, 2, 0, 2, 3}) index_.push_back(base + k);
+                    const bool opaque = deep && deep(i * kBlockPx, j * kBlockPx, std::min((i + 1) * kBlockPx, vw), std::min((j + 1) * kBlockPx, vh));
+                    for (int k : {0, 1, 2, 0, 2, 3}) (opaque ? deepIndex_ : index_).push_back(base + k);
                 }
             };
             if (blocks)
@@ -420,6 +535,13 @@ bool ShroudHaze2D::draw(SDL_Texture* mask, const SDL_FRect& dst, const SDL_FRect
         else
             quad(view.x, view.y, view.x + view.w, view.y + view.h);
         if (!index_.empty()) SDL_RenderGeometry(r_, mask, verts_.data(), int(verts_.size()), index_.data(), int(index_.size()));
+        if (!deepIndex_.empty()) {  // (opaque: without blending the chip need not read what is there already)
+            SDL_BlendMode blend = SDL_BLENDMODE_BLEND;
+            SDL_GetTextureBlendMode(mask, &blend);
+            SDL_SetTextureBlendMode(mask, SDL_BLENDMODE_NONE);
+            SDL_RenderGeometry(r_, mask, verts_.data(), int(verts_.size()), deepIndex_.data(), int(deepIndex_.size()));
+            SDL_SetTextureBlendMode(mask, blend);
+        }
         SDL_SetRenderTextureAddressMode(r_, au, av);
         SDL_SetRenderClipRect(r_, clipOn ? &clip : nullptr);
     } else {

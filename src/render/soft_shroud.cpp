@@ -150,7 +150,7 @@ void SoftShroud::sync(const game::World& w, bool sandstorm) {
             px = out_.data();
         }
     }
-    if (fresh || !dirty.empty()) stormStale_ = true;
+    if (fresh || !dirty.empty()) stormStale_ = litStale_ = true;
     if (fresh) {  // a new texture: everything
         SDL_UpdateTexture(tex_, nullptr, px, tw * 4);
     } else {
@@ -231,6 +231,26 @@ bool SoftShroud::anyLit(float x0, float y0, float x1, float y1) const {
     return false;
 }
 
+SoftShroud::Covered SoftShroud::covered(const game::World& w, const Camera& cam, bool sandstorm, bool beyond) {
+    sync(w, sandstorm);
+    const auto& px = fogOn_ ? out_ : field_.pixels();
+    const int tw = field_.width(), th = field_.height();
+    if (!tex_ || tw <= 0 || th <= 0 || px.size() != std::size_t(tw) * std::size_t(th)) return {};
+    if (litStale_) {
+        lit_.build(tw, th, [&](int x, int y) { return (px[std::size_t(y) * std::size_t(tw) + std::size_t(x)] >> 24) < 255; });
+        litStale_ = false;
+    }
+    const double z = cam.zoom, ox = std::round(cam.x * z), oy = std::round(cam.y * z);  // (as draw)
+    const double kx = cw_ * 32 / std::round(cw_ * 32 * z) / ShroudField::kTexelPx, ky = ch_ * 32 / std::round(ch_ * 32 * z) / ShroudField::kTexelPx;
+    return [this, ox, oy, kx, ky, beyond, tw, th](int x0, int y0, int x1, int y1) {
+        const double u0 = (x0 + ox) * kx, v0 = (y0 + oy) * ky, u1 = (x1 + ox) * kx, v1 = (y1 + oy) * ky;
+        if (beyond && (u1 <= 0 || v1 <= 0 || u0 >= tw || v0 >= th)) return true;
+        if (!beyond && (u0 < 0 || v0 < 0 || u1 > tw || v1 > th)) return false;
+        // (one texel more on every side: the mask is stretched with linear filtering)
+        return !lit_.any(int(std::floor(u0)) - 1, int(std::floor(v0)) - 1, int(std::floor(u1)) + 1, int(std::floor(v1)) + 1);
+    };
+}
+
 bool SoftShroud::draw(const game::World& w, const Camera& cam, int viewW, int viewH, ShroudHaze2D* haze, const HazeLook* look) {
     sync(w, haze && look);
     if (!tex_) return false;
@@ -254,16 +274,25 @@ bool SoftShroud::draw(const game::World& w, const Camera& cam, int viewW, int vi
                 const std::uint32_t* px = fogOn_ ? out_.data() : field_.pixels().data();
                 const int tw = field_.width();
                 storm_.build(tw, field_.height(), [&](int x, int y) { return px[std::size_t(y) * std::size_t(tw) + std::size_t(x)] != 0; });
+                dark_.build(tw, field_.height(), [&](int x, int y) { return (px[std::size_t(y) * std::size_t(tw) + std::size_t(x)] >> 24) != 0; });
                 stormStale_ = false;
             }
+            static const bool wide = std::getenv("D2K_STORM_WIDE_BLOCKS") != nullptr;  // check: without the closer test
             const float sx = frame.map[0] / dst.w, sy = frame.map[1] / dst.h;  // map px per screen px (as the shader's uv)
             blocksWanted(viewW, viewH, blocks_, [&](int x0, int y0, int x1, int y1) {
-                return stormReaches(storm_, ShroudField::kTexelPx, frame.map[0], frame.map[1], frame.wind[0], frame.wind[1],
-                                    (float(x0) - dst.x) * sx, (float(y0) - dst.y) * sy, (float(x1) - dst.x) * sx, (float(y1) - dst.y) * sy);
+                const float mx0 = (float(x0) - dst.x) * sx, my0 = (float(y0) - dst.y) * sy;
+                const float mx1 = (float(x1) - dst.x) * sx, my1 = (float(y1) - dst.y) * sy;
+                // (the wide test first: most of what it leaves out needs no closer look)
+                if (!stormReaches(storm_, ShroudField::kTexelPx, frame.map[0], frame.map[1], frame.wind[0], frame.wind[1], mx0, my0, mx1, my1))
+                    return false;
+                return wide || stormReaches(storm_, dark_, ShroudHaze2D::warpRange(frame, mx0, my0, mx1, my1), ShroudField::kTexelPx,
+                                            frame.map[0], frame.map[1], frame.wind[0], frame.wind[1], mx0, my0, mx1, my1);
             });
             blocks = &blocks_;
         }
-        if (haze->draw(tex_, dst, view, frame, blocks)) return true;
+        Covered deep;
+        if (blocks) deep = covered(w, cam, true, true);
+        if (haze->draw(tex_, dst, view, frame, blocks, deep)) return true;
         // A backend without either storm path still needs black shroud.
         if (fogOn_ && sandstorm_) SDL_SetTextureColorMod(tex_, 0, 0, 0);
     }

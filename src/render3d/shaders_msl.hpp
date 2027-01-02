@@ -318,9 +318,60 @@ fragment float4 bloomdown_fs(TmIn in [[stage_in]], constant BdU& u [[buffer(0)]]
     const int n = int(u.a.x);
     for (int k = 0; k < n; ++k) {
         const float o = float(2 * k - n + 1) * u.a.y;
-        const float x = o < 0.0 ? in.uv.x * (1.0 + o) : o + in.uv.x * (1.0 - o);
-        c += scene.sample(sceneSamp, float2(x, in.uv.y), level(0.0)).rgb * u.w[k >> 2][k & 3];
+        const float at = u.a.z > 0.5 ? in.uv.y : in.uv.x;
+        const float x = o < 0.0 ? at * (1.0 + o) : o + at * (1.0 - o);
+        c += scene.sample(sceneSamp, u.a.z > 0.5 ? float2(in.uv.x, x) : float2(x, in.uv.y), level(0.0)).rgb * u.w[k >> 2][k & 3];
     }
+    return float4(c, 1.0);
+}
+// Smooths the edges of the Enhanced units' tiles (sheetsmooth_fs in shaders.hlsl).
+static float smLook(float4 c) { return dot(c.rgb, float3(0.299, 0.587, 0.114)) + 0.35 * c.a; }
+fragment float4 sheetsmooth_fs(float4 pos [[position]], constant float4& smA [[buffer(0)]], texture2d<float> from [[texture(0)]],
+                               sampler fromSamp [[sampler(0)]]) {
+    const float2 at = pos.xy + smA.xy;
+#define SM(p) from.sample(fromSamp, (p) * smA.zw, level(0.0))
+#define AT(x, y) from.read(uint2(clamp(int2(at) + int2(x, y), int2(0), int2(from.get_width(), from.get_height()) - 1)))
+#define STEPS(a, b, c, d, e, f) {a, b, c, d, e, f}
+    const float4 m = AT(0, 0), n = AT(0, -1), s = AT(0, 1), w = AT(-1, 0), e = AT(1, 0);
+    const float lm = smLook(m), ln = smLook(n), ls = smLook(s), lw = smLook(w), le = smLook(e);
+    const float lo = min(lm, min(min(ln, ls), min(lw, le))), hi = max(lm, max(max(ln, ls), max(lw, le)));
+    const float range = hi - lo;
+    if (range < max(0.05, hi * 0.125)) return m;
+    const float lnw = smLook(AT(-1, -1)), lne = smLook(AT(1, -1)), lsw = smLook(AT(-1, 1)), lse = smLook(AT(1, 1));
+    const float across = abs(lnw + lsw - 2.0 * lw) + 2.0 * abs(ln + ls - 2.0 * lm) + abs(lne + lse - 2.0 * le);
+    const float down = abs(lnw + lne - 2.0 * ln) + 2.0 * abs(lw + le - 2.0 * lm) + abs(lsw + lse - 2.0 * ls);
+    const bool flat = across >= down;  // the edge runs along x
+    const float la = flat ? ln : lw, lb = flat ? ls : le;
+    const bool first = abs(la - lm) >= abs(lb - lm);
+    const float grad = 0.25 * max(abs(la - lm), abs(lb - lm)), mid = 0.5 * (lm + (first ? la : lb)), way = first ? -1.0 : 1.0;
+    const float2 off = flat ? float2(0.0, way) : float2(way, 0.0), dir = flat ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    // Along the edge to both of its ends.
+    const float2 on = at + 0.5 * off;
+    const float steps[6] = STEPS(1.0, 2.0, 3.5, 5.5, 8.0, 12.0);
+    float da = 12.0, db = 12.0, ea = 0.0, eb = 0.0;
+    bool fa = false, fb = false;
+    for (int k = 0; k < 6 && !(fa && fb); ++k) {
+        if (!fa) { ea = smLook(SM(on - dir * steps[k])) - mid; if (abs(ea) >= grad) fa = true, da = steps[k]; }
+        if (!fb) { eb = smLook(SM(on + dir * steps[k])) - mid; if (abs(eb) >= grad) fb = true, db = steps[k]; }
+    }
+    const float near = min(da, db);
+    const bool turns = ((da < db ? ea : eb) < 0.0) != (lm - mid < 0.0);
+    float push = turns ? 0.5 - near / (da + db) : 0.0;
+    // Single specks: a little towards their surroundings.
+    const float mean = (2.0 * (ln + ls + lw + le) + lnw + lne + lsw + lse) / 12.0;
+    const float speck = smoothstep(0.0, 1.0, saturate(abs(mean - lm) / range));
+    push = max(push, speck * speck * 0.5);
+    return SM(at + push * off);
+#undef SM
+#undef AT
+#undef STEPS
+}
+// The scene with its glow added in one pass (bloommix_fs in shaders.hlsl).
+fragment float4 bloommix_fs(TmIn in [[stage_in]], constant TmU& u [[buffer(0)]], texture2d<float> scene [[texture(0)]],
+                            sampler sceneSamp [[sampler(0)]], texture2d<float> bloom [[texture(1)]], sampler bloomSamp [[sampler(1)]],
+                            texture2d<float> post [[texture(2)]], sampler postSamp [[sampler(2)]]) {
+    float3 c = scene.sample(sceneSamp, in.uv).rgb + toSrgb(bloom.sample(bloomSamp, in.uv * u.b.xy).rgb) * u.a.w;
+    if (u.b.z > 0.5) c = saturate(c) * post.sample(postSamp, in.uv).rgb;
     return float4(c, 1.0);
 }
 )MSL";

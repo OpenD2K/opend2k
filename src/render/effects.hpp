@@ -66,6 +66,9 @@ public:
     // Layers (rendering order in MapRenderer::draw):
     void drawGround(const Camera& cam);  // tread marks + low dust, after terrain/decals
     void drawAir(const Camera& cam);     // particles and light glows, after projectiles, before shroud
+    // The same as a texture to multiply the whole view by (null: none), and its strength at a point of the view (uv 0..1).
+    SDL_Texture* postTexture() const { return vignette_; }
+    static float postAt(float u, float v);
     void drawPost(int viewW, int viewH); // vignette / grade, after shroud
     // Time of day (render/lighting.hpp): the 2D grade the battlefield got, applied to the alpha-
     // blended particles (smoke, dust) drawn after it; nullptr = none. Light / additive ones glow.

@@ -26636,6 +26636,21 @@ void testBlockMask() {
     CHECK(reaches(5, 400, 1, 0) && reaches(-50, 400, 1, 0) && reaches(map + 50, 400, 1, 0) && reaches(400, map - 5, 1, 0));
     CHECK(reaches(408 + kStormUpwindPx + kStormWarpPx - 2, 404, 1, 0) && !reaches(400 - kStormUpwindPx, 404, 1, 0));
     CHECK(reaches(400 - kStormUpwindPx - kStormWarpPx + 2, 404, -1, 0) && !reaches(408 + kStormUpwindPx, 404, -1, 0));
+    // The closer look with the warp's range known: every point whose own or bent look-up (also 64 and 128 px upwind) meets
+    // the dark texel is in; what the wide look leaves out stays out; remembered ground counts at the point itself only.
+    BlockMask seen;
+    seen.build(T, T, [](int x, int y) { return (x == 50 && y == 50) || (x == 30 && y == 30); });
+    const WarpRange warp{-20, 5, -10, 15};
+    auto closer = [&](float x, float y, float wx, float wy) {
+        return stormReaches(seen, storm, warp, px, map, map, wx, wy, x, y, x + 1, y + 1);
+    };
+    CHECK(closer(404, 404, 1, 0) && closer(404 + 15, 404 - 10, 1, 0) && !closer(404 - 60, 404, 1, 0));
+    CHECK(closer(404 + 15 + 64, 404 - 10, 1, 0) && closer(404 + 15 + 128, 404 - 10, 1, 0) && !closer(404 + 15 + 32, 404 - 10, 1, 0));
+    CHECK(closer(244, 244, 1, 0) && !closer(244 + 15, 244 - 25, 1, 0));
+    CHECK(closer(5, 400, 1, 0) && closer(map + 50, 400, 1, 0));
+    for (float y = 250; y < 550; y += 3)
+        for (float x = 250; x < 550; x += 3) wrong += closer(x, y, 0.8f, 0.6f) && !stormReaches(seen, px, map, map, 0.8f, 0.6f, x, y, x + 1, y + 1);
+    CHECK(wrong == 0);
 }
 
 // The small gusts at the storm's end (render/storm_gusts.hpp): render only, pure. A puff starts at the storm's edge

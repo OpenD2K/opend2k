@@ -2796,6 +2796,56 @@ float4 clutter_fs(CVOut i, bool front : SV_IsFrontFace) : SV_Target0 {
 // ================================================================================== shadow map
 // Depth-only pass of the sun shadow map (terrain, rocks, models): no colour output.
 void depth_fs() {}
+// Smooths the edges of the Enhanced units' tiles on their way into the sheet (render3d/model_atlas.*, with fxc_vs; MSL twin in
+// kTonemap), after the idea of FXAA (Timothy Lottes): where the picture or its cover jumps, the texel is moved towards the
+// other side by what the nearest end of that edge says it covers of it. Premultiplied colour, so the outline fades too.
+#if defined(D2K_ENTRY_sheetsmooth_fs)
+Texture2D<float4> SmFrom : register(t0, space2);
+SamplerState SmFromSamp : register(s0, space2);
+cbuffer SmU : register(b0, space3) {
+    float4 smA;  // xy from the sheet's pixel to the source's, zw 1 / the source's size
+};
+float smLook(float4 c) { return dot(c.rgb, float3(0.299, 0.587, 0.114)) + 0.35 * c.a; }
+float4 sheetsmooth_fs(float4 pos : SV_Position) : SV_Target0 {
+    const float2 at = pos.xy + smA.xy;
+#define SM(p) SmFrom.SampleLevel(SmFromSamp, (p) * smA.zw, 0.0)
+#define AT(x, y) SmFrom.Load(int3(int2(at) + int2(x, y), 0))
+#define STEPS(a, b, c, d, e, f) {a, b, c, d, e, f}
+    const float4 m = AT(0, 0), n = AT(0, -1), s = AT(0, 1), w = AT(-1, 0), e = AT(1, 0);
+    const float lm = smLook(m), ln = smLook(n), ls = smLook(s), lw = smLook(w), le = smLook(e);
+    const float lo = min(lm, min(min(ln, ls), min(lw, le))), hi = max(lm, max(max(ln, ls), max(lw, le)));
+    const float range = hi - lo;
+    if (range < max(0.05, hi * 0.125)) return m;
+    const float lnw = smLook(AT(-1, -1)), lne = smLook(AT(1, -1)), lsw = smLook(AT(-1, 1)), lse = smLook(AT(1, 1));
+    const float across = abs(lnw + lsw - 2.0 * lw) + 2.0 * abs(ln + ls - 2.0 * lm) + abs(lne + lse - 2.0 * le);
+    const float down = abs(lnw + lne - 2.0 * ln) + 2.0 * abs(lw + le - 2.0 * lm) + abs(lsw + lse - 2.0 * ls);
+    const bool flat = across >= down;  // the edge runs along x
+    const float la = flat ? ln : lw, lb = flat ? ls : le;
+    const bool first = abs(la - lm) >= abs(lb - lm);
+    const float grad = 0.25 * max(abs(la - lm), abs(lb - lm)), mid = 0.5 * (lm + (first ? la : lb)), way = first ? -1.0 : 1.0;
+    const float2 off = flat ? float2(0.0, way) : float2(way, 0.0), dir = flat ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    // Along the edge to both of its ends.
+    const float2 on = at + 0.5 * off;
+    const float steps[6] = STEPS(1.0, 2.0, 3.5, 5.5, 8.0, 12.0);
+    float da = 12.0, db = 12.0, ea = 0.0, eb = 0.0;
+    bool fa = false, fb = false;
+    for (int k = 0; k < 6 && !(fa && fb); ++k) {
+        if (!fa) { ea = smLook(SM(on - dir * steps[k])) - mid; if (abs(ea) >= grad) fa = true, da = steps[k]; }
+        if (!fb) { eb = smLook(SM(on + dir * steps[k])) - mid; if (abs(eb) >= grad) fb = true, db = steps[k]; }
+    }
+    const float near = min(da, db);
+    const bool turns = ((da < db ? ea : eb) < 0.0) != (lm - mid < 0.0);
+    float push = turns ? 0.5 - near / (da + db) : 0.0;
+    // Single specks: a little towards their surroundings.
+    const float mean = (2.0 * (ln + ls + lw + le) + lnw + lne + lsw + lse) / 12.0;
+    const float speck = smoothstep(0.0, 1.0, saturate(abs(mean - lm) / range));
+    push = max(push, speck * speck * 0.5);
+    return SM(at + push * off);
+#undef SM
+#undef AT
+#undef STEPS
+}
+#endif
 
 // ================================================================================== HDR tone map
 // render/hdr.*: a custom fragment shader of SDL's GPU renderer (SDL_GPURenderState). The vertex
@@ -2877,7 +2927,7 @@ float4 tonemap_fs(TmIn i) : SV_Target {
 // by bdA.x weighted taps in one pass. Each tap's source rectangle is the scene moved by 2 i - n + 1 texels and cut off at
 // its edges, as SDL_RenderTexture does with the separate blended copies this replaces. Slot 0 = the scene (TmIn: uv 0..1).
 cbuffer BloomDownU : register(b0, space3) {
-    float4 bdA;     // x taps (up to 8), y 1 / the scene's width
+    float4 bdA;     // x taps (up to 8), y 1 / the scene's width (z: height), z 0 = across, 1 = down
     float4 bdW[2];  // the taps' weights
 };
 Texture2D<float4> BdScene : register(t0, space2);
@@ -2887,9 +2937,20 @@ float4 bloomdown_fs(TmIn i) : SV_Target {
     const int n = int(bdA.x);
     [loop] for (int k = 0; k < n; ++k) {
         const float o = float(2 * k - n + 1) * bdA.y;
-        const float u = o < 0.0 ? i.uv.x * (1.0 + o) : o + i.uv.x * (1.0 - o);
-        c += BdScene.SampleLevel(BdSceneSamp, float2(u, i.uv.y), 0.0).rgb * bdW[k >> 2][k & 3];
+        const float at = bdA.z > 0.5 ? i.uv.y : i.uv.x;
+        const float u = o < 0.0 ? at * (1.0 + o) : o + at * (1.0 - o);
+        c += BdScene.SampleLevel(BdSceneSamp, bdA.z > 0.5 ? float2(i.uv.x, u) : float2(u, i.uv.y), 0.0).rgb * bdW[k >> 2][k & 3];
     }
+    return float4(c, 1.0);
+}
+Texture2D tmPost : register(t2, space2);
+SamplerState tmPostSamp : register(s2, space2);
+// bloommix_fs (render/bloom.cpp; MSL twin in kTonemap): the scene with its glow added, in one pass instead of a copy and a
+// blended draw over it. Slot 0 = the scene, slot 1 = the glow in linear light, tmA.w its strength, tmB.xy its uv scale;
+// tmB.z > 0.5: times slot 2, the warm grade with the vignette (Effects::postTexture).
+float4 bloommix_fs(TmIn i) : SV_Target {
+    float3 c = tmScene.Sample(tmSceneSamp, i.uv).rgb + tmToSrgb(tmBloom.Sample(tmBloomSamp, i.uv * tmB.xy).rgb) * tmA.w;
+    if (tmB.z > 0.5) c = saturate(c) * tmPost.Sample(tmPostSamp, i.uv).rgb;
     return float4(c, 1.0);
 }
 
@@ -3553,7 +3614,8 @@ float hazeGrow(float2 p, float3 mo) {
     return (sin(t * 0.31 + ph1 * 25.0) * 0.5) * 0.9 + (sin(t * 0.47 + ph2 * 31.0) * 0.5) * 0.6;
 }
 // dw: the mask's darkness at the bent look-up point, m1 / m2: 64 / 128 px upwind of it.
-HzFront hazeFrontOf(float2 p, float fp, float3 mo, float dw, float m1, float m2, float widen, float gust, float grow) {  // (widen: haze_msl.hpp)
+// Without the loose sand's grains: f.sand is the sand's drifts, `grains` how strong the grains are (hazeGrains).
+HzFront hazeFrontSoft(float2 p, float fp, float3 mo, float dw, float m1, float m2, float widen, float gust, float grow, out float grains) {  // (widen: haze_msl.hpp)
     const float t = mo.x;
     const float2 w = hzWind.xy, n = float2(-w.y, w.x);
     const float2 wd = w * t + mo.yz;
@@ -3595,8 +3657,20 @@ HzFront hazeFrontOf(float2 p, float fp, float3 mo, float dw, float m1, float m2,
     veil = 1.0 - (1.0 - veil) * (1.0 - puff * (0.35 + 0.65 * smoothstep(0.25, 0.7, (vn + lump) * 0.5)) * smoothstep(0.0, 0.35, f5) * 1.4);
     f.veil = min(veil, 0.5);
     // 5: loose sand - darker grains and faint soft drifts low over the ground (slow).
-    const float grain = HzWisp.SampleLevel(HzWispSamp, float2(al - dot(wd, w) * 50.0, ac - dot(wd, n) * 50.0) * float2(1.0 / 420.0, 1.0 / 260.0) + float2(0.13, 0.71), lf + 0.8).w;
-    f.sand = f5 * min(smoothstep(0.55, 0.84, sn) * (0.10 + 0.04 * gust) + smoothstep(0.1, 0.55, grain) * (0.08 + 0.05 * gust), 0.3);
+    f.sand = f5 * smoothstep(0.55, 0.84, sn) * (0.10 + 0.04 * gust);
+    grains = f5 * (0.08 + 0.05 * gust);
+    return f;
+}
+float hazeGrains(float2 p, float fp, float3 mo) {
+    const float2 w = hzWind.xy, n = float2(-w.y, w.x);
+    const float2 wd = w * mo.x + mo.yz;
+    const float2 q = float2(dot(p, w) - dot(wd, w) * 50.0, dot(p, n) - dot(wd, n) * 50.0);
+    return smoothstep(0.1, 0.55, HzWisp.SampleLevel(HzWispSamp, q * float2(1.0 / 420.0, 1.0 / 260.0) + float2(0.13, 0.71), log2(max(fp, 0.03125)) + 0.8).w);
+}
+HzFront hazeFrontOf(float2 p, float fp, float3 mo, float dw, float m1, float m2, float widen, float gust, float grow) {
+    float grains;
+    HzFront f = hazeFrontSoft(p, fp, mo, dw, m1, m2, widen, gust, grow, grains);
+    f.sand += grains * hazeGrains(p, fp, mo);
     return f;
 }
 HzFront hazeFront(float2 p, float fp, float3 mo, float dw, float m1, float m2, float widen = 1.0) {
@@ -3711,15 +3785,17 @@ float4 haze2d_fs(TmIn i) : SV_Target {
 // The same storm in steps for slow graphics chips (render/shroud_haze.cpp; not on Metal). Most of haze2d_fs is noise and
 // wide layers that do not change within a few pixels:
 //   haze2dslow_fs  the slow fields, into two half-float targets of an eighth of the view,
-//   haze2dbody_fs  from them the storm's body and what shapes its edge, into three of a quarter,
+//   haze2dbody_fs  from them the storm's body and what shapes its edge, into four of a quarter,
 //   haze2dfine_fs  reads the body back with linear filtering and does the edge and the grain per pixel.
 // The motion, the height and the surges, slower still, come with haze2dfine_fs's vertices (ShroudHaze2D::slowAt, every 64
 // px): reading a half-float target costs such a chip more than all the sums with it. The clock's mean is left out of the
 // motion there and in the targets: half floats are too coarse for it.
 static const float kHzMeanTime = 0.416667;
+static const float4 kHzEdgeCode = float4(1.0, 2.0, 7.0, 7.0);  // the edge's values stretched to the whole range of a byte
 cbuffer Haze2U : register(b1, space3) {
     float4 hz2Low;  // xy map px -> the targets' uv (one for both sizes), zw its offset
     float4 hz2Pos;  // xy pixel -> map px, zw its offset
+    float4 hz2View;  // xy pixel -> the view's uv, zw its offset (x 0: no grade)
 };
 float4 haze2dslow_fs(TmIn i) : SV_Target {  // colour r: which target
     const float2 p = i.uv * hzMap.xy;
@@ -3744,9 +3820,19 @@ HzSlow hz2ReadSlow(float2 p, float gust) {
 float4 haze2dbody_fs(TmIn i) : SV_Target {  // colour r: which target
     const float2 p = i.uv * hzMap.xy;
     const float3 mo = hzMotion(p);
-    if (i.color.r > 0.75) return float4(hazeEdgeWarp(p, mo), hazeGrow(p, mo), hzClear(p));
-    const HzBody b = hazeBody(p, hzWind.w, mo, hz2ReadSlow(p, hazeGust(p, mo)));
-    return i.color.r < 0.25 ? float4(b.c, b.dens) : float4(b.flow, b.bend * 256.0);
+    if (i.color.r > 0.875) return float4(hzClear(p), 0.0, 0.0, 0.0);
+    const float gust = hazeGust(p, mo);
+    const float2 pw = p + hazeEdgeWarp(p, mo);
+    const float d = hz2Dark(p, 1.0), dw = hz2Dark(pw, 1.0);
+    const float m1 = hz2Dark(pw - hzWind.xy * 64.0, 1.0), m2 = hz2Dark(pw - hzWind.xy * 128.0, 1.0);
+    if (max(max(d, dw), max(m1, m2)) < 0.002) return float4(0.0, 0.0, 0.0, 0.0);  // (no storm: nothing of it is read)
+    if (i.color.r > 0.625) {  // the edge: its dense dust, veils, sand and how strong the sand's grains are
+        float grains;
+        const HzFront f = hazeFrontSoft(p, hzWind.w, mo, dw, m1, m2, 1.0, gust, hazeGrow(p, mo), grains);
+        return float4(f.dense, f.veil, f.sand, grains) * kHzEdgeCode;
+    }
+    const HzBody b = hazeBody(p, hzWind.w, mo, hz2ReadSlow(p, gust));
+    return i.color.r < 0.375 ? float4(b.c, b.dens) : float4(b.flow, b.bend * 256.0);
 }
 Texture2D<float4> Hz2Body0 : register(t5, space2);
 SamplerState Hz2Body0Samp : register(s5, space2);
@@ -3754,12 +3840,16 @@ Texture2D<float4> Hz2Body1 : register(t6, space2);
 SamplerState Hz2Body1Samp : register(s6, space2);
 Texture2D<float4> Hz2Body2 : register(t7, space2);
 SamplerState Hz2Body2Samp : register(s7, space2);
+Texture2D<float4> Hz2Body3 : register(t8, space2);
+SamplerState Hz2Body3Samp : register(s8, space2);
 struct Hz2In {
     float4 color : COLOR0;   // xyz the motion (x without the clock's mean)
     float2 uv : TEXCOORD0;   // the height, the surges
     float4 pos : SV_Position;
 };
-float4 haze2dfine_fs(Hz2In i) : SV_Target {  // (step by step as haze2d_fs)
+Texture2D<float4> Hz2Post : register(t9, space2);  // the warm grade with the vignette (Effects::postTexture)
+SamplerState Hz2PostSamp : register(s9, space2);
+float4 haze2dfine(Hz2In i) {  // (step by step as haze2d_fs)
     const float2 p = i.pos.xy * hz2Pos.xy + hz2Pos.zw;
     const float2 uv = p * hz2Low.xy + hz2Low.zw;
     const float3 mo = float3(i.color.x + kHzMeanTime * hzWind.z, i.color.yz);
@@ -3773,15 +3863,17 @@ float4 haze2dfine_fs(Hz2In i) : SV_Target {  // (step by step as haze2d_fs)
     f.veil = f.sand = 0.0;
     if (!deep) {
         dust = hzExplored(p, hzWind.w, Hz2Mask, Hz2MaskSamp);
-        const float4 e = Hz2Body2.SampleLevel(Hz2Body2Samp, uv, 0.0);
-        const float2 pw = p + e.xy;
-        const float dw = hz2Dark(pw, 1.0);
-        const float m1 = hz2Dark(pw - hzWind.xy * 64.0, 1.0);
-        const float m2 = hz2Dark(pw - hzWind.xy * 128.0, 1.0);
-        if (max(max(d, dw), max(m1, m2)) < 0.002) return float4(dust.rgb / max(dust.a, 1e-4), dust.a);
-        f = hazeFrontOf(p, hzWind.w, mo, dw, m1, m2, 1.0, gust, e.z);
+        if (hzDisc[0].w > 0.0) clear = Hz2Body3.SampleLevel(Hz2Body3Samp, uv, 0.0).x;
+        const float4 e = Hz2Body2.SampleLevel(Hz2Body2Samp, uv, 0.0) / kHzEdgeCode;
+        if (max(d, max(e.x, max(e.y, max(e.z, e.w)))) < 0.002) {
+            if (dust.a < 0.002) discard;  // (cheaper than blending nothing)
+            return float4(dust.rgb / max(dust.a, 1e-4), dust.a);
+        }
+        f.dense = e.x;
+        f.veil = e.y;
+        f.sand = e.z;
+        if (e.w > 0.002) f.sand += e.w * hazeGrains(p, hzWind.w, mo);
         if (hzMap.z > 1.5) f.veil = max(f.veil, hazeBeyondVeil(length(max(max(-p, p - hzMap.xy), float2(0.0, 0.0)))));
-        clear = e.w;
     }
     const float lowest = hazeFloor(d);
     float3 pat = hzMid.rgb;
@@ -3796,6 +3888,11 @@ float4 haze2dfine_fs(Hz2In i) : SV_Target {  // (step by step as haze2d_fs)
     if (deep) return float4(pat, 1.0);
     const HzOver o = hzOverExplored(hazeClearOver(hazeOver(f, lowest, pat), clear, lowest), dust);
     return float4(o.rgb / max(o.a, 1e-4), o.a);
+}
+float4 haze2dfine_fs(Hz2In i) : SV_Target {
+    float4 c = haze2dfine(i);
+    if (hz2View.x > 0.0) c.rgb = saturate(c.rgb) * Hz2Post.SampleLevel(Hz2PostSamp, i.pos.xy * hz2View.xy + hz2View.zw, 0.0).rgb;
+    return c;
 }
 
 // haze3d_fs: slot 0 = the half-size scene depth, slots 1 / 2 = the noise textures, slot 3 = the shroud mask (linear

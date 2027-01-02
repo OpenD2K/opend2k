@@ -6486,7 +6486,7 @@ void Session::renderFrame(Ui& ui) {
     int frameW = 0, frameH = 0;
     d2k::platform::currentRenderOutputSize(r_, &frameW, &frameH);
     const bool covered = !eyes && !view3d() && !classic && !peek && mapTop_ == 0 && viewW == frameW && viewH == frameH &&
-                         mapRenderer_ && mapRenderer_->groundCovers(world, cam_, viewW, viewH, 64);
+                         mapRenderer_ && mapRenderer_->groundOrStormCovers(world, cam_, viewW, viewH, 64);
     if (!covered) SDL_RenderClear(r_);
     if (eyes) SDL_SetRenderDrawColor(r_, 0, 0, 0, 255);  // (as in a mono frame from here)
     // One eye's pass: its layer as the render target (and as the "screen" of code that returns to it), the battlefield's
@@ -6918,6 +6918,7 @@ void Session::renderFrame(Ui& ui) {
                 mapRenderer_->infantrySheet = infantryAtlas_->prepare(world, cam, viewW, viewH, playerSide_,
                                                                       mapRenderer_->infantryScale, float(tickAccumulator_),
                                                                       frameDt, shadow);
+            render::gpuPassMark(r_, "g:soldiers");
             if (machineryAtlas_) {
                 machineryAtlas_->setOnSite(mapRenderer_->onSite);
                 mapRenderer_->machinerySheet = machineryAtlas_->prepare(

@@ -98,4 +98,25 @@ inline bool stormReaches(const BlockMask& mask, float texelPx, float mapW, float
     return mask.any(int(x0 / texelPx) - 1, int(y0 / texelPx) - 1, int(x1 / texelPx) + 1, int(y1 / texelPx) + 1);
 }
 
+// The same, closer, where the range the warp bends by within the rectangle is known (ShroudHaze2D::warpRange). `any`: the
+// mask's texels with anything in them, read at the point itself; `dark`: those of the storm, read at the bent points.
+struct WarpRange {
+    float x0 = -kStormWarpPx, y0 = -kStormWarpPx, x1 = kStormWarpPx, y1 = kStormWarpPx;
+};
+inline bool stormReaches(const BlockMask& any, const BlockMask& dark, const WarpRange& warp, float texelPx, float mapW, float mapH,
+                         float windX, float windY, float x0, float y0, float x1, float y1) {
+    const float rim = kStormWarpPx + kStormUpwindPx + kStormRimPx;
+    if (x0 <= rim || y0 <= rim || x1 >= mapW - rim || y1 >= mapH - rim)  // near the map's edges, where the warp fades out
+        return stormReaches(any, texelPx, mapW, mapH, windX, windY, x0, y0, x1, y1);
+    const auto hit = [&](const BlockMask& m, float ax, float ay, float bx, float by) {
+        return m.any(int(ax / texelPx) - 1, int(ay / texelPx) - 1, int(bx / texelPx) + 1, int(by / texelPx) + 1);
+    };
+    if (hit(any, x0, y0, x1, y1)) return true;
+    for (int i = 0; i < 3; ++i) {
+        const float ux = windX * 0.5f * kStormUpwindPx * float(i), uy = windY * 0.5f * kStormUpwindPx * float(i);
+        if (hit(dark, x0 + warp.x0 - ux, y0 + warp.y0 - uy, x1 + warp.x1 - ux, y1 + warp.y1 - uy)) return true;
+    }
+    return false;
+}
+
 }  // namespace d2k::render

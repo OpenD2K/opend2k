@@ -43,7 +43,7 @@
 #include <future>
 #include <chrono>
 #include <algorithm>
-#include <bit>
+#include <tuple>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -119,8 +119,14 @@ constexpr float kPoseFps = 24.0f;  // pose / frame-map times: frames at 24 fps (
 // millisecond a soldier. The pack has no levels for them (tools/models/model_levels.py leaves skinned models out), so they
 // are made when the model is uploaded: the same corners, fewer triangles, off by at most so many world px. A level is drawn
 // while that is no more than kSoldierPixels of a texel; closer up the full model stays.
-constexpr float kSoldierError[] = {0.08f, 0.16f, 0.32f};
-constexpr float kSoldierPixels = 0.35f;
+constexpr float kSoldierError[] = {0.08f, 0.16f, 0.24f, 0.36f};
+constexpr float kSoldierPixels = 0.46f;
+// A joint that makes its part this much larger than in the rest pose, where the levels were made (GpuModel::growing).
+bool jointGrown(const float* m) {
+    for (int c = 0; c < 3; ++c, m += 4)
+        if (m[0] * m[0] + m[1] * m[1] + m[2] * m[2] > 9) return true;  // (an ammunition belt is stretched a little: no matter)
+    return false;
+}
 
 // model_vs / model_shadow_vs (one block layout for both, as the HLSL twin's cbuffer).
 struct ModelVU {
@@ -2331,10 +2337,13 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
             pi.target_info.color_target_descriptions = &opaque;
             meshOpaquePipe_ = createPipeline(dev_, pi, "models meshOpaquePipe");
             withPbr(pbrOpaquePipe_);
-            if (!sheet_) {  // the same for the models whose visible sides are known (Draw::shell)
+            {  // the same for the models whose visible sides are known (Draw::shell)
+                const auto cull = pi.rasterizer_state.cull_mode;
                 pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
-                meshShellPipe_ = createPipeline(dev_, pi, "models meshShellPipe");
-                withPbr(pbrShellPipe_);
+                if (!sheet_) {  // (the sheets leave the far sides out anyway)
+                    meshShellPipe_ = createPipeline(dev_, pi, "models meshShellPipe");
+                    withPbr(pbrShellPipe_);
+                }
                 // (No write mask either: the scene is opaque under every model, and a tile GPU can only leave out the ground
                 // under a pixel that is replaced as a whole.)
                 opaque.blend_state = {};
@@ -2348,7 +2357,7 @@ bool ModelRenderer::ensurePipelines(SDL_GPUDevice* dev, const ModelFrame& f) {
                 };
                 solid(ShaderId::ModelSolidFs, meshSolidPipe_, 4, 2);
                 if (fsP) solid(ShaderId::ModelPbrSolidFs, pbrSolidPipe_, 6, 3);
-                pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+                pi.rasterizer_state.cull_mode = cull;
             }
             pi.target_info.color_target_descriptions = &ctd;
         }
@@ -2623,6 +2632,24 @@ void ModelRenderer::buildPage() {
         return std::size_t(h);
     };
     const auto casterEq = [&](std::uint32_t a, std::uint32_t b) { return casterKey(a) == casterKey(b); };
+    // Joints that some clip makes much larger than the rest pose, e.g. the pool under a fallen soldier, which is a speck inside the
+    // standing one: what hangs on them may be gone in a level (GpuModel::growing).
+    const auto findGrowing = [&](const formats::Model3D::Skeleton& sk) {
+        std::vector<char> grows(sk.nodes.size(), 0);
+        std::vector<float> pal;
+        for (std::size_t a = 0; a < sk.animations.size(); ++a) {
+            const int steps = std::max(1, int(std::ceil(sk.animations[a].duration * 12)));
+            for (int s = 0; s <= steps; ++s) {
+                pal.clear();
+                posePalette(sk, int(a), sk.animations[a].duration * float(s) / float(steps), pal);
+                for (std::size_t n = 0; n < grows.size() && n * 16 + 16 <= pal.size(); ++n) grows[n] |= jointGrown(&pal[n * 16]);
+            }
+        }
+        std::vector<int> out;
+        for (std::size_t n = 0; n < grows.size(); ++n)
+            if (grows[n]) out.push_back(int(n));
+        return out;
+    };
     // The triangles of `from` with fewer of them, no corner off by more than about `error`, put at `to.first` (the end of idx, or
     // in place at its end): how many indices. look: keep the normals and the texture in place too.
     auto simplify = [&](const Range& from, const Range& to, float error, bool look) {
@@ -2637,10 +2664,39 @@ void ModelRenderer::buildPage() {
                 attr.insert(attr.end(), {v[i].uv[0], v[i].uv[1]});
             }
         constexpr float weight[5] = {0.5f, 0.5f, 0.5f, 1, 1};
+        // Nearly every triangle of a soldier has corners of its own (flat shading, texture seams): those may be drawn together, and
+        // loose bits smaller than the error go. Where two joints or two paints meet, the seam stays: it opens when the soldier moves.
+        std::vector<unsigned char> seam(n, 0);
+        {
+            const auto place = [&](std::uint32_t i) {
+                std::array<std::uint32_t, 3> k{};
+                std::memcpy(k.data(), v[base + i].pos, 12);
+                return k;
+            };
+            const auto kind = [&](std::uint32_t i) {
+                const PackedVertex& p = v[base + i];
+                std::array<std::uint8_t, 16> k{};
+                std::memcpy(&k[0], p.joint, 4), std::memcpy(&k[4], p.weight, 4), std::memcpy(&k[8], p.params, 8);
+                return k;
+            };
+            std::vector<std::uint32_t> order(in);
+            std::sort(order.begin(), order.end());
+            order.erase(std::unique(order.begin(), order.end()), order.end());
+            std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return place(a) < place(b); });
+            for (std::size_t i = 0, j; i < order.size(); i = j) {
+                bool mixed = false;
+                for (j = i + 1; j < order.size() && place(order[j]) == place(order[i]); ++j) mixed |= kind(order[j]) != kind(order[i]);
+                if (mixed)
+                    for (std::size_t k = i; k < j; ++k) seam[order[k]] = meshopt_SimplifyVertex_Protect;
+            }
+        }
+        constexpr unsigned options = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPermissive | meshopt_SimplifyPrune;
         out.resize(look ? meshopt_simplifyWithAttributes(out.data(), in.data(), in.size(), v[base].pos, n, sizeof(PackedVertex), attr.data(),
-                                                         sizeof weight, weight, 5, nullptr, 0, error, meshopt_SimplifyErrorAbsolute, nullptr)
-                        : meshopt_simplify(out.data(), in.data(), in.size(), v[base].pos, n, sizeof(PackedVertex), 0, error,
-                                           meshopt_SimplifyErrorAbsolute, nullptr));
+                                                         sizeof weight, weight, 5, seam.data(), 0, error, options, nullptr)
+                        : meshopt_simplifyWithAttributes(out.data(), in.data(), in.size(), v[base].pos, n, sizeof(PackedVertex), nullptr, 0,
+                                                         nullptr, 0, seam.data(), 0, error, options, nullptr));
+        // (in an order that lets the chip reuse the corners it has just worked out)
+        if (!out.empty()) meshopt_optimizeVertexCache(out.data(), out.data(), out.size(), n);
         idx.resize(to.first);
         for (const std::uint32_t i : out) idx.push_back(base + i);
         return out.size();
@@ -2794,8 +2850,17 @@ void ModelRenderer::buildPage() {
         g.projectShadow = m.shadow.empty();
         g.emissive = m.emissiveInAlpha;
         bool anyVertex = false;
+        g.jointBox.assign(m.skeleton.nodes.size(), {});
+        const auto grow = [](GpuModel::Box& b, const float* p) {
+            for (int k = 0; k < 3; ++k) b.lo[k] = std::min(b.lo[k], p[k]), b.hi[k] = std::max(b.hi[k], p[k]);
+        };
         for (const formats::MeshPart* part : {&m.body, &m.turret, &m.house})
             for (const auto& vx : part->tris) {
+                bool held = false;  // (a turret is drawn without joints)
+                for (int k = 0; k < 4 && part != &m.turret; ++k)
+                    if (vx.weight[k] && vx.joint[k] < g.jointBox.size()) grow(g.jointBox[vx.joint[k]], vx.pos), held = true;
+                if (!held && part != &m.turret) grow(g.bodyBox, vx.pos);
+                if (part != &m.body) grow(g.turretBox, vx.pos);
                 g.radius = std::max(g.radius, vx.pos[0] * vx.pos[0] + vx.pos[2] * vx.pos[2]);
                 g.top = std::max(g.top, vx.pos[1]);
                 g.bottom = anyVertex ? std::min(g.bottom, vx.pos[1]) : vx.pos[1];
@@ -2812,7 +2877,8 @@ void ModelRenderer::buildPage() {
         };
         const auto cutOut = [](const std::vector<std::uint32_t>& t) { return std::any_of(t.begin(), t.end(), [](std::uint32_t p) { return p >> 24 < 0x80; }); };
         const auto oneSided = [](const formats::MeshPart& p) { return std::any_of(p.tris.begin(), p.tris.end(), [](const auto& x) { return x.oneSided > 0.5f; }); };
-        g.solid = g.shellBody.count && !(m.colorTex.empty() ? cutOut(m.texture) : m.colorTex.cut) && !oneSided(m.body) && !oneSided(m.turret) && !oneSided(m.house);
+        g.uncut = !(m.colorTex.empty() ? cutOut(m.texture) : m.colorTex.cut);
+        g.solid = g.shellBody.count && g.uncut && !oneSided(m.body) && !oneSided(m.turret) && !oneSided(m.house);
         // Reimagined models: also the PBR maps (model_pbr_fs) and the simplified version.
         if (texture(0, m.colorTex, m.texture, m.texW, m.texH) && m.hasPbrMaps()) {
             texture(1, m.pbrTex, m.pbrTexture, m.pbrW, m.pbrH);
@@ -2831,7 +2897,10 @@ void ModelRenderer::buildPage() {
             for (const Range* r : {&g.body, &g.turret, &g.lodBody, &g.lodTurret}) putCast(g, *r);
             for (const Range& r : g.bodyPoses) putCast(g, r);
             for (const auto& l : g.levels) putCast(g, l.body), putCast(g, l.turret);
-            if (!machineryOnly_ && !m.skeleton.empty() && g.levels.empty() && g.body.count && !g.turret.count && !soldiersFull) addSoldierLevels(g);
+            if (!machineryOnly_ && !m.skeleton.empty() && g.levels.empty() && g.body.count && !g.turret.count && !soldiersFull) {
+                g.growing = findGrowing(m.skeleton);
+                addSoldierLevels(g);
+            }
         }
         if (!overlayRoot_.empty()) uploadFactory(int(mi), g, isUnit[mi] != 0, idx);
         gpu_.push_back(g);
@@ -2885,6 +2954,7 @@ static std::int64_t mapBytes(int w, int h, int levels, SDL_GPUTextureFormat f) {
 // cards, and all of it alive until the frame completed doubled the memory; docs/memory.md). Without it the GPU works
 // through them in order before any later draw.
 bool ModelRenderer::sendPage(std::uint32_t maxBytes, bool wait) {
+    ++lookEpoch_;
     if (!staged_) return true;
     Staged& st = *staged_;
     if (!st.started) {
@@ -3116,6 +3186,7 @@ void ModelRenderer::sharpen(const ModelFrame& f) {
 
 // Drops the sharpest `levels` levels of a model's textures: copies the others into smaller ones on the GPU.
 void ModelRenderer::soften(GpuModel& g, int levels) {
+    ++lookEpoch_;
     SDL_GPUCommandBuffer* cmd = gpuAcquire(dev_, "3D models textures");
     if (!cmd) return;
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
@@ -3709,8 +3780,100 @@ void ModelRenderer::chooseLevel(const ModelFrame& f, Draw& d, const Vec3& at, st
 void ModelRenderer::chooseSoldierLevel(Draw& d, float px) const {
     const GpuModel& g = gpu_[std::size_t(d.model)];
     if (d.bodyPose >= 0 || d.lod || d.piece.count) return;
+    if (d.palette >= 0)
+        for (const int n : g.growing)
+            if (jointGrown(&paletteData_[std::size_t(d.palette + n) * 16])) return;
     for (int k = 0; k < g.soldierLevels && px <= g.levels[std::size_t(g.firstSoldier + k)].size; ++k)
-        d.level = d.shadowLevel = d.depthLevel = std::int16_t(g.firstSoldier + k + 1);
+        d.level = d.depthLevel = std::int16_t(g.firstSoldier + k + 1);
+    // (the shadow is a soft dark patch: one level coarser)
+    if (d.level) d.shadowLevel = std::int16_t(std::min(d.level + 1, g.firstSoldier + g.soldierLevels));
+}
+
+// The cheapest unit is the one that is not drawn again: this decides which tiles keep their picture. It is on the safe side: it
+// may say more than a point has really moved, never less.
+float ModelRenderer::drawnApart(const Draw& a, const float* jointsA, const Draw& b, const float* jointsB, float& gear) const {
+    constexpr float kNever = 1e30f;
+    const auto what = [](const Draw& d) {
+        return std::tuple(d.model, d.tile, d.tileCells, d.bodyPose, d.walkRef, d.level, d.parts, d.piece.first, d.piece.count, d.turret, d.lod, d.ghost,
+                          d.air, d.shadowOnly, d.silhouette, d.shell, d.intact, d.palette >= 0);
+    };
+    if (what(a) != what(b)) return kNever;
+    // Numbers that are no places (colours, build-up): the same but for what is less than a step of 8 bits.
+    const auto differ = [](const float* p, const float* q, int n) {
+        for (int i = 0; i < n; ++i)
+            if (!(std::abs(p[i] - q[i]) < 0.002f)) return true;
+        return false;
+    };
+    const float sa[] = {a.flash, a.alpha, a.emit, a.buildK, a.riseSink, a.dustBand}, sb[] = {b.flash, b.alpha, b.emit, b.buildK, b.riseSink, b.dustBand};
+    if (differ(sa, sb, 6) || differ(a.house, b.house, 3) || differ(a.ps1Amb, b.ps1Amb, 4) || differ(a.build, b.build, 3) ||
+        differ(a.unfold, b.unfold, 3) || differ(a.walk, b.walk, 4) || differ(a.wreck, b.wreck, 2) || differ(a.plane, b.plane, 3))
+        return kNever;
+    // The farthest a point of the model can have moved.
+    const GpuModel& g = gpu_[std::size_t(a.model)];
+    const float reach = g.radius, high = std::max(std::abs(g.top), std::abs(g.bottom));
+    const auto moved = [&](const float* p, const float* q) {
+        float sum = 0;
+        for (int row = 0; row < 3; ++row) {
+            const auto d = [&](int col) { return std::abs(p[col * 4 + row] - q[col * 4 + row]); };
+            const float x = d(3) + (d(0) + d(2)) * reach + d(1) * high;
+            sum += x * x;
+        }
+        return std::sqrt(sum);
+    };
+    float most = std::max({moved(a.bodyM.m, b.bodyM.m), moved(a.shadowM.m, b.shadowM.m), std::abs(a.plane[3] - b.plane[3])});
+    if (a.turret) most = std::max(most, moved(a.turretM.m, b.turretM.m));
+    if (a.drive[0] != b.drive[0]) return kNever;
+    if (a.drive[0] != 0) gear = std::max({gear, std::abs(a.drive[1] - b.drive[1]), std::abs(a.drive[2] - b.drive[2]) * reach});
+    float joints = 0;
+    for (std::size_t n = std::min(jointCount(a), g.jointBox.size()), i = 0; i < n; ++i) {  // (the corners of what hangs on it)
+        const GpuModel::Box& box = g.jointBox[i];
+        if (box.lo[0] > box.hi[0]) continue;
+        const float *p = jointsA + i * 16, *q = jointsB + i * 16;
+        for (int k = 0; k < 8; ++k) {
+            const float x = k & 1 ? box.hi[0] : box.lo[0], y = k & 2 ? box.hi[1] : box.lo[1], z = k & 4 ? box.hi[2] : box.lo[2];
+            float sum = 0;
+            for (int row = 0; row < 3; ++row) {
+                const float d = (p[row] - q[row]) * x + (p[4 + row] - q[4 + row]) * y + (p[8 + row] - q[8 + row]) * z + p[12 + row] - q[12 + row];
+                sum += d * d;
+            }
+            joints = std::max(joints, std::sqrt(sum));
+        }
+    }
+    gear = std::max(gear, joints);
+    return most;
+}
+
+bool ModelRenderer::sheetBounds(const Draw& d, bool shadow, float lo[2], float hi[2]) const {
+    if (d.bodyPose >= 0 || d.piece.count || d.build[1] != 0 || d.unfold[0] != 0 || d.unfold[2] != 0 || d.riseSink != 0 || d.ghost) return false;
+    const GpuModel& g = gpu_[std::size_t(d.model)];
+    const float ox = sheet_->offsetX(d.tileCells), oy = sheet_->offsetY(d.tileCells) + (sheet_->pivot - .5f) * sheet_->cellSpan;
+    const auto reach = [&](const GpuModel::Box& b, const Mat4& m, const float* joint) {
+        if (b.lo[0] > b.hi[0]) return;
+        for (int k = 0; k < 8; ++k) {
+            Vec3 p{k & 1 ? b.hi[0] : b.lo[0], k & 2 ? b.hi[1] : b.lo[1], k & 4 ? b.hi[2] : b.lo[2]};
+            const auto by = [&p](const float* a) {
+                p = {a[0] * p.x + a[4] * p.y + a[8] * p.z + a[12], a[1] * p.x + a[5] * p.y + a[9] * p.z + a[13], a[2] * p.x + a[6] * p.y + a[10] * p.z + a[14]};
+            };
+            if (joint) by(joint);
+            by(m.m);
+            float x = p.x, y = sheet_->sine * p.z - sheet_->cosine * p.y;  // (ModelAtlas::lookAt)
+            if (shadow) {  // (as draw() lays it out: along the sun onto the ground, in the middle of the tile)
+                const float h = p.y - d.plane[3];
+                x = p.x + sheet_->castX * h - ox;
+                y = sheet_->sine * p.z + sheet_->castY * h - oy;
+            }
+            lo[0] = std::min(lo[0], x), lo[1] = std::min(lo[1], y), hi[0] = std::max(hi[0], x), hi[1] = std::max(hi[1], y);
+        }
+    };
+    reach(g.bodyBox, d.bodyM, nullptr);
+    if (d.turret) reach(g.turretBox, d.turretM, nullptr);
+    if (d.palette >= 0)
+        for (std::size_t n = 0; n < g.jointBox.size(); ++n) reach(g.jointBox[n], d.bodyM, &paletteData_[(std::size_t(d.palette) + n) * 16]);
+    return lo[0] < hi[0];
+}
+
+std::size_t ModelRenderer::jointCount(const Draw& d) const {
+    return d.palette >= 0 ? models_[std::size_t(d.model)].skeleton.nodes.size() : 0;
 }
 
 void ModelRenderer::ageFacings() {
@@ -5522,6 +5685,13 @@ bool ModelRenderer::shellOnly(const Draw& d) const {
     return d.intact && (d.lod ? g.lodShellBody : g.shellBody).count > 0 && d.bodyPose < 0 && !abTest("whole");
 }
 
+// On the Enhanced sheets: whether the shader can do without `discard`. The chip then knows before shading which parts of the
+// model lie behind others and skips them: with a detailed tank that is most of the work.
+bool ModelRenderer::sheetSolid(const Draw& d) const {
+    return sheet_ && gpu_[std::size_t(d.model)].uncut && d.alpha >= 1 && !d.ghost && !d.piece.count && d.build[1] == 0 && d.unfold[0] == 0 &&
+           d.unfold[2] == 0 && d.wreck[0] == 0 && d.wreck[1] == 0 && d.walkRef == 0;
+}
+
 void ModelRenderer::sortDraws() {
     for (Draw& d : draws_) {
         if (d.alpha < 1) d.level = 0;  // (one sees through to the far side, which the simpler versions leave out)
@@ -5746,7 +5916,7 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
             SDL_PushGPUFragmentUniformData(cmd, 0, &fr, sizeof fr);
         }
         // (Whole in 3D: the flat triangles of one shadow lie in one plane and fight for its depth, so leaving some out shows.)
-        const int level = sheet_ ? d.level : 0;
+        const int level = sheet_ ? d.shadowLevel : 0;
         if (d.parts & 1) one(castRange(g, bodyRange(g, d, false, level)), sq * d.bodyM, d.palette, true);
         if (d.turret && (d.parts & 2)) one(castRange(g, turretRange(g, d, false, level)), sq * d.turretM, -1);
         if (d.riseSink > 0) SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
@@ -5855,11 +6025,11 @@ int ModelRenderer::draw(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, cons
                 lastBoundModel = nullptr;
             }
             const bool walkBuilding = d.walkRef > 0 && d.walk[2] > 0;
-            if (anyPbr || anyShell) {  // (Reimagined) switch between the plain and the PBR pipeline of the group
+            if (anyPbr || anyShell || sheet_) {  // (Reimagined) switch between the plain and the PBR pipeline of the group
                 // (A level has both sides of a flag or an awning as triangles of their own: without culling the wrong one shows.)
                 const bool p = pbr(gpu_[std::size_t(d.model)]), shell = culled(d, d.level) && (d.level || !walkBuilding);
                 SDL_GPUGraphicsPipeline* const solidPipe =
-                    shell && !walkBuilding && solid(d) && !abTest("discard") ? (p ? pbrSolidPipe_ : meshSolidPipe_) : nullptr;
+                    ((shell && !walkBuilding && solid(d)) || sheetSolid(d)) && !abTest("discard") ? (p ? pbrSolidPipe_ : meshSolidPipe_) : nullptr;
                 use(group > 0 ? (p ? pbrPipe_ : meshPipe_) : solidPipe ? solidPipe : shell ? (p ? pbrShellPipe_ : meshShellPipe_) : (p ? pbrOpaquePipe_ : meshOpaquePipe_));
             }
             walking |= walkBuilding;

@@ -147,6 +147,8 @@ const Entry& entryFor(ShaderId id) {
         D2K_SHADER(modelpbrsolid_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, modelSolidMsl(true)),
         D2K_SHADER(silhouette_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kModel),
         D2K_SHADER(bloomdown_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kTonemap),
+        D2K_SHADER(sheetsmooth_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kTonemap),
+        D2K_SHADER(bloommix_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, msl::kTonemap),
         D2K_SHADER(haze2dslow_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, nullptr),
         D2K_SHADER(haze2dbody_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, nullptr),
         D2K_SHADER(haze2dfine_fs, SDL_GPU_SHADERSTAGE_FRAGMENT, nullptr),
